@@ -122,3 +122,26 @@ test('writeJsonAtomic leaves no temporary file and makes 0700 folders and 0600 f
     assert.deepEqual(fs.readdirSync(folder).filter((n) => n.includes('.tmp-')), []);
   } finally { delete process.env.FLOORPLAN_HUB_STATE; }
 });
+test('the default state folder follows XDG and FLOORPLAN_HUB_STATE overrides both', () => {
+  assert.equal(stateDir({ FLOORPLAN_HUB_STATE: '/x/s', XDG_STATE_HOME: '/y' }), '/x/s');
+  assert.equal(stateDir({ XDG_STATE_HOME: '/y' }), path.join('/y', 'floorplan-weaver'));
+  assert.equal(stateDir({}), path.join(os.homedir(), '.local', 'state', 'floorplan-weaver'));
+});
+test('a proposed block cannot carry its own who decided', () => {
+  const p = { goals: [{ id: 'g1', title: 'G' }], steps: [{ id: 's1', goal: 'g1', title: 'S', history: {} }], rulings: [] };
+  const change = [{ op: 'update', kind: 'step', id: 's1', value: { block: { reason: 'r', by: 'Mallory', at: 'x' } } }];
+  const trusted = applyChanges(p, change, { by: 'Todd', at: '2026-12-04T10:00:00Z' });
+  assert.deepEqual(trusted.plan.steps[0].block, { reason: 'r', by: 'Todd', at: '2026-12-04T10:00:00Z' });
+  const noAt = applyChanges(p, change, { by: 'Todd' });
+  assert.equal(noAt.plan.steps[0].block.by, 'Todd');
+  assert.match(noAt.plan.steps[0].block.at, /^\d{4}-\d{2}-\d{2}T/);
+  const plain = applyChanges(p, change);
+  assert.deepEqual(plain.plan.steps[0].block, { reason: 'r' });
+  assert.match(validatePlan(plain.plan).join('\n'), /who decided/);
+  assert.equal(change[0].value.block.by, 'Mallory', 'the input change is not modified');
+});
+test('projectDir refuses names that could leave the projects folder', () => {
+  const env = { FLOORPLAN_HUB_STATE: '/x/s' };
+  for (const bad of ['../etc', 'a/b', '..', '', 'a..b/c', '-x']) assert.throws(() => projectDir(bad, env), (e) => e instanceof Error && e.message.includes(bad));
+  assert.equal(projectDir('floorplan-weaver', env), path.join('/x/s', 'projects', 'floorplan-weaver'));
+});

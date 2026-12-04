@@ -113,9 +113,12 @@ export function progress(plan) {
   return out;
 }
 
-const stamp = (value, stampWith) => {
-  if (!stampWith || !stampWith.by || !isObj(value) || !isObj(value.block)) return value;
-  return { ...value, block: { ...value.block, by: stampWith.by, at: stampWith.at } };
+// A proposed block never carries its own who decided: by and at are dropped, then set from the trusted stamp.
+const stamp = (value, { by, at } = {}) => {
+  if (!isObj(value) || !isObj(value.block)) return value;
+  const { by: _by, at: _at, ...rest } = value.block;
+  const block = by ? { ...rest, by, at: at || new Date().toISOString() } : rest;
+  return { ...value, block };
 };
 
 // Pure: returns a new plan and the problems found. A change that has a problem is skipped.

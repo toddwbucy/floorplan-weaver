@@ -6,10 +6,13 @@ import path from 'node:path';
 const KEEP_SNAPSHOTS = 50;
 
 export function stateDir(env = process.env) {
-  return env.FLOORPLAN_HUB_STATE || path.join(os.homedir(), '.floorplan-hub');
+  return env.FLOORPLAN_HUB_STATE || path.join(env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state'), 'floorplan-weaver');
 }
 
+const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
 export function projectDir(name, env = process.env) {
+  if (typeof name !== 'string' || !NAME_RE.test(name) || name.includes('..')) throw new Error(`"${name}" is not a usable project name`);
   return path.join(stateDir(env), 'projects', name);
 }
 
