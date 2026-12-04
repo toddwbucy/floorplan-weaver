@@ -79,12 +79,12 @@ test('it never reaches the internet: every request goes to the map\'s own local 
   assert.doesNotMatch(read(path.join(SKILL, 'assets', 'serve.mjs')), /\.listen\([^)]*(0\.0\.0\.0|::)/);
 
   // every request: to the map's own server
-  const LOCAL = /^(['"`]\/|s\.url \+)/;
+  const LOCAL = /^(['"`]\/|s\.url \+|API \+|(?:SC|Floorplan)\.api \+)/;
   const calls = find(/\bfetch\(\s*([^,)]+)/).map((x) => ({ ...x, arg: x.m[1].trim() }));
   const outside = calls.filter((c) => !LOCAL.test(c.arg));
   assert.deepEqual(outside.map((c) => `${c.file}: fetch(${c.arg}`), [], `requests that leave this computer. ${UPDATE}`);
   assert.deepEqual(find(/\b(WebSocket|XMLHttpRequest|sendBeacon|importScripts)\b/).map((x) => `${x.file}: ${x.text}`), [], `other ways to reach a server. ${UPDATE}`);
-  assert.deepEqual(find(/new EventSource\(\s*(?!['"`]\/)/).map((x) => `${x.file}:${x.line}`), [], 'live reload only from the local server');
+  assert.deepEqual(find(/new EventSource\(\s*(?!['"`]\/|API \+)/).map((x) => `${x.file}:${x.line}`), [], 'live reload only from the local server');
 
   // the map page loads nothing from the internet: layout engine and fonts are built in
   const page = read(path.join(SKILL, 'assets', 'viewer.html'));

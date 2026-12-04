@@ -38,7 +38,7 @@
   async function saveDismissal(issue, reason) {
     const rec = { id: issue.id, severity: issue.severity, locations: locsOf(issue), ...(reason ? { reason } : {}) };
     if (SERVER) {
-      const r = await fetch('/api/health/dismissed', { method: 'POST', headers: { 'content-type': 'application/json', 'x-floorplan-token': SERVER.token }, body: JSON.stringify(rec) }).then((x) => x.json()).catch(() => null);
+      const r = await fetch(SC.api + 'api/health/dismissed', { method: 'POST', headers: { 'content-type': 'application/json', 'x-floorplan-token': SERVER.token }, body: JSON.stringify(rec) }).then((x) => x.json()).catch(() => null);
       if (!r) { SC.toast('Couldn’t reach the map server, so this wasn’t saved.'); return false; }
       dismissed = r.dismissed;
     } else {
@@ -49,7 +49,7 @@
   }
   async function undoDismissal(issue) {
     if (SERVER) {
-      const r = await fetch('/api/health/dismissed', { method: 'DELETE', headers: { 'content-type': 'application/json', 'x-floorplan-token': SERVER.token }, body: JSON.stringify({ id: issue.id }) }).then((x) => x.json()).catch(() => null);
+      const r = await fetch(SC.api + 'api/health/dismissed', { method: 'DELETE', headers: { 'content-type': 'application/json', 'x-floorplan-token': SERVER.token }, body: JSON.stringify({ id: issue.id }) }).then((x) => x.json()).catch(() => null);
       if (!r) { SC.toast('Couldn’t reach the map server.'); return; }
       dismissed = r.dismissed;
     } else {
@@ -263,7 +263,7 @@
   }
   updateButton();
   // the server's list is the saved one: it may have changed since this map was built
-  if (SERVER && canDismiss) fetch('/api/health/dismissed', { headers: { 'x-floorplan-token': SERVER.token } }).then((r) => r.json()).then((r) => { if (Array.isArray(r.dismissed)) { dismissed = r.dismissed; refresh(); } }).catch(() => {});
+  if (SERVER && canDismiss) fetch(SC.api + 'api/health/dismissed', { headers: { 'x-floorplan-token': SERVER.token } }).then((r) => r.json()).then((r) => { if (Array.isArray(r.dismissed)) { dismissed = r.dismissed; refresh(); } }).catch(() => {});
 
   // Selecting something else on the map while the list is open shows that item instead.
   SC.on('panel', () => { if (isOpen && openedAt && where() !== openedAt) { isOpen = false; SC.closePanel(); } });

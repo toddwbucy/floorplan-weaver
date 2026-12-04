@@ -80,11 +80,13 @@ const POLICIES = {
   // the map in floorplan/index.html, and the page serve.mjs serves: may talk to its own local server
   // (Ask, live reload, flows, Export, Change and Undo) and nothing else
   local: { 'connect-src': "'self'" },
+  // the page behind the hub (same origin, under /p/<project>/): the same, and it may frame the hub's own pages (documents)
+  hub: { 'connect-src': "'self'", 'frame-src': "'self'" },
 };
 const MARK = 'data-floorplan-policy';
 const POLICY_TAG = new RegExp(`<meta http-equiv="Content-Security-Policy" ${MARK}="[a-z]+" content="[^"]*">\\n?`, 'g');
 
-/** The policy text for a page and kind ('export' or 'local'). */
+/** The policy text for a page and kind ('export', 'local' or 'hub'). */
 export function policyFor(html, kind) {
   if (!POLICIES[kind]) throw new Error(`unknown policy "${kind}"`);
   const hashes = [...new Set(scriptBlocks(html.replace(POLICY_TAG, '')).filter((b) => !/\ssrc\s*=/i.test(b.attrs)).map((b) => scriptHash(b.body)))];
@@ -95,6 +97,7 @@ export function policyFor(html, kind) {
     'img-src data:',
     'font-src data:',
     `connect-src ${POLICIES[kind]['connect-src']}`,
+    ...(POLICIES[kind]['frame-src'] ? [`frame-src ${POLICIES[kind]['frame-src']}`] : []),
     "base-uri 'none'",
     "form-action 'none'",
   ].join('; ');
