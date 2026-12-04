@@ -57,15 +57,19 @@
     }
   }
 
+  // the stream sends the payload as soon as it opens; the first fetch only counts if it answers sooner
+  let streamed = false;
   fetch(API, { headers: { 'x-hub-token': HUB.token } })
     .then(async (r) => { if (!r.ok) throw new Error(`The hub answered ${r.status} for this project.`); return r.json(); })
-    .then(take)
-    .catch((e) => trouble(e.message || 'The hub could not be reached.'));
+    .then((p) => { if (!streamed) take(p); })
+    .catch((e) => { if (!streamed) trouble(e.message || 'The hub could not be reached.'); });
 
   // each message on the stream is a fresh payload; the browser reconnects by itself if the hub restarts
   if (typeof EventSource === 'function') {
     const events = new EventSource(API + '/events?token=' + encodeURIComponent(HUB.token));
-    events.addEventListener('plan', (ev) => { try { take(JSON.parse(ev.data)); } catch { /* a broken message is skipped */ } });
+    events.addEventListener('plan', (ev) => { try { const p = JSON.parse(ev.data); streamed = true; take(p); } catch { /* a broken message is skipped */ } });
     events.addEventListener('problem', (ev) => { try { trouble(JSON.parse(ev.data).error); } catch { /* skipped */ } });
+    // while it reconnects by itself the error is passing; once the browser gives up (CLOSED, 2) the page says so
+    events.addEventListener('error', () => { if (events.readyState === 2) trouble('Lost touch with the hub. Reload the page to reconnect.'); });
   }
 })();

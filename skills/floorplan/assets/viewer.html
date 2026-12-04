@@ -2054,10 +2054,13 @@ function playFlow({ title = 'Tour', description = '', steps = [], inPlace = fals
 }
 // ---------- hooks for the hub's cockpit (ui/7x-hub*.js); a map opened on its own never calls them ----------
 let stageBox = null, panelMoved = false, cardMarks = {};
-/** Puts the map (#stage) in this box of the window and fits it again. A box with no width or height hides it. */
+/** Puts the map (#stage) in this box of the window and fits it again when its size changed (a move alone keeps
+ *  the pan and zoom). A box with no width or height hides it. */
 function setStageBox(box) {
   const n = (v) => Math.max(0, Math.round(Number(v) || 0));
+  const was = stageBox;
   stageBox = { left: n(box?.left), top: n(box?.top), width: n(box?.width), height: n(box?.height) };
+  const sameSize = !!was && was.width === stageBox.width && was.height === stageBox.height;
   document.body.classList.add('hub-stage');
   const st = $('#stage').style;
   st.left = stageBox.left + 'px'; st.top = stageBox.top + 'px'; st.width = stageBox.width + 'px'; st.height = stageBox.height + 'px';
@@ -2065,7 +2068,7 @@ function setStageBox(box) {
   // for what sits over the map but outside #stage (the tour card)
   document.documentElement.style.setProperty('--stage-left', stageBox.left + 'px');
   document.documentElement.style.setProperty('--stage-bottom', Math.max(0, innerHeight - stageBox.top - stageBox.height) + 'px');
-  fit(false);
+  if (!sameSize) fit(false);
 }
 /** The details panel renders inside `into` (the hub's Details column) from now on, always open. */
 function movePanel(into) {

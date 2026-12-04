@@ -97,19 +97,90 @@ test('the arrow keys move a gap 16px, and Home or a reset puts the column back t
   assert.deepEqual(plain(lib.nudgeColumn(moved, 'goals', 'Enter', 5120)), plain(moved));
 });
 
-test('below 2560 the page is in laptop mode', () => {
+test('below the width where the map, the session and one side column fit, the page is in laptop mode', () => {
+  // the map at 1200, the session at 892, one side column at its floor, the other three as rails, five gaps, two margins
+  const WIDE = 16 + 1200 + 16 + 892 + 16 + 360 + 3 * (16 + 44) + 16;
+  assert.equal(lib.WIDE, WIDE);
   const lay = lib.layoutColumns(1440);
   assert.equal(lay.mode, 'laptop');
   const by = Object.fromEntries(lay.columns.map((c) => [c.id, c]));
   assert.equal(by.session.width, Math.round(1440 * 0.4));
   assert.equal(by.map.left + by.map.width + 16, by.session.left);
   assert.equal(by.session.left + by.session.width + 16, 1440);
-  assert.equal(lib.layoutColumns(2559).mode, 'laptop');
-  assert.equal(lib.layoutColumns(2560).mode, 'wide');
+  assert.equal(lib.layoutColumns(WIDE - 1).mode, 'laptop');
+  assert.equal(lib.layoutColumns(5120).mode, 'wide');
+  // at the threshold one side column is open, at its floor, and the map has its 1200
+  const at = lib.layoutColumns(WIDE);
+  assert.equal(at.mode, 'wide');
+  const open = at.columns.filter((c) => !['map', 'session'].includes(c.id) && !c.folded);
+  assert.equal(open.length, 1);
+  assert.equal(open[0].width, 360);
+  assert.equal(at.columns.find((c) => c.id === 'map').width, 1200);
 });
 
-test('between 2560 and 5120 the side columns give way so the map keeps 1200px', () => {
-  for (const w of [2560, 3000, 3840, 4400]) {
+test('widening a column never narrows it, whatever the window width', () => {
+  const shown = (w, st, id) => lib.layoutColumns(w, st).columns.find((c) => c.id === id);
+  for (const w of [3440, 4000, 4400]) {
+    for (const id of ['goals', 'approvals', 'details', 'document']) {
+      const before = shown(w, s0, id);
+      const map = shown(w, s0, 'map').width;
+      const key = ['goals', 'approvals'].includes(id) ? 'ArrowRight' : 'ArrowLeft';
+      const after = shown(w, lib.nudgeColumn(s0, id, key, w), id);
+      assert.ok(!after.folded && after.width >= (before.folded ? 360 : before.width), `${w} ${id}: ${before.width} -> ${after.width}`);
+      if (!before.folded && map - 1200 >= 16) assert.equal(after.width, before.width + 16, `${w} ${id}: the map had room for 16px`);
+      const dragged = lib.resizeColumn(s0, id, (before.folded ? 360 : before.width) + 100, w);
+      const d = shown(w, dragged, id);
+      assert.ok(!d.folded && d.width >= (before.folded ? 360 : before.width), `${w} ${id}: drag ${before.width} -> ${d.width}`);
+      for (const st of [lib.nudgeColumn(s0, id, key, w), dragged]) assert.ok(shown(w, st, 'map').width >= 1200, `${w} ${id}: the map keeps 1200`);
+    }
+  }
+  // the measured cases: at 4000 dragging Goals to 760 gets Goals more room, not 360
+  assert.ok(shown(4000, lib.resizeColumn(s0, 'goals', 760, 4000), 'goals').width > shown(4000, s0, 'goals').width);
+});
+
+test('a rail never ignores a click: the column opened gets its room, the others give way first', () => {
+  const st = lib.openColumn(s0, 'goals');
+  assert.deepEqual(plain(st.opened), ['goals']);
+  const at2880 = Object.fromEntries(lib.layoutColumns(2880, st).columns.map((c) => [c.id, c]));
+  assert.equal(at2880.goals.folded, false);
+  assert.ok(at2880.map.width >= 1200);
+  // at every wide width, opening any side column shows it
+  for (let w = lib.WIDE; w <= 4480; w += 8) {
+    for (const id of ['goals', 'approvals', 'details', 'document']) {
+      const opened = lib.layoutColumns(w, lib.openColumn({ widths: {}, folded: { goals: true, approvals: true, details: true, document: true } }, id));
+      const col = opened.columns.find((c) => c.id === id);
+      assert.equal(col.folded, false, `${w}: ${id} opens`);
+      assert.ok(opened.columns.find((c) => c.id === 'map').width >= 1200, `${w}: the map keeps 1200`);
+    }
+  }
+  // the least recently opened folds first
+  const both = lib.openColumn(lib.openColumn(s0, 'document'), 'goals');
+  const lay = Object.fromEntries(lib.layoutColumns(2880, both).columns.map((c) => [c.id, c]));
+  assert.equal(lay.goals.folded, false);
+  assert.equal(lay.document.folded, true);
+});
+
+test('a session width saved on a wider window gives way first, and a wild one falls back', () => {
+  const wideSession = lib.resizeColumn(s0, 'session', 1548, 5120);
+  assert.equal(wideSession.widths.session, 1548);
+  for (const w of [2560, 2696, 2800, 3200, 4400]) {
+    const lay = lib.layoutColumns(w, wideSession);
+    if (lay.mode !== 'wide') continue;
+    const by = Object.fromEntries(lay.columns.map((c) => [c.id, c]));
+    assert.ok(by.map.width >= 1200, `${w}: map ${by.map.width}`);
+  }
+  // the session goes back to 892 before any side column shrinks
+  const at4400 = Object.fromEntries(lib.layoutColumns(4400, wideSession).columns.map((c) => [c.id, c.width]));
+  assert.equal(at4400.session, 892);
+  for (const w of [2800, 5120]) {
+    const by = Object.fromEntries(lib.layoutColumns(w, { widths: { session: 9000 }, folded: {} }).columns.map((c) => [c.id, c.width]));
+    assert.equal(by.session, 892, `${w}: session 9000 falls back`);
+    assert.ok(by.map >= 1200);
+  }
+});
+
+test('between the laptop width and 5120 the side columns give way so the map keeps 1200px', () => {
+  for (const w of [lib.WIDE, 3000, 3840, 4400]) {
     const { columns } = lib.layoutColumns(w);
     const by = Object.fromEntries(columns.map((c) => [c.id, c]));
     assert.ok(by.map.width >= 1200, `${w}: map ${by.map.width}`);
@@ -250,4 +321,53 @@ test('a folded column is a rail: "open", its count, its name; clicking it reopen
   assert.ok(rail.hidden, 'the rail is gone once the column is open');
   // the session and the map have no Fold button
   assert.equal(nodes().find((n) => n.getAttribute?.('aria-label') === 'Fold Claude Code'), undefined);
+});
+
+test('opening a rail records the order, so the column last opened is the last to give way', async () => {
+  const { win } = page();
+  await tick();
+  const nodes = () => all(win.document.body);
+  nodes().find((n) => n.getAttribute?.('aria-label') === 'Fold Goals').dispatch('click');
+  nodes().find((n) => n.classList?.contains('hub-rail') && n.dataset.col === 'goals').dispatch('click');
+  assert.deepEqual(JSON.parse(win.localStorage.getItem('floorplan-hub:layout:shop')).opened, ['goals']);
+  // a saved order with strangers in it keeps only side columns, once each
+  const again = page({ storage: { 'floorplan-hub:layout:shop': JSON.stringify({ widths: {}, folded: {}, opened: ['map', 'goals', 'nope', 'goals', 'session', 'document'] }) } });
+  await tick();
+  const sep = all(again.win.document.body).find((n) => n.getAttribute?.('aria-label') === 'Resize Details');
+  sep.dispatch('keydown', { key: 'ArrowLeft' });
+  assert.deepEqual(JSON.parse(again.win.localStorage.getItem('floorplan-hub:layout:shop')).opened, ['goals', 'document', 'details']);
+});
+
+test('a payload from the stream is not replaced by a slower first fetch', async () => {
+  let release;
+  const slow = new Promise((r) => { release = r; });
+  const win = loadUi(FILES, {
+    hub: HUB,
+    floorplan: { setStageBox: () => {}, movePanel: () => {} },
+    fetch: () => slow.then(() => ({ ok: true, status: 200, json: async () => ({ ...PAYLOAD, approvals: [{ id: 'old' }] }) })),
+  });
+  win.__events[0].emit('plan', { ...PAYLOAD, approvals: [] });
+  release();
+  await tick();
+  assert.equal(win.FloorplanHub.payload.approvals.length, 0);
+});
+
+test('when the events stream closes, the page says so in plain words', async () => {
+  const { win } = page();
+  await tick();
+  let said = null;
+  win.FloorplanHub.on('problem', (m) => { said = m; });
+  const es = win.__events[0];
+  es.readyState = 0; // reconnecting: not a problem yet
+  es.emit('error', {});
+  assert.equal(said, null);
+  es.readyState = 2;
+  es.emit('error', {});
+  assert.equal(said, 'Lost touch with the hub. Reload the page to reconnect.');
+  const line = all(win.document.body).find((n) => n.classList?.contains('hub-problem'));
+  assert.ok(line && !line.hidden);
+  assert.equal(line.textContent, 'Lost touch with the hub. Reload the page to reconnect.');
+  // a fresh payload clears it
+  es.emit('plan', PAYLOAD);
+  assert.ok(line.hidden);
 });
