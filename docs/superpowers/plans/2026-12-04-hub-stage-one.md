@@ -543,6 +543,67 @@ test('history text is never markup', () => { /* loadUi 77-hub-session.js; a repl
 
 ## Milestone 4: the week and the documents (PR 4)
 
+### Task 13c: The session column as a chat (replaces the terminal mirror)
+
+Todd, 2026-12-04, after trying Tasks 12 and 13's terminal mirror: a normal chat frontend instead (spec: "The session in the page", approach A). The trial's findings are in the spec; the trial script is `scratchpad/spike-chat/spike.mjs` (not committed).
+
+**Files:**
+- Create: `hub/lib/chat.mjs` (one Claude Code process per project in stream-json mode: start, send, answer, interrupt, stop, events), `skills/floorplan/assets/ui/77-hub-chat.js` (the column), `tests/fixtures/fake-claude-chat.mjs` (a stand-in `claude` that speaks the same lines: reads stream-json from stdin, writes `system:init`, `stream_event` deltas, `assistant` text and `tool_use`, a `control_request can_use_tool` when asked to use a tool, obeys `control_response`, honours an interrupt, writes `result`), `tests/hub-chat.test.mjs`
+- Modify: `hub/lib/engines.mjs` (the Claude Code engine gives the chat's argv: `-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-prompt-tool stdio --settings <the existing settings JSON without "tui">` plus `--session-id <id>` or `--resume <id>`), `hub/server.mjs` (routes below; the screen/keys/resize routes go), `hub/lib/sessions.mjs` (keeps `openWindow`, which now runs Alacritty with `claude --resume <id>` in the project's folder; the tmux functions go), `hub/lib/transcript.mjs` (kept as built), `tests/supply-chain.test.mjs` and `docs/is-it-safe.md` (tmux leaves the programs list; the chat's `claude` argv pinned), the Task 12/13 tests that tested tmux
+- Remove: `hub/lib/mirror.mjs`, `skills/floorplan/assets/ui/76-hub-terminal.js`, `skills/floorplan/assets/ui/77-hub-session.js` (its history rendering, chips and Enable button move into `77-hub-chat.js`), `tests/fixtures/fake-tmux.mjs` and the mirror tests
+
+**Interfaces:**
+- Consumes: `transcript.mjs` (`findTranscript`, `parseEntry`, `follow`, `before`, masking), `record.mjs` (`setAssistant`, `setSessionId`), `engines.mjs` (`ENGINES`), `programs.mjs` (`PROGRAMS.claude`, `PROGRAMS.alacritty`), the page-only `x-hub-page` check, `FloorplanHub` (`slots.session`, `on`, `select`, chips from the selection), `Floorplan.md`.
+- Produces:
+  - `chat.mjs`: `openChat(project, settings, env) -> Chat`; `Chat.send(text)`; `Chat.answer(requestId, { behavior: 'allow' | 'deny', message?, suggestion? })`; `Chat.interrupt()`; `Chat.stop()`; `Chat.on('event', fn)`; `Chat.state` is `idle | working | asking | terminal | stopped`. One Chat per project; a second `openChat` returns the same one. The process is spawned with an argument array, never a shell, in the project's folder; its stdin stays open between messages. If it exits, the next `send` starts it with `--resume`.
+  - Page events on the existing stream: `chat` with `{ kind: 'text', id, delta }` (streamed reply text), `{ kind: 'message', entry }` (a finished entry in the history's `Entry` shape), `{ kind: 'tool', name, subject }`, `{ kind: 'question', requestId, tool, subject, description, suggestions: [{ id, label }] }`, `{ kind: 'answered', requestId, behavior }`, `{ kind: 'state', state }`, `{ kind: 'problem', text }`.
+  - Routes, all page-only (`x-hub-page`): `POST /hub/api/projects/<name>/chat/send {text, refs}`, `POST .../chat/answer {requestId, behavior, message?, suggestion?}`, `POST .../chat/stop`, `POST .../window` (Continue in a terminal). `GET .../history?before=` stays.
+  - Stop sends the interrupt control request (`{ type: 'control_request', request_id, request: { subtype: 'interrupt' } }`); if no turn ends within 3 s, the hub ends the process (SIGINT, then SIGKILL after 2 s); the next message resumes.
+  - "Continue in a terminal": the hub waits for the turn in progress, ends its process, sets state `terminal`, runs `alacritty --working-directory <dir> -e claude --resume <id>` (argument array; the folder never in a format string), and when that child exits sets state `idle`.
+  - Questions are kept by the hub until answered; a page that connects gets the open ones. An answer for a request that is not open is refused. Questions are not written to the plan's record (they are Claude Code's, not the plan's).
+
+- [ ] **Step 1: Write the failing tests** in `tests/hub-chat.test.mjs`, with the stand-in `claude` (never the real one; `assertFakePrograms` covers it):
+  - `openChat` spawns the engine's argv exactly (`-p`, both formats, `--verbose`, `--include-partial-messages`, `--permission-prompt-tool stdio`, the settings JSON, `--session-id <id>` the first time and `--resume <id>` after the id is recorded), in the project's folder, without a shell.
+  - `send('hi')` writes one line `{"type":"user","message":{"role":"user","content":"hi"},"parent_tool_use_id":null,"session_id":"<id>"}`; refs are sent as the plain prefix chips used today.
+  - Streamed deltas become `text` events in order and one `message` event at the end; `tool_use` becomes one `tool` event with a masked subject (a test secret assembled at run time is masked).
+  - A `can_use_tool` request becomes a `question` event; `answer(id, {behavior:'allow'})` writes a `control_response` with `allow` and the original input; `deny` with the message; a suggestion id sends that suggestion back as `updatedPermissions`; an unknown request id is refused; a page that connects after the question gets it.
+  - `interrupt()` writes the interrupt request; a stand-in that ignores it is ended after 3 s and the next `send` resumes.
+  - The process exits: state `stopped`, then the next `send` restarts it with `--resume`.
+  - "Continue in a terminal": the stand-in Alacritty receives `--working-directory <dir> -e claude --resume <id>`; the state is `terminal` until it exits; a `send` while `terminal` is refused with a plain reason.
+  - Every chat route without `x-hub-page` is 403 and starts nothing; with Claude Code off, `send` is refused and nothing is spawned.
+  - The column (`loadUi`): history entries and streamed text render as text (a hostile reply shows as text); a question card has Allow, Deny and the suggestion's label; Enter sends, Shift+Enter makes a new line; Stop shows only while working; the input waits with a plain line in `terminal`; the Enable button shows only when Claude Code is off and says enabling lets Claude Code read and change the project's files.
+  - `tests/supply-chain.test.mjs`: tmux is no longer an allowed program; `claude` is started only from `chat.mjs` (and `engines.mjs` gives its argv); no network call in `chat.mjs`.
+- [ ] **Step 2: Run them and see them fail.** Run: `node --test tests/hub-chat.test.mjs tests/supply-chain.test.mjs`. Expected: FAIL.
+- [ ] **Step 3: Implement** `chat.mjs`, the routes, the column, the engine argv, the window change; remove the mirror, the terminal renderer, the keys and resize routes, the tmux functions and their tests; update `docs/is-it-safe.md`.
+- [ ] **Step 4: Run the suite.** Run: `npm test`. Expected: PASS, with no test that runs tmux or the real `claude`.
+- [ ] **Step 5: By hand with Todd (the controller runs this).** Enable Claude Code on floorplan-weaver; send a question; watch the reply stream; ask for a file change in a scratch file and answer the permission card both ways; Stop a long reply; Continue in a terminal and come back.
+- [ ] **Step 6: Commit.** `git commit -m "code: the session column is a chat with Claude Code, not a terminal mirror"`
+
+### Task 13b: Types for every hub shape, checked by the TypeScript compiler
+
+Runs after Task 13c and after the week branch is rebased onto it, so its types cover the chat's events and Task 14's shapes. `ScreenEvent` in the list below is replaced by the chat's `ChatEvent` union (tagged by `kind`).
+
+Todd, 2026-12-04: "we should properly type what we have so we can extend it safely latter on!" Weaver-Web is Rust; in stage two its structs lead and generate the TypeScript definitions (`ts-rs` or `specta`), which replace this task's hand-written types file. No rewrite to TypeScript: the files stay `.mjs`, no build step, no dependency.
+
+**Files:**
+- Create: `hub/types.d.ts` (every shape, one place), `hub/jsconfig.json` (`checkJs`, `strict`, `noEmit`, `module`/`target` for Node 18 ESM, `include`: `hub/**/*.mjs`, `skills/floorplan/assets/ui/7*-hub*.js`), `tests/types.test.mjs`
+- Modify: every file under `hub/` and the `ui/7*-hub*.js` files (JSDoc `@typedef {import(...)}` / `@param` / `@returns` on every exported function and on the page's `FloorplanHub`), `hub/lib/record.mjs` and `hub/lib/plan.mjs` (the decider as a principal), `.github/workflows/test.yml` (one job step), `docs/development.md` (how to run the check)
+- Test: `tests/types.test.mjs`, the existing hub tests
+
+**Interfaces:**
+- Produces, in `hub/types.d.ts`, with names that say what they are and shapes `serde` maps cleanly (every union tagged by a `kind` string; ids and dates as strings, dates `YYYY-MM-DD`, times ISO-8601; no field that is sometimes one type and sometimes another; optional fields marked optional, never `null` and absent both):
+  - Stored: `Settings` (hub.json, with `schemaVersion: 1`), `Plan` (`schemaVersion: 1`, `goals: Goal[]`, `steps: Step[]`, `rulings: Ruling[]`), `Goal`, `Step` (with `history: Record<Date, StatusEntry[]>` or the shape the record uses, `prs?: PrLink[]`), `Ruling`, `Question` (questions.json), `Change` (`{ op, kind, id, value? }`), `Block`.
+  - The decider: `Principal = { kind: 'person', personId: string, name: string } | { kind: 'server' }`, mirroring Weaver-Web's `Principal::Person { person_id }` and `Principal::Server`. A ruling keeps `by: string` (the name shown, "Decided by Todd") and gains `byPrincipal: Principal`. In stage one `personId` is `local:<settings.person>`; stage two's IAM supplies the real id. One function, `decider(settings): Principal`, in `hub/lib/record.mjs`, is the only place a ruling's principal is made.
+  - Sent: `Payload`, `Approval = DecisionApproval | MergeApproval` (tagged by `kind`), `Blocker`, `Conflict`, `Pr`, `PrStatus`, `Stack`, `Diff`, `ProjectSummary` (the list), the event messages (`PlanEvent`, `ProblemEvent`, `ChatEvent`, `HistoryEvent`), the chat's process lines it reads and writes (`StreamLine`, `ControlRequest`, `ControlResponse`), `Entry` (history), API request and response bodies (`ApproveBody`, `WriteResult = { ok: true, ... } | { ok: false, problems?: string[], error?: string }`).
+  - Existing stored files without `schemaVersion` read as version 1; every write adds it.
+- `npm run types` is NOT added (no package.json scripts change beyond what exists, and no dependency). The check runs as `npx --yes -p typescript@5 tsc -p hub/jsconfig.json`; CI runs it in its own step on Linux with Node 22 only.
+
+- [ ] **Step 1: Write the failing tests** in `tests/types.test.mjs`: every exported function in `hub/**/*.mjs` has a JSDoc `@returns` or `@type` (a source scan); `hub/types.d.ts` names each shape listed above; `decider({ person: 'Todd' })` is `{ kind: 'person', personId: 'local:Todd', name: 'Todd' }`; an approve writes a ruling with `by: 'Todd'` and `byPrincipal` equal to `decider(settings)`; a plan file without `schemaVersion` reads, and the next write has `schemaVersion: 1`; the supply-chain test still finds no dependency and no lockfile.
+- [ ] **Step 2: Run them and see them fail.** Run: `node --test tests/types.test.mjs`. Expected: FAIL.
+- [ ] **Step 3: Implement** the types file, the JSDoc, `decider`, `schemaVersion`, the CI step.
+- [ ] **Step 4: Run the compiler and the suite.** Run: `npx --yes -p typescript@5 tsc -p hub/jsconfig.json && npm test`. Expected: no type errors; PASS. Fix real type errors in code; never silence one with `any` or `@ts-ignore` without a comment saying why.
+- [ ] **Step 5: Commit.** `git commit -m "code: every hub shape typed, checked by the TypeScript compiler, ready for Weaver-Web's types"`
+
 ### Task 14: Pull requests: the week strip and merge approvals
 
 **Files:**

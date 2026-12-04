@@ -198,13 +198,17 @@ The layout is the design system's **WideCockpit** template, drawn at 5120 x 1440
 
 ### The session in the page
 
-The session column is the project's own Claude Code session, the same one that runs in its tmux session (below). It is read-write, with Claude Code's own tools, permissions and `/` commands, as in a terminal today.
+The session column is a chat with the project's own Claude Code session: read-write, with Claude Code's own tools, permissions and settings. It is drawn by the hub as a normal chat, not as a terminal. (Todd, 2026-12-04, after trying a mirror of the terminal: "this is basically the CLI in the web and that brings all the associated lagginess and problems with maintaining focus ... I was kinda hoping for a normal chat frontend".)
 
-- **How it is shown (my call; Todd may overrule).** The hub mirrors the tmux pane into the column, with no new dependency: the server reads the pane's screen with `tmux capture-pane` (colours included) when it changes and pushes it to the page over the events connection; the page draws it with a small renderer for the terminal's colour codes, in the `terminal` type style. The pane is sized to its part of the column, with the number of columns measured from the font. What Todd types goes back with `tmux send-keys`.
-- **The history above the live screen (Todd, 2026-12-04).** Claude Code keeps every session's conversation in a file on the machine, `<sessionId>.jsonl` in a folder under `~/.claude/projects/`. The spike found that the live screen has no scrollback in Claude Code's full-screen mode, so the column has two parts: the history on top, read from that file, and the live screen below it. The history shows Todd's messages and Claude Code's replies as readable text in Atkinson Hyperlegible, wrapped at the column's width (running text under 760px), and each tool Claude Code used as one line with its name. It leaves out thinking, tool output, helper agents' work and Claude Code's own bookkeeping. It scrolls on its own; earlier messages load as Todd scrolls up. The live screen stays for what is happening now: a reply being written, menus, permission prompts and the input. The hub only reads that one file, for the session it started; it writes nothing there, starts no program for it and sends it nowhere but the hub's own page. The file's format is Claude Code's own and not documented, so the reader shows only the record kinds it knows and skips the rest; if a Claude Code update changes the format, the history may go blank while the live screen keeps working. Because it is the same tmux session, the conversation is the same whether seen in the page or in a window, and it keeps running when the page is closed. Considered and not picked: a full terminal emulator in the page (xterm.js, vendored), which needs a pseudo-terminal bridge Node does not have without a native dependency; and a chat view drawn by the hub from Claude Code's streaming output, which is more readable but has to rebuild permission prompts, tool output and interrupting.
-- **The input** at the bottom of the column composes a message; Enter sends it. Chips above it (a goal, step, card, pull request or passage) are sent as short plain references the session can look up, such as `[goal G2 "Plan on the map"]`. While Claude Code shows a menu or permission prompt, or when Todd clicks into the screen above the input, keys go straight to the pane (arrows, Enter, Escape, letters), so prompts are answered as in a terminal. A Stop button sends Escape.
-- **Only the page types into the session.** The endpoint that sends keys requires the same in-memory page value as Confirm, so the session cannot type into its own prompts through the hub (for example to approve its own permission requests) by reading the token file. As with Confirm, this stops accidents, not a program that sets out to load the page and read the value; the real gate is stage two's IAM (above).
-- **"Open in a window"** still opens an Alacritty window attached to the same tmux session, for when a real terminal is wanted.
+- **How the hub talks to Claude Code (Todd's decision, 2026-12-04: approach A).** The hub runs the `claude` program the person installed and signed in to, in its mode without a terminal screen: `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-prompt-tool stdio`, with `--session-id <id>` the first time and `--resume <id>` after, in the project's folder. Messages go in on its standard input, one JSON object per line; replies, tool use and permission questions come back on its standard output the same way. It uses the person's own login and billing, exactly as `claude` in a terminal; the hub adds no account, key or library (not the Agent SDK, which would add a dependency and expects an API key). One process per project, started when the column first needs it and kept running between messages; if it ends, the next message starts it again with `--resume`, so the conversation continues.
+- **What the trial measured (2026-12-04, Claude Code 2.1.337, in a scratch folder).** A permission question reaches the hub as a `control_request` of subtype `can_use_tool` with the tool's name, its input, a short description and suggestions (for example "accept edits for this session"); the hub's `control_response` with `allow` (and the input) or `deny` (and a message) is obeyed. Without `--permission-prompt-tool stdio`, a question is denied automatically. `--resume <id>` continues the same conversation. The conversation file under `~/.claude/projects/` is written as for a terminal session. Claude Code's own settings still decide what needs asking: what they allow runs without a question. This channel is the one Anthropic's Agent SDK uses; it is not documented as a public interface, so a Claude Code update could change it, and the hub shows a plain problem line when it meets something it does not know.
+- **What the column shows.** The conversation as a chat in Atkinson Hyperlegible: Todd's messages, Claude Code's replies (written in as they stream, with simple Markdown), and each tool Claude Code uses as one short line ("Used Bash: npm test", secrets masked). Thinking, tool output, helper agents' work and Claude Code's bookkeeping are left out. Earlier messages come from the conversation file (the history reader built for the mirror stays) and load as Todd scrolls up; the turn in progress comes from the stream.
+- **Permission questions are cards in the chat**: what Claude Code wants to do (tool, file or command, masked), with Allow, Deny, and, when Claude Code suggests one, a choice such as "Allow edits for this session". Deny can carry a short reason, which Claude Code reads.
+- **The input** at the bottom composes a message; Enter sends it, Shift+Enter makes a new line. Chips above it (a goal, step, card, pull request or passage) are sent as short plain references the session can look up, such as `[goal G2 "Plan on the map"]`. Stop interrupts the turn in progress.
+- **Only the page sends messages and answers questions.** These endpoints require the same in-memory page value as Confirm, so the session cannot answer its own permission questions through the hub by reading the token file. As with Confirm, this stops accidents, not a program that sets out to load the page and read the value; the real gate is stage two's IAM (above).
+- **"Continue in a terminal"** hands the conversation to an Alacritty window running `claude --resume <id>` in the project's folder, for when the terminal is wanted (its `/` commands, for example). Only one side can drive a conversation at a time: the hub ends its own process after the turn in progress, the column says the conversation is open in a terminal and its input waits, and when that window's `claude` ends, the column takes over again.
+- **Enabling Claude Code is also trusting the folder.** In this mode Claude Code does not ask whether to trust the folder, so the Enable step says that it lets Claude Code read and change the project's files, asking first as its settings say.
+- Considered and dropped: a mirror of the terminal through tmux (built and tried on 2026-12-04: laggy, and focus moves between the page and the terminal); a hybrid that hides tmux and reads replies from the file (no streaming, and spotting a question means reading the screen); the Agent SDK (a dependency, and tied to an API key).
 
 ### Data and liveness
 
@@ -230,10 +234,10 @@ The session column is the project's own Claude Code session, the same one that r
   - An empty directory: the project starts as a **blueprint**, Floorplan's existing map planned from a description or PRD, with dashed cards. Goals and steps are planned on it, and once code exists the same project switches to a map of the real code (`refresh.mjs --from-code`, as today). No new mapping feature, only a front door.
 - **The session** is an ordinary Claude Code session working in the project's directory, with Claude Code's own tools and permissions (Todd, 2026-12-04: option 1).
   - The hub gives each project a session id, kept in its state, and starts `claude --session-id <id>` the first time, `claude --resume <id>` after that.
-  - It runs inside a **tmux** session named for the project, so it keeps running when the page or a window is closed. Opening the project's page shows it in the session column (above); "Open in a window" opens an **Alacritty** window attached to it. If the tmux session is gone (after a restart), the hub starts a new one with `--resume`, so the conversation continues.
+  - The hub runs it without a terminal and talks to it in the session column (above). "Continue in a terminal" hands it to an **Alacritty** window. If the hub restarts, the next message starts it again with `--resume`, so the conversation continues.
   - The front page shows whether each project's session is running.
-  - The hub never takes the command to run from the page or from saved settings beyond the project's directory and session id; the programs it runs (`claude`, `tmux`, `alacritty`) are fixed in its code.
-- **tmux and Alacritty are installed on the ThinkPad** (tmux installed by Todd on 2026-12-04; the desktop is Hyprland).
+  - The hub never takes the command to run from the page or from saved settings beyond the project's directory and session id; the programs it runs (`claude`, `alacritty`) are fixed in its code.
+- **Alacritty is installed on the ThinkPad** (the desktop is Hyprland). tmux is no longer used by the hub.
 
 ### Running it during stage one
 
@@ -244,7 +248,7 @@ The upstream plugin is installed on this machine as `floorplan@floorplan` and bu
 - **The Ask bar** (decided by Todd, 2026-12-04): the bar in the viewer, its read-only question and blueprint "Change" endpoints in `serve.mjs`, the `claude -p` and `codex exec` runs behind them, and their tests and docs. Questions and changes, blueprint changes included, go to the session, which uses the floorplan skill's scripts as today.
 - **The cloud sign-up** (decided by Todd): `WAITLIST_URL` and the `fetch` to it in `serve.mjs`, the `/api/cloud/*` endpoints including the one that reads the Claude account email, `assets/ui/50-cloud.js`, and their tests and docs.
 - **Links to the original author's site** (the Health panel's "report an issue" link, docs links in prompts): removed or pointed at this repository.
-- The supply-chain test is updated to the new rule: the only outside traffic is Claude Code's own and `gh`'s read-only calls; `gh`, `tmux` and `alacritty` join the list of programs it runs, and `claude -p` and `codex exec` leave it with the Ask bar; a test fails if a new outside address appears.
+- The supply-chain test is updated to the new rule: the only outside traffic is Claude Code's own and `gh`'s read-only calls; `gh` and `alacritty` join the list of programs it runs; the hub starts `claude` (in its stream-json mode for the chat) from one place, the engine table; the Ask bar's `claude -p` and `codex exec` leave with it; a test fails if a new outside address appears.
 
 ### Dogfooding
 
@@ -266,7 +270,8 @@ This repository gets its own project state (`projects/floorplan-weaver/`) early,
 - Augment the workflow, do not change it (2026-12-04).
 - The record lives outside the repository, as application state, in `~/.local/state` (2026-12-04).
 - One hub service for many projects; a project starts by choosing a directory, which may be empty (2026-12-04).
-- The hub opens the project's Claude Code session: an Alacritty window (changed from kitty by Todd, 2026-12-04), the session kept in tmux and resumed by id (2026-12-04). tmux installed by Todd (2026-12-04).
+- The hub opens the project's Claude Code session, resumed by id; a terminal window is Alacritty (changed from kitty by Todd, 2026-12-04).
+- The session column is a normal chat over Claude Code's mode without a terminal (stream-json in and out, permission questions answered by the hub), not a terminal mirror; it uses the person's own installed and signed-in `claude`, not the Agent SDK (2026-12-04, approach A, after trying the tmux mirror).
 - The look follows the "Floorplan" design system: Atkinson Hyperlegible at the large scale, the `blocked` colour (2026-12-04).
 - No colour-blind tuning; the hub is for Todd's own use (2026-12-04).
 - One page for a 5120 x 1440 screen with everything side by side (WideCockpit); side columns collapse; the week strip's look is kept (2026-12-04).
@@ -276,7 +281,6 @@ This repository gets its own project state (`projects/floorplan-weaver/`) early,
 
 ## Calls made in the conversation (Todd may overrule)
 
-- The session column mirrors the real tmux pane (`capture-pane` and `send-keys`), not a terminal emulator library and not a drawn chat view. Above it, the history is read from Claude Code's own conversation file (Todd's decision, 2026-12-04).
 - On-screen words follow the design system (approval, Approve, Decline); the record keeps question and ruling.
 - The project's Markdown specs and plans under `docs/` are listed in the document column beside the reports.
 - Pull requests into main show in Approvals with Approve disabled, since `gh` stays read-only; merging from the hub waits for Todd's word on GitHub write access.
@@ -293,6 +297,7 @@ This repository gets its own project state (`projects/floorplan-weaver/`) early,
 
 ## Open, for later
 
+- **Anthropic's terms for driving Claude Code for others.** Before stage two offers the chat to Weaver-Web's clients, check Anthropic's terms for a product that runs Claude Code for other people; each client enables their own Claude Code with their own login or key. Not a question for Todd's own use in stage one.
 - **"Decided by" from WeaverTools IAM.** When the hub signs in through WeaverTools IAM, each decision's `by` becomes the logged-in username of whoever made it, in place of the fixed "Todd" (see "Who decided"). Not part of stage one.
 
 ## Open, for others
@@ -305,6 +310,6 @@ This repository gets its own project state (`projects/floorplan-weaver/`) early,
 - The exact JSON shapes beyond the fields named here, and the format of a ruling's `changes`.
 - The command the session uses to propose, and its arguments.
 - How reports' headers are written (front matter or a first block) and how the search works.
-- How often the session mirror refreshes, how the column is split between the history and the live screen, and how much history loads at once.
+- How much history loads at once, how streaming text is batched for the page, and how a tool line is summarised.
 - How the column widths adapt between 2560px and 5120px.
 - The order of work, as long as the goal row and Confirm come early enough to dogfood.
