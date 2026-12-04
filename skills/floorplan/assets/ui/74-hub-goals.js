@@ -1,0 +1,203 @@
+// The Goals column and the plan's sections in Details, for a map page opened through the hub. Goals lists every
+// goal: one that is blocked or has an approval open shows its steps, each with its status and "Blocked" when a
+// blocker names it; the rest are one line with their status and progress. Selecting a goal or a step shows in
+// Details its steps with today's status, its blockers, the approvals open on it and the rulings that shaped it,
+// each "Decided by <person>, <date>". Every word from the payload goes in as text.
+(() => {
+  const H = window.FloorplanHub;
+  const SC = window.Floorplan;
+  if (!H || !SC || !H.slots || !H.lib.goalCards) return;
+  const L = H.lib;
+  const { make, chip } = L;
+  const list = (v) => (Array.isArray(v) ? v : []);
+
+  const style = make('style');
+  style.textContent = `
+    .hub-gcard { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; margin: 0 0 12px; background: var(--surface); border: 1px solid var(--hair-2); border-radius: var(--r-panel); max-width: 760px; }
+    .hub-gcard.hub-blocked { border: 2px solid var(--blocked); }
+    .hub-gcard.hub-sel { outline: 2px solid var(--ring); outline-offset: 2px; }
+    .hub-gcard .hub-gh { display: flex; align-items: center; gap: 10px; }
+    .hub-gcard .hub-gname { flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 19px; font-weight: 600; line-height: 1.35; text-align: left; cursor: pointer; }
+    .hub-gcard .hub-gname:hover { text-decoration: underline; text-underline-offset: 3px; }
+    .hub-gcard button:focus-visible, .hub-details button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+    .hub-steps { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+    .hub-step { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--r-ctl); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+    .hub-step:hover { background: var(--raise); }
+    .hub-step.hub-sel { background: var(--raise-2); }
+    .hub-step .hub-n { width: 26px; height: 26px; border-radius: 999px; background: var(--raise); border: 1px solid var(--hair-2); font-size: 14px; font-weight: 600; display: grid; place-items: center; flex: none; }
+    .hub-step .hub-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .hub-step .hub-t b { font-weight: 500; font-size: 17px; line-height: 1.35; }
+    .hub-step .hub-t span { font-family: var(--mono); font-size: 14px; color: var(--text-2); }
+    .hub-gcard .hub-waits { margin: 0; font-size: 15px; color: var(--text-2); }
+    .hub-details .hub-dt { margin: 0 0 6px; font-size: 19px; font-weight: 600; line-height: 1.35; color: var(--text); }
+    .hub-details .hub-dl { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+    .hub-details .hub-dl li { display: flex; flex-direction: column; gap: 4px; font-size: 16px; line-height: 1.45; }
+    .hub-details .hub-sub { font-size: 15px; color: var(--text-2); }
+    .hub-details .hub-by { font-size: 14px; color: var(--text-2); }`;
+  document.head.appendChild(style);
+
+  const body = L.body ? L.body('goals') : null;
+  const emptyLine = body && body.children && body.children[0];
+  const toggled = new Map(); // goal id -> open or closed, as the person chose this visit
+  const button = (word, cls, onClick) => {
+    const b = make('button', cls, word);
+    b.type = 'button';
+    b.addEventListener('click', onClick);
+    return b;
+  };
+  const isSel = (kind, id) => !!(H.selection && H.selection.kind === kind && H.selection.id === id);
+  const pick = (kind, id, label) => H.select(isSel(kind, id) ? null : { kind, id, label });
+
+  function stepRow(step, n, payload) {
+    const row = make('li');
+    const b = make('button', 'hub-step' + (isSel('step', step.id) ? ' hub-sel' : ''));
+    b.type = 'button';
+    b.setAttribute('aria-pressed', String(isSel('step', step.id)));
+    const t = make('span', 'hub-t');
+    const where = [step.id, ...list(step.repos).map(String)].join(' ');
+    t.append(make('b', '', String(step.title || step.id)), make('span', '', where));
+    b.append(make('span', 'hub-n', String(n)), t, ...L.stepChips(step, payload.blockers).map(chip));
+    b.addEventListener('click', () => pick('step', step.id, String(step.title || step.id)));
+    row.appendChild(b);
+    return row;
+  }
+
+  // ---------- the Goals column ----------
+  let drawn = null;
+  function draw(force) {
+    if (!body) return;
+    const p = H.payload;
+    const key = JSON.stringify([p && p.plan && { goals: p.plan.goals, steps: p.plan.steps }, p && p.blockers, p && p.approvals && p.approvals.map((a) => [a.id, a.changes]), H.selection, [...toggled]]);
+    if (!force && key === drawn) return;
+    drawn = key;
+    const cards = p ? L.goalCards(p) : [];
+    if (!cards.length) { body.replaceChildren(...(emptyLine ? [emptyLine] : [])); return; }
+    const selStep = H.selection && H.selection.kind === 'step' ? L.itemOf(p.plan, 'step', H.selection.id) : null;
+    body.replaceChildren(...cards.map((c) => {
+      const steps = L.stepsOf(p.plan, c.id);
+      const waiting = L.approvalsFor(p, 'goal', c.id);
+      const needs = c.blocked || waiting.length > 0;
+      const open = toggled.has(c.id) ? toggled.get(c.id) : needs;
+      const card = make('article', 'hub-gcard' + (c.blocked ? ' hub-blocked' : '') + (isSel('goal', c.id) || (selStep && selStep.goal === c.id) ? ' hub-sel' : ''));
+      card.dataset.goal = c.id;
+      const head = make('div', 'hub-gh');
+      const name = button(c.title, 'hub-gname', () => pick('goal', c.id, c.title));
+      name.setAttribute('aria-pressed', String(isSel('goal', c.id)));
+      head.append(name, chip(L.goalStatus(p, c.id)));
+      card.append(head, L.progressLine(c));
+      if (waiting.length) card.appendChild(make('p', 'hub-waits', waiting.length === 1 ? '1 approval waits on this goal.' : `${waiting.length} approvals wait on this goal.`));
+      if (open && steps.length) {
+        const ul = make('ul', 'hub-steps');
+        steps.forEach((s, i) => ul.appendChild(stepRow(s, i + 1, p)));
+        card.appendChild(ul);
+      }
+      if (steps.length) {
+        const t = button(open ? 'Hide steps' : `Show ${steps.length === 1 ? 'the step' : `${steps.length} steps`}`, 'btn', () => { toggled.set(c.id, !open); draw(true); });
+        t.setAttribute('aria-expanded', String(open));
+        const acts = make('div', 'hub-acts');
+        acts.appendChild(t);
+        card.appendChild(acts);
+      }
+      return card;
+    }));
+  }
+
+  // ---------- Details: the selected goal or step ----------
+  function section(title, items) {
+    const sec = make('div', 'sec');
+    const h = make('h3', '', title);
+    const n = make('span', 'c', String(items.length));
+    h.appendChild(n);
+    const ul = make('ul', 'hub-dl');
+    for (const it of items) ul.appendChild(it);
+    sec.append(h, ul);
+    return sec;
+  }
+  function details() {
+    const p = H.payload, sel = H.selection;
+    if (!p || !sel || (sel.kind !== 'goal' && sel.kind !== 'step')) return null;
+    const plan = p.plan || {};
+    const item = L.itemOf(plan, sel.kind, sel.id);
+    if (!item) return null;
+    const tz = L.timeZoneOf(p);
+    const steps = sel.kind === 'goal' ? L.stepsOf(plan, item.id) : [item];
+    const stepIds = new Set(steps.map((s) => s.id));
+    const root = make('div', 'hub-details');
+
+    const head = make('div', 'sec');
+    head.appendChild(make('h3', '', sel.kind === 'goal' ? 'Goal' : 'Step'));
+    head.appendChild(make('p', 'hub-dt', String(item.title || item.id)));
+    if (sel.kind === 'goal') {
+      const card = L.goalCards(p).find((c) => c.id === item.id);
+      if (card) head.appendChild(L.progressLine(card));
+      if (item.summary) head.appendChild(make('p', 'hub-sub', String(item.summary)));
+    } else {
+      const goal = L.itemOf(plan, 'goal', item.goal);
+      if (goal) head.appendChild(make('p', 'hub-sub', `Part of the goal: ${String(goal.title || goal.id)}`));
+    }
+    const acts = make('div', 'hub-acts');
+    acts.appendChild(button('Close', 'btn', () => H.select(null)));
+    head.appendChild(acts);
+    root.appendChild(head);
+
+    root.appendChild(section('Steps', steps.map((s) => {
+      const li = make('li');
+      const row = make('div', 'hub-chips');
+      row.append(make('span', '', String(s.title || s.id)), ...L.stepChips(s, p.blockers).map(chip));
+      li.appendChild(row);
+      const st = L.statusOf(s);
+      const since = st.since ? L.dateWords(st.since, tz) : '';
+      const line = [since ? `Since ${since}` : 'Not started yet', st.note ? String(st.note) : ''].filter(Boolean).join('. ');
+      li.appendChild(make('span', 'hub-sub', line));
+      return li;
+    })));
+
+    const blockers = list(p.blockers).filter((b) => b && stepIds.has(b.step));
+    root.appendChild(section('Blockers', blockers.length ? blockers.map((b) => {
+      const li = make('li');
+      li.appendChild(make('span', '', String(b.reason || '')));
+      if (b.since) li.appendChild(make('span', 'hub-sub', `Since ${L.dateWords(b.since, tz)}`));
+      return li;
+    }) : [make('li', 'hub-sub', 'Nothing holds this up.')]));
+
+    const waiting = L.approvalsFor(p, sel.kind, item.id);
+    root.appendChild(section('Approvals', waiting.length ? waiting.map((a) => {
+      const li = make('li');
+      li.appendChild(make('span', '', String(a.question || '')));
+      if (a.recommendation) li.appendChild(make('span', 'hub-sub', `Recommended: ${String(a.recommendation)}`));
+      const row = make('div', 'hub-acts');
+      row.appendChild(button('Review on map', 'btn soft', () => H.select({ kind: 'approval', id: a.id, label: String(a.question || a.id) })));
+      li.appendChild(row);
+      return li;
+    }) : [make('li', 'hub-sub', 'No approval is open on this.')]));
+
+    const rulings = L.rulingsFor(plan, sel.kind, item.id).slice().reverse();
+    root.appendChild(section('Rulings', rulings.length ? rulings.map((r) => {
+      const li = make('li');
+      li.appendChild(make('span', '', String(r.question || '')));
+      if (r.answer) li.appendChild(make('span', 'hub-sub', `Answer: ${String(r.answer)}`));
+      li.appendChild(make('span', 'hub-by', L.decidedBy(r, tz)));
+      return li;
+    }) : [make('li', 'hub-sub', 'No ruling has changed this yet.')]));
+    return root;
+  }
+  // the panel puts the section's holder in place, then bind fills it with elements built from text
+  const panelSection = () => {
+    const node = details();
+    if (!node) return '';
+    return { top: true, html: '', bind: (el) => { if (el && typeof el.appendChild === 'function') el.appendChild(node); } };
+  };
+  SC.addPanelSection('overview', panelSection);
+  SC.addPanelSection('item', panelSection);
+  const refresh = () => { if (typeof SC.refreshPanel === 'function') SC.refreshPanel(); };
+
+  H.on('payload', () => { draw(false); if (H.selection && (H.selection.kind === 'goal' || H.selection.kind === 'step')) refresh(); });
+  let shown = false; // whether Details shows a goal or step now, so leaving one redraws the panel once
+  H.on('select', (sel) => {
+    draw(false);
+    const now = !!(sel && (sel.kind === 'goal' || sel.kind === 'step'));
+    if (now || shown) refresh();
+    shown = now;
+  });
+  draw(true);
+})();

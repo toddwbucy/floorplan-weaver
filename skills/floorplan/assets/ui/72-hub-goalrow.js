@@ -1,0 +1,411 @@
+// The plan's goals above the map, for a map page opened through the hub: a band of goal cards in the map column
+// (title, progress, "Blocked" when a step is held up), lines drawn over the map from each goal to the cards it
+// touches, and the map cards marked (blocked, lit by the selection, or what a reviewed approval changes).
+// It also holds the plan helpers the Goals, Approvals and Details parts share (FloorplanHub.lib), mirroring
+// hub/lib/plan.mjs, which a plain page script cannot import. Every word from the payload goes in as text.
+(() => {
+  const H = window.FloorplanHub;
+  const SC = window.Floorplan;
+  if (!H || !SC || !H.slots) return;
+
+  // ---------- the plan as numbers and words (no page needed) ----------
+  // the record's statuses and their words on screen; tests/hub-page.test.mjs checks they equal plan.mjs's
+  const STATUS_WORDS = {
+    'not started': 'To do',
+    'in work': 'In progress',
+    'in review': 'In review',
+    'waiting on you': 'Waiting for approval',
+    done: 'Done',
+  };
+  const STATUSES = Object.keys(STATUS_WORDS);
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const list = (v) => (Array.isArray(v) ? v : []);
+  const has = (o, k) => !!o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
+
+  // a history value is a status, optionally followed by a note in brackets: "in work (waiting on CI)"
+  function parseEntry(text) {
+    const s = String(text);
+    for (const status of STATUSES) {
+      if (s === status) return { status, note: '' };
+      if (s.startsWith(status + ' (') && s.endsWith(')')) return { status, note: s.slice(status.length + 2, -1) };
+    }
+    return { status: s, note: '' };
+  }
+  /** statusOf(step) -> { status, note, since }: the latest history entry, as hub/lib/plan.mjs reads it. */
+  function statusOf(step) {
+    const hist = (step && typeof step.history === 'object' && step.history) || {};
+    const dates = Object.keys(hist).sort();
+    if (!dates.length) return { status: 'not started', note: '', since: null };
+    const entries = dates.map((d) => ({ d, ...parseEntry(hist[d]) }));
+    const last = entries[entries.length - 1];
+    let since = last.d;
+    for (let i = entries.length - 2; i >= 0 && entries[i].status === last.status; i--) since = entries[i].d;
+    return { status: last.status, note: last.note, since };
+  }
+  const statusWord = (step) => { const s = statusOf(step).status; return has(STATUS_WORDS, s) ? STATUS_WORDS[s] : s; };
+  function progressOf(plan) {
+    const out = {};
+    for (const g of list(plan && plan.goals)) out[g.id] = { done: 0, total: 0 };
+    for (const s of list(plan && plan.steps)) {
+      const p = has(out, s.goal) ? out[s.goal] : null;
+      if (!p) continue;
+      p.total++;
+      if (statusOf(s).status === 'done') p.done++;
+    }
+    return out;
+  }
+  const stepsOf = (plan, goalId) => list(plan && plan.steps).filter((s) => s && s.goal === goalId);
+  const blockedStepIds = (payload) => new Set(list(payload && payload.blockers).map((b) => b && b.step).filter(Boolean));
+  /** The goals held up: one of their steps has a blocker, or the goal itself was marked blocked by hand. */
+  function blockedGoalIds(payload) {
+    const plan = (payload && payload.plan) || {};
+    const steps = blockedStepIds(payload);
+    const out = new Set();
+    for (const s of list(plan.steps)) if (s && steps.has(s.id)) out.add(s.goal);
+    for (const g of list(plan.goals)) if (g && g.block) out.add(g.id);
+    return out;
+  }
+  const asPlan = (d) => (d && Array.isArray(d.goals) ? d : d && d.draft && Array.isArray(d.draft.goals) ? d.draft : null);
+
+  /**
+   * goalCards(payload, draft?) -> [{ id, title, done, total, after: { done, total } | null, blocked }]
+   * draft: a draft plan (or an approval carrying one); its goals that the plan does not have yet come last.
+   */
+  function goalCards(payload, draft) {
+    const plan = (payload && payload.plan) || {};
+    const next = asPlan(draft);
+    const now = progressOf(plan);
+    const then = next ? progressOf(next) : null;
+    const blocked = blockedGoalIds(payload);
+    const goals = list(plan.goals).filter((g) => g && typeof g.id === 'string');
+    const known = new Set(goals.map((g) => g.id));
+    const extra = next ? list(next.goals).filter((g) => g && typeof g.id === 'string' && !known.has(g.id)) : [];
+    return [...goals, ...extra].map((g) => {
+      const p = has(now, g.id) ? now[g.id] : { done: 0, total: 0 };
+      return {
+        id: g.id,
+        title: String(g.title || g.id),
+        done: p.done,
+        total: p.total,
+        after: then ? (has(then, g.id) ? { done: then[g.id].done, total: then[g.id].total } : { done: 0, total: 0 }) : null,
+        blocked: blocked.has(g.id),
+      };
+    });
+  }
+
+  /** stepChips(step, blockers) -> the status word, plus "Blocked" when any blocker names the step. */
+  function stepChips(step, blockers) {
+    const out = [statusWord(step)];
+    if (list(blockers).some((b) => b && b.step === step.id)) out.push('Blocked');
+    return out;
+  }
+
+  /** The word for a goal as a whole: Blocked, Done, Waiting for approval, In progress or To do. */
+  function goalStatus(payload, goalId) {
+    if (blockedGoalIds(payload).has(goalId)) return 'Blocked';
+    const steps = stepsOf(payload && payload.plan, goalId).map((s) => statusOf(s).status);
+    if (steps.length && steps.every((s) => s === 'done')) return 'Done';
+    if (steps.includes('waiting on you')) return STATUS_WORDS['waiting on you'];
+    if (steps.some((s) => s !== 'not started')) return STATUS_WORDS['in work'];
+    return STATUS_WORDS['not started'];
+  }
+
+  /** The map card id for a reference as the plan writes it, from the hub's payload.mapIds, or null. */
+  const cardIdOf = (payload, ref) => {
+    const ids = payload && payload.mapIds;
+    const id = typeof ref === 'string' && has(ids, ref) ? ids[ref] : null;
+    return typeof id === 'string' && id ? id : null;
+  };
+  const itemOf = (plan, kind, id) => list(plan && plan[kind === 'goal' ? 'goals' : 'steps']).find((x) => x && x.id === id) || null;
+  /** The references a goal touches: its own and those of its steps. */
+  const goalTouches = (plan, goalId) => {
+    const g = itemOf(plan, 'goal', goalId);
+    return [...new Set([...list(g && g.touches), ...stepsOf(plan, goalId).flatMap((s) => list(s.touches))])];
+  };
+  const touchesOf = (plan, kind, id) => (kind === 'goal' ? goalTouches(plan, id) : list((itemOf(plan, kind, id) || {}).touches));
+
+  /**
+   * cardMarks(payload, selectedApproval?) -> { cardId: ['hub-blocked', ...] }
+   * hub-blocked: the cards a blocked goal or a blocked step touches. With an approval under review, also
+   * hub-added, hub-changed and hub-removed for what its draft changes, and hub-conflict for its conflicts.
+   */
+  function cardMarks(payload, approval) {
+    const plan = (payload && payload.plan) || {};
+    const out = {};
+    const mark = (refs, cls) => {
+      for (const ref of refs) {
+        const id = cardIdOf(payload, ref);
+        if (!id) continue;
+        if (!has(out, id)) out[id] = [];
+        if (!out[id].includes(cls)) out[id].push(cls);
+      }
+    };
+    const goals = blockedGoalIds(payload), steps = blockedStepIds(payload);
+    for (const g of list(plan.goals)) if (g && goals.has(g.id)) mark(list(g.touches), 'hub-blocked');
+    for (const s of list(plan.steps)) if (s && steps.has(s.id)) mark(list(s.touches), 'hub-blocked');
+    if (approval && typeof approval === 'object') {
+      const draft = asPlan(approval) || plan;
+      const diff = approval.diff || {};
+      for (const x of list(diff.added)) mark(list((itemOf(draft, x.kind, x.id) || {}).touches), 'hub-added');
+      for (const x of list(diff.changed)) mark([...list((itemOf(draft, x.kind, x.id) || {}).touches), ...list((itemOf(plan, x.kind, x.id) || {}).touches)], 'hub-changed');
+      for (const x of list(diff.removed)) mark(list((itemOf(plan, x.kind, x.id) || {}).touches), 'hub-removed');
+      for (const c of list(approval.conflicts)) {
+        for (const id of list(c && c.ids)) {
+          const kind = itemOf(draft, 'step', id) || itemOf(plan, 'step', id) ? 'step' : 'goal';
+          mark([...new Set([...touchesOf(draft, kind, id), ...touchesOf(plan, kind, id)])], 'hub-conflict');
+        }
+      }
+    }
+    return out;
+  }
+
+  /** A date as people read it, "4 Dec 2026": a YYYY-MM-DD date as it is, a moment as its date in timeZone. */
+  function dateWords(value, timeZone) {
+    let ymd = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+    if (!ymd) {
+      const t = new Date(value);
+      if (typeof value !== 'string' || Number.isNaN(t.getTime())) return '';
+      try {
+        ymd = new Intl.DateTimeFormat('en-CA', { timeZone: timeZone || undefined, year: 'numeric', month: '2-digit', day: '2-digit' }).format(t);
+      } catch { ymd = t.toISOString().slice(0, 10); }
+    }
+    const [y, m, d] = ymd.split('-').map(Number);
+    return `${d} ${MONTHS[m - 1] || ''} ${y}`;
+  }
+  /** "Decided by Todd, 2 Dec 2026": a ruling says who decided it and when. */
+  const decidedBy = (ruling, timeZone) => {
+    const when = dateWords(ruling && ruling.at, timeZone);
+    return `Decided by ${String((ruling && ruling.by) || '')}${when ? ', ' + when : ''}`;
+  };
+  /** The rulings whose changes named the goal (or one of its steps) or the step, oldest first. */
+  function rulingsFor(plan, kind, id) {
+    const ids = new Set([id]);
+    if (kind === 'goal') for (const s of stepsOf(plan, id)) ids.add(s.id);
+    return list(plan && plan.rulings).filter((r) => r && list(r.changes).some((c) => c && ids.has(c.id) && (c.kind === 'goal' || c.kind === 'step')));
+  }
+  /** The open approvals whose changes name the goal (or one of its steps, or add a step to it) or the step. */
+  function approvalsFor(payload, kind, id) {
+    const plan = (payload && payload.plan) || {};
+    const ids = new Set([id]);
+    if (kind === 'goal') for (const s of stepsOf(plan, id)) ids.add(s.id);
+    return list(payload && payload.approvals).filter((a) => a && list(a.changes).some((c) => c && (ids.has(c.id) || (kind === 'goal' && c.kind === 'step' && c.value && c.value.goal === id))));
+  }
+  /** The approval being reviewed on the map: the selection, while it is still open. */
+  const reviewed = (payload, selection) => (selection && selection.kind === 'approval' ? list(payload && payload.approvals).find((a) => a && a.id === selection.id) || null : null);
+  const timeZoneOf = (payload) => (payload && payload.project && payload.project.timeZone) || 'America/Chicago';
+  const personOf = (payload) => (payload && payload.project && typeof payload.project.person === 'string' && payload.project.person) || 'you';
+
+  Object.assign(H.lib, {
+    STATUS_WORDS, statusOf, statusWord, progressOf, goalCards, stepChips, goalStatus, cardMarks, cardIdOf, goalTouches, touchesOf,
+    blockedGoalIds, blockedStepIds, dateWords, decidedBy, rulingsFor, approvalsFor, reviewed, itemOf, stepsOf, timeZoneOf, personOf,
+  });
+
+  // ---------- small page helpers the hub's parts share ----------
+  const make = (tag, cls, text) => {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text !== undefined) el.textContent = String(text);
+    return el;
+  };
+  /** A status chip: the word on its tint (Done, Blocked, the waiting words, or To do on raise). */
+  const CHIP = { Done: 'hub-done', Blocked: 'hub-blk', 'In progress': 'hub-wait', 'In review': 'hub-wait', 'Waiting for approval': 'hub-wait' };
+  const chip = (word) => make('span', 'hub-st ' + (CHIP[word] || ''), word);
+  /** A progress line: the bar and "done/total", or "2/4 -> 2/6" when a draft changes the numbers. */
+  function progressLine(card) {
+    const line = make('div', 'hub-prog');
+    const track = make('span', 'hub-tr');
+    const total = Math.max(card.total, card.after ? card.after.total : 0, 1);
+    const bar = make('i');
+    bar.style.width = `${(100 * card.done) / total}%`;
+    track.appendChild(bar);
+    if (card.after && card.after.total > card.total) {
+      const more = make('i', 'hub-more');
+      more.style.width = `${(100 * (card.after.total - card.total)) / total}%`;
+      track.appendChild(more);
+    }
+    const moved = card.after && (card.after.done !== card.done || card.after.total !== card.total);
+    line.append(track, make('span', 'hub-num', `${card.done}/${card.total}` + (moved ? ` -> ${card.after.done}/${card.after.total}` : '')));
+    return line;
+  }
+  const stageRect = () => { const st = document.getElementById('stage'); return st && typeof st.getBoundingClientRect === 'function' ? st.getBoundingClientRect() : null; };
+  Object.assign(H.lib, { make, chip, progressLine, stageRect });
+
+  // ---------- the goal row ----------
+  const style = make('style');
+  style.textContent = `
+    .hub-goalrow.hub-has-goals { border: 0; padding: 0; }
+    .hub-goals-row { display: flex; gap: 16px; align-items: stretch; width: 100%; height: 100%; overflow-x: auto; overflow-y: hidden; padding: 2px 4px; box-sizing: border-box; }
+    .hub-goal { flex: none; width: 340px; display: flex; flex-direction: column; justify-content: center; gap: 8px; padding: 12px 16px; box-sizing: border-box; text-align: left; background: var(--surface); color: var(--text); border: 1px solid var(--hair-2); border-radius: var(--r-panel); font: inherit; cursor: pointer; }
+    .hub-goal:hover { background: var(--raise); }
+    .hub-goal:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+    .hub-goal.hub-sel { outline: 2px solid var(--ring); outline-offset: 2px; }
+    .hub-goal.hub-blocked { border: 2px solid var(--blocked); }
+    .hub-goal.hub-dim { opacity: .55; }
+    .hub-goal .hub-gt { font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hub-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .hub-prog { display: flex; align-items: center; gap: 10px; font-size: 15px; color: var(--text); }
+    .hub-prog .hub-tr { flex: 1; display: flex; height: 8px; border-radius: 999px; background: var(--hair-2); overflow: hidden; }
+    .hub-prog .hub-tr i { display: block; height: 100%; background: var(--text); }
+    .hub-prog .hub-tr i.hub-more { background: var(--text-3); }
+    .hub-prog .hub-num { font-family: var(--mono); font-size: 15px; white-space: nowrap; }
+    .hub-st { display: inline-flex; align-items: center; font-size: 14px; font-weight: 500; border-radius: 999px; padding: 3px 11px; white-space: nowrap; background: var(--raise); color: var(--text-2); border: 1px solid var(--hair-2); flex: none; }
+    .hub-st.hub-done { background: var(--ok-bg); color: var(--ok-text); border-color: transparent; }
+    .hub-st.hub-wait { background: var(--warn-bg); color: var(--warn-text); border-color: transparent; }
+    .hub-st.hub-blk { background: var(--blocked-bg); color: var(--blocked); border-color: var(--blocked); font-weight: 600; }
+    .hub-st.hub-absent { background: transparent; border-style: dashed; }
+    .hub-lines { position: fixed; z-index: 2; pointer-events: none; overflow: hidden; }
+    .hub-lines path { fill: none; stroke: var(--text-2); stroke-width: 1.5; }
+    .hub-lines path.hub-blocked { stroke: var(--blocked); stroke-width: 2.5; }
+    .hub-lines path.hub-sel { stroke: var(--ring); stroke-width: 2.5; }
+    /* map cards: a 2px edge with its word, never a colour alone */
+    .card.hub-blocked { box-shadow: inset 0 0 0 2px var(--blocked), var(--shadow-card) !important; }
+    .card.hub-blocked::after { content: "Blocked"; position: absolute; right: 10px; bottom: 10px; padding: 2px 10px; border-radius: 999px; background: var(--blocked); color: var(--on-blocked); font-size: 14px; font-weight: 600; }
+    .card.hub-lit { outline: 2px solid var(--ring); outline-offset: 3px; }
+    .card.hub-added, .card.hub-changed, .card.hub-removed { outline: 2px dashed var(--ring); outline-offset: 3px; }
+    .card.hub-conflict { outline: 2px solid var(--sev-medium); outline-offset: 3px; }
+    .card.hub-added::before, .card.hub-changed::before, .card.hub-removed::before, .card.hub-conflict::before { position: absolute; right: 10px; top: 10px; z-index: 1; padding: 2px 10px; border-radius: 999px; font-family: var(--mono); font-size: 14px; background: var(--raise); color: var(--text); border: 1px solid var(--hair-2); }
+    .card.hub-added::before { content: "Added"; }
+    .card.hub-changed::before { content: "Changed"; }
+    .card.hub-removed::before { content: "Removed"; }
+    .card.hub-conflict::before { content: "Conflict"; background: var(--warn-bg); color: var(--warn-text); border-color: transparent; }`;
+  document.head.appendChild(style);
+
+  const row = H.slots.goalRow;
+  const emptyLine = row.children && row.children[0]; // the layout's line for a plan with no goals
+  const scroller = make('div', 'hub-goals-row');
+  scroller.setAttribute('role', 'list');
+  scroller.setAttribute('aria-label', 'Goals');
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('class', 'hub-lines');
+  svg.setAttribute('aria-hidden', 'true');
+  (document.getElementById('hub-cockpit') || document.body).appendChild(svg);
+  let cardEls = []; // [{ id, el, blocked, chips, absent }]
+
+  const selectedGoal = () => {
+    const sel = H.selection, p = H.payload;
+    if (!sel) return null;
+    if (sel.kind === 'goal') return sel.id;
+    if (sel.kind === 'step') { const s = itemOf(p && p.plan, 'step', sel.id); return s ? s.goal : null; }
+    return null;
+  };
+
+  function drawRow() {
+    const p = H.payload;
+    const draft = reviewed(p, H.selection);
+    const cards = p ? goalCards(p, draft && draft.draft) : [];
+    row.classList.toggle('hub-has-goals', cards.length > 0);
+    if (!cards.length) {
+      cardEls = [];
+      svg.replaceChildren();
+      if (emptyLine) row.replaceChildren(emptyLine);
+      return;
+    }
+    const picked = selectedGoal();
+    cardEls = cards.map((c) => {
+      const el = make('button', 'hub-goal');
+      el.type = 'button';
+      el.setAttribute('role', 'listitem');
+      el.dataset.goal = c.id;
+      el.classList.toggle('hub-blocked', c.blocked);
+      el.classList.toggle('hub-sel', picked === c.id);
+      el.setAttribute('aria-pressed', String(picked === c.id));
+      const chips = make('div', 'hub-chips');
+      chips.appendChild(chip(c.blocked ? 'Blocked' : goalStatus(p, c.id)));
+      const absent = make('span', 'hub-st hub-absent', 'Not on this board');
+      absent.hidden = true;
+      chips.appendChild(absent);
+      el.append(make('span', 'hub-gt', c.title), progressLine(c), chips);
+      el.title = c.title;
+      el.addEventListener('click', () => H.select(picked === c.id ? null : { kind: 'goal', id: c.id, label: c.title }));
+      return { id: c.id, el, blocked: c.blocked, absent };
+    });
+    scroller.replaceChildren(...cardEls.map((c) => c.el));
+    if (scroller.parentNode !== row) row.replaceChildren(scroller);
+    drawLines();
+  }
+
+  // the lines: from the bottom of each goal card to the top of each card it touches on this board (or the card
+  // on this board that holds it). A goal with nothing on this board is dimmed and says so.
+  function drawLines() {
+    const p = H.payload;
+    const stage = stageRect();
+    const band = typeof row.getBoundingClientRect === 'function' ? row.getBoundingClientRect() : null;
+    const box = stage && band && stage.width > 0 && band.width > 0
+      ? { left: stage.left, top: band.top, width: stage.width, height: Math.max(0, stage.bottom - band.top) } : null;
+    if (box) {
+      svg.style.left = box.left + 'px'; svg.style.top = box.top + 'px';
+      svg.style.width = box.width + 'px'; svg.style.height = box.height + 'px';
+      svg.setAttribute('viewBox', `0 0 ${box.width} ${box.height}`);
+    }
+    const plan = (p && p.plan) || {};
+    const picked = selectedGoal();
+    const paths = [];
+    for (const c of cardEls) {
+      const seen = new Set();
+      const targets = [];
+      for (const ref of goalTouches(plan, c.id)) {
+        const id = cardIdOf(p, ref);
+        const r = id && typeof SC.cardRect === 'function' ? SC.cardRect(id) : null;
+        if (!r || !(r.width > 0)) continue;
+        const key = [r.left, r.top, r.width, r.height].map(Math.round).join(',');
+        if (seen.has(key)) continue;
+        seen.add(key);
+        targets.push(r);
+      }
+      c.el.classList.toggle('hub-dim', targets.length === 0);
+      c.absent.hidden = targets.length > 0;
+      if (!box || !targets.length) continue;
+      const g = c.el.getBoundingClientRect();
+      const x0 = g.left + g.width / 2 - box.left, y0 = g.bottom - box.top;
+      for (const r of targets) {
+        const x1 = r.left + r.width / 2 - box.left, y1 = r.top - box.top;
+        const bend = Math.max(40, Math.abs(y1 - y0) / 2);
+        const path = document.createElementNS(NS, 'path');
+        path.setAttribute('d', `M${x0.toFixed(1)} ${y0.toFixed(1)} C${x0.toFixed(1)} ${(y0 + bend).toFixed(1)}, ${x1.toFixed(1)} ${(y1 - bend).toFixed(1)}, ${x1.toFixed(1)} ${y1.toFixed(1)}`);
+        if (c.blocked) path.setAttribute('class', 'hub-blocked');
+        else if (picked === c.id) path.setAttribute('class', 'hub-sel');
+        paths.push(path);
+      }
+    }
+    svg.replaceChildren(...paths);
+  }
+
+  // the map cards' marks: blocked, what a reviewed approval changes, and the selection lit; each mark also goes on
+  // the cards that hold the item, so a board that shows only the outer card still shows it
+  function markMap() {
+    const p = H.payload;
+    if (!p || typeof SC.markCards !== 'function') return;
+    const marks = cardMarks(p, reviewed(p, H.selection));
+    const sel = H.selection;
+    if (sel && (sel.kind === 'goal' || sel.kind === 'step')) {
+      for (const ref of touchesOf(p.plan, sel.kind, sel.id)) {
+        const id = cardIdOf(p, ref);
+        if (!id) continue;
+        if (!has(marks, id)) marks[id] = [];
+        if (!marks[id].includes('hub-lit')) marks[id].push('hub-lit');
+      }
+    }
+    if (typeof SC.parentOf === 'function') {
+      for (const [id, classes] of Object.entries(marks)) {
+        let up = SC.parentOf(id);
+        for (let i = 0; up && up !== 'root' && i < 64; i++, up = SC.parentOf(up)) {
+          if (!has(marks, up)) marks[up] = [];
+          for (const c of classes) if (!marks[up].includes(c)) marks[up].push(c);
+        }
+      }
+    }
+    SC.markCards(marks);
+  }
+
+  let frame = null;
+  const soon = () => { if (frame === null) frame = window.requestAnimationFrame(() => { frame = null; drawLines(); }); };
+  H.on('payload', () => { drawRow(); markMap(); });
+  H.on('select', () => { drawRow(); markMap(); });
+  H.on('layout', soon);
+  SC.on('render', soon);
+  SC.on('transform', soon);
+  window.addEventListener('resize', soon);
+  scroller.addEventListener('scroll', soon);
+  if (H.payload) { drawRow(); markMap(); }
+})();

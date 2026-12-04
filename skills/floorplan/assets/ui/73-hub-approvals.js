@@ -1,0 +1,275 @@
+// The Approvals column, for a map page opened through the hub: one card per open approval, saying what will
+// happen, what it changes and any conflicts, with Approve, Review on map and Decline. Approve asks for an
+// optional note (it becomes the ruling's answer) before it is sent; after it, Undo stays in the approval's place
+// for 30 seconds. Review on map selects the approval: a banner over the map names it a proposal and counts
+// what it changes, and the map marks the cards (ui/72-hub-goalrow.js). A standing banner says when the plan
+// file was changed outside a ruling or has a problem. Cards are built per kind; a later part adds pull requests.
+(() => {
+  const H = window.FloorplanHub;
+  const SC = window.Floorplan;
+  if (!H || !SC || !H.slots || !H.lib.goalCards) return;
+  const L = H.lib;
+  const { make } = L;
+  const list = (v) => (Array.isArray(v) ? v : []);
+  const UNDO_MS = 30000;
+
+  const style = make('style');
+  style.textContent = `
+    .hub-appr { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; margin: 0 0 12px; background: var(--raise); border: 1px solid var(--hair-2); border-radius: var(--r-panel); max-width: 760px; }
+    .hub-appr.hub-sel { outline: 2px solid var(--ring); outline-offset: 2px; }
+    .hub-appr h3 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.35; }
+    .hub-appr .hub-what { margin: 0; font-size: 16px; color: var(--text-2); line-height: 1.5; }
+    .hub-appr dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; font-size: 15px; align-items: start; }
+    .hub-appr dt { color: var(--text-2); padding-top: 3px; }
+    .hub-appr dd { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+    .hub-appr ul { margin: 0; padding: 0 0 0 18px; font-size: 15px; line-height: 1.45; }
+    .hub-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .hub-acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .hub-note { margin: 0; font-size: 14px; color: var(--text-2); }
+    .hub-msg { margin: 0; font-size: 15px; color: var(--err-text); }
+    .hub-mk { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 11px; border-radius: 999px; font-family: var(--mono); font-size: 14px; white-space: nowrap; background: var(--raise); color: var(--text-2); border: 1px solid var(--hair-2); box-sizing: border-box; }
+    .hub-mk.hub-hold { background: var(--warn-bg); color: var(--warn-text); border-color: transparent; }
+    .hub-mk.hub-hold::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+    .hub-mk.hub-absent { background: transparent; border-style: dashed; }
+    .hub-appr .hub-asked { margin-left: auto; font-size: 14px; color: var(--text-2); }
+    .hub-appr label { font-size: 15px; color: var(--text-2); }
+    .hub-appr textarea { width: 100%; min-height: 72px; box-sizing: border-box; resize: vertical; padding: 10px 12px; border-radius: var(--r-ctl); border: 1px solid var(--hair-2); background: var(--surface); color: var(--text); font: inherit; font-size: 17px; }
+    .hub-appr textarea:focus-visible, .hub-appr .btn:focus-visible, .hub-banner .btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+    .hub-banners { position: fixed; z-index: 4; display: flex; flex-direction: column; gap: 8px; width: 720px; max-width: calc(100vw - 32px); }
+    .hub-banner { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; border-radius: var(--r-panel); background: var(--surface); border: 1px solid var(--hair-2); color: var(--text); font-size: 16px; line-height: 1.5; }
+    .hub-banner.hub-warn { background: var(--warn-bg); color: var(--warn-text); }
+    .hub-banner p, .hub-banner ul { margin: 0; }
+    .hub-banner ul { padding-left: 18px; }
+    .hub-banner b { font-weight: 600; }`;
+  document.head.appendChild(style);
+
+  const body = L.body ? L.body('approvals') : null;
+  if (!body) return;
+  const emptyLine = body.children && body.children[0];
+  const ui = new Map(); // approval id -> { noting, note, error, busy }
+  let offer = null; // { index, question, by, until, error, timer }: Undo after an Approve, for 30 seconds
+
+  const button = (word, cls, onClick) => {
+    const b = make('button', 'btn' + (cls ? ' ' + cls : ''), word);
+    b.type = 'button';
+    b.addEventListener('click', onClick);
+    return b;
+  };
+  const stateOf = (id) => { if (!ui.has(id)) ui.set(id, { noting: false, note: '', error: '', busy: false }); return ui.get(id); };
+  const refusal = (r) => list(r && r.problems).join(' ') || (r && r.error) || 'The hub did not take this.';
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  /** "1 step added, 1 goal changed" from a diff. */
+  function changeWords(diff) {
+    const parts = [];
+    for (const [key, verb] of [['added', 'added'], ['changed', 'changed'], ['removed', 'removed']]) {
+      const xs = list(diff && diff[key]);
+      const goals = xs.filter((x) => x.kind === 'goal').length, steps = xs.length - goals;
+      if (goals) parts.push(`${plural(goals, 'goal', 'goals')} ${verb}`);
+      if (steps) parts.push(`${plural(steps, 'step', 'steps')} ${verb}`);
+    }
+    return parts.join(', ');
+  }
+  /** "2 goals and 1 step", or "nothing". */
+  function countWords(xs) {
+    const goals = xs.filter((x) => x.kind === 'goal').length, steps = xs.length - goals;
+    const parts = [goals ? plural(goals, 'goal', 'goals') : '', steps ? plural(steps, 'step', 'steps') : ''].filter(Boolean);
+    return parts.length ? parts.join(' and ') : 'nothing';
+  }
+  /** What the goal row will show after: "Customers see their refunds goes from 0/1 to 0/2." */
+  function progressWords(payload, approval) {
+    return L.goalCards(payload, approval.draft)
+      .filter((c) => c.after && (c.after.done !== c.done || c.after.total !== c.total))
+      .map((c) => `${c.title} goes from ${c.done}/${c.total} to ${c.after.done}/${c.after.total}.`);
+  }
+
+  // ---------- one card per kind ----------
+  function decisionCard(a, payload) {
+    const st = stateOf(a.id);
+    const tz = L.timeZoneOf(payload);
+    const selected = !!(H.selection && H.selection.kind === 'approval' && H.selection.id === a.id);
+    const card = make('article', 'hub-appr' + (selected ? ' hub-sel' : ''));
+    card.dataset.approval = a.id;
+
+    const top = make('div', 'hub-row');
+    top.append(make('span', 'hub-mk', 'decision'), make('span', 'hub-mk hub-hold', 'waiting on you'));
+    const asked = L.dateWords(a.asked, tz);
+    top.appendChild(make('span', 'hub-asked', `Asked by ${String(a.by || 'Claude Code')}${asked ? ', ' + asked : ''}`));
+    card.append(top, make('h3', '', String(a.question || 'A question with no words')));
+
+    const what = [a.recommendation ? String(a.recommendation) : '', ...progressWords(payload, a)].filter(Boolean).join(' ');
+    if (what) card.appendChild(make('p', 'hub-what', what));
+
+    const dl = make('dl');
+    const changes = make('dd');
+    const cw = changeWords(a.diff);
+    changes.appendChild(cw ? make('span', 'hub-mk', cw) : make('span', 'hub-mk hub-absent', 'no change to the plan'));
+    const conflicts = make('dd');
+    if (list(a.conflicts).length) {
+      const ul = make('ul');
+      for (const c of list(a.conflicts)) ul.appendChild(make('li', '', String((c && c.message) || '')));
+      conflicts.appendChild(ul);
+    } else conflicts.appendChild(make('span', 'hub-mk hub-absent', 'none'));
+    dl.append(make('dt', '', 'Changes'), changes, make('dt', '', 'Conflicts'), conflicts);
+    const problems = list(a.problems);
+    if (problems.length) {
+      const dd = make('dd');
+      const ul = make('ul');
+      for (const p of problems) ul.appendChild(make('li', '', String(p)));
+      dd.appendChild(ul);
+      dl.append(make('dt', '', 'Will not apply'), dd);
+    }
+    card.appendChild(dl);
+
+    const msg = () => { const m = make('p', 'hub-msg', st.error); m.setAttribute('role', 'status'); return m; };
+    if (st.noting) {
+      const fieldId = 'hub-note-' + a.id;
+      const label = make('label', '', 'Your answer, optional');
+      label.setAttribute('for', fieldId);
+      const field = make('textarea');
+      field.id = fieldId;
+      field.value = st.note;
+      field.setAttribute('aria-label', 'Your answer, optional');
+      field.addEventListener('input', () => { st.note = field.value; });
+      const acts = make('div', 'hub-acts');
+      const confirm = button('Confirm', 'primary', () => send(a, field.value));
+      confirm.disabled = st.busy;
+      acts.append(confirm, button('Cancel', '', () => { st.noting = false; st.error = ''; draw(true); }));
+      card.append(label, field, acts);
+      if (st.error) card.appendChild(msg());
+      card.appendChild(make('p', 'hub-note', `Approve records a ruling: Decided by ${L.personOf(payload)}, with the date. An empty answer is recorded as "Approved".`));
+      if (typeof field.focus === 'function') setTimeout(() => { try { field.focus(); } catch { /* gone */ } }, 0);
+      return card;
+    }
+    const acts = make('div', 'hub-acts');
+    const approve = button('Approve', 'primary', () => { st.noting = true; st.error = ''; draw(true); });
+    approve.disabled = problems.length > 0;
+    const review = button('Review on map', 'soft', () => H.select(selected ? null : { kind: 'approval', id: a.id, label: String(a.question || a.id) }));
+    review.setAttribute('aria-pressed', String(selected));
+    const decline = button('Decline', '', async () => {
+      st.error = '';
+      const r = await H.decline(a.id);
+      if (r && r.ok) { ui.delete(a.id); if (selected) H.select(null); }
+      else { st.error = refusal(r); draw(true); }
+    });
+    acts.append(approve, review, decline);
+    card.appendChild(acts);
+    if (problems.length) card.appendChild(make('p', 'hub-note', 'Approve waits until these changes apply to the plan as it is now.'));
+    if (st.error) card.appendChild(msg());
+    card.appendChild(make('p', 'hub-note', `Approve records a ruling: Decided by ${L.personOf(payload)}, with the date.`));
+    return card;
+  }
+  // kind -> card builder; pull requests into main are added by a later part
+  const BUILDERS = { decision: decisionCard };
+  L.approvalBuilders = BUILDERS;
+
+  async function send(a, note) {
+    const st = stateOf(a.id);
+    if (st.busy) return;
+    st.busy = true; st.error = ''; st.note = String(note || '');
+    const index = list(H.payload && H.payload.approvals).findIndex((x) => x.id === a.id);
+    const r = await H.approve(a.id, st.note);
+    st.busy = false;
+    if (!r || !r.ok) { st.error = refusal(r); draw(true); return; }
+    ui.delete(a.id);
+    if (offer && offer.timer) clearTimeout(offer.timer);
+    offer = { index: Math.max(0, index), question: String(a.question || ''), until: Date.now() + UNDO_MS, error: '', timer: null };
+    offer.timer = setTimeout(() => { offer = null; draw(true); }, UNDO_MS);
+    if (H.selection && H.selection.kind === 'approval' && H.selection.id === a.id) H.select(null);
+    draw(true);
+  }
+
+  function undoCard(payload) {
+    const card = make('article', 'hub-appr');
+    card.appendChild(make('h3', '', `Approved: ${offer.question}`));
+    card.appendChild(make('p', 'hub-what', `Decided by ${L.personOf(payload)}, ${L.dateWords(payload && payload.today) || 'today'}.`));
+    const acts = make('div', 'hub-acts');
+    acts.append(button('Undo', 'soft', async () => {
+      const r = await H.undo();
+      if (r && r.ok) { if (offer && offer.timer) clearTimeout(offer.timer); offer = null; }
+      else if (offer) offer.error = refusal(r);
+      draw(true);
+    }), make('span', 'hub-note', 'Undo for 30 seconds'));
+    card.appendChild(acts);
+    if (offer.error) { const m = make('p', 'hub-msg', offer.error); m.setAttribute('role', 'status'); card.appendChild(m); }
+    return card;
+  }
+
+  // ---------- the column ----------
+  let drawn = null;
+  function draw(force) {
+    const p = H.payload;
+    const items = list(p && p.approvals).filter((a) => a && typeof a === 'object' && Object.prototype.hasOwnProperty.call(BUILDERS, a.kind));
+    // a fresh payload that changes nothing here keeps the column as it is (and a note being typed)
+    const key = JSON.stringify([items, p && p.project, p && p.today, H.selection, !!offer]);
+    if (!force && key === drawn) return;
+    drawn = key;
+    for (const id of [...ui.keys()]) if (!items.some((a) => a.id === id)) ui.delete(id);
+    const cards = items.map((a) => BUILDERS[a.kind](a, p));
+    if (offer) cards.splice(Math.min(offer.index, cards.length), 0, undoCard(p));
+    if (!cards.length) body.replaceChildren(...(emptyLine ? [emptyLine] : []));
+    else body.replaceChildren(...cards);
+    drawBanners();
+  }
+
+  // ---------- banners over the map ----------
+  const banners = make('div', 'hub-banners');
+  banners.setAttribute('role', 'status');
+  (document.getElementById('hub-cockpit') || document.body).appendChild(banners);
+  function drawBanners() {
+    const p = H.payload;
+    const out = [];
+    const a = L.reviewed(p, H.selection);
+    if (a) {
+      const b = make('section', 'hub-banner');
+      b.setAttribute('aria-label', 'Proposal on the map');
+      const head = make('div', 'hub-row');
+      head.append(make('span', 'hub-mk', 'Proposal'), make('b', '', String(a.question || '')));
+      b.appendChild(head);
+      const d = a.diff || {};
+      b.appendChild(make('p', '', `Not decided yet. It adds ${countWords(list(d.added))}, changes ${countWords(list(d.changed))} and removes ${countWords(list(d.removed))}. Its cards on the map are marked Added, Changed, Removed or Conflict.`));
+      if (list(a.conflicts).length) {
+        b.appendChild(make('p', '', list(a.conflicts).length === 1 ? 'One conflict:' : `${list(a.conflicts).length} conflicts:`));
+        const ul = make('ul');
+        for (const c of list(a.conflicts)) ul.appendChild(make('li', '', String((c && c.message) || '')));
+        b.appendChild(ul);
+      }
+      const acts = make('div', 'hub-acts');
+      acts.appendChild(button('Close the proposal', 'soft', () => H.select(null)));
+      b.appendChild(acts);
+      out.push(b);
+    }
+    const outside = p && p.outside && !Array.isArray(p.outside) && typeof p.outside === 'object' ? p.outside : null;
+    if (outside && outside.summary) {
+      const b = make('section', 'hub-banner hub-warn');
+      const since = L.dateWords(outside.since, L.timeZoneOf(p));
+      b.appendChild(make('p', '', `The plan file was changed outside a ruling${since ? ' on ' + since : ''}: ${String(outside.summary)}. This stays until a ruling covers it or the change is undone.`));
+      out.push(b);
+    }
+    const problems = list(p && p.problems).filter(Boolean);
+    if (problems.length) {
+      const b = make('section', 'hub-banner hub-warn');
+      b.appendChild(make('p', '', 'The plan file has a problem, so the page shows the last good plan:'));
+      const ul = make('ul');
+      for (const x of problems) ul.appendChild(make('li', '', String(x)));
+      b.appendChild(ul);
+      out.push(b);
+    }
+    banners.replaceChildren(...out);
+    banners.hidden = out.length === 0;
+    placeBanners();
+  }
+  function placeBanners() {
+    const r = L.stageRect();
+    if (!r || !(r.width > 0)) return;
+    const width = Math.max(0, Math.min(720, r.width - 32));
+    banners.style.width = width + 'px';
+    banners.style.left = Math.round(r.right - width - 16) + 'px';
+    banners.style.top = Math.round(r.top + 12) + 'px';
+  }
+
+  H.on('payload', () => draw(false));
+  H.on('select', () => draw(false));
+  H.on('layout', placeBanners);
+  window.addEventListener('resize', placeBanners);
+  draw(true);
+})();

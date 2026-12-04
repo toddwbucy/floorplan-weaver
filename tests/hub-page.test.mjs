@@ -1,0 +1,227 @@
+// The plan on the map page (ui/72-hub-goalrow.js, ui/73-hub-approvals.js, ui/74-hub-goals.js): the goal row
+// above the map, the Goals and Approvals columns and the Details sections, run in a stub page
+// (tests/hub-helpers.mjs loadUi) on a payload the hub computed from a real record and a real map.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { shopApp, scanAndBuild, readGraph, cleanup, REPO } from './helpers.mjs';
+import { loadUi } from './hub-helpers.mjs';
+
+const hubLib = (name) => import(path.join(REPO, 'hub', 'lib', name));
+const { computeProject } = await hubLib('computed.mjs');
+const { loadMap } = await hubLib('maplookup.mjs');
+const { findBlockers } = await hubLib('blockers.mjs');
+const { STATUS_WORDS } = await hubLib('plan.mjs');
+const { askQuestion } = await hubLib('record.mjs');
+const { defaultSettings, writeJsonAtomic, projectDir } = await hubLib('state.mjs');
+
+const FILES = ['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '73-hub-approvals.js', '74-hub-goals.js'];
+const HUB = { base: '/hub/', token: 'tok', project: 'shop', pageKey: 'pk', mapBase: '/p/shop/' };
+const TODAY = '2026-12-04';
+// text that would be markup if anything put it in as HTML
+const HOSTILE = '<img src=x onerror=alert(1)>';
+
+const plain = (x) => JSON.parse(JSON.stringify(x));
+const tick = () => new Promise((r) => setTimeout(r, 20));
+const all = (el) => [el, ...(el.children || []).flatMap(all)];
+const textOf = (el) => all(el).map((x) => x.textContent || '').join(' ');
+const buttons = (el, word) => all(el).filter((x) => x.tagName === 'BUTTON' && x.textContent === word);
+
+const PLAN = {
+  goals: [
+    { id: 'g1', title: 'Customers see their refunds', touches: ['GET /api/orders'] },
+    { id: 'g2', title: 'Staff notes', touches: [] },
+  ],
+  steps: [
+    { id: 's1', goal: 'g1', title: 'List refunds on the orders page', history: { '2026-12-01': 'in work' } },
+    { id: 's3', goal: 'g2', title: 'Save a note', history: { '2026-12-02': 'done' } },
+  ],
+  rulings: [{
+    id: 'r1', at: '2026-12-02T15:00:00.000Z', by: 'Todd', question: 'Add the refunds goal?', answer: 'Yes, customers ask for it',
+    changes: [{ op: 'add', kind: 'goal', id: 'g1' }, { op: 'add', kind: 'step', id: 's1' }], warnings: [],
+  }],
+};
+
+let root, stateDir, env, payload, ordersId;
+before(async () => {
+  root = shopApp();
+  scanAndBuild(root);
+  ordersId = 'r:' + readGraph(root).routes.findIndex((r) => r.m === 'GET' && r.p === '/api/orders');
+  stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-page-state-'));
+  env = { FLOORPLAN_HUB_STATE: stateDir };
+  const dir = projectDir('shop', env);
+  writeJsonAtomic(path.join(dir, 'hub.json'), defaultSettings('shop', root));
+  writeJsonAtomic(path.join(dir, 'plan.json'), PLAN);
+  const asked = await askQuestion('shop', {
+    question: `Add a step to export refunds ${HOSTILE}`, recommendation: 'Yes: staff need the list for the bank.',
+    changes: [{ op: 'add', kind: 'step', id: 's2', value: { goal: 'g1', title: 'Export refunds', touches: ['GET /api/orders'] } }],
+  }, env);
+  assert.equal(asked.ok, true);
+  payload = await computeProject('shop', { map: loadMap(root) }, env);
+  // the date is fixed so "stuck" does not depend on the day the tests run
+  payload.today = TODAY;
+  payload.blockers = findBlockers({ plan: payload.plan, prs: {}, openQuestions: payload.approvals, today: TODAY, stuckDays: 3 });
+});
+after(() => { cleanup(root); fs.rmSync(stateDir, { recursive: true, force: true }); });
+
+/** The page with the payload; answers maps an action (approve, decline, undo) to the hub's JSON answer. */
+async function page({ answers = {}, data = payload } = {}) {
+  const sections = [];
+  const marks = [];
+  const win = loadUi(FILES, {
+    hub: HUB,
+    floorplan: {
+      addPanelSection: (where, fn) => sections.push({ where, fn }),
+      markCards: (m) => marks.push(m),
+    },
+    fetch: (url) => {
+      const action = /\/(approve|decline|undo)$/.exec(url)?.[1];
+      const body = action ? (answers[action] || { ok: true }) : data;
+      return { ok: true, status: 200, json: async () => body };
+    },
+  });
+  await tick();
+  return { win, H: win.FloorplanHub, lib: win.FloorplanHub.lib, sections, marks };
+}
+
+test('the payload names the map card each reference touches', () => {
+  assert.notEqual(ordersId, 'r:-1');
+  assert.equal(payload.mapIds['GET /api/orders'], ordersId);
+});
+
+test('the page shows the record\'s status words', async () => {
+  const { lib } = await page();
+  assert.deepEqual(plain(lib.STATUS_WORDS), STATUS_WORDS);
+});
+
+test('goal cards: progress, a blocked goal, and the draft\'s progress after', async () => {
+  const { lib } = await page();
+  const cards = plain(lib.goalCards(payload));
+  assert.deepEqual(cards.find((c) => c.id === 'g1'), { id: 'g1', title: 'Customers see their refunds', done: 0, total: 1, after: null, blocked: true });
+  assert.deepEqual(cards.find((c) => c.id === 'g2'), { id: 'g2', title: 'Staff notes', done: 1, total: 1, after: null, blocked: false });
+  const draft = payload.approvals[0].draft;
+  assert.deepEqual(plain(lib.goalCards(payload, draft).find((c) => c.id === 'g1').after), { done: 0, total: 2 });
+});
+
+test('card marks and step chips: a stuck step is Blocked, on its goal\'s cards too', async () => {
+  const { lib } = await page();
+  assert.deepEqual(plain(lib.cardMarks(payload)[ordersId]), ['hub-blocked']);
+  const s1 = payload.plan.steps.find((s) => s.id === 's1');
+  assert.deepEqual(plain(lib.stepChips(s1, payload.blockers)), ['In progress', 'Blocked']);
+  const s3 = payload.plan.steps.find((s) => s.id === 's3');
+  assert.deepEqual(plain(lib.stepChips(s3, payload.blockers)), ['Done']);
+  // with the approval selected, what it adds is marked too
+  assert.deepEqual(plain(lib.cardMarks(payload, payload.approvals[0])[ordersId]).sort(), ['hub-added', 'hub-blocked']);
+});
+
+test('the goal row: a card per goal, Blocked on the blocked one, before and after while an approval is reviewed', async () => {
+  const { win, H } = await page();
+  const row = H.slots.goalRow;
+  const text = textOf(row);
+  assert.match(text, /Customers see their refunds/);
+  assert.match(text, /0\/1/);
+  assert.match(text, /Blocked/);
+  assert.match(text, /Staff notes/);
+  assert.match(text, /1\/1/);
+  const reviewBtn = buttons(H.slots.approvals, 'Review on map')[0];
+  assert.ok(reviewBtn, 'the approval has Review on map');
+  reviewBtn.dispatch('click');
+  await tick();
+  assert.equal(H.selection.kind, 'approval');
+  assert.match(textOf(H.slots.goalRow), /0\/1 -> 0\/2/);
+  // the banner over the map names it a proposal and counts what it adds
+  const banner = textOf(win.document.body);
+  assert.match(banner, /Proposal/);
+  assert.match(banner, /adds 1/);
+});
+
+test('Approve opens a note field; Confirm posts the note with the page key, then Undo is offered', async () => {
+  const { win, H } = await page();
+  const id = payload.approvals[0].id;
+  const col = H.slots.approvals;
+  assert.match(textOf(col), /decision/);
+  assert.match(textOf(col), /Changes/);
+  assert.match(textOf(col), /Conflicts/);
+  buttons(col, 'Approve')[0].dispatch('click');
+  const field = all(col).find((x) => x.tagName === 'TEXTAREA');
+  assert.ok(field, 'a note field');
+  assert.match(textOf(col), /Your answer, optional/);
+  field.value = 'Yes, do it';
+  field.dispatch('input');
+  buttons(col, 'Confirm')[0].dispatch('click');
+  await tick();
+  const post = win.__fetches.find((f) => f.url.endsWith('/approve'));
+  assert.equal(post.url, '/hub/api/projects/shop/approve');
+  assert.equal(post.method, 'POST');
+  assert.equal(post.headers['x-hub-page'], 'pk');
+  assert.deepEqual(JSON.parse(post.body), { id, note: 'Yes, do it' });
+  // the hub sends the new payload without the approval; Undo stays in its place
+  win.__events[0].emit('plan', { ...payload, approvals: [] });
+  await tick();
+  const undo = buttons(col, 'Undo')[0];
+  assert.ok(undo, 'Undo is offered');
+  assert.match(textOf(col), /Undo for 30 seconds/);
+  undo.dispatch('click');
+  await tick();
+  assert.ok(win.__fetches.some((f) => f.url === '/hub/api/projects/shop/undo' && f.headers['x-hub-page'] === 'pk'));
+});
+
+test('a refused Approve shows the hub\'s words beside the button; Decline posts the id', async () => {
+  const refusal = 'Step s2 already exists (question q-1)';
+  const { win, H } = await page({ answers: { approve: { ok: false, problems: [refusal] } } });
+  const col = H.slots.approvals;
+  buttons(col, 'Approve')[0].dispatch('click');
+  buttons(col, 'Confirm')[0].dispatch('click');
+  await tick();
+  assert.ok(textOf(col).includes(refusal));
+  assert.equal(win.__fetches.filter((f) => f.url.endsWith('/approve')).length, 1);
+  buttons(col, 'Cancel')[0].dispatch('click');
+  buttons(col, 'Decline')[0].dispatch('click');
+  await tick();
+  const post = win.__fetches.find((f) => f.url.endsWith('/decline'));
+  assert.deepEqual(JSON.parse(post.body), { id: payload.approvals[0].id });
+});
+
+test('the Goals column: every goal, the blocked one open with its steps and their chips', async () => {
+  const { H } = await page();
+  const text = textOf(H.slots.goals);
+  assert.match(text, /Customers see their refunds/);
+  assert.match(text, /List refunds on the orders page/);
+  assert.match(text, /In progress/);
+  assert.match(text, /Blocked/);
+  assert.match(text, /Staff notes/);
+  assert.doesNotMatch(text, /Save a note/, 'a goal with nothing to act on is one line');
+});
+
+test('Details: a selected goal shows its steps, blockers, approvals and the rulings that shaped it', async () => {
+  const { win, H, sections } = await page();
+  H.select({ kind: 'goal', id: 'g1', label: 'Customers see their refunds' });
+  const fns = sections.filter((s) => s.where === 'overview' || s.where === 'item');
+  assert.ok(fns.length >= 2, 'a section on the overview and on an item');
+  const out = fns.find((s) => s.where === 'overview').fn('root');
+  assert.ok(out && typeof out.bind === 'function');
+  assert.equal(out.html || '', '', 'nothing from the payload goes in as HTML');
+  const holder = win.document.createElement('div');
+  out.bind(holder);
+  const text = textOf(holder);
+  assert.match(text, /List refunds on the orders page/);
+  assert.match(text, /same status for 3 days/);
+  assert.match(text, /Add the refunds goal\?/);
+  assert.match(text, /Decided by Todd, 2 Dec 2026/);
+  assert.match(text, /Export refunds|Add a step to export refunds/);
+});
+
+test('payload text is never put in as HTML', async () => {
+  const { win } = await page();
+  const withHtml = all(win.document.body).filter((x) => x.innerHTML);
+  assert.deepEqual(withHtml.map((x) => x.tagName), []);
+  assert.ok(textOf(win.document.body).includes(HOSTILE), 'the question shows as text');
+});
+
+test('the map cards are marked from the payload', async () => {
+  const { marks } = await page();
+  assert.ok(marks.length > 0);
+  assert.deepEqual(plain(marks.at(-1)[ordersId]), ['hub-blocked']);
+});
