@@ -94,7 +94,8 @@ const shellQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 /**
  * Makes a temp folder with an executable stand-in for tmux, alacritty and claude (tests/fixtures/fake-*.mjs run
  * by Node), each recording its arguments there. Returns { dir, env (the FLOORPLAN_ settings that point the hub at
- * them), calls(program) -> [argv], running() -> [tmux session names], setRunning(names), cleanup() }.
+ * them), calls(program) -> [argv], cwds() -> [the working directory of each tmux call], running() -> [tmux session
+ * names], setRunning(names), cleanup() }.
  */
 export function fakePrograms() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-fake-programs-'));
@@ -111,6 +112,7 @@ export function fakePrograms() {
   return {
     dir, env,
     calls: (program) => lines(path.join(dir, `${program}.log`)),
+    cwds: () => lines(path.join(dir, 'tmux-cwd.log')),
     running: () => { try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { return []; } },
     setRunning: (names) => fs.writeFileSync(stateFile, JSON.stringify(names)),
     cleanup,

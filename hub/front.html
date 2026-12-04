@@ -101,8 +101,9 @@
     try {
       const r = await fetch('/hub/api/folders', { headers: { 'x-hub-token': HUB.token } });
       if (!r.ok) throw new Error(String(r.status));
-      const { root, folders } = await r.json();
-      $('new-root').textContent = root;
+      const { root, folders, error } = await r.json();
+      if (error) say(error);
+      $('new-root').textContent = root || 'the projects folder';
       const first = el('option', '', folders.length ? 'Choose a folder' : 'No folders there yet');
       first.value = '';
       folder.replaceChildren(first, ...folders.map((f) => { const o = el('option', '', f); o.value = root + '/' + f; return o; }));

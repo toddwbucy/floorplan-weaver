@@ -21,7 +21,7 @@ import { statusOf, STATUS_WORDS } from './lib/plan.mjs';
 import { loadMap } from './lib/maplookup.mjs';
 import { computeProject } from './lib/computed.mjs';
 import { configureMaps, forward, hasMap, graphFile, stopAll, stopAllNow } from './lib/maps.mjs';
-import { isRunning, openSession, openWindow } from './lib/sessions.mjs';
+import { isRunning, openSession, openWindow, stopSession } from './lib/sessions.mjs';
 import { newProject, listFolders } from './lib/projects.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -198,7 +198,13 @@ const WRITES = {
   approve: { page: true, run: (name, b, settings) => approve(name, { id: b.id, note: b.note }, { map: loadMap(settings.root), prs: {} }, env) },
   decline: { page: true, run: (name, b) => decline(name, { id: b.id }, env) },
   undo: { page: true, run: (name, b) => undoLast(name, { ruling: typeof b.ruling === 'string' ? b.ruling : undefined }, env) },
-  assistant: { page: true, run: (name, b) => setAssistant(name, { enabled: b.enabled }, env) },
+  // off means nothing runs Claude Code for the project: its session is stopped too
+  assistant: { page: true, run: async (name, b) => {
+    const result = await setAssistant(name, { enabled: b.enabled }, env);
+    if (!result.ok || b.enabled === true) return result;
+    const stopped = await stopSession(name, env);
+    return stopped.ok ? result : { ...result, warning: stopped.error };
+  } },
   session: { page: true, run: (name) => openSession(name, env) },
   window: { page: true, run: (name) => openWindow(name, env) },
 };

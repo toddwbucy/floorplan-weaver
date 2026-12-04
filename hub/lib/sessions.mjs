@@ -2,7 +2,8 @@
 // when the page or a window is closed, and an Alacritty window can attach to it. Nothing here starts a program for
 // a project unless the person turned Claude Code on for it from the page (assistant.enabled in its hub.json).
 // The programs are the fixed ones in programs.mjs, each started with an argument array, never through a shell;
-// tmux targets are always exact (=<name>).
+// tmux targets are always exact (=<name>). The project's folder reaches tmux only as the working directory it is
+// started in, never as an argument: tmux reads -c as a format, where #(...) runs a shell command.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -10,7 +11,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { PROGRAMS } from './programs.mjs';
 import { ENGINES } from './engines.mjs';
-import { projectDir, readJson } from './state.mjs';
+import { projectDir, readJson, listProjects } from './state.mjs';
 import { setSessionId, isSessionId } from './record.mjs';
 
 const CLONE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -29,8 +30,21 @@ function childEnv() {
   return out;
 }
 
-function tmux(args) {
-  return execFileSync(PROGRAMS.tmux, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10000, env: childEnv() });
+/** checkTmuxArgs(args): throws when an argument ends with ";", which tmux reads as the end of a command. */
+export function checkTmuxArgs(args) {
+  const bad = args.find((a) => String(a).endsWith(';'));
+  if (bad !== undefined) throw new Error(`The hub does not give tmux an argument that ends with ";" (${JSON.stringify(bad)}).`);
+}
+
+function tmux(args, { cwd } = {}) {
+  checkTmuxArgs(args);
+  return execFileSync(PROGRAMS.tmux, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10000, env: childEnv(), ...(cwd ? { cwd } : {}) });
+}
+
+/** The other project whose tmux session name is the same as this one's (my.app and my_app), or null. */
+export function sharesTmuxName(project, env = process.env) {
+  const name = tmuxName(project);
+  return listProjects(env).find((other) => other !== project && tmuxName(other) === name) || null;
 }
 
 /** isRunning(project): whether the project's tmux session is there. */
@@ -64,6 +78,8 @@ function readyToRun(project, env) {
   let isDir = false;
   try { isDir = typeof root === 'string' && path.isAbsolute(root) && fs.statSync(root).isDirectory(); } catch { /* not there */ }
   if (!isDir) return { error: `The project's folder is not there: ${root}` };
+  const other = sharesTmuxName(project, env);
+  if (other) return { error: `Claude Code cannot start for this project: its name and the project "${other}" differ only in characters a session name cannot hold, so the two would share one session.` };
   return { settings, engine, program, root };
 }
 
@@ -81,7 +97,7 @@ export function openSession(project, env = process.env) {
     const sessionId = first ? crypto.randomUUID() : settings.sessionId;
     const name = tmuxName(project);
     try {
-      tmux(['new-session', '-d', '-s', name, '-x', '80', '-y', '50', '-c', root, '--', program, ...engine.args({ sessionId, first, clone: CLONE })]);
+      tmux(['new-session', '-d', '-s', name, '-x', '80', '-y', '50', '--', program, ...engine.args({ sessionId, first, clone: CLONE })], { cwd: root });
     } catch (e) {
       return { ok: false, error: `tmux could not start the session: ${String(e.stderr || '').trim() || e.message}` };
     }
@@ -106,12 +122,30 @@ export async function openWindow(project, env = process.env) {
   const ready = readyToRun(project, env);
   if (ready.error) return { ok: false, error: ready.error };
   const { root } = ready;
+  let failed;
   try {
     const child = spawn(PROGRAMS.alacritty, ['--working-directory', root, '--title', project, '-e', PROGRAMS.tmux, 'attach-session', '-t', `=${tmuxName(project)}`], { detached: true, stdio: 'ignore', env: childEnv() });
-    child.on('error', () => {});
+    // the answer waits only until Alacritty has started (or failed to), never for the window to close
+    failed = await new Promise((resolve) => {
+      child.once('spawn', () => resolve(null));
+      child.once('error', (e) => resolve(e));
+    });
     child.unref();
-  } catch (e) {
-    return { ok: false, error: `The window could not open: ${e.message}` };
-  }
-  return { ok: true };
+  } catch (e) { failed = e; }
+  return failed ? { ok: false, error: `Alacritty could not start, so the window did not open: ${failed.message}` } : { ok: true };
+}
+
+/**
+ * stopSession(project, env) -> Promise<{ ok, error? }>: stops the project's tmux session, and with it Claude Code,
+ * when it is running. The conversation stays in Claude Code's own record, so turning it on again resumes it.
+ * A session another project shares by name is left alone.
+ */
+export function stopSession(project, env = process.env) {
+  return oneAtATime(project, async () => {
+    if (!isRunning(project) || sharesTmuxName(project, env)) return { ok: true };
+    try { tmux(['kill-session', '-t', `=${tmuxName(project)}`]); } catch (e) {
+      return { ok: false, error: `The session could not be stopped: ${String(e.stderr || '').trim() || e.message}` };
+    }
+    return { ok: true };
+  });
 }

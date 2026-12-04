@@ -13,7 +13,7 @@ function instructions(clone) {
     `To draw or update the map, use the Floorplan scripts in ${clone}/skills/floorplan/scripts/ (for example node ${clone}/skills/floorplan/scripts/scan.mjs <folder>), not an installed Floorplan plugin.`,
     `To change the plan, propose it and let the person decide: ${propose} ask --question <text> --recommendation <text> --changes <json>. Never write the plan file yourself.`,
     `To record what happened to a step today, write its status: ${propose} status <step id> "<status>" [--note <text>]. To read the plan: ${propose} show.`,
-    'A reference in a message such as [goal g2 "Plan on the map"], [step s3 "..."], [card <id> "..."] or [passage <document> "..."] names one of the hub\'s goals, steps, map cards or documents.',
+    'A reference in a message such as [goal g2 "Plan on the map"], [step s3 "..."], [card <id> "..."], [pr <repo>#<n>] or [passage <document> "..."] names one of the hub\'s goals, steps, map cards, pull requests or documents.',
     'For a new project, draw the map first. If the folder is empty, there is no code to map: talk with the person about what they want to build and draw a blueprint from that conversation.',
   ].join('\n');
 }

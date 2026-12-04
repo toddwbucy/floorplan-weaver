@@ -9,23 +9,27 @@ import { execFileSync } from 'node:child_process';
 import { PROGRAMS } from './programs.mjs';
 import { stateDir, projectDir, listProjects, readJson, defaultSettings } from './state.mjs';
 import { createRecord } from './record.mjs';
+import { tmuxName } from './sessions.mjs';
 
 const home = (p) => (p === '~' ? os.homedir() : p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p);
 
-/** projectsRoot(env): the folder new projects are chosen from. */
+/** projectsRoot(env) -> { root } | { error }: the folder new projects are chosen from. A setting that is not a full path is refused, never replaced. */
 export function projectsRoot(env = process.env) {
-  let given = null;
-  try { given = readJson(path.join(stateDir(env), 'settings.json')).projectsRoot; } catch { /* no settings yet */ }
-  if (typeof given === 'string' && given.trim()) {
-    const p = home(given.trim());
-    if (path.isAbsolute(p)) return p;
+  const file = path.join(stateDir(env), 'settings.json');
+  let given;
+  if (fs.existsSync(file)) {
+    try { given = readJson(file).projectsRoot; } catch (e) { return { error: e.message }; }
   }
-  return path.join(os.homedir(), 'Projects');
+  if (given === undefined || given === null) return { root: path.join(os.homedir(), 'Projects') };
+  const p = typeof given === 'string' ? home(given.trim()) : '';
+  if (!path.isAbsolute(p)) return { error: `settings.json names the projects folder as ${JSON.stringify(given)}, which is not a full path. Give it as a full path, starting with / or ~/.` };
+  return { root: p };
 }
 
-/** listFolders(env) -> { root, folders }: the folders directly inside the projects folder, hidden ones left out, sorted. */
+/** listFolders(env) -> { root, folders, error? }: the folders directly inside the projects folder, hidden ones left out, sorted. */
 export function listFolders(env = process.env) {
-  const root = projectsRoot(env);
+  const { root, error } = projectsRoot(env);
+  if (error) return { root: null, folders: [], error };
   let entries = [];
   try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { /* not there */ }
   const isDir = (e) => {
@@ -90,7 +94,8 @@ function baseName(dir) {
  */
 export async function newProject(dir, env = process.env) {
   if (typeof dir !== 'string' || !dir.trim()) return { ok: false, error: 'Choose a folder for the project.' };
-  const root = projectsRoot(env);
+  const { root, error } = projectsRoot(env);
+  if (error) return { ok: false, error };
   const rootReal = real(root);
   if (!rootReal) return { ok: false, error: `The projects folder is not there: ${root}` };
   const typed = home(dir.trim());
@@ -106,12 +111,16 @@ export async function newProject(dir, env = process.env) {
     try { r = readJson(path.join(projectDir(other, env), 'hub.json')).root; } catch { /* unreadable: not this folder */ }
     if (typeof r === 'string' && real(r) === where) return { ok: false, error: `This folder is already the project "${other}".` };
   }
-  // claim a name by making its folder: a name already taken, even by a folder left half-made, is skipped
+  // claim a name by making its folder: a name already taken, even by a folder left half-made, is skipped, and so is
+  // one whose tmux session name another project has (my.app and my_app would share one session)
   const base = baseName(where);
-  fs.mkdirSync(path.join(stateDir(env), 'projects'), { recursive: true, mode: 0o700 });
+  const projects = path.join(stateDir(env), 'projects');
+  fs.mkdirSync(projects, { recursive: true, mode: 0o700 });
+  const sessions = new Set(fs.readdirSync(projects).map(tmuxName));
   let name = null;
   for (let n = 1; n < 1000 && !name; n++) {
     const candidate = n === 1 ? base : `${base}-${n}`;
+    if (sessions.has(tmuxName(candidate))) continue;
     let folder;
     try { folder = projectDir(candidate, env); } catch { continue; }
     try { fs.mkdirSync(folder, { mode: 0o700 }); name = candidate; } catch (e) { if (e.code !== 'EEXIST') throw e; }
