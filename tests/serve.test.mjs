@@ -167,5 +167,5 @@ test('a standalone map still keeps its record in its own .cache and uses the loc
 test('the viewer and its add-ons reach the server only through API, never a bare /api/ path', () => {
   const dir = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'skills', 'floorplan', 'assets');
   const files = [path.join(dir, 'viewer.html'), ...fs.readdirSync(path.join(dir, 'ui')).filter((n) => n.endsWith('.js')).map((n) => path.join(dir, 'ui', n))];
-  for (const f of files) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /['"`]\/api\//, f);
+  for (const f of files) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /['"`]\/api\/|fetch\(\s*['"`]\/['"`]/, f);
 });
