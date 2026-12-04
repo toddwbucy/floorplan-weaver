@@ -21,6 +21,8 @@ import { statusOf, STATUS_WORDS } from './lib/plan.mjs';
 import { loadMap } from './lib/maplookup.mjs';
 import { computeProject } from './lib/computed.mjs';
 import { configureMaps, forward, hasMap, graphFile, stopAll, stopAllNow } from './lib/maps.mjs';
+import { isRunning, openSession, openWindow } from './lib/sessions.mjs';
+import { newProject, listFolders } from './lib/projects.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -81,7 +83,8 @@ function summary(name) {
     const qFile = path.join(projectDir(name, env), 'questions.json');
     let waiting = 0;
     try { const q = fs.existsSync(qFile) ? readJson(qFile) : []; waiting = Array.isArray(q) ? q.length : 0; } catch { /* counted as none */ }
-    const session = settings.assistant && settings.assistant.enabled === true ? 'stopped' : 'off';
+    // tmux is asked only about a project whose Claude Code is on
+    const session = settings.assistant && settings.assistant.enabled === true ? (isRunning(name) ? 'running' : 'stopped') : 'off';
     return { name, root: settings.root, waiting, session, map: hasMap(settings.root) };
   } catch (e) {
     return { name, root: null, waiting: 0, session: 'off', map: false, problem: e.message };
@@ -196,6 +199,8 @@ const WRITES = {
   decline: { page: true, run: (name, b) => decline(name, { id: b.id }, env) },
   undo: { page: true, run: (name, b) => undoLast(name, { ruling: typeof b.ruling === 'string' ? b.ruling : undefined }, env) },
   assistant: { page: true, run: (name, b) => setAssistant(name, { enabled: b.enabled }, env) },
+  session: { page: true, run: (name) => openSession(name, env) },
+  window: { page: true, run: (name) => openWindow(name, env) },
 };
 
 function readBody(req) {
@@ -212,25 +217,46 @@ function readBody(req) {
   });
 }
 
-async function writeRoute(req, res, name, action) {
-  const w = Object.prototype.hasOwnProperty.call(WRITES, action) ? WRITES[action] : null;
-  if (!w) return json(res, 404, { error: 'The hub has nothing at this address.' });
-  if (req.method !== 'POST') return json(res, 405, { error: 'This address takes a POST.' });
-  if (w.page && req.headers['x-hub-page'] !== pageKey) return json(res, 403, { error: 'Only the hub\'s own page can do this.' });
-  if (!projectExists(name)) return json(res, 404, { error: noProject(name) });
-  if (!/^application\/json\s*(;|$)/i.test(String(req.headers['content-type'] || ''))) return json(res, 400, { error: 'Send the request as JSON (Content-Type: application/json).' });
+// The request's JSON object, or null after answering with what is wrong.
+async function jsonBody(req, res) {
+  if (!/^application\/json\s*(;|$)/i.test(String(req.headers['content-type'] || ''))) { json(res, 400, { error: 'Send the request as JSON (Content-Type: application/json).' }); return null; }
   let body;
   try {
     const raw = await readBody(req);
     body = raw.trim() ? JSON.parse(raw) : {};
   } catch (e) {
-    if (e.status) return json(res, e.status, { error: e.message });
-    return json(res, 400, { error: 'The request is not valid JSON.' });
+    if (e.status) json(res, e.status, { error: e.message });
+    else json(res, 400, { error: 'The request is not valid JSON.' });
+    return null;
   }
-  if (body === null || typeof body !== 'object' || Array.isArray(body)) return json(res, 400, { error: 'The request must be a JSON object.' });
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) { json(res, 400, { error: 'The request must be a JSON object.' }); return null; }
+  return body;
+}
+
+const fromPage = (req) => req.headers['x-hub-page'] === pageKey;
+const PAGE_ONLY = 'Only the hub\'s own page can do this.';
+
+async function writeRoute(req, res, name, action) {
+  const w = Object.prototype.hasOwnProperty.call(WRITES, action) ? WRITES[action] : null;
+  if (!w) return json(res, 404, { error: 'The hub has nothing at this address.' });
+  if (req.method !== 'POST') return json(res, 405, { error: 'This address takes a POST.' });
+  if (w.page && !fromPage(req)) return json(res, 403, { error: PAGE_ONLY });
+  if (!projectExists(name)) return json(res, 404, { error: noProject(name) });
+  const body = await jsonBody(req, res);
+  if (!body) return;
   let result;
   try { result = await w.run(name, body, settingsOf(name)); } catch (e) { return json(res, 500, { error: e.message }); }
   return json(res, result && result.ok ? 200 : 409, result);
+}
+
+// A new project from a folder the page names: { dir } -> { ok, name }.
+async function createRoute(req, res) {
+  if (!fromPage(req)) return json(res, 403, { error: PAGE_ONLY });
+  const body = await jsonBody(req, res);
+  if (!body) return;
+  let result;
+  try { result = await newProject(body.dir, env); } catch (e) { return json(res, 500, { error: e.message }); }
+  return json(res, result.ok ? 200 : 409, result);
 }
 
 async function handle(req, res) {
@@ -249,8 +275,13 @@ async function handle(req, res) {
     const events = !!(m && m[2] === 'events');
     const given = req.headers['x-hub-token'] || (events ? url.searchParams.get('token') : null);
     if (given !== token) return json(res, 403, { error: 'This needs the hub\'s token.' });
+    if (p === '/hub/api/folders') {
+      if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });
+      return json(res, 200, listFolders(env));
+    }
     if (!m) return json(res, 404, { error: 'The hub has nothing at this address.' });
     if (m[2] && !events) return writeRoute(req, res, m[1], m[2]);
+    if (!m[1] && req.method === 'POST') return createRoute(req, res);
     if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });
     const name = m[1];
     if (!name) return json(res, 200, listProjects(env).map(summary));

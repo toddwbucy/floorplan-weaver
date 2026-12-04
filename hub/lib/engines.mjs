@@ -1,0 +1,33 @@
+// The assistants a project's session can run. Stage one has one: Claude Code, turned on per project by the
+// person from the page. An engine names its program (one of hub/lib/programs.mjs) and the arguments the hub
+// gives it; nothing here comes from the page or from saved settings except the session id.
+
+// Claude Code's installed Floorplan plugin is turned off for the hub's sessions, which use this clone's scripts,
+// and its fullscreen renderer is chosen so the page's mirror of the screen does not depend on the person's own setting.
+const SETTINGS = JSON.stringify({ enabledPlugins: { 'floorplan@floorplan': false }, tui: 'fullscreen' });
+
+function instructions(clone) {
+  const propose = `node ${clone}/hub/propose.mjs`;
+  return [
+    'This project is in the hub: its plan (goals, steps and rulings) is kept by the hub and shown on its map in the hub\'s page, where the person reads it and approves changes.',
+    `To draw or update the map, use the Floorplan scripts in ${clone}/skills/floorplan/scripts/ (for example node ${clone}/skills/floorplan/scripts/scan.mjs <folder>), not an installed Floorplan plugin.`,
+    `To change the plan, propose it and let the person decide: ${propose} ask --question <text> --recommendation <text> --changes <json>. Never write the plan file yourself.`,
+    `To record what happened to a step today, write its status: ${propose} status <step id> "<status>" [--note <text>]. To read the plan: ${propose} show.`,
+    'A reference in a message such as [goal g2 "Plan on the map"], [step s3 "..."], [card <id> "..."] or [passage <document> "..."] names one of the hub\'s goals, steps, map cards or documents.',
+    'For a new project, draw the map first. If the folder is empty, there is no code to map: talk with the person about what they want to build and draw a blueprint from that conversation.',
+  ].join('\n');
+}
+
+export const ENGINES = Object.freeze({
+  'claude-code': Object.freeze({
+    name: 'Claude Code',
+    program: 'claude',
+    args({ sessionId, first, clone }) {
+      return [
+        ...(first ? ['--session-id', sessionId] : ['--resume', sessionId]),
+        '--settings', SETTINGS,
+        '--append-system-prompt', instructions(clone),
+      ];
+    },
+  }),
+});

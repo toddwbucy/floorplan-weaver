@@ -15,21 +15,27 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Starts `node hub/server.mjs` on a random port with a fresh state folder holding `projects`
- * ([{ name, root, settings }], settings merged over the defaults), runs fn(hub), then stops everything.
- * hub: { url, token, pageKey, stateDir, env, out(), get(path, { headers }), post(path, body, { page, headers }) }.
+ * ([{ name, root, settings }], settings merged over the defaults) and, when given, the hub's own `settings`
+ * (settings.json), runs fn(hub), then stops everything.
+ * The hub's tmux, alacritty and claude are always stand-ins in a temp folder: `programs` (from fakePrograms())
+ * when given, else a fresh set made and removed here. A hub started here never runs the real ones.
+ * hub: { url, token, pageKey, stateDir, env, programs, out(), get(path, { headers }), post(path, body, { page, headers }) }.
  * get and post send the hub token and return fetch's Response; post sends the hub's own Origin, and with
  * page: true also the page key (a string is sent as given).
  */
-export async function withHub(fn, { projects = [] } = {}) {
+export async function withHub(fn, { projects = [], settings = null, programs = null } = {}) {
   const { defaultSettings, writeJsonAtomic, projectDir } = await import(path.join(REPO, 'hub', 'lib', 'state.mjs'));
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-test-state-'));
+  const fakes = programs || fakePrograms();
+  assertFakePrograms(fakes.env, fakes.dir);
   const env = { FLOORPLAN_HUB_STATE: stateDir };
   for (const p of projects) {
     writeJsonAtomic(path.join(projectDir(p.name, env), 'hub.json'), { ...defaultSettings(p.name, p.root), ...(p.settings || {}) });
   }
+  if (settings) writeJsonAtomic(path.join(stateDir, 'settings.json'), settings);
   const port = 20000 + Math.floor(Math.random() * 20000);
   const child = spawn(process.execPath, [HUB_SERVER, '--port', String(port), '--no-open'], {
-    env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, ...fakes.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let out = '';
   child.stdout.on('data', (d) => { out += d; });
@@ -51,6 +57,7 @@ export async function withHub(fn, { projects = [] } = {}) {
       } catch {}
     }
     fs.rmSync(stateDir, { recursive: true, force: true });
+    if (!programs) fakes.cleanup();
   };
   try {
     const url = await new Promise((resolve, reject) => {
@@ -73,16 +80,58 @@ export async function withHub(fn, { projects = [] } = {}) {
       },
       body: JSON.stringify(body),
     });
-    return await fn({ url, token, pageKey, stateDir, env, out: () => out, get, post });
+    return await fn({ url, token, pageKey, stateDir, env, programs: fakes, out: () => out, get, post });
   } finally {
     await stop();
+  }
+}
+
+// ---------- stand-ins for the hub's programs ----------
+
+const FAKE = { tmux: 'FLOORPLAN_TMUX', alacritty: 'FLOORPLAN_ALACRITTY', claude: 'FLOORPLAN_CLAUDE' };
+const shellQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+
+/**
+ * Makes a temp folder with an executable stand-in for tmux, alacritty and claude (tests/fixtures/fake-*.mjs run
+ * by Node), each recording its arguments there. Returns { dir, env (the FLOORPLAN_ settings that point the hub at
+ * them), calls(program) -> [argv], running() -> [tmux session names], setRunning(names), cleanup() }.
+ */
+export function fakePrograms() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-fake-programs-'));
+  const env = {};
+  for (const [name, setting] of Object.entries(FAKE)) {
+    const wrapper = path.join(dir, name);
+    const fixture = path.join(REPO, 'tests', 'fixtures', `fake-${name}.mjs`);
+    fs.writeFileSync(wrapper, `#!/bin/sh\nFAKE_PROGRAMS_DIR=${shellQuote(dir)} exec ${shellQuote(process.execPath)} ${shellQuote(fixture)} "$@"\n`, { mode: 0o755 });
+    env[setting] = wrapper;
+  }
+  const lines = (f) => { try { return fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
+  const stateFile = path.join(dir, 'tmux-sessions.json');
+  const cleanup = () => fs.rmSync(dir, { recursive: true, force: true });
+  return {
+    dir, env,
+    calls: (program) => lines(path.join(dir, `${program}.log`)),
+    running: () => { try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { return []; } },
+    setRunning: (names) => fs.writeFileSync(stateFile, JSON.stringify(names)),
+    cleanup,
+  };
+}
+
+/** Fails unless every one of tmux, alacritty and claude (in an env of FLOORPLAN_ settings, or PROGRAMS) points into dir, a temp folder. */
+export function assertFakePrograms(given, dir) {
+  const tmp = fs.realpathSync(os.tmpdir());
+  const inside = (p, d) => { const r = path.relative(d, p); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
+  if (!inside(fs.realpathSync(dir), tmp)) throw new Error(`the stand-ins' folder ${dir} is not a temp folder`);
+  for (const [name, setting] of Object.entries(FAKE)) {
+    const p = given[setting] ?? given[name];
+    if (typeof p !== 'string' || !inside(fs.realpathSync(p), fs.realpathSync(dir))) throw new Error(`${name} is not a stand-in in ${dir}: ${p}`);
   }
 }
 
 // ---------- the page's add-ons in a stub page ----------
 
 /** An element stub: enough for add-ons that build their own markup and listen for events. */
-function element(tag) {
+export function element(tag) {
   const classes = new Set();
   const listeners = {};
   const attrs = {};

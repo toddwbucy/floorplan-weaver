@@ -314,3 +314,31 @@ export function setAssistant(name, { enabled } = {}, env = process.env) {
     return { ok: true, ruling };
   });
 }
+
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const isSessionId = (v) => typeof v === 'string' && SESSION_ID.test(v);
+
+/** setSessionId(name, id, env): saves the Claude Code session id in hub.json. Only a session id is accepted. */
+export function setSessionId(name, id, env = process.env) {
+  return queued(name, () => {
+    if (!isSessionId(id)) return { ok: false, error: `"${id}" is not a session id` };
+    const f = files(name, env);
+    const settings = readJson(f.hub);
+    writeJsonAtomic(f.hub, { ...settings, sessionId: id });
+    return { ok: true };
+  });
+}
+
+/**
+ * createRecord(name, settings, env): writes a new project's hub.json and an empty plan.json. The project's
+ * folder must already be there (the caller made it to claim the name) and hold no hub.json yet.
+ */
+export function createRecord(name, settings, env = process.env) {
+  return queued(name, () => {
+    const f = files(name, env);
+    if (exists(f.hub)) return { ok: false, error: `There is already a project named "${name}".` };
+    writePlan(f, emptyPlan());
+    writeJsonAtomic(f.hub, settings);
+    return { ok: true };
+  });
+}

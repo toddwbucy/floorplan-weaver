@@ -103,7 +103,7 @@ test('it never reaches the internet: every request goes to the map\'s own local 
 
 test('it runs a fixed list of programs, and never through a shell', () => {
   const importers = find(/from\s+['"](?:node:)?child_process['"]/).map((x) => x.file).sort();
-  assert.deepEqual(importers, ['assets/serve.mjs', 'hub/lib/maps.mjs', 'hub/lib/programs.mjs', 'hub/server.mjs', 'scripts/lib/common.mjs', 'scripts/open.mjs', 'scripts/refresh.mjs'], `files that start programs. ${UPDATE}`);
+  assert.deepEqual(importers, ['assets/serve.mjs', 'hub/lib/maps.mjs', 'hub/lib/programs.mjs', 'hub/lib/projects.mjs', 'hub/lib/sessions.mjs', 'hub/server.mjs', 'scripts/lib/common.mjs', 'scripts/open.mjs', 'scripts/refresh.mjs'], `files that start programs. ${UPDATE}`);
   // only spawn and execFileSync, which take a program and its arguments (regex .exec() is text matching)
   const names = find(/import\s*\{([^}]*)\}\s*from\s+['"](?:node:)?child_process['"]/).flatMap((x) => x.m[1].split(',').map((n) => n.trim()));
   assert.deepEqual([...new Set(names)].sort(), ['execFileSync', 'spawn'], `child_process functions used. ${UPDATE}`);
@@ -126,6 +126,17 @@ test('it runs a fixed list of programs, and never through a shell', () => {
   // the hub's programs are the five named in programs.mjs, each overridable only by its own FLOORPLAN_ setting
   const programs = read(path.join(HUB, 'lib', 'programs.mjs'));
   assert.deepEqual([...programs.matchAll(/^\s+(\w+): 'FLOORPLAN_(\w+)',$/gm)].map((m) => [m[1], m[2]]), [['claude', 'CLAUDE'], ['tmux', 'TMUX'], ['alacritty', 'ALACRITTY'], ['gh', 'GH'], ['git', 'GIT']], `hub programs. ${UPDATE}`);
+  // tmux, alacritty and claude only from the sessions module, and claude only as the command tmux runs, never on its own
+  const uses = (prog) => [...new Set(find(new RegExp(`\\bPROGRAMS\\.${prog}\\b`)).map((x) => x.file))].sort();
+  assert.deepEqual(find(/\bPROGRAMS\s*\[/).map((x) => `${x.file}:${x.line}`), [], `the hub's programs are named, never looked up by a computed key. ${UPDATE}`);
+  for (const prog of ['tmux', 'alacritty', 'claude']) assert.deepEqual(uses(prog), ['hub/lib/sessions.mjs'], `${prog} is started only from hub/lib/sessions.mjs. ${UPDATE}`);
+  assert.deepEqual(starts.filter((s) => s.prog === 'PROGRAMS.claude').map((s) => `${s.file}:${s.line}`), [], `claude runs only inside tmux. ${UPDATE}`);
+  // git in the hub: only to read a repository's GitHub name, from the module that makes new projects
+  assert.deepEqual(uses('git'), ['hub/lib/projects.mjs'], `git is started only from hub/lib/projects.mjs. ${UPDATE}`);
+  assert.deepEqual(starts.filter((s) => s.file.startsWith('hub/') && s.prog === "'git'").map((s) => `${s.file}:${s.line}`), [], `the hub's git is the one in programs.mjs. ${UPDATE}`);
+  const gitCalls = starts.filter((s) => s.prog === 'PROGRAMS.git');
+  assert.equal(gitCalls.length, 1, `one git call in the hub. ${UPDATE}`);
+  for (const c of gitCalls) assert.match(read(path.join(HUB, c.file.slice('hub/'.length))).split('\n')[c.line - 1], /execFileSync\(PROGRAMS\.git, \['-C', \w+, 'remote', 'get-url', 'origin'\],/, `git only reads the origin's address. ${UPDATE}`);
   // the hub starts each map server with Node and the map's own server from this clone
   assert.match(read(path.join(HUB, 'lib', 'maps.mjs')), /spawn\(process\.execPath, \[SERVE, /);
   assert.match(read(path.join(SKILL, 'scripts', 'refresh.mjs')), /const node = process\.execPath;/);
