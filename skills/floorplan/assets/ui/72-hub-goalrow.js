@@ -192,12 +192,27 @@
   }
   /** The approval being reviewed on the map: the selection, while it is still open. */
   const reviewed = (payload, selection) => (selection && selection.kind === 'approval' ? list(payload && payload.approvals).find((a) => a && a.id === selection.id) || null : null);
+  /**
+   * prStack(payload, id) -> { repo, root, members, steps } | null: the stack a pull request belongs to, from the
+   * hub's payload.prs; id is "owner/name#12", for the stack's root or any pull request in it.
+   */
+  function prStack(payload, id) {
+    const m = /^(.+)#(\d+)$/.exec(String(id || ''));
+    const prs = payload && payload.prs;
+    if (!m || !has(prs, m[1]) || !prs[m[1]]) return null;
+    const n = Number(m[2]);
+    const st = list(prs[m[1]].stacks).find((x) => x && list(x.members).includes(n));
+    return st ? { repo: m[1], root: st.root, members: list(st.members), steps: list(st.steps) } : null;
+  }
+  /** The steps that name a pull request of the stack id belongs to. */
+  const stepsForPr = (payload, id) => { const st = prStack(payload, id); return st ? st.steps : []; };
   const timeZoneOf = (payload) => (payload && payload.project && payload.project.timeZone) || 'America/Chicago';
   const personOf = (payload) => (payload && payload.project && typeof payload.project.person === 'string' && payload.project.person) || 'you';
 
   Object.assign(H.lib, {
     STATUS_WORDS, statusOf, statusWord, progressOf, goalCards, stepChips, goalStatus, cardMarks, cardIdOf, goalTouches, touchesOf,
     blockedGoalIds, blockedStepIds, dateWords, decidedBy, rulingsFor, approvalsFor, reviewed, itemOf, stepsOf, timeZoneOf, personOf,
+    prStack, stepsForPr,
   });
 
   // ---------- small page helpers the hub's parts share ----------
@@ -378,8 +393,10 @@
     if (!p || typeof SC.markCards !== 'function') return;
     const marks = cardMarks(p, reviewed(p, H.selection));
     const sel = H.selection;
-    if (sel && (sel.kind === 'goal' || sel.kind === 'step')) {
-      for (const ref of touchesOf(p.plan, sel.kind, sel.id)) {
+    if (sel && (sel.kind === 'goal' || sel.kind === 'step' || sel.kind === 'pr')) {
+      // a pull request lights the cards of the steps that name it
+      const refs = sel.kind === 'pr' ? [...new Set(stepsForPr(p, sel.id).flatMap((id) => touchesOf(p.plan, 'step', id)))] : touchesOf(p.plan, sel.kind, sel.id);
+      for (const ref of refs) {
         const id = cardIdOf(p, ref);
         if (!id) continue;
         if (!has(marks, id)) marks[id] = [];

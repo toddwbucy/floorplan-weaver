@@ -162,6 +162,8 @@ test('blocker: failing checks on a linked pull request', () => {
   const p = plan([step('a'), step('b')]);
   const prs = { a: [{ open: true, checks: 'failing' }], b: [{ open: true, checks: 'passing' }] };
   assert.deepEqual(findBlockers({ plan: p, prs, openQuestions: [], today: TODAY, stuckDays: 3 }).map((b) => [b.step, b.kind]), [['a', 'checks']]);
+  // a merged or closed pull request's failing checks hold nothing up
+  assert.deepEqual(findBlockers({ plan: p, prs: { a: [{ open: false, checks: 'failing' }] }, openQuestions: [], today: TODAY, stuckDays: 3 }), []);
 });
 
 test('blocker: in progress while a step it waits on is not done', () => {

@@ -17,7 +17,7 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
  * Starts `node hub/server.mjs` on a random port with a fresh state folder holding `projects`
  * ([{ name, root, settings }], settings merged over the defaults) and, when given, the hub's own `settings`
  * (settings.json), runs fn(hub), then stops everything.
- * The hub's alacritty and claude are always stand-ins in a temp folder: `programs` (from fakePrograms())
+ * The hub's alacritty, claude and gh are always stand-ins in a temp folder: `programs` (from fakePrograms())
  * when given, else a fresh set made and removed here. A hub started here never runs the real ones.
  * Its CLAUDE_CONFIG_DIR is always a folder inside the temp state folder (hub.claudeDir), so it never reads ~/.claude.
  * hub: { url, token, pageKey, stateDir, claudeDir, env, programs, out(), get(path, { headers }), post(path, body, { page, headers }) }.
@@ -92,15 +92,15 @@ export async function withHub(fn, { projects = [], settings = null, programs = n
 // ---------- stand-ins for the hub's programs ----------
 
 // each program's FLOORPLAN_ setting and the stand-in that plays it
-const FAKE = { alacritty: ['FLOORPLAN_ALACRITTY', 'fake-alacritty.mjs'], claude: ['FLOORPLAN_CLAUDE', 'fake-claude-chat.mjs'] };
+const FAKE = { alacritty: ['FLOORPLAN_ALACRITTY', 'fake-alacritty.mjs'], claude: ['FLOORPLAN_CLAUDE', 'fake-claude-chat.mjs'], gh: ['FLOORPLAN_GH', 'fake-gh.mjs'] };
 const shellQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
 /**
- * Makes a temp folder with an executable stand-in for alacritty and claude (tests/fixtures/fake-alacritty.mjs and
- * fake-claude-chat.mjs run by Node), each recording what it was given there. Returns { dir, env (the FLOORPLAN_
+ * Makes a temp folder with an executable stand-in for alacritty, claude and gh (tests/fixtures/fake-alacritty.mjs,
+ * fake-claude-chat.mjs and fake-gh.mjs run by Node), each recording what it was given there. Returns { dir, env (the FLOORPLAN_
  * settings that point the hub at them), calls(program) -> [argv], cwds() -> [claude's working directory per start],
  * stdin() -> [each line written to claude, as written], pids() -> [claude's process id per start], hold(on) (keeps the stand-in Alacritty's window open while on),
- * cleanup() }.
+ * setPrs({ "owner/name": [gh's JSON items] }), setGhMode('ok'|'signed-out'|'fail'|'sleep'), cleanup() }.
  */
 export function fakePrograms() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-fake-programs-'));
@@ -120,11 +120,13 @@ export function fakePrograms() {
     stdin: () => lines(path.join(dir, 'claude-stdin.log')),
     pids: () => lines(path.join(dir, 'claude-pid.log')),
     hold: (on) => { const f = path.join(dir, 'alacritty-hold'); if (on) fs.writeFileSync(f, ''); else fs.rmSync(f, { force: true }); },
+    setPrs: (byRepo) => fs.writeFileSync(path.join(dir, 'gh-prs.json'), JSON.stringify(byRepo)),
+    setGhMode: (mode) => fs.writeFileSync(path.join(dir, 'gh-mode'), String(mode)),
     cleanup,
   };
 }
 
-/** Fails unless both alacritty and claude (in an env of FLOORPLAN_ settings, or PROGRAMS) point into dir, a temp folder. */
+/** Fails unless every one of alacritty, claude and gh (in an env of FLOORPLAN_ settings, or PROGRAMS) points into dir, a temp folder. */
 export function assertFakePrograms(given, dir) {
   const tmp = fs.realpathSync(os.tmpdir());
   const inside = (p, d) => { const r = path.relative(d, p); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };

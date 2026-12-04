@@ -1,6 +1,6 @@
 // The hub's link to its own server, for a map page opened through the hub (window.FLOORPLAN_HUB is set by the
 // hub when it serves the page). It reads the project's payload, keeps it fresh from the project's events stream,
-// holds the one selection every column shares, and sends Approve, Decline and Undo with the page key. The same
+// holds the one selection every column shares, and sends Approve, Decline, Undo and Refresh with the page key. The same
 // stream's session events (chat and history) are passed on as FloorplanHub events of those names.
 // Opened without the hub (a map from open.mjs) it does nothing at all: no requests, no window.FloorplanHub.
 (() => {
@@ -31,6 +31,8 @@
     decline: (id) => send('decline', { id }),
     /** rulingId: the ruling this Undo is for; the hub refuses when a newer one came after it */
     undo: (rulingId) => send('undo', typeof rulingId === 'string' ? { ruling: rulingId } : {}),
+    /** reads the project's pull requests from GitHub again; the fresh payload comes on the events stream */
+    refresh: () => send('refresh', {}),
     lib: {},
   };
   window.FloorplanHub = hub;
@@ -43,7 +45,7 @@
   };
   const trouble = (message) => { hub.problem = String(message); emit('problem', hub.problem); };
 
-  // Approve, Decline and Undo: the answer is { ok: true } or { ok: false, problems | error }, never a throw
+  // Approve, Decline, Undo and Refresh: the answer is { ok: true } or { ok: false, problems | error }, never a throw
   async function send(action, body) {
     try {
       const r = await fetch(API + '/' + action, {

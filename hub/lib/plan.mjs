@@ -11,6 +11,7 @@ export const STATUS_WORDS = {
 
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const KINDS = { goal: 'goals', step: 'steps' };
 
 export function emptyPlan() {
@@ -65,6 +66,10 @@ export function validatePlan(plan) {
     }
     if (s.touches !== undefined) {
       if (!Array.isArray(s.touches) || s.touches.some((t) => typeof t !== 'string')) problems.push(`Step ${s.id}: "touches" must be a list of file or folder names`);
+    }
+    if (s.prs !== undefined) {
+      const ok = Array.isArray(s.prs) && s.prs.every((p) => isObj(p) && typeof p.repo === 'string' && REPO_RE.test(p.repo) && Number.isInteger(p.number) && p.number > 0);
+      if (!ok) problems.push(`Step ${s.id}: "prs" must be a list of pull requests, each { "repo": "owner/name", "number": 12 }`);
     }
     if (s.history !== undefined) {
       if (!isObj(s.history)) problems.push(`Step ${s.id}: the history must be a set of dates and statuses`);

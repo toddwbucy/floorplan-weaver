@@ -103,7 +103,7 @@ test('it never reaches the internet: every request goes to the map\'s own local 
 
 test('it runs a fixed list of programs, and never through a shell', () => {
   const importers = find(/from\s+['"](?:node:)?child_process['"]/).map((x) => x.file).sort();
-  assert.deepEqual(importers, ['assets/serve.mjs', 'hub/lib/chat.mjs', 'hub/lib/maps.mjs', 'hub/lib/programs.mjs', 'hub/lib/projects.mjs', 'hub/lib/sessions.mjs', 'hub/server.mjs', 'scripts/lib/common.mjs', 'scripts/open.mjs', 'scripts/refresh.mjs'], `files that start programs. ${UPDATE}`);
+  assert.deepEqual(importers, ['assets/serve.mjs', 'hub/lib/chat.mjs', 'hub/lib/github.mjs', 'hub/lib/maps.mjs', 'hub/lib/programs.mjs', 'hub/lib/projects.mjs', 'hub/lib/sessions.mjs', 'hub/server.mjs', 'scripts/lib/common.mjs', 'scripts/open.mjs', 'scripts/refresh.mjs'], `files that start programs. ${UPDATE}`);
   // only spawn and execFileSync, which take a program and its arguments (regex .exec() is text matching)
   const names = find(/import\s*\{([^}]*)\}\s*from\s+['"](?:node:)?child_process['"]/).flatMap((x) => x.m[1].split(',').map((n) => n.trim()));
   assert.deepEqual([...new Set(names)].sort(), ['execFileSync', 'spawn'], `child_process functions used. ${UPDATE}`);
@@ -149,6 +149,17 @@ test('it runs a fixed list of programs, and never through a shell', () => {
   const gitCalls = starts.filter((s) => s.prog === 'PROGRAMS.git');
   assert.equal(gitCalls.length, 1, `one git call in the hub. ${UPDATE}`);
   for (const c of gitCalls) assert.match(read(path.join(HUB, c.file.slice('hub/'.length))).split('\n')[c.line - 1], /execFileSync\(PROGRAMS\.git, \['-C', \w+, 'remote', 'get-url', 'origin'\],/, `git only reads the origin's address. ${UPDATE}`);
+  // gh in the hub: only from the module that reads pull requests, once, and only for commands that read
+  assert.deepEqual(uses('gh'), ['hub/lib/github.mjs'], `gh is started only from hub/lib/github.mjs. ${UPDATE}`);
+  const ghCalls = starts.filter((s) => s.prog === 'PROGRAMS.gh');
+  assert.equal(ghCalls.length, 1, `one gh call in the hub. ${UPDATE}`);
+  const github = read(path.join(HUB, 'lib', 'github.mjs'));
+  assert.match(github.split('\n')[ghCalls[0].line - 1], /spawn\(PROGRAMS\.gh, args, \{/, `gh gets the checked argument list. ${UPDATE}`);
+  assert.match(github, /^const READ_ONLY = \[\['pr', 'list'\], \['pr', 'view'\], \['auth', 'status'\]\];$/m, `gh's commands: pr list, pr view, auth status. ${UPDATE}`);
+  assert.match(github, /if \(!Array\.isArray\(args\) \|\| !READ_ONLY\.some\(/, `gh's arguments are checked against the read-only commands before it starts. ${UPDATE}`);
+  const ghRuns = [...github.matchAll(/\brunGh\(\s*\[([^\]]*)/g)].map((m) => m[1].split(',').slice(0, 2).map((x) => x.trim()).join(' '));
+  assert.ok(ghRuns.length >= 1, 'found the gh commands');
+  for (const r of ghRuns) assert.ok(["'pr' 'list'", "'pr' 'view'", "'auth' 'status'"].includes(r), `gh ${r}: only pr list, pr view or auth status. ${UPDATE}`);
   // the hub starts each map server with Node and the map's own server from this clone
   assert.match(read(path.join(HUB, 'lib', 'maps.mjs')), /spawn\(process\.execPath, \[SERVE, /);
   assert.match(read(path.join(SKILL, 'scripts', 'refresh.mjs')), /const node = process\.execPath;/);

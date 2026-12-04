@@ -20,7 +20,8 @@ export function findBlockers({ plan, prs, openQuestions, today, stuckDays, timeZ
       if ((q.changes || []).some((c) => c && c.kind === 'step' && c.id === s.id)) add('question', `Question ${q.id} proposes a change to step ${s.id} and is not decided yet.`, localDate(q.asked));
     }
 
-    if (((prs || {})[s.id] || []).some((p) => p && p.checks === 'failing')) add('checks', `A pull request for step ${s.id} has failing checks.`);
+    // prs: { [stepId]: [{ open, checks }] }, the step's linked pull requests; only an open one holds it up
+    if (((prs || {})[s.id] || []).some((p) => p && p.open && p.checks === 'failing')) add('checks', `A pull request for step ${s.id} has failing checks.`);
 
     if (ACTIVE.has(status)) {
       const open = (s.waitsOn || []).filter((w) => byId.has(w) && statusOf(byId.get(w)).status !== 'done');

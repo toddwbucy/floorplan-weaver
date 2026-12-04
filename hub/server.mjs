@@ -17,9 +17,10 @@ import { fileURLToPath } from 'node:url';
 import { scriptJson, withPolicy } from '../skills/floorplan/assets/page-safety.mjs';
 import { stateDir, projectDir, listProjects, readJson, writeJsonAtomic } from './lib/state.mjs';
 import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setAssistant } from './lib/record.mjs';
-import { statusOf, STATUS_WORDS } from './lib/plan.mjs';
+import { statusOf, STATUS_WORDS, today as dateIn } from './lib/plan.mjs';
 import { loadMap } from './lib/maplookup.mjs';
-import { computeProject } from './lib/computed.mjs';
+import { computeProject, pullRequests, prsByStep } from './lib/computed.mjs';
+import { fetchPrs, repoNames } from './lib/github.mjs';
 import { configureMaps, forward, hasMap, graphFile, stopAll, stopAllNow } from './lib/maps.mjs';
 import { newProject, listFolders } from './lib/projects.mjs';
 import { openChat, chatFor, stopAllChats, stopAllChatsNow } from './lib/chat.mjs';
@@ -36,6 +37,9 @@ const SERVER_FILE = path.join(STATE, 'server.json');
 const wantPort = Number(opt('port', 4370));
 if (!Number.isInteger(wantPort) || wantPort < 1 || wantPort > 65535) { console.error('The port must be a whole number from 1 to 65535.'); process.exit(1); }
 const DEBOUNCE = 300;
+const PR_EVERY = 15 * 60 * 1000; // GitHub is read for every project this often, and when the page asks
+const PR_DAYS = 14; // the strip's two weeks
+const PR_FRESH = 60 * 1000; // a page that connects within this long of the last read does not read again
 
 const token = crypto.randomBytes(16).toString('hex');
 const pageKey = crypto.randomBytes(16).toString('hex');
@@ -106,7 +110,54 @@ function mapFor(root) {
   return map;
 }
 
-const payloadFor = (name) => computeProject(name, { map: mapFor(settingsOf(name).root), prs: {}, documents: [] }, env);
+// ---------- pull requests: read from GitHub with gh, kept in memory, one read at a time per project ----------
+const pulls = new Map(); // name -> { repos: { [repo]: { status, message?, items } }, running: Promise|null, at: ms }
+const prsOf = (name) => (pulls.get(name) || {}).repos || {};
+
+/** The day 14 days before today in the project's time zone, YYYY-MM-DD. */
+function sinceFor(settings) {
+  const today = dateIn(settings.timeZone || 'America/Chicago');
+  return new Date(Date.parse(`${today}T00:00:00Z`) - PR_DAYS * 86400000).toISOString().slice(0, 10);
+}
+
+/**
+ * refreshPrs(name) -> Promise<{ ok, error? }>: reads each of the project's repositories again. A read that fails
+ * keeps the last good list with the new status. Open pages get a fresh payload afterwards.
+ */
+function refreshPrs(name) {
+  let entry = pulls.get(name);
+  if (!entry) { entry = { repos: {}, running: null, at: 0 }; pulls.set(name, entry); }
+  if (entry.running) return entry.running;
+  entry.running = (async () => {
+    let settings;
+    try { settings = settingsOf(name); } catch (e) { return { ok: false, error: e.message }; }
+    const since = sinceFor(settings);
+    const names = repoNames(settings);
+    const read = await Promise.all(names.map((repo) => fetchPrs(repo, { since }).catch((e) => ({ status: 'error', message: e.message, items: [] }))));
+    const next = {};
+    names.forEach((repo, i) => {
+      const got = read[i];
+      const last = entry.repos[repo];
+      next[repo] = got.status === 'ok' ? got : { ...got, items: last ? last.items : [] };
+    });
+    entry.repos = next;
+    entry.at = Date.now();
+    return { ok: true };
+  })().finally(() => {
+    entry.running = null;
+    const s = streams.get(name);
+    if (s) changed(s, name);
+  });
+  return entry.running;
+}
+
+function refreshAll() {
+  for (const name of listProjects(env)) {
+    if (projectExists(name)) refreshPrs(name).catch((e) => console.error(`Pull requests for ${name} could not be read: ${e.message}`));
+  }
+}
+
+const payloadFor = (name) => computeProject(name, { map: mapFor(settingsOf(name).root), prs: prsOf(name), documents: [] }, env);
 
 // ---------- live events: one set of watches per project with an open stream ----------
 // The same stream carries the plan, the session's chat (chat.mjs) and the conversation's history (read from
@@ -178,6 +229,9 @@ async function openStream(req, res, name) {
     streams.set(name, s);
     armDir(s, name);
     armGraph(s, name);
+    // the first page of a project reads its pull requests, unless they were read a moment ago
+    const entry = pulls.get(name);
+    if (!entry || (!entry.running && Date.now() - entry.at > PR_FRESH)) refreshPrs(name).catch(() => {});
   }
   s.clients.add(res);
   res.chatReady = false; // the chat's events reach this page once it has had the chat as it is (below)
@@ -273,7 +327,11 @@ const MAX_BODY = 1024 * 1024;
 const WRITES = {
   questions: { page: false, run: (name, b) => askQuestion(name, { question: b.question, recommendation: b.recommendation, changes: b.changes, by: b.by }, env) },
   status: { page: false, run: (name, b) => setStatus(name, { step: b.step, status: b.status, note: b.note }, env) },
-  approve: { page: true, run: (name, b, settings) => approve(name, { id: b.id, note: b.note }, { map: loadMap(settings.root), prs: {} }, env) },
+  approve: { page: true, run: async (name, b, settings) => {
+    const { plan } = await readRecord(name, env);
+    const prs = prsByStep(plan, pullRequests(settings, prsOf(name), plan, settings.timeZone || 'America/Chicago'));
+    return approve(name, { id: b.id, note: b.note }, { map: loadMap(settings.root), prs }, env);
+  } },
   decline: { page: true, run: (name, b) => decline(name, { id: b.id }, env) },
   undo: { page: true, run: (name, b) => undoLast(name, { ruling: typeof b.ruling === 'string' ? b.ruling : undefined }, env) },
   // off means nothing runs Claude Code for the project: its chat process is stopped too, and its open questions dropped
@@ -288,6 +346,8 @@ const WRITES = {
   'chat/send': { page: true, run: (name, b) => chatOf(name).send(b.text, b.refs) },
   'chat/answer': { page: true, run: (name, b) => chatOf(name).answer(b.requestId, { behavior: b.behavior, message: b.message, suggestion: b.suggestion }) },
   'chat/stop': { page: true, run: (name) => chatOf(name).interrupt() },
+  // read the project's pull requests from GitHub now; the answer comes once they are read
+  refresh: { page: true, run: (name) => refreshPrs(name) },
   // Continue in a terminal
   window: { page: true, run: (name) => chatOf(name).continueInTerminal() },
 };
@@ -439,6 +499,9 @@ server.on('listening', () => {
   process.on('exit', () => { stopAllNow(); stopAllChatsNow(); forget(); });
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, leave);
   console.log(`Hub: ${u}`);
+  // pull requests: read once now, without holding up the start, then every 15 minutes
+  setTimeout(refreshAll, 0);
+  setInterval(refreshAll, PR_EVERY).unref();
   if (!has('no-open')) {
     const opener = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', u]] : process.platform === 'darwin' ? ['open', [u]] : ['xdg-open', [u]];
     try { const c = spawn(opener[0], opener[1], { stdio: 'ignore', detached: true }); c.on('error', () => {}); c.unref(); } catch { /* no browser to open */ }

@@ -3,7 +3,8 @@
 // optional note (it becomes the ruling's answer) before it is sent; after it, Undo stays in the approval's place
 // for 30 seconds. Review on map selects the approval: a banner over the map names it a proposal and counts
 // what it changes, and the map marks the cards (ui/72-hub-goalrow.js). A standing banner says when the plan
-// file was changed outside a ruling or has a problem. Cards are built per kind; a later part adds pull requests.
+// file was changed outside a ruling or has a problem. Cards are built per kind: a decision, or a pull request into
+// main (shown, not merged: stage one reads GitHub and never writes to it, so its Approve is disabled with the reason).
 (() => {
   const H = window.FloorplanHub;
   const SC = window.Floorplan;
@@ -31,6 +32,15 @@
     .hub-mk.hub-hold { background: var(--warn-bg); color: var(--warn-text); border-color: transparent; }
     .hub-mk.hub-hold::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
     .hub-mk.hub-absent { background: transparent; border-style: dashed; }
+    .hub-mk.hub-ok { background: var(--ok-bg); color: var(--ok-text); border-color: transparent; }
+    .hub-mk.hub-fail { background: var(--fail-bg); color: var(--err-text); border-color: transparent; }
+    .hub-mk.hub-ok::before, .hub-mk.hub-fail::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+    .hub-appr .hub-mono { font-family: var(--mono); font-size: 15px; color: var(--text); }
+    .hub-appr a.btn { text-decoration: none; display: inline-flex; align-items: center; }
+    .hub-appr a.btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+    .hub-appr dd > .hub-mk { align-self: flex-start; }
+    .hub-appr .hub-child .hub-mk { white-space: normal; height: auto; min-height: 28px; max-width: 100%; }
+    .hub-appr .hub-child { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 0; padding: 10px 12px; border-left: 2px solid var(--hair-2); background: var(--surface); border-radius: var(--r-ctl); }
     .hub-appr .hub-asked { margin-left: auto; font-size: 14px; color: var(--text-2); }
     .hub-appr label { font-size: 15px; color: var(--text-2); }
     .hub-appr textarea { width: 100%; min-height: 72px; box-sizing: border-box; resize: vertical; padding: 10px 12px; border-radius: var(--r-ctl); border: 1px solid var(--hair-2); background: var(--surface); color: var(--text); font: inherit; font-size: 17px; }
@@ -168,8 +178,66 @@
     card.appendChild(make('p', 'hub-note', `Approve records a ruling: Decided by ${L.personOf(payload)}, with the date.`));
     return card;
   }
-  // kind -> card builder; pull requests into main are added by a later part
-  const BUILDERS = { decision: decisionCard };
+  // a pull request into main: shown with its review and checks; merging from the hub waits for write access
+  const NO_WRITE = 'Merging from the hub needs write access to GitHub, which stage one does not have';
+  const REVIEW_MARK = { approved: 'hub-ok', 'changes requested': 'hub-fail', waiting: 'hub-hold', none: 'hub-absent' };
+  const CHECK_MARK = { passing: 'hub-ok', failing: 'hub-fail', pending: 'hub-hold', none: 'hub-absent' };
+  const statusMark = (word, table) => make('span', 'hub-mk ' + (Object.prototype.hasOwnProperty.call(table, word) ? table[word] : 'hub-absent'), String(word || 'none'));
+  // only an address on GitHub becomes a link
+  const githubUrl = (u) => (typeof u === 'string' && /^https:\/\/github\.com\/[^\s"'<>]+$/.test(u) ? u : null);
+  function mergeCard(a, payload) {
+    const selected = !!(H.selection && H.selection.kind === 'pr' && H.selection.id === a.id);
+    const card = make('article', 'hub-appr' + (selected ? ' hub-sel' : ''));
+    card.dataset.approval = a.id;
+    const top = make('div', 'hub-row');
+    top.append(make('span', 'hub-mk', 'pull request'), make('span', 'hub-mono', `${String(a.repo || '')} #${String(a.number)}`), make('span', 'hub-mk', 'into main'));
+    const opened = L.dateWords(a.opened, L.timeZoneOf(payload));
+    if (opened) top.appendChild(make('span', 'hub-asked', `Opened ${opened}`));
+    card.append(top, make('h3', '', String(a.title || `Pull request #${a.number}`)));
+    const steps = list(a.steps).map((id) => L.itemOf(payload && payload.plan, 'step', id)).filter(Boolean);
+    if (steps.length) card.appendChild(make('p', 'hub-what', `For ${steps.length === 1 ? 'step' : 'steps'}: ${steps.map((s) => String(s.title || s.id)).join('; ')}.`));
+
+    const dl = make('dl');
+    const review = make('dd'); review.appendChild(statusMark(a.review, REVIEW_MARK));
+    const checks = make('dd'); checks.appendChild(statusMark(a.checks, CHECK_MARK));
+    dl.append(make('dt', '', 'Review'), review, make('dt', '', 'Checks'), checks);
+    card.appendChild(dl);
+
+    const acts = make('div', 'hub-acts');
+    const approve = button('Approve', 'primary', () => {});
+    approve.disabled = true;
+    approve.title = NO_WRITE;
+    const review2 = button('Review on map', 'soft', () => H.select(selected ? null : { kind: 'pr', id: a.id, label: String(a.title || a.id) }));
+    review2.setAttribute('aria-pressed', String(selected));
+    acts.append(approve, review2);
+    const url = githubUrl(a.url);
+    if (url) {
+      const link = make('a', 'btn', 'Open on GitHub');
+      link.setAttribute('href', url);
+      link.setAttribute('target', '_blank');
+      link.setAttribute('rel', 'noopener noreferrer');
+      acts.appendChild(link);
+    }
+    card.appendChild(acts);
+    card.appendChild(make('p', 'hub-note', NO_WRITE + '.'));
+
+    for (const c of list(a.stacked)) {
+      const child = make('div', 'hub-child');
+      const row = make('div', 'hub-row');
+      row.append(make('span', 'hub-mono', `#${String(c.number)} ${String(c.title || '')}`), make('span', 'hub-mk hub-hold', 'Stacked: merges into its base, not into main'));
+      child.appendChild(row);
+      const marks = make('div', 'hub-row');
+      marks.append(statusMark(c.review, REVIEW_MARK), statusMark(c.checks, CHECK_MARK));
+      if (c.draft) marks.appendChild(make('span', 'hub-mk', 'draft'));
+      child.appendChild(marks);
+      child.appendChild(make('p', 'hub-note', `No merge button. It lands with #${String(a.number)}.`));
+      card.appendChild(child);
+    }
+    return card;
+  }
+
+  // kind -> card builder
+  const BUILDERS = { decision: decisionCard, merge: mergeCard };
   L.approvalBuilders = BUILDERS;
 
   async function send(a, note) {

@@ -51,9 +51,12 @@
   const isSel = (kind, id) => !!(H.selection && H.selection.kind === kind && H.selection.id === id);
   const pick = (kind, id, label) => H.select(isSel(kind, id) ? null : { kind, id, label });
 
-  function stepRow(step, n, payload) {
+  // the steps lit by a selected pull request (a bar on the strip, or a merge card's Review on map)
+  const prSteps = (payload) => new Set(H.selection && H.selection.kind === 'pr' && L.stepsForPr ? L.stepsForPr(payload, H.selection.id) : []);
+
+  function stepRow(step, n, payload, lit) {
     const row = make('li');
-    const b = make('button', 'hub-step' + (isSel('step', step.id) ? ' hub-sel' : ''));
+    const b = make('button', 'hub-step' + (isSel('step', step.id) || lit.has(step.id) ? ' hub-sel' : ''));
     b.type = 'button';
     b.setAttribute('aria-pressed', String(isSel('step', step.id)));
     const t = make('span', 'hub-t');
@@ -70,18 +73,21 @@
   function draw(force) {
     if (!body) return;
     const p = H.payload;
-    const key = JSON.stringify([p && p.plan && { goals: p.plan.goals, steps: p.plan.steps }, p && p.blockers, p && p.approvals && p.approvals.map((a) => [a.id, a.changes]), H.selection, [...toggled]]);
+    const key = JSON.stringify([p && p.plan && { goals: p.plan.goals, steps: p.plan.steps }, p && p.blockers, p && p.approvals && p.approvals.map((a) => [a.id, a.changes]), H.selection, [...toggled], p && [...prSteps(p)]]);
     if (!force && key === drawn) return;
     drawn = key;
     const cards = p ? L.goalCards(p) : [];
     if (!cards.length) { body.replaceChildren(...(emptyLine ? [emptyLine] : [])); return; }
     const selStep = H.selection && H.selection.kind === 'step' ? L.itemOf(p.plan, 'step', H.selection.id) : null;
+    const lit = prSteps(p);
     body.replaceChildren(...cards.map((c) => {
       const steps = L.stepsOf(p.plan, c.id);
       const waiting = L.approvalsFor(p, 'goal', c.id);
-      const needs = c.blocked || waiting.length > 0;
+      const hasLit = steps.some((s) => lit.has(s.id));
+      // a goal opens by itself when it needs you, or when a selected pull request lights one of its steps
+      const needs = c.blocked || waiting.length > 0 || hasLit;
       const open = toggled.has(c.id) ? toggled.get(c.id) : needs;
-      const card = make('article', 'hub-gcard' + (c.blocked ? ' hub-blocked' : '') + (isSel('goal', c.id) || (selStep && selStep.goal === c.id) ? ' hub-sel' : ''));
+      const card = make('article', 'hub-gcard' + (c.blocked ? ' hub-blocked' : '') + (isSel('goal', c.id) || (selStep && selStep.goal === c.id) || hasLit ? ' hub-sel' : ''));
       card.dataset.goal = c.id;
       const head = make('div', 'hub-gh');
       const name = button(c.title, 'hub-gname', () => pick('goal', c.id, c.title));
@@ -101,7 +107,7 @@
       if (waiting.length) card.appendChild(make('p', 'hub-waits', waiting.length === 1 ? '1 approval waits on this goal.' : `${waiting.length} approvals wait on this goal.`));
       if (steps.length) {
         const ul = make('ul', 'hub-steps');
-        steps.forEach((s, i) => ul.appendChild(stepRow(s, i + 1, p)));
+        steps.forEach((s, i) => ul.appendChild(stepRow(s, i + 1, p, lit)));
         card.appendChild(ul);
         const acts = make('div', 'hub-acts');
         acts.appendChild(toggle);
