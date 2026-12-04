@@ -21,11 +21,12 @@ function queued(name, fn) {
 
 const files = (name, env) => {
   const dir = projectDir(name, env);
-  return { dir, hub: path.join(dir, 'hub.json'), plan: path.join(dir, 'plan.json'), questions: path.join(dir, 'questions.json'), written: path.join(dir, '.written'), history: path.join(dir, '.history') };
+  return { dir, hub: path.join(dir, 'hub.json'), plan: path.join(dir, 'plan.json'), questions: path.join(dir, 'questions.json'), written: path.join(dir, '.written'), baseline: path.join(dir, '.written.json'), history: path.join(dir, '.history') };
 };
 
-const sha = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const exists = (file) => fs.existsSync(file);
+const hashText = (text) => crypto.createHash('sha256').update(text).digest('hex');
+const sha = (file) => hashText(fs.readFileSync(file));
 const uniqueId = (prefix, taken) => {
   const base = `${prefix}-${Date.now().toString(36)}`;
   let id = base, n = 2;
@@ -33,25 +34,37 @@ const uniqueId = (prefix, taken) => {
   return id;
 };
 const readQuestions = (f) => (exists(f.questions) ? readJson(f.questions) : []);
-const noteWritten = (f) => fs.writeFileSync(f.written, sha(f.plan) + '\n', { mode: 0o600 });
+const lastHash = (f) => (exists(f.written) ? fs.readFileSync(f.written, 'utf8').trim() : null);
 
-// Newest snapshot's plan, or null.
-function newestSnapshot(f) {
-  let names;
-  try { names = fs.readdirSync(f.history); } catch { return null; }
-  names.sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0));
-  for (const n of names.reverse()) {
-    try {
-      const plan = readJson(path.join(f.history, n, 'plan.json'));
-      if (!validatePlan(plan).length) return { name: n, plan };
-    } catch { /* try an older one */ }
-  }
-  return null;
+// Write plan.json, keep an exact copy as the baseline (.written.json), and note the hash of the text written.
+function writePlan(f, plan) {
+  const text = JSON.stringify(plan, null, 2) + '\n';
+  writeJsonAtomic(f.plan, plan);
+  writeJsonAtomic(f.baseline, plan);
+  fs.writeFileSync(f.written, hashText(text) + '\n', { mode: 0o600 });
 }
 
-// Read plan.json: { plan, problems, exists }. A bad file gives the last good plan and says why.
+// The plan as the hub last wrote it, or null.
+function readBaseline(f) {
+  try {
+    const plan = readJson(f.baseline);
+    return validatePlan(plan).length ? null : plan;
+  } catch { return null; }
+}
+
+const snapshotPlan = (f, snap) => {
+  try {
+    const plan = readJson(path.join(f.history, snap, 'plan.json'));
+    return validatePlan(plan).length ? null : plan;
+  } catch { return null; }
+};
+
+// Read plan.json: { plan, problems, exists, bad }. A bad or missing-after-writing file gives the last written plan and says why.
 function loadPlan(f) {
-  if (!exists(f.plan)) return { plan: emptyPlan(), problems: [], exists: false };
+  if (!exists(f.plan)) {
+    if (!exists(f.written)) return { plan: emptyPlan(), problems: [], exists: false };
+    return { plan: readBaseline(f) || emptyPlan(), problems: ['plan.json is missing, though the hub wrote one before'], exists: false, bad: true };
+  }
   let plan, problems;
   try {
     plan = readJson(f.plan);
@@ -60,8 +73,7 @@ function loadPlan(f) {
     problems = [`plan.json cannot be used: ${e.message}`];
   }
   if (!problems.length) return { plan, problems, exists: true };
-  const good = newestSnapshot(f);
-  return { plan: good ? good.plan : emptyPlan(), problems, exists: true, bad: true };
+  return { plan: readBaseline(f) || emptyPlan(), problems, exists: true, bad: true };
 }
 
 function summarize(diff) {
@@ -74,24 +86,41 @@ function summarize(diff) {
   return parts.join('; ');
 }
 
+// A change made outside a ruling, as words, or null when plan.json is as the hub wrote it.
+function pendingOutside(f, current) {
+  const last = lastHash(f);
+  if (!last || !exists(f.plan) || sha(f.plan) === last) return null;
+  const base = readBaseline(f);
+  return summarize(diffPlans(base || emptyPlan(), current)) || 'The file was rewritten with no change to goals or steps';
+}
+
+const personProblem = (settings) => (typeof settings.person === 'string' && settings.person.trim() ? null : 'hub.json does not say who the person is, so nothing can be recorded');
+const personOf = (settings) => settings.person.trim();
+
 export async function readRecord(name, env = process.env) {
   const f = files(name, env);
   const settings = readJson(f.hub);
   const { plan, problems, bad } = loadPlan(f);
   const questions = readQuestions(f);
   let outside = null;
-  if (!bad && exists(f.plan) && exists(f.written)) {
-    if (sha(f.plan) !== fs.readFileSync(f.written, 'utf8').trim()) {
-      const snap = newestSnapshot(f);
-      outside = { summary: summarize(diffPlans(snap ? snap.plan : emptyPlan(), plan)) || 'The file was rewritten with no change to goals or steps', since: fs.statSync(f.plan).mtime.toISOString() };
-    }
+  if (!bad) {
+    const summary = pendingOutside(f, plan);
+    if (summary) outside = { summary, since: fs.statSync(f.plan).mtime.toISOString() };
   }
   return { settings, plan, questions, problems, outside };
+}
+
+// Reads hub.json fresh and refuses when it does not say who the person is.
+function settingsFor(f) {
+  const settings = readJson(f.hub);
+  return { settings, problem: personProblem(settings) };
 }
 
 export function askQuestion(name, { question, recommendation, changes = [], by = 'Claude Code' } = {}, env = process.env) {
   return queued(name, () => {
     const f = files(name, env);
+    const { problem } = settingsFor(f);
+    if (problem) return { ok: false, problems: [problem] };
     if (typeof question !== 'string' || !question.trim()) return { ok: false, problems: ['The question has no words'] };
     const { plan, problems: planProblems } = loadPlan(f);
     if (planProblems.length) return { ok: false, problems: planProblems };
@@ -107,36 +136,48 @@ export function askQuestion(name, { question, recommendation, changes = [], by =
 
 const touchedBy = (q) => [...new Set((q.changes || []).map((c) => c && c.id).filter(Boolean))];
 
+// The changes as they were written to the plan: a block carries the stamped by and at.
+function stampedChanges(changes, plan) {
+  return (changes || []).map((c) => {
+    if (!c || !c.value || !c.value.block) return c;
+    const item = (plan[c.kind === 'goal' ? 'goals' : 'steps'] || []).find((x) => x.id === c.id);
+    return item && item.block ? { ...c, value: { ...c.value, block: item.block } } : c;
+  });
+}
+
 export function approve(name, { id, note } = {}, ctx, env = process.env) {
   const { map = null, prs = {} } = ctx || {};
   return queued(name, () => {
     const f = files(name, env);
-    const settings = readJson(f.hub);
+    const { settings, problem } = settingsFor(f);
+    if (problem) return { ok: false, problems: [problem] };
     const list = readQuestions(f);
     const q = list.find((x) => x.id === id);
     if (!q) return { ok: false, problems: [`There is no open question ${id}`] };
     const { plan: current, problems: planProblems } = loadPlan(f);
     if (planProblems.length) return { ok: false, problems: planProblems };
     const at = new Date().toISOString();
-    const applied = applyChanges(current, q.changes, { by: settings.person, at });
+    const person = personOf(settings);
+    const applied = applyChanges(current, q.changes, { by: person, at });
     if (applied.problems.length) return { ok: false, problems: applied.problems.map((p) => `${p} (question ${q.id})`) };
     const warnings = findConflicts({
       ratified: current, draft: applied.plan, map, prs, today: today(settings.timeZone),
       otherQuestions: list.filter((x) => x.id !== q.id).map((x) => ({ id: x.id, touchedIds: touchedBy(x) })),
     }).map((c) => c.message);
+    const outside = pendingOutside(f, current);
     const ruling = {
-      id: uniqueId('r', new Set(current.rulings.map((r) => r.id))), at, by: settings.person,
+      id: uniqueId('r', new Set(current.rulings.map((r) => r.id))), at, by: person,
       question: q.question, recommendation: q.recommendation,
-      answer: (typeof note === 'string' && note.trim()) || 'Approved', changes: q.changes, warnings,
+      answer: (typeof note === 'string' && note.trim()) || 'Approved', changes: stampedChanges(q.changes, applied.plan), warnings, outside,
     };
     const next = { ...applied.plan, rulings: [...applied.plan.rulings, ruling] };
     const bad = validatePlan(next);
     if (bad.length) return { ok: false, problems: bad };
-    if (!exists(f.plan)) writeJsonAtomic(f.plan, emptyPlan());
-    takeSnapshot(name, f, env);
-    writeJsonAtomic(f.plan, next);
+    if (!exists(f.plan)) writePlan(f, emptyPlan());
+    const before = takeSnapshot(name, f, env);
+    if (q.changes && q.changes.length) ruling.before = before;
+    writePlan(f, next);
     writeJsonAtomic(f.questions, list.filter((x) => x.id !== q.id));
-    noteWritten(f);
     return { ok: true, ruling };
   });
 }
@@ -152,6 +193,8 @@ function takeSnapshot(name, f, env) {
 export function decline(name, { id } = {}, env = process.env) {
   return queued(name, () => {
     const f = files(name, env);
+    const { problem } = settingsFor(f);
+    if (problem) return { ok: false, problems: [problem] };
     const list = readQuestions(f);
     if (!list.some((x) => x.id === id)) return { ok: false };
     writeJsonAtomic(f.questions, list.filter((x) => x.id !== id));
@@ -159,30 +202,44 @@ export function decline(name, { id } = {}, env = process.env) {
   });
 }
 
+const stamp = (iso, timeZone) => {
+  const d = new Date(iso);
+  const time = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
+  return `${today(timeZone, d)} ${time}`;
+};
+
 export function undoLast(name, env = process.env) {
   return queued(name, () => {
     const f = files(name, env);
-    const settings = readJson(f.hub);
+    const { settings, problem } = settingsFor(f);
+    if (problem) return { ok: false, error: problem };
     const { plan: current, problems } = loadPlan(f);
     if (problems.length) return { ok: false, error: problems.join('; ') };
-    const snap = newestSnapshot(f);
-    if (!snap) return { ok: false, error: 'There is nothing to undo' };
-    const d = diffPlans(current, snap.plan);
+    const undone = new Set(current.rulings.map((r) => r.undoes).filter(Boolean));
+    const target = [...current.rulings].reverse().find((r) => r.before && !undone.has(r.id));
+    if (!target) return { ok: false, error: 'There is no ruling to undo.' };
+    const snap = snapshotPlan(f, target.before);
+    if (!snap) return { ok: false, error: `The saved copy from before that ruling (${target.before}) is gone, so it cannot be undone.` };
+    // goals and steps come back; each step still present keeps its daily log
+    const now = new Map(current.steps.map((s) => [s.id, s]));
+    const steps = snap.steps.map((s) => (now.has(s.id) ? { ...s, history: now.get(s.id).history || {} } : s));
+    const restored = { goals: snap.goals, steps };
+    const d = diffPlans(current, restored);
     const changes = [
       ...d.added.map((x) => ({ op: 'add', kind: x.kind, id: x.id })),
       ...d.changed.map((x) => ({ op: 'update', kind: x.kind, id: x.id, fields: x.fields })),
       ...d.removed.map((x) => ({ op: 'remove', kind: x.kind, id: x.id })),
     ];
     const ruling = {
-      id: uniqueId('r', new Set(current.rulings.map((r) => r.id))), at: new Date().toISOString(), by: settings.person,
-      question: 'Undo the last ruling', answer: 'Undone', changes, warnings: [],
+      id: uniqueId('r', new Set(current.rulings.map((r) => r.id))), at: new Date().toISOString(), by: personOf(settings),
+      question: `Undo the ruling of ${stamp(target.at, settings.timeZone)}: ${target.question}`,
+      answer: 'Undone', undoes: target.id, changes, warnings: [], outside: pendingOutside(f, current),
     };
-    const next = { goals: snap.plan.goals, steps: snap.plan.steps, rulings: [...current.rulings, ruling] };
+    const next = { ...restored, rulings: [...current.rulings, ruling] };
     const bad = validatePlan(next);
     if (bad.length) return { ok: false, error: bad.join('; ') };
     takeSnapshot(name, f, env); // keep what is being undone
-    writeJsonAtomic(f.plan, next);
-    noteWritten(f);
+    writePlan(f, next);
     return { ok: true, ruling };
   });
 }
@@ -190,18 +247,28 @@ export function undoLast(name, env = process.env) {
 export function setStatus(name, { step, status, note, now = new Date() } = {}, env = process.env) {
   return queued(name, () => {
     const f = files(name, env);
-    const settings = readJson(f.hub);
+    const { settings, problem } = settingsFor(f);
+    if (problem) return { ok: false, problems: [problem] };
     if (!STATUSES.includes(status)) return { ok: false, problems: [`"${status}" is not a status (use ${STATUSES.join(', ')})`] };
     const { plan, problems } = loadPlan(f);
     if (problems.length) return { ok: false, problems };
     const s = plan.steps.find((x) => x.id === step);
     if (!s) return { ok: false, problems: [`Step ${step} does not exist`] };
     const n = typeof note === 'string' ? note.trim() : '';
-    s.history = { ...(s.history || {}), [today(settings.timeZone, now)]: n ? `${status} (${n})` : status };
+    const date = today(settings.timeZone, now);
+    const text = n ? `${status} (${n})` : status;
+    const pending = pendingOutside(f, plan);
+    s.history = { ...(s.history || {}), [date]: text };
     const bad = validatePlan(plan);
     if (bad.length) return { ok: false, problems: bad };
+    if (!pending) { writePlan(f, plan); return { ok: true }; }
+    // a hand edit is still waiting for a ruling: the baseline takes the status entry too, so only the hand edit stays flagged
+    const base = readBaseline(f);
     writeJsonAtomic(f.plan, plan);
-    noteWritten(f);
+    if (base) {
+      const bs = base.steps.find((x) => x.id === step);
+      if (bs) { bs.history = { ...(bs.history || {}), [date]: text }; writeJsonAtomic(f.baseline, base); }
+    }
     return { ok: true };
   });
 }
@@ -209,21 +276,25 @@ export function setStatus(name, { step, status, note, now = new Date() } = {}, e
 export function setAssistant(name, { enabled } = {}, env = process.env) {
   return queued(name, () => {
     const f = files(name, env);
-    const settings = readJson(f.hub);
+    const { settings, problem } = settingsFor(f);
+    if (problem) return { ok: false, problems: [problem] };
     const on = enabled === true;
     const at = new Date().toISOString();
+    const person = personOf(settings);
     const { plan, problems } = loadPlan(f);
     if (problems.length) return { ok: false, problems };
     const ruling = {
-      id: uniqueId('r', new Set(plan.rulings.map((r) => r.id))), at, by: settings.person,
+      id: uniqueId('r', new Set(plan.rulings.map((r) => r.id))), at, by: person,
       question: on ? 'Enable Claude Code for this project' : 'Turn Claude Code off for this project',
-      answer: on ? 'Enabled' : 'Turned off', changes: [], warnings: [],
+      answer: on ? 'Enabled' : 'Turned off', changes: [], warnings: [], outside: pendingOutside(f, plan),
     };
+    const next = { ...plan, rulings: [...plan.rulings, ruling] };
+    const bad = validatePlan(next);
+    if (bad.length) return { ok: false, problems: bad };
     const assistant = { ...(settings.assistant || {}), enabled: on };
-    if (on) { assistant.enabledBy = settings.person; assistant.enabledAt = at; }
+    if (on) { assistant.enabledBy = person; assistant.enabledAt = at; }
     // the ruling first: if it fails, the switch stays as it was
-    writeJsonAtomic(f.plan, { ...plan, rulings: [...plan.rulings, ruling] });
-    noteWritten(f);
+    writePlan(f, next);
     writeJsonAtomic(f.hub, { ...settings, assistant });
     return { ok: true, ruling };
   });
