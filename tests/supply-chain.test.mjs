@@ -16,7 +16,8 @@ const allFiles = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: 
   .map((e) => path.relative(dir, path.join(e.parentPath ?? e.path, e.name)).replace(/\\/g, '/'))
   .filter((f) => !/^(\.git|node_modules)\//.test(f));
 const UPDATE = 'If this is intended, update tests/supply-chain.test.mjs and docs/is-it-safe.md together.';
-const rel = (f) => path.relative(SKILL, f).replace(/\\/g, '/');
+const HUB = path.join(REPO, 'hub');
+const rel = (f) => (f.startsWith(HUB + path.sep) ? 'hub/' + path.relative(HUB, f) : path.relative(SKILL, f)).replace(/\\/g, '/');
 const read = (f) => fs.readFileSync(f, 'utf8');
 const json = (p) => JSON.parse(read(path.join(REPO, p)));
 const sha256 = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
@@ -24,7 +25,8 @@ const sha256 = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).dig
 const shipped = allFiles(SKILL).map((f) => path.join(SKILL, f));
 const isVendor = (f) => rel(f).startsWith('assets/vendor/');
 // the code that runs: scripts, the map's server, the page and its add-ons (not the vendored layout engine)
-const code = shipped.filter((f) => /\.(mjs|js|html)$/.test(f) && !isVendor(f));
+const hubFiles = fs.existsSync(HUB) ? allFiles(HUB).map((f) => path.join(HUB, f)) : [];
+const code = [...shipped, ...hubFiles].filter((f) => /\.(mjs|js|html)$/.test(f) && !isVendor(f));
 /** Every match of `re` in the shipped code, as { file, text, line }, skipping comment lines. */
 function find(re) {
   const out = [];
@@ -126,7 +128,9 @@ test('no Ask bar, no waitlist, no account email', () => {
 
 test('no code is downloaded, decoded or built from text at run time', () => {
   assert.deepEqual(find(/(?<![.\w])eval\(/).map((x) => `${x.file}:${x.line}`), [], `eval. ${UPDATE}`);
-  assert.deepEqual(find(/new Function\(/).map((x) => x.file), [], `new Function. ${UPDATE}`);
+  // the hub reads the map's own query code from this clone (never from anywhere else) to look up card references
+  assert.deepEqual(find(/new Function\(/).map((x) => x.file), ['hub/lib/maplookup.mjs'], `new Function. ${UPDATE}`);
+  assert.match(read(path.join(REPO, 'hub', 'lib', 'maplookup.mjs')), /path\.join\(REPO, 'skills', 'floorplan', 'assets', 'graph-query\.js'\)/, `maplookup reads the query code from this clone. ${UPDATE}`);
   assert.deepEqual(find(/\bimport\s*\(/).map((x) => `${x.file}:${x.line}`), [], `dynamic import. ${UPDATE}`);
   assert.deepEqual(find(/from\s+['"](?:node:)?(vm|worker_threads|inspector|wasi)['"]|new Worker\(|WebAssembly\./).map((x) => `${x.file}: ${x.text}`), [], `other ways to run code. ${UPDATE}`);
   // decoding base64: only Health reading the middle of a token it found, to tell what kind of token it is
