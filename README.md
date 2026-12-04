@@ -13,7 +13,6 @@ Claude or Codex reads your codebase and draws an interactive map of it. Every pa
 
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-D97757?style=flat-square)](https://code.claude.com/docs/en/overview)
 [![Codex plugin](https://img.shields.io/badge/Codex-plugin-111?style=flat-square)](docs/codex.md)
-[![Tests](https://img.shields.io/github/actions/workflow/status/haydenschmitty/floorplan/test.yml?branch=main&style=flat-square&label=tests)](https://github.com/haydenschmitty/floorplan/actions/workflows/test.yml)
 [![Version](https://img.shields.io/badge/version-0.11.0-111?style=flat-square)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-111?style=flat-square)](LICENSE)
 [![Node 18+](https://img.shields.io/badge/node-%E2%89%A518-111?style=flat-square)](https://nodejs.org)
@@ -21,21 +20,16 @@ Claude or Codex reads your codebase and draws an interactive map of it. Every pa
 
 <a href="https://trendshift.io/repositories/322616"><img src="https://trendshift.io/api/badge/trendshift/repositories/322616/daily?language=JavaScript" alt="Floorplan on Trendshift" width="250" height="55"></a>
 
-**[Try the live demo](https://haydenschmitty.github.io/floorplan-demo/)** · [Watch the video](https://youtu.be/NTUUzC7L_NQ) · [Install](#install) · [Quick start](#quick-start) · [Compared](#floorplan-archify-or-understand-anything) · [Features](#features) · [See it in action](#see-it-in-action) · [How it works](#how-it-works) · [Docs](docs/README.md) · [FAQ](#faq)
+[Install](#install) · [Quick start](#quick-start) · [Compared](#floorplan-archify-or-understand-anything) · [Features](#features) · [See it in action](#see-it-in-action) · [How it works](#how-it-works) · [Docs](docs/README.md) · [FAQ](#faq)
 
 </div>
 
-<p align="center">
-  <a href="https://youtu.be/NTUUzC7L_NQ"><img src="docs/images/video.jpg" alt="Watch the walkthrough on YouTube: installing Floorplan, then a tour of the map of Brewline, a coffee subscription app" width="100%"></a>
-</p>
-<p align="center"><sub>▶ <a href="https://youtu.be/NTUUzC7L_NQ">Watch the walkthrough</a>: installing Floorplan, then a tour of Brewline, a demo coffee-subscription app built across four repos.</sub></p>
-<p align="center"><b><a href="https://haydenschmitty.github.io/floorplan-demo/">Try the live demo →</a></b> Explore the Brewline map in your browser, no install needed.</p>
 
 ## Why Floorplan?
 
 You built an app, probably with a lot of help from AI, and it works. But ask "what happens when someone checks out?" or "what breaks if I change this?" and the honest answer is *no idea*.
 
-Floorplan gives you the diagram nobody drew. Ask Claude Code or Codex for a floorplan and a few minutes later you have a map you can explore, ask questions on, and keep up to date as you work.
+Floorplan gives you the diagram nobody drew. Ask Claude Code or Codex for a floorplan and a few minutes later you have a map you can explore and keep up to date as you work.
 
 - **For builders:** understand the app you made, in your own words, without reading the code.
 - **For teams:** onboard someone in minutes, from the big picture down to the exact file.
@@ -91,8 +85,8 @@ Pick a page you know and see everything behind it: its parts, the requests it ma
 <tr>
 <td valign="top">
 
-**🧭 Ask the map**<br>
-"How does a refund reach the customer's card?" comes back as an answer plus a mini-map of just the pieces involved, with a step-by-step walkthrough.
+**🧭 Query the map**<br>
+Your agent session can look things up in the map (`floorplan/query.mjs`) before it searches the code from scratch.
 
 </td>
 <td valign="top">
@@ -126,14 +120,8 @@ Floorplan is made for mapping code you already have. It can also start from a PR
 
 ## See it in action
 
-Want to click around yourself? Open the [live demo](https://haydenschmitty.github.io/floorplan-demo/): the real Brewline map beside a scripted conversation, in Claude Code or Codex.
-
 <table>
 <tr>
-<td width="50%" valign="top">
-<img src="docs/images/ask.png" alt="An answer board: the gift subscription traced from the gift page to the friend's inbox, with numbered cards and a written walkthrough">
-<p><b>Ask the map.</b> A real answer, from the Claude Code CLI in 31 seconds. It traced the gift from form to inbox across two repos, and spotted two bugs along the way.</p>
-</td>
 <td width="50%" valign="top">
 <img src="docs/images/screens.png" alt="Everything behind the Gift page: its form, the requests it makes, the server code, the database, Stripe and SendGrid">
 <p><b>Start from a screen.</b> Pick any page and see everything behind it, from the button down to the database and outside services.</p>
@@ -156,7 +144,7 @@ Want to click around yourself? Open the [live demo](https://haydenschmitty.githu
 </td>
 <td valign="top">
 <img src="docs/images/flow.png" alt="A guided flow, step 4 of 6, showing the main server emailing the gift code through SendGrid">
-<p><b>Guided flows.</b> Watch a request travel through the app step by step, or ask for a new one to be traced.</p>
+<p><b>Guided flows.</b> Watch a request travel through the app step by step.</p>
 </td>
 </tr>
 </table>
@@ -174,7 +162,7 @@ claude plugin marketplace add haydenschmitty/floorplan
 claude plugin install floorplan@floorplan
 ```
 
-Start a new session and it's ready. Installing the Claude Code CLI is recommended even if you use the desktop app, because it lets the map's Ask bar read your real code. More in [Getting started](docs/getting-started.md).
+Start a new session and it's ready. More in [Getting started](docs/getting-started.md).
 
 ### Codex
 
@@ -191,7 +179,7 @@ codex plugin marketplace add haydenschmitty/floorplan
 codex plugin add floorplan@floorplan
 ```
 
-Start a new chat and ask for a floorplan, or type `$floorplan`. The map's Ask bar runs on your own Codex sign-in, with no API key. More in [Floorplan in Codex](docs/codex.md).
+Start a new chat and ask for a floorplan, or type `$floorplan`. More in [Floorplan in Codex](docs/codex.md).
 
 ## Quick start
 
@@ -216,13 +204,11 @@ You get a [blueprint](#also-blueprints-for-apps-you-havent-built-yet) of the pla
 
 ### Things to try
 
-| Ask Claude Code or Codex | Ask the map |
-|---|---|
-| "Make me a floorplan of this app" | "What happens when someone places an order?" |
-| "Update the floorplan" | "Where do we talk to Stripe?" |
-| "Fix the important issues from the floorplan's Health check" | "If I change the users table, what breaks?" |
-| "Add a flow showing how a new user signs up" | "Which files handle login?" |
-| "Rewrite the floorplan for developers" | "What did we change for refunds?" |
+- "Make me a floorplan of this app"
+- "Update the floorplan"
+- "Fix the important issues from the floorplan's Health check"
+- "Add a flow showing how a new user signs up"
+- "Rewrite the floorplan for developers"
 | "Export the floorplan so I can send it to the team" | |
 
 ## How it works
@@ -250,9 +236,8 @@ A `floorplan/` folder holding the map. In Claude Code, if you say yes, it also a
 
 - The scan, the map and its small local server all run on your computer. The server only accepts connections from your own machine.
 - No dependencies or install scripts, and the map works offline: its layout engine and fonts are built in.
-- Questions on the map go to your own account, through the Claude Code CLI or Codex, which can read your code but not change it.
 - The Health check never stores or shows secret values, only where they are.
-- No analytics or tracking. The map may ask once whether you'd like an email when Floorplan Cloud launches. Nothing is sent unless you sign up, and then only your email and "just me" or "with my team".
+- No analytics or tracking. The map sends nothing outside your computer.
 
 More in [Privacy and security](docs/privacy-and-security.md). Wondering whether a plugin is safe to install? [Is it safe to install?](docs/is-it-safe.md) lists everything Floorplan does on your computer, how a test checks that on every change, and how to verify your copy.
 
@@ -276,25 +261,19 @@ More in [Privacy and security](docs/privacy-and-security.md). Wondering whether 
 <details>
 <summary><b>Is it safe to install?</b></summary>
 
-Floorplan has no hooks, no MCP servers and no dependencies, downloads nothing, and never runs code from the internet. Its only outside request is the opt-in waitlist. A test checks all of that on every change, and every release lists a fingerprint of each file so you can confirm your installed copy is the real thing. Everything is in [Is it safe to install?](docs/is-it-safe.md).
+Floorplan has no hooks, no MCP servers and no dependencies, downloads nothing, and never runs code from the internet. It makes no outside requests. A test checks all of that on every change, and every release lists a fingerprint of each file so you can confirm your installed copy is the real thing. Everything is in [Is it safe to install?](docs/is-it-safe.md).
 </details>
 
 <details>
 <summary><b>Does my code leave my computer?</b></summary>
 
-Only the way Claude Code and Codex always work: the AI reads the files it needs to describe your app, through your own account. The map itself is a local file and its server only listens on your machine. If you choose to open the map in the Claude app instead, Claude uploads the map (names, descriptions and structure, not your source code) to your private claude.ai account, and asks first. The one thing Floorplan itself ever sends is your email, and only if you sign up for the [Floorplan Cloud waitlist](docs/privacy-and-security.md#floorplan-cloud-waitlist).
+Only the way Claude Code and Codex always work: the AI reads the files it needs to describe your app, through your own account. The map itself is a local file and its server only listens on your machine. If you choose to open the map in the Claude app instead, Claude uploads the map (names, descriptions and structure, not your source code) to your private claude.ai account, and asks first.
 </details>
 
 <details>
 <summary><b>How long does it take, and what does it cost?</b></summary>
 
 A first map takes a few minutes for a small app and longer for a big one, because every file and endpoint gets described. It uses your Claude or ChatGPT plan like any other task. Big projects are split across parallel helpers. Updates re-read only what changed, so they're quick and cheap.
-</details>
-
-<details>
-<summary><b>Do I need a CLI for the Ask bar?</b></summary>
-
-No. The map works without one. The Ask bar answers through the Claude Code CLI or Codex, which can read your real code. Codex's desktop app already includes what it needs. With Claude, without the CLI you can ask from the Claude app instead, using the map alone.
 </details>
 
 <details>
@@ -332,15 +311,6 @@ Yes. Point it at a monorepo, a subfolder of one, or a plain folder that holds se
 
 Archify draws diagrams of anything, and Understand Anything builds a developer's knowledge graph of a codebase. Floorplan maps the app you built, in plain English, and tells you what's risky and what your AI just changed. See [Floorplan, Archify or Understand Anything?](#floorplan-archify-or-understand-anything)
 </details>
-
-## Star history
-
-<a href="https://star-history.com/#haydenschmitty/floorplan&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=haydenschmitty/floorplan&type=Date&theme=dark">
-    <img src="https://api.star-history.com/svg?repos=haydenschmitty/floorplan&type=Date" alt="Floorplan's GitHub stars over time" width="100%">
-  </picture>
-</a>
 
 ## Contributing
 

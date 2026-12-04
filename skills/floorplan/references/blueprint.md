@@ -73,7 +73,7 @@ plan.mjs's "calls to planned endpoints" counts each call; the build's "http" lin
 
 ## Changes from the map
 
-When the map is open through its server (open.mjs), the Ask bar has an **Ask / Change** switch. A change request ("also plan out refunds", "drop the admin page") goes to the same agent, read-only. It replies with the complete updated plan.json and architecture.json, and the server checks them with plan.mjs and build.mjs. If the checks fail, or new files fall under no part, it sends the problems back once. Then it saves the files, redraws the map (open tabs reload), and highlights the new and changed cards as recent work, with **Undo**. The replaced files are kept in `floorplan/.cache/history/`. Each design review item has **Resolve on the map**, which puts a ready request in Change mode: an open question's request ends with "My answer:" for the person to finish, and the agent then removes the question and builds the answer into the plan. Changes you make by hand or through this skill work the same way: edit the files and run refresh.mjs.
+Blueprint changes go to the session through the skill's scripts: edit plan.json and architecture.json (the agent can do it from a request like "also plan out refunds" or "drop the admin page"), run plan.mjs to check them, then refresh.mjs. The map redraws and the new and changed cards show as recent work. Each design review item has a ready request to paste into the session: an open question's request ends with "My answer:" for the person to finish, and the agent then removes the question and builds the answer into the plan.
 
 ## What the design review checks
 

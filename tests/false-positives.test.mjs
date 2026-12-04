@@ -124,11 +124,12 @@ test('the page applies the same rule as the build', () => {
   for (const piece of [`d.severity && d.severity !== issue.severity`, `String(loc).replace(/:[^:]*$/, '')`, `left.get(l.file) || 0`]) assert.ok(ui.includes(piece), piece);
 });
 
-test('a report opens a GitHub issue for the person to send, and carries no code, fix prompt or detail', () => {
+test('a report carries no code, fix prompt or detail, and with no address to send it to the page offers none', () => {
   const ui = fs.readFileSync(new URL('../skills/floorplan/assets/ui/20-health.js', import.meta.url), 'utf8');
   const report = /const reportText = [\s\S]*?\.join\('\\n'\);/.exec(ui)[0];
   assert.ok(!/issue\.(fix|detail|notes)/.test(report), report);
-  assert.ok(/issues\/new/.test(ui));
+  assert.ok(/const ISSUES_URL = null;/.test(ui), 'no address to send a report to');
+  assert.ok(!/https?:\/\/[^'"` )]*issues/.test(ui), 'no issue tracker address in the page');
   assert.ok(!/fetch\([^)]*github/.test(ui), 'the page never sends a report itself');
 });
 
@@ -146,7 +147,7 @@ before(async () => {
   run('build.mjs', root, '--no-claude-md');
   const port = 20000 + Math.floor(Math.random() * 20000);
   server = spawn(process.execPath, [mapFile('serve.mjs'), '--port', String(port), '--no-open'], {
-    cwd: root, env: { ...process.env, FLOORPLAN_CLAUDE: path.join(root, 'no-such-cli'), FLOORPLAN_CODEX: path.join(root, 'no-such-codex') },
+    cwd: root, env: process.env,
   });
   base = await new Promise((resolve, reject) => {
     let out = '';

@@ -1,5 +1,5 @@
 // Export: a copy of the map to share as one HTML file, for people without Claude or Codex. The map's server
-// (serve.mjs) builds it: the same page without the Ask bar, requests for Claude or Codex, or links into this
+// (serve.mjs) builds it: the same page without requests for Claude or Codex, or links into this
 // computer, plus the extras ticked here. Talks to the viewer only through window.Floorplan.
 (() => {
   const SC = window.Floorplan;
@@ -71,7 +71,7 @@
     }
     const m = SC.modal({
       title: 'Export a copy',
-      html: `<p>One HTML file with the whole map, to send to anyone. It opens in any browser with nothing to install, and has no Ask bar.</p>
+      html: `<p>One HTML file with the whole map, to send to anyone. It opens in any browser with nothing to install.</p>
         ${PARTS.length ? `<div class="xp-opts">${PARTS.map((p) => `<label class="xp-opt${p.warn ? ' warn' : ''}"><input type="checkbox" data-xp="${p.id}"${p.on ? ' checked' : ''}><div><b>${h(p.label)}</b><span>${h(p.hint)}</span></div></label>`).join('')}</div>` : ''}
         <p class="xp-note">It shows how ${h(G.project.name)} is put together: every part, file and endpoint, and the names of the functions inside, but not the code itself.</p>
         <div class="xp-err" hidden></div>`,

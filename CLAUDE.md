@@ -29,7 +29,7 @@ node skills/floorplan/scripts/build.mjs /path/to/project   # needs floorplan/arc
 node skills/floorplan/scripts/open.mjs /path/to/project
 ```
 
-Every script takes the codebase root as its first argument. With `--json`, a script writes one JSON object to stdout and its notes to stderr. `FLOORPLAN_UNATTENDED=1` keeps every write inside `floorplan/`. To test either agent's map from anywhere, use `--agent claude|codex|none` on build.mjs (or `FLOORPLAN_AGENT`) and `--engine claude|codex` on serve.mjs.
+Every script takes the codebase root as its first argument. With `--json`, a script writes one JSON object to stdout and its notes to stderr. `FLOORPLAN_UNATTENDED=1` keeps every write inside `floorplan/`. To test either agent's map from anywhere, use `--agent claude|codex|none` on build.mjs (or `FLOORPLAN_AGENT`).
 
 ## Architecture
 
@@ -41,7 +41,7 @@ The pieces that need several files read together to understand:
 - **Extraction** lives in `scripts/lib/`. `extract.mjs` reads imports, definitions, endpoints and requests per language. `resolve.mjs` resolves imports to files (tsconfig paths and `extends`, package.json `"imports"`, language package systems). `routes.mjs` handles mount and prefix resolution and matches requests to endpoints, including the per-client base-path learning. Frameworks with their own shape have their own module: `route-tables.mjs`, `serverless.mjs`, `supabase-functions.mjs`, `nuxt.mjs`. `screens.mjs` detects screens. `health.mjs` and `health-csharp.mjs` run the Health check. All of it is regex and pattern matching, not a parser. That is why most fixes add a test with a look-alike that must stay unmatched.
 - **Blueprints** come from `plan.mjs` and `lib/blueprint.mjs`. They turn a PRD-derived `plan.json` into the same `scan.json` shape that `scan.mjs` makes from code, so build, screens and the viewer need no separate path.
 - **The viewer** is `assets/viewer.html`, a template. `build.mjs` fills its placeholders (`/*__FLOORPLAN_DATA__*/`, `<!--__UI_EXTENSIONS__-->`, the inlined ELK layout engine from `assets/vendor/`, fonts, `assets/graph-query.js`). Files in `assets/ui/` are inlined in name order and reach the viewer only through `window.Floorplan`. Every inline script and data block goes through `assets/page-safety.mjs`, which also computes the page's Content-Security-Policy hashes. Do not inject into the page any other way. `tests/hostile-content.test.mjs` checks this.
-- **Per-project runtime.** The build copies `assets/serve.mjs` (with `page-safety.mjs`) and `assets/query-cli.mjs` (as `query.mjs`) into each project's `floorplan/` folder. `serve.mjs` is a 127.0.0.1-only server that answers the Ask bar by running `claude -p` or `codex exec` read-only (its `ENGINES` table). `scripts/lib/agent.mjs` (`DETECT`) records which agent built the map. `scripts/lib/claudemd.mjs` writes the optional `CLAUDE.local.md` section.
+- **Per-project runtime.** The build copies `assets/serve.mjs` (with `page-safety.mjs`) and `assets/query-cli.mjs` (as `query.mjs`) into each project's `floorplan/` folder. `serve.mjs` is a 127.0.0.1-only server that starts no program except the browser opener: it serves the page, live reload, flows, Health dismissals and Export. `scripts/lib/agent.mjs` (`DETECT`) records which agent built the map. `scripts/lib/claudemd.mjs` writes the optional `CLAUDE.local.md` section.
 
 ## Constraints that tests enforce
 
@@ -52,7 +52,7 @@ The pieces that need several files read together to understand:
 
 ## Tests
 
-Sample projects are written to a temp folder by `tests/helpers.mjs` (`makeProject`, `shopApp`, `scanAndBuild`, `readGraph`) or copied from `tests/fixtures/`. Stand-in `claude` and `codex` CLIs for the Ask and blueprint-change tests are in `tests/fixtures/fake-cli/`. For a detection fix, add a small sample that shows the bug, plus a look-alike that must stay unmatched, and check that the test fails without the fix.
+Sample projects are written to a temp folder by `tests/helpers.mjs` (`makeProject`, `shopApp`, `scanAndBuild`, `readGraph`) or copied from `tests/fixtures/`. For a detection fix, add a small sample that shows the bug, plus a look-alike that must stay unmatched, and check that the test fails without the fix.
 
 ## Conventions from upstream
 

@@ -108,7 +108,7 @@
     card.querySelector('[data-next]')?.addEventListener('click', next);
     card.querySelector('[data-play]')?.addEventListener('click', () => { const id = s.flow; end(); SC.startFlow(id); });
   }
-  // sit above the zoom controls, and above the Ask bar (and its notices) where they overlap
+  // sit above the zoom controls, where they overlap
   function place() {
     let bottom = 76;
     const ask = document.getElementById('ask');

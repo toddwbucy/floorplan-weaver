@@ -45,7 +45,7 @@ Hover over a card for a moment to see what kind of thing it is, where it lives, 
 
 ## The side panel
 
-Click anything to see it in the panel: its full description, what it's part of, what's inside it, what it's **used by** and what it **depends on**, its endpoints, and buttons to open it or ask about it. With nothing selected, the panel describes the current view, or the whole app at the top level.
+Click anything to see it in the panel: its full description, what it's part of, what's inside it, what it's **used by** and what it **depends on**, its endpoints, and buttons to open it. With nothing selected, the panel describes the current view, or the whole app at the top level.
 
 Drag the panel's left edge to resize it.
 
@@ -88,7 +88,7 @@ Appears when Claude or Codex has just changed things. It lays the changed cards 
 Every page of your app that Floorplan detected. Pick one to see everything behind it: its components, the requests it makes, the server code that answers them, the data they touch, and outside services.
 
 ### Export
-Saves a copy of the map to send to anyone, such as a teammate, a client, or someone without Claude or Codex. It's one HTML file that opens in any browser with nothing to install. The copy has the whole map, search, screens, the tour and flows, but no Ask bar, no **Fix with Claude** or **Build this** requests, no editor links, and nothing about your computer, like its folder path. An **Exported** label beside the title shows the date, and a small **Made with Floorplan** link at the bottom leads here.
+Saves a copy of the map to send to anyone, such as a teammate, a client, or someone without Claude or Codex. It's one HTML file that opens in any browser with nothing to install. The copy has the whole map, search, screens, the tour and flows, but no **Fix with Claude** or **Build this** requests, no editor links, and nothing about your computer, like its folder path. An **Exported** label beside the title shows the date.
 
 You choose what goes in:
 - **Flows and the tour**, and **notes pinned to files**, on by default;
@@ -110,33 +110,27 @@ Guided walkthroughs of the app's main jobs, like "Checkout" or "Sign up". A flow
 - **Show technical detail:** switch to developer terms (Imports, HTTP, Queues), and show each file's exports.
 - **Highlight recent work:** turn the green highlights off for a clean map.
 
-## Asking questions
+## Questions
 
-<img src="images/ask.png" alt="An answer board with numbered cards and a written walkthrough">
-
-Type into the Ask bar at the bottom and press **Enter**. Claude or Codex answers in a few sentences and shows an **answer board**: just the cards involved, how they connect, a short note on each, and a numbered walkthrough when the answer is a sequence. Follow-up suggestions appear under the answer. **Back to map** returns to where you were.
-
-- **Right-click → Ask about this** on any card or line adds it to your question as context.
-- The label in the bar shows what's answering. **Claude Code** means the Claude Code CLI and **Codex** means Codex, both running on your computer and able to read your source code. **Claude** means the map was opened in the Claude app, which answers from the map alone.
-- If neither is available, the bar explains what's needed. See [Troubleshooting](troubleshooting.md).
+The map does not answer questions. Ask the agent session you are working in: it can read your source and look things up in the map with `floorplan/query.mjs`.
 
 ## Blueprints
 
 Everything above describes a map of existing code, which is what most maps are. A blueprint is the other kind: a map planned from a PRD or a spec before the code exists (see [Getting started](getting-started.md#plan-something-you-havent-built-yet)). It works the same way, with a few differences:
 
 - **Dashed cards and a Blueprint label** beside the board's title show it's a plan. With nothing selected, the panel says which document it was planned from, the stack and the assumptions made.
-- **Review** replaces Health. It's a design review of the plan: endpoints anyone could use to change data, endpoints with no decision on who may use them, questions the PRD leaves open, and pieces nothing connects to. Each item has **Show on map** and **Resolve on the map**, which switches the Ask bar to Change and fills in a request to settle it. For an open question, type your answer after "My answer:" and press **Enter**. (When the map isn't served, the button is **Resolve with Claude** or **Resolve with Codex**, a request to paste instead.)
+- **Review** replaces Health. It's a design review of the plan: endpoints anyone could use to change data, endpoints with no decision on who may use them, questions the PRD leaves open, and pieces nothing connects to. Each item has **Show on map** and **Resolve with Claude** (or **Resolve with Codex**), a request to paste into your session to settle it. For an open question, type your answer after "My answer:".
 - **Who may use it:** an endpoint's panel says whether anyone, signed-in people (and which ones), your own team, or another service may use it.
 - **Build it:** every part and file has **Build this with Claude** (or Codex), which shows a request to build just that piece the way the plan describes (its files, endpoints, what it relies on and any open questions), ready to copy into Claude Code or Codex.
-- **Ask and Change:** the Ask bar has a switch. **Ask** answers questions from the plan and the PRD. **Change** takes requests like "also plan out refunds" or "drop the admin page". It takes a few minutes; then the map redraws, the new and changed cards are highlighted as recent work, and a summary offers **Show N changes**, **Undo** and suggested next changes.
+- **Changes:** to shape the plan ("also plan out refunds" or "drop the admin page"), ask your session. It edits the plan and refreshes the map, which redraws with the new and changed cards highlighted as recent work.
 
 ## Right-click menus
 
 | On | You get |
 |---|---|
-| a card | Open · Show on the map · Ask about this · Show details · Copy name · Copy path (or endpoint) · Open in editor |
-| a line | Ask about this connection · Show details |
-| the background | Ask about this view · Up one level · Back to overview · Fit to screen · Search |
+| a card | Open · Show on the map · Show details · Copy name · Copy path (or endpoint) · Open in editor |
+| a line | Show details |
+| the background | Up one level · Back to overview · Fit to screen · Search |
 
 **Open in editor** opens the file at the right line, in VS Code unless you choose another editor.
 
@@ -199,7 +193,7 @@ floorplan/index.html#tour=0&v=n%3Aapi
 
 ### Handing "Ask about this" to the page around the map
 
-An exported copy has no Ask bar. If the page you embed it in has its own way to ask questions, it can take over **Ask about this**: add `ask=host` to the address.
+If the page you embed an exported copy in has its own way to take a question, it can have the map offer **Ask about this**: add `ask=host` to the address.
 
 ```
 map.html#ask=host
