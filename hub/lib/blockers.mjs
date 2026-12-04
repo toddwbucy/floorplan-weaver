@@ -1,12 +1,14 @@
 // What holds a step up. Pure: the plan, the pull requests, the open questions and the date come in as values.
-import { statusOf } from './plan.mjs';
+import { statusOf, today as dateIn } from './plan.mjs';
 
 const ACTIVE = new Set(['in work', 'in review']);
 const DAY = 86400000;
 const days = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY);
 
-export function findBlockers({ plan, prs, openQuestions, today, stuckDays }) {
+export function findBlockers({ plan, prs, openQuestions, today, stuckDays, timeZone = 'America/Chicago' }) {
   const out = [];
+  // a moment in time becomes a local date in the project's time zone
+  const localDate = (iso) => { const t = new Date(iso); return typeof iso === 'string' && !Number.isNaN(t.getTime()) ? dateIn(timeZone, t) : null; };
   const byId = new Map((plan.steps || []).map((s) => [s.id, s]));
   for (const s of plan.steps || []) {
     const { status, note, since } = statusOf(s);
@@ -15,7 +17,7 @@ export function findBlockers({ plan, prs, openQuestions, today, stuckDays }) {
     if (status === 'waiting on you') add('waiting', note || `Step ${s.id} is waiting for your approval.`, since);
 
     for (const q of openQuestions || []) {
-      if ((q.changes || []).some((c) => c && c.kind === 'step' && c.id === s.id)) add('question', `Question ${q.id} proposes a change to step ${s.id} and is not decided yet.`, q.at || null);
+      if ((q.changes || []).some((c) => c && c.kind === 'step' && c.id === s.id)) add('question', `Question ${q.id} proposes a change to step ${s.id} and is not decided yet.`, localDate(q.asked));
     }
 
     if (((prs || {})[s.id] || []).some((p) => p && p.checks === 'failing')) add('checks', `A pull request for step ${s.id} has failing checks.`);
@@ -26,7 +28,7 @@ export function findBlockers({ plan, prs, openQuestions, today, stuckDays }) {
       if (since && days(since, today) >= stuckDays) add('stuck', `Step ${s.id} has had the same status for ${days(since, today)} days.`, since);
     }
 
-    if (s.block) add('hand', s.block.reason || `Step ${s.id} was marked blocked by hand.`, typeof s.block.at === 'string' ? s.block.at.slice(0, 10) : null);
+    if (s.block) add('hand', s.block.reason || `Step ${s.id} was marked blocked by hand.`, localDate(s.block.at));
   }
   return out;
 }

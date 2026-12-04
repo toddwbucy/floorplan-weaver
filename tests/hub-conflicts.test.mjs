@@ -154,8 +154,8 @@ test('blocker: waiting on you', () => {
 
 test('blocker: an open question names the step', () => {
   const p = plan([step('a'), step('b')]);
-  const q = [{ id: 'q1', changes: [{ op: 'update', kind: 'step', id: 'a', value: {} }, { op: 'update', kind: 'goal', id: 'b', value: {} }] }];
-  assert.deepEqual(findBlockers({ plan: p, prs: {}, openQuestions: q, today: TODAY, stuckDays: 3 }).map((b) => [b.step, b.kind]), [['a', 'question']]);
+  const q = [{ id: 'q1', asked: '2026-12-03T10:00:00Z', changes: [{ op: 'update', kind: 'step', id: 'a', value: {} }, { op: 'update', kind: 'goal', id: 'b', value: {} }] }];
+  assert.deepEqual(findBlockers({ plan: p, prs: {}, openQuestions: q, today: TODAY, stuckDays: 3 }).map((b) => [b.step, b.kind, b.since]), [['a', 'question', '2026-12-03']]);
 });
 
 test('blocker: failing checks on a linked pull request', () => {
@@ -184,4 +184,12 @@ test('blocker: a hand-marked block gives its reason and date', () => {
   const p = plan([step('a', { block: { reason: 'Waiting on the vendor', by: 'Todd', at: '2026-12-02T15:00:00Z' } }), step('b')]);
   const found = findBlockers({ plan: p, prs: {}, openQuestions: [], today: TODAY, stuckDays: 3 });
   assert.deepEqual(found.map((b) => [b.step, b.kind, b.reason, b.since]), [['a', 'hand', 'Waiting on the vendor', '2026-12-02']]);
+});
+
+test('a hand-marked block is dated in the project time zone, not UTC', () => {
+  const p = plan([step('a', { block: { reason: 'Late', by: 'Todd', at: '2026-12-02T03:00:00Z' } })]);
+  const since = (timeZone) => findBlockers({ plan: p, prs: {}, openQuestions: [], today: TODAY, stuckDays: 3, ...(timeZone ? { timeZone } : {}) })[0].since;
+  assert.equal(since('America/Chicago'), '2026-12-01');
+  assert.equal(since(), '2026-12-01');
+  assert.equal(since('UTC'), '2026-12-02');
 });
