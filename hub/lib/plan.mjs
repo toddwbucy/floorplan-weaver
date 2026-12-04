@@ -1,0 +1,166 @@
+// The plan file's shape and the pure functions on it. Nothing here touches the disk.
+
+export const STATUSES = ['not started', 'in work', 'in review', 'waiting on you', 'done'];
+export const STATUS_WORDS = {
+  'not started': 'To do',
+  'in work': 'In progress',
+  'in review': 'In review',
+  'waiting on you': 'Waiting for approval',
+  done: 'Done',
+};
+
+const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const KINDS = { goal: 'goals', step: 'steps' };
+
+export function emptyPlan() {
+  return { goals: [], steps: [], rulings: [] };
+}
+
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const noun = (kind) => (kind === 'goal' ? 'Goal' : 'Step');
+
+// A history value is a status, optionally followed by a note in brackets: "in work (waiting on CI)".
+function parseEntry(text) {
+  const s = String(text);
+  for (const status of STATUSES) {
+    if (s === status) return { status, note: '' };
+    if (s.startsWith(status + ' (') && s.endsWith(')')) return { status, note: s.slice(status.length + 2, -1) };
+  }
+  return null;
+}
+
+export function validatePlan(plan) {
+  const problems = [];
+  if (!isObj(plan)) return ['The plan is not an object'];
+  for (const key of ['goals', 'steps', 'rulings']) {
+    if (!Array.isArray(plan[key])) problems.push(`The plan has no list of ${key}`);
+  }
+  const goals = Array.isArray(plan.goals) ? plan.goals : [];
+  const steps = Array.isArray(plan.steps) ? plan.steps : [];
+  const rulings = Array.isArray(plan.rulings) ? plan.rulings : [];
+
+  const checkIds = (items, kind) => {
+    const seen = new Set();
+    for (const it of items) {
+      const id = it && it.id;
+      if (typeof id !== 'string' || !ID_RE.test(id)) {
+        problems.push(`${noun(kind)} id "${id}" is not allowed: use letters, digits, dots, dashes and underscores, starting with a letter or digit`);
+        continue;
+      }
+      if (seen.has(id)) problems.push(`${noun(kind)} ${id} appears more than once`);
+      seen.add(id);
+    }
+    return seen;
+  };
+  const goalIds = checkIds(goals, 'goal');
+  const stepIds = checkIds(steps, 'step');
+
+  for (const s of steps) {
+    if (!s || typeof s.id !== 'string') continue;
+    if (!goalIds.has(s.goal)) problems.push(`Step ${s.id} belongs to goal ${s.goal}, which does not exist`);
+    if (s.waitsOn !== undefined) {
+      if (!Array.isArray(s.waitsOn)) problems.push(`Step ${s.id}: "waitsOn" must be a list of steps`);
+      else for (const w of s.waitsOn) if (!stepIds.has(w)) problems.push(`Step ${s.id} waits on ${w}, which is not a step`);
+    }
+    if (s.touches !== undefined) {
+      if (!Array.isArray(s.touches) || s.touches.some((t) => typeof t !== 'string')) problems.push(`Step ${s.id}: "touches" must be a list of file or folder names`);
+    }
+    if (s.history !== undefined) {
+      if (!isObj(s.history)) problems.push(`Step ${s.id}: the history must be a set of dates and statuses`);
+      else for (const [d, v] of Object.entries(s.history)) {
+        if (!DATE_RE.test(d)) problems.push(`Step ${s.id}: "${d}" is not a date written YYYY-MM-DD`);
+        if (!parseEntry(v)) problems.push(`Step ${s.id}: "${v}" on ${d} is not a status (use ${STATUSES.join(', ')})`);
+      }
+    }
+  }
+  for (const it of [...goals, ...steps]) {
+    if (it && it.block !== undefined && !(isObj(it.block) && typeof it.block.by === 'string' && it.block.by.trim())) {
+      problems.push(`The block on ${it.id} does not say who decided it`);
+    }
+  }
+  for (const r of rulings) {
+    if (!r || typeof r.by !== 'string' || !r.by.trim()) problems.push(`Ruling ${r && r.id} does not say who decided it`);
+  }
+  return problems;
+}
+
+export function today(timeZone, now = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+}
+
+// The latest history entry; since is the first date of the unbroken run of the same status ending there.
+export function statusOf(step) {
+  const hist = (step && step.history) || {};
+  const dates = Object.keys(hist).sort();
+  if (!dates.length) return { status: 'not started', note: '', since: null };
+  const entries = dates.map((d) => ({ d, ...(parseEntry(hist[d]) || { status: String(hist[d]), note: '' }) }));
+  const last = entries[entries.length - 1];
+  let since = last.d;
+  for (let i = entries.length - 2; i >= 0 && entries[i].status === last.status; i--) since = entries[i].d;
+  return { status: last.status, note: last.note, since };
+}
+
+export function progress(plan) {
+  const out = {};
+  for (const g of plan.goals || []) out[g.id] = { done: 0, total: 0 };
+  for (const s of plan.steps || []) {
+    const p = out[s.goal];
+    if (!p) continue;
+    p.total++;
+    if (statusOf(s).status === 'done') p.done++;
+  }
+  return out;
+}
+
+const stamp = (value, stampWith) => {
+  if (!stampWith || !stampWith.by || !isObj(value) || !isObj(value.block)) return value;
+  return { ...value, block: { ...value.block, by: stampWith.by, at: stampWith.at } };
+};
+
+// Pure: returns a new plan and the problems found. A change that has a problem is skipped.
+export function applyChanges(plan, changes, { by, at } = {}) {
+  const next = structuredClone(plan);
+  const problems = [];
+  for (const c of changes || []) {
+    const list = next[KINDS[c && c.kind]];
+    if (!list || !['add', 'update', 'remove'].includes(c.op) || typeof c.id !== 'string') {
+      problems.push(`The change "${c && c.op} ${c && c.kind} ${c && c.id}" is not one the plan understands`);
+      continue;
+    }
+    const label = `${noun(c.kind)} ${c.id}`;
+    const at0 = list.findIndex((x) => x.id === c.id);
+    const value = stamp(c.value, { by, at });
+    if (c.op === 'add') {
+      if (at0 >= 0) { problems.push(`${label} already exists`); continue; }
+      if (value && value.history !== undefined && c.kind === 'goal') { problems.push(`${label}: a goal has no status history`); continue; }
+      const item = { id: c.id, ...(value || {}) };
+      if (c.kind === 'step' && item.history === undefined) item.history = {};
+      list.push(item);
+    } else if (c.op === 'update') {
+      if (at0 < 0) { problems.push(`${label} does not exist`); continue; }
+      if (value && value.history !== undefined) { problems.push(`${label}: the status history cannot be changed here; change the status through its own action`); continue; }
+      list[at0] = { ...list[at0], ...(value || {}), id: c.id };
+    } else {
+      if (at0 < 0) { problems.push(`${label} does not exist`); continue; }
+      list.splice(at0, 1);
+    }
+  }
+  return { plan: next, problems };
+}
+
+export function diffPlans(before, after) {
+  const out = { added: [], changed: [], removed: [] };
+  for (const kind of ['goal', 'step']) {
+    const a = new Map(((before && before[KINDS[kind]]) || []).map((x) => [x.id, x]));
+    const b = new Map(((after && after[KINDS[kind]]) || []).map((x) => [x.id, x]));
+    for (const [id, item] of b) {
+      if (!a.has(id)) { out.added.push({ kind, id, title: item.title }); continue; }
+      const old = a.get(id);
+      const fields = [...new Set([...Object.keys(old), ...Object.keys(item)])].filter((k) => JSON.stringify(old[k]) !== JSON.stringify(item[k]));
+      if (fields.length) out.changed.push({ kind, id, fields });
+    }
+    for (const [id, item] of a) if (!b.has(id)) out.removed.push({ kind, id, title: item.title });
+  }
+  return out;
+}

@@ -1,0 +1,124 @@
+// The hub's state folder and the plan's shape (hub/lib/state.mjs and hub/lib/plan.mjs).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const hubLib = (f) => import(path.join(here, '..', 'hub', 'lib', f));
+const { today, statusOf, validatePlan, applyChanges, progress, diffPlans, emptyPlan, STATUSES, STATUS_WORDS } = await hubLib('plan.mjs');
+const { stateDir, projectDir, listProjects, readJson, writeJsonAtomic, snapshot, defaultSettings } = await hubLib('state.mjs');
+
+const posix = process.platform !== 'win32';
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'hub-state-'));
+
+test('today follows the project time zone across midnight UTC', () => {
+  const now = new Date('2026-12-05T05:30:00Z'); // 23:30 on 4 December in Chicago
+  assert.equal(today('America/Chicago', now), '2026-12-04');
+  assert.equal(today('UTC', now), '2026-12-05');
+});
+test('statusOf reads the latest entry, its note and since when', () => {
+  const s = { history: { '2026-12-01': 'in work', '2026-12-02': 'in work (waiting on CI)', '2026-12-03': 'in review' } };
+  assert.deepEqual(statusOf(s), { status: 'in review', note: '', since: '2026-12-03' });
+  assert.deepEqual(statusOf({ history: { '2026-12-01': 'in work', '2026-12-02': 'in work (waiting on CI)' } }), { status: 'in work', note: 'waiting on CI', since: '2026-12-01' });
+  assert.deepEqual(statusOf({ history: {} }), { status: 'not started', note: '', since: null });
+});
+test('validatePlan names duplicate ids, unknown goals, bad statuses and an empty by', () => {
+  const p = { goals: [{ id: 'g1', title: 'G' }], steps: [{ id: 's1', goal: 'g9', title: 'S', history: { '2026-12-01': 'finished' } }, { id: 's1', goal: 'g1', title: 'T', history: {} }], rulings: [{ id: 'r1', by: '' }] };
+  const problems = validatePlan(p).join('\n');
+  for (const re of [/s1.*more than once/, /g9/, /finished/, /r1.*who decided/]) assert.match(problems, re);
+});
+test('validatePlan accepts a good plan and names a bad id, date, waitsOn, touches and block', () => {
+  assert.deepEqual(validatePlan(emptyPlan()), []);
+  const good = { goals: [{ id: 'g1', title: 'G' }], steps: [{ id: 's1', goal: 'g1', title: 'S', waitsOn: [], touches: ['a.js'], history: { '2026-12-01': 'done' } }], rulings: [{ id: 'r1', by: 'Todd' }] };
+  assert.deepEqual(validatePlan(good), []);
+  const bad = { goals: [{ id: '-x' }], steps: [{ id: 's1', goal: '-x', waitsOn: ['s7'], touches: [3], history: { 'yesterday': 'done' }, block: { reason: 'r' } }], rulings: [] };
+  const problems = validatePlan(bad).join('\n');
+  for (const re of [/-x/, /s7/, /touches/, /yesterday/, /who decided/]) assert.match(problems, re);
+  assert.match(validatePlan({}).join('\n'), /goals/);
+});
+test('applyChanges adds, updates and removes without touching its input', () => {
+  const p = { goals: [{ id: 'g1', title: 'G' }], steps: [], rulings: [] };
+  const r = applyChanges(p, [{ op: 'add', kind: 'step', id: 's1', value: { goal: 'g1', title: 'S' } }, { op: 'update', kind: 'goal', id: 'g1', value: { title: 'G2' } }]);
+  assert.deepEqual(r.problems, []);
+  assert.equal(r.plan.goals[0].title, 'G2');
+  assert.deepEqual(r.plan.steps[0].history, {});
+  assert.equal(p.goals[0].title, 'G');
+  assert.match(applyChanges(p, [{ op: 'remove', kind: 'step', id: 'nope' }]).problems[0], /nope/);
+  assert.match(applyChanges(p, [{ op: 'update', kind: 'goal', id: 'g1', value: { history: {} } }]).problems[0], /status/);
+  assert.match(applyChanges(p, [{ op: 'add', kind: 'goal', id: 'g1', value: {} }]).problems[0], /g1/);
+});
+test('applyChanges stamps a block with who and when only when told', () => {
+  const p = { goals: [{ id: 'g1', title: 'G' }], steps: [{ id: 's1', goal: 'g1', title: 'S', history: {} }], rulings: [] };
+  const change = [{ op: 'update', kind: 'step', id: 's1', value: { block: { reason: 'waiting on design' } } }];
+  const stamped = applyChanges(p, change, { by: 'Todd', at: '2026-12-04T10:00:00Z' });
+  assert.deepEqual(stamped.plan.steps[0].block, { reason: 'waiting on design', by: 'Todd', at: '2026-12-04T10:00:00Z' });
+  assert.deepEqual(validatePlan(stamped.plan), []);
+  const plain = applyChanges(p, change);
+  assert.match(validatePlan(plain.plan).join('\n'), /who decided/);
+});
+test('progress counts done steps per goal', () => {
+  const p = { goals: [{ id: 'g1' }], steps: [{ id: 'a', goal: 'g1', history: { '2026-12-01': 'done' } }, { id: 'b', goal: 'g1', history: {} }], rulings: [] };
+  assert.deepEqual(progress(p), { g1: { done: 1, total: 2 } });
+});
+test('diffPlans lists added, changed and removed items', () => {
+  const a = { goals: [{ id: 'g1', title: 'G' }], steps: [{ id: 's1', goal: 'g1', title: 'S', history: {} }], rulings: [] };
+  const b = { goals: [{ id: 'g1', title: 'G2' }, { id: 'g2', title: 'New' }], steps: [], rulings: [] };
+  assert.deepEqual(diffPlans(a, b), {
+    added: [{ kind: 'goal', id: 'g2', title: 'New' }],
+    changed: [{ kind: 'goal', id: 'g1', fields: ['title'] }],
+    removed: [{ kind: 'step', id: 's1', title: 'S' }],
+  });
+});
+test('the status words cover every status', () => {
+  assert.deepEqual(Object.keys(STATUS_WORDS), STATUSES);
+});
+test('state paths, project listing and default settings', () => {
+  const dir = tmp();
+  const env = { FLOORPLAN_HUB_STATE: dir };
+  assert.equal(stateDir(env), dir);
+  assert.equal(projectDir('demo', env), path.join(dir, 'projects', 'demo'));
+  assert.deepEqual(listProjects(env), []);
+  writeJsonAtomic(path.join(projectDir('demo', env), 'hub.json'), defaultSettings('demo', '/x'));
+  fs.mkdirSync(path.join(projectDir('empty', env)), { recursive: true });
+  assert.deepEqual(listProjects(env), ['demo']);
+  assert.deepEqual(defaultSettings('demo', '/x'), { name: 'demo', root: '/x', repos: [], person: 'Todd', timeZone: 'America/Chicago', stuckDays: 3, assistant: { engine: 'claude-code', enabled: false }, sessionId: null });
+});
+test('readJson tolerates a byte order mark and names the file in its error', () => {
+  const dir = tmp();
+  const f = path.join(dir, 'a.json');
+  fs.writeFileSync(f, '\uFEFF{"a":1}');
+  assert.deepEqual(readJson(f), { a: 1 });
+  fs.writeFileSync(f, '{nope');
+  assert.throws(() => readJson(f), (e) => e instanceof Error && e.message.includes(f));
+});
+test('snapshot keeps the newest 50', () => {
+  const dir = tmp();
+  const env = { FLOORPLAN_HUB_STATE: dir };
+  writeJsonAtomic(path.join(projectDir('demo', env), 'plan.json'), emptyPlan());
+  const hist = path.join(projectDir('demo', env), '.history');
+  fs.mkdirSync(hist, { recursive: true });
+  for (let i = 0; i < 55; i++) fs.mkdirSync(path.join(hist, 'a' + String(i).padStart(3, '0')));
+  const name = snapshot('demo', env);
+  assert.ok(fs.existsSync(path.join(hist, name, 'plan.json')));
+  const left = fs.readdirSync(hist);
+  assert.equal(left.length, 50);
+  assert.ok(left.includes(name));
+});
+test('writeJsonAtomic leaves no temporary file and makes 0700 folders and 0600 files', () => {
+  const dir = tmp();
+  process.env.FLOORPLAN_HUB_STATE = dir;
+  try {
+    const folder = path.join(stateDir(), 'projects', 'fresh');
+    const file = path.join(folder, 'plan.json');
+    writeJsonAtomic(file, { ok: true });
+    assert.deepEqual(readJson(file), { ok: true });
+    if (posix) {
+      assert.equal(fs.statSync(folder).mode & 0o777, 0o700);
+      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    }
+    assert.deepEqual(fs.readdirSync(folder).filter((n) => n.includes('.tmp-')), []);
+  } finally { delete process.env.FLOORPLAN_HUB_STATE; }
+});
