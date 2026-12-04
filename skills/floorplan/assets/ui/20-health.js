@@ -80,16 +80,16 @@
     .hc-issue.off .hc-t { color: var(--text-2); }
     .hc-t { display: flex; gap: 9px; align-items: flex-start; font-weight: 500; line-height: 1.4; }
     .hc-t .dot { margin-top: 6px; }
-    .hc-d { color: var(--text-2); font-size: 12.5px; line-height: 1.55; margin: 6px 0 0 17px; }
-    .hc-n { color: var(--text-3); font-size: 12.5px; line-height: 1.45; margin: 4px 0 0 17px; }
-    .hc-w { font-family: var(--mono); font-size: 11px; color: var(--text-3); margin: 6px 0 0 17px; word-break: break-all; line-height: 1.5; }
+    .hc-d { color: var(--text-2); font-size: 14px; line-height: 1.55; margin: 6px 0 0 17px; }
+    .hc-n { color: var(--text-3); font-size: 14px; line-height: 1.45; margin: 4px 0 0 17px; }
+    .hc-w { font-family: var(--mono); font-size: 14px; color: var(--text-3); margin: 6px 0 0 17px; word-break: break-all; line-height: 1.5; }
     .hc-a { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 0 17px; }
-    .hc-a .btn { height: 30px; padding: 0 12px; font-size: 12.5px; gap: 6px; }
+    .hc-a .btn { height: 30px; padding: 0 12px; font-size: 14px; gap: 6px; }
     .hc-a .btn svg.i { width: 14px; height: 14px; }
-    .hc-calm { margin-top: 14px; padding: 11px 13px; border-radius: 14px; background: var(--ok-bg); color: var(--ok-text); font-size: 13px; line-height: 1.55; }
-    .hc-sub { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 12px; font-size: 12px; color: var(--text-2); }
+    .hc-calm { margin-top: 14px; padding: 11px 13px; border-radius: 14px; background: var(--ok-bg); color: var(--ok-text); font-size: 16px; line-height: 1.55; }
+    .hc-sub { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 12px; font-size: 14px; color: var(--text-2); }
     .hc-sub span { display: inline-flex; align-items: center; gap: 6px; }
-    .hc-chk { display: grid; gap: 6px; font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
+    .hc-chk { display: grid; gap: 6px; font-size: 14px; line-height: 1.5; color: var(--text-2); }
     .hc-chk .k { display: flex; gap: 9px; align-items: flex-start; overflow-wrap: anywhere; }
     .hc-chk .k .dot { margin-top: 6px; flex: none; }
     .hc-chk .k b { color: var(--text); font-weight: 500; }
@@ -98,9 +98,9 @@
     #btn-health.calm svg.i { color: var(--ok); }
     #modal .hc-hint { margin: 0; }
     #modal .hc-hint b { color: var(--text); font-weight: 500; }
-    #modal .hc-why { width: 100%; min-height: 72px; resize: vertical; margin-top: 12px; background: rgba(var(--ink), .05); border: 0; border-radius: 14px; padding: 11px 13px; color: var(--text); outline: none; font: inherit; font-size: 13px; line-height: 1.5; box-sizing: border-box; }
+    #modal .hc-why { width: 100%; min-height: 72px; resize: vertical; margin-top: 12px; background: rgba(var(--ink), .05); border: 0; border-radius: 14px; padding: 11px 13px; color: var(--text); outline: none; font: inherit; font-size: 15px; line-height: 1.5; box-sizing: border-box; }
     #modal .hc-why:focus { background: rgba(var(--ink), .07); box-shadow: 0 0 0 1px rgba(var(--ink), .14); }
-    #modal .hc-rep { display: flex; gap: 8px; align-items: flex-start; margin-top: 12px; font-size: 13px; line-height: 1.5; color: var(--text-2); cursor: pointer; }
+    #modal .hc-rep { display: flex; gap: 8px; align-items: flex-start; margin-top: 12px; font-size: 16px; line-height: 1.5; color: var(--text-2); cursor: pointer; }
     #modal .hc-rep input { margin-top: 3px; }
     #modal .hc-prev { margin-top: 8px; display: none; }
     #modal .hc-prev.on { display: block; }
@@ -225,7 +225,7 @@
       return list.length ? `<div class="sec"><h3>${h(SEV[sev].group)} <span class="c">${list.length}</span></h3>${list.map(([i, idx]) => issueHtml(i, idx)).join('')}</div>` : '';
     }).join('');
     const offHtml = off.length ? `<div class="sec"><h3>Marked as not a problem <span class="c">${off.length}</span></h3>${issues.map((i, idx) => [i, idx]).filter(([i]) => dismissalOf(i)).map(([i, idx]) => issueHtml(i, idx)).join('')}</div>` : '';
-    const foot = !live.length ? '' : SC.exported ? `<div class="sec" style="color:var(--text-3);font-size:12px;line-height:1.6">These are automatic hints from when this copy was exported.</div>` : `<div class="sec" style="color:var(--text-3);font-size:12px;line-height:1.6">These are automatic hints. ${`“${FIX} with ${A.name}” gives you a request to paste into ${A.app}; ${PLAN ? 'it explains the choice and updates the plan once you decide' : 'it checks the code before changing anything'}.`} If one is wrong, “Not a problem” sets it aside.</div>`;
+    const foot = !live.length ? '' : SC.exported ? `<div class="sec" style="color:var(--text-3);font-size:14px;line-height:1.6">These are automatic hints from when this copy was exported.</div>` : `<div class="sec" style="color:var(--text-3);font-size:14px;line-height:1.6">These are automatic hints. ${`“${FIX} with ${A.name}” gives you a request to paste into ${A.app}; ${PLAN ? 'it explains the choice and updates the plan once you decide' : 'it checks the code before changing anything'}.`} If one is wrong, “Not a problem” sets it aside.</div>`;
     return top + groups + offHtml + foot;
   }
   function openList() {

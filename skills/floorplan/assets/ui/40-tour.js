@@ -12,11 +12,11 @@
   style.textContent = `
 #tour { position: fixed; left: 16px; bottom: 76px; width: min(360px, calc(100vw - 32px)); padding: 16px 16px 12px 20px; border-radius: var(--r-panel); z-index: 6; animation: tourIn .4s var(--ease); }
 #tour[hidden] { display: none; }
-#tour .tk { font-size: 12px; color: var(--text-3); margin-bottom: 4px; display: flex; gap: 6px; align-items: center; }
+#tour .tk { font-size: 14px; color: var(--text-3); margin-bottom: 4px; display: flex; gap: 6px; align-items: center; }
 #tour .tk i { width: 3px; height: 3px; border-radius: 50%; background: var(--text-4); }
-#tour .tt { font-size: 16px; font-weight: 600; letter-spacing: -.01em; line-height: 1.35; padding-right: 22px; }
-#tour .tn { color: var(--text-2); line-height: 1.55; margin-top: 6px; font-size: 13.5px; }
-#tour .tip { color: var(--text-3); font-size: 12px; line-height: 1.5; margin-top: 10px; }
+#tour .tt { font-size: 16px; font-weight: 600; line-height: 1.35; padding-right: 22px; }
+#tour .tn { color: var(--text-2); line-height: 1.55; margin-top: 6px; font-size: 16px; }
+#tour .tip { color: var(--text-3); font-size: 14px; line-height: 1.5; margin-top: 10px; }
 #tour .tf { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
 #tour .dots { display: flex; gap: 4px; flex: 1; }
 #tour .dots i { width: 14px; height: 3px; border-radius: 2px; background: rgba(var(--ink), .12); transition: background .3s var(--ease); }

@@ -19,10 +19,10 @@
 .xp-opt:hover { background: rgba(var(--ink), .05); }
 .xp-opt input { margin: 3px 0 0; width: 16px; height: 16px; accent-color: var(--accent); flex: none; cursor: pointer; }
 .xp-opt b { display: block; font-weight: 500; color: var(--text); }
-.xp-opt span { display: block; font-size: 12.5px; color: var(--text-3); line-height: 1.5; }
+.xp-opt span { display: block; font-size: 14px; color: var(--text-3); line-height: 1.5; }
 .xp-opt.warn span { color: var(--warn-text); }
-.xp-note { font-size: 12.5px; color: var(--text-3); line-height: 1.55; margin-top: 10px; }
-.xp-err { font-size: 12.5px; color: var(--warn-text); background: var(--warn-bg); border-radius: 10px; padding: 8px 12px; margin-top: 10px; }
+.xp-note { font-size: 14px; color: var(--text-3); line-height: 1.55; margin-top: 10px; }
+.xp-err { font-size: 14px; color: var(--warn-text); background: var(--warn-bg); border-radius: 10px; padding: 8px 12px; margin-top: 10px; }
 `;
   document.head.appendChild(style);
   SC.icons.export = '<path d="M12 15V4M7.5 8.5 12 4l4.5 4.5"/><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/>';

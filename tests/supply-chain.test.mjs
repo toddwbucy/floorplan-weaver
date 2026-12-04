@@ -165,16 +165,17 @@ test('vendored files are unchanged: the layout engine matches elkjs 0.9.3 on npm
     // npm: elkjs@0.9.3, package/lib/elk.bundled.js
     'elk.bundled.js': 'b0745abd7f23cd91690a1587e377edbe19fd7233c783300290936720546216d4',
     'elkjs-LICENSE.md': null,
-    'fonts/inter-LICENSE.txt': null,
-    'fonts/inter-latin-ext-wght-normal.woff2': null,
-    'fonts/inter-latin-wght-normal.woff2': null,
-    'fonts/jetbrains-mono-LICENSE.txt': null,
-    'fonts/jetbrains-mono-latin-ext-wght-normal.woff2': null,
-    'fonts/jetbrains-mono-latin-wght-normal.woff2': null,
+    // Atkinson Hyperlegible Next and Mono (SIL Open Font License), from the design system
+    'fonts/atkinson-hyperlegible-mono-LICENSE.txt': '05327050630a640eb824c8fcb7de8b2e605600d8863e4f531ca7c348239916c6',
+    'fonts/atkinson-hyperlegible-mono-latin-ext-wght-normal.woff2': '3fa1fa7e990377c87018d62f356cc42b8db39fd88cee5724431e9f0d63b7f32f',
+    'fonts/atkinson-hyperlegible-mono-latin-wght-normal.woff2': '2706b1ee4f452e744ea91f7e4908cbde9c5d35521bf5ffffc71a382a2de89613',
+    'fonts/atkinson-hyperlegible-next-LICENSE.txt': '474a034e99845062f661855caaa505880d0e9009deddc2727a92795eab374955',
+    'fonts/atkinson-hyperlegible-next-latin-ext-wght-normal.woff2': '7dae0c6c66af1aec82e096186aeb1f0e6fa36ab8061ed65422f2b7daf4dd93f3',
+    'fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2': '18b2a1a39a2fa298b0ba5390aca68462669826c90925656f1c1f6796e0e1bbaf',
   };
   const dir = path.join(SKILL, 'assets', 'vendor');
   assert.deepEqual(allFiles(dir).sort(), Object.keys(VENDOR).sort(), `vendored files. ${UPDATE}`);
-  assert.equal(sha256(path.join(dir, 'elk.bundled.js')), VENDOR['elk.bundled.js'], `elk.bundled.js changed. ${UPDATE}`);
+  for (const [f, hash] of Object.entries(VENDOR)) if (hash) assert.equal(sha256(path.join(dir, f)), hash, `${f} changed. ${UPDATE}`);
 });
 
 test('checksums tell an exact copy of a release from a changed one', async () => {

@@ -143,7 +143,7 @@
 .callout .sc-term:hover, .callout .sc-term.on { color: inherit; }
 .sc-term:focus { outline: none; }
 .sc-term:focus-visible { box-shadow: 0 0 0 2px var(--focus); }
-#sc-gloss { position: fixed; left: 0; top: 0; z-index: 55; max-width: 280px; padding: 11px 13px; border-radius: 14px; font-size: 12.5px; line-height: 1.5; color: var(--text-2);
+#sc-gloss { position: fixed; left: 0; top: 0; z-index: 55; max-width: 280px; padding: 11px 13px; border-radius: 14px; font-size: 14px; line-height: 1.5; color: var(--text-2);
   pointer-events: none; opacity: 0; transform: translateY(3px); transition: opacity .15s var(--ease), transform .25s var(--ease); }
 #sc-gloss.on { opacity: 1; transform: none; }
 #sc-gloss b { display: block; color: var(--text); font-weight: 600; margin-bottom: 2px; }`;

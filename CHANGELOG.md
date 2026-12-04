@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The map takes the design system's look:** Atkinson Hyperlegible Next and Mono replace Inter and JetBrains Mono, the colours are the design system's tokens (dark and light, with the blocked colours and the Weaver-Web role names), the page text is 17px, nothing is under 14px and there is no letter spacing. Cards are wider and taller to fit the larger text.
 - **The Ask bar, the cloud sign-up and the links to the original author's site are gone:** the map no longer runs `claude -p` or `codex exec`, no longer offers to join a waitlist, and sends nothing outside this computer. Questions go to the agent session you are already in, and changes to a blueprint go there too.
 
 ## 0.11.0 (2026-11-16)
