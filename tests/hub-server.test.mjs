@@ -1,0 +1,261 @@
+// The hub server (hub/server.mjs): one address on this machine for every project, each project's map
+// forwarded under /p/<project>/, its plan as live events, and a page key that never reaches the disk.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import http from 'node:http';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { shopApp, scanAndBuild, cleanup, REPO } from './helpers.mjs';
+import { withHub, loadUi } from './hub-helpers.mjs';
+
+const { askQuestion } = await import(path.join(REPO, 'hub', 'lib', 'record.mjs'));
+
+let root, empty;
+before(() => {
+  root = shopApp();
+  scanAndBuild(root);
+  empty = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-empty-'));
+});
+after(() => { cleanup(root); cleanup(empty); });
+
+const projects = () => [{ name: 'shop', root }, { name: 'blank', root: empty }];
+
+/** A request with a Host header of our choosing, as a site that rebinds its domain to 127.0.0.1 would send. */
+const asHost = (url, host, p, headers = {}) => new Promise((resolve, reject) => {
+  const u = new URL(url + p);
+  http.get({ hostname: u.hostname, port: u.port, path: u.pathname + u.search, headers: { host, ...headers } }, (r) => { r.resume(); resolve(r.statusCode); }).on('error', reject);
+});
+
+/** Opens an events stream. next(want, ms) resolves with the data of the next event, after the call, for which want(event, data) is true. */
+function openEvents(url) {
+  const seen = [];
+  let waiter = null, failed = null, buf = '';
+  const check = () => {
+    if (!waiter) return;
+    if (failed) { waiter.reject(failed); waiter = null; return; }
+    const i = seen.findIndex((x) => waiter.want(x.event, x.data));
+    if (i >= 0) { const { data } = seen[i]; seen.splice(0, i + 1); clearTimeout(waiter.timer); waiter.resolve(data); waiter = null; }
+  };
+  const req = http.get(url, (res) => {
+    if (res.statusCode !== 200) { res.resume(); failed = new Error(`events answered ${res.statusCode}`); check(); return; }
+    res.setEncoding('utf8');
+    res.on('data', (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const block = buf.slice(0, i); buf = buf.slice(i + 2);
+        const event = /^event: (.*)$/m.exec(block)?.[1];
+        const data = /^data: (.*)$/m.exec(block)?.[1];
+        if (event && data) seen.push({ event, data: JSON.parse(data) });
+      }
+      check();
+    });
+  });
+  req.on('error', () => {});
+  return {
+    next(want, ms) {
+      seen.length = 0;
+      return new Promise((resolve, reject) => {
+        waiter = { want, resolve, reject, timer: setTimeout(() => { waiter = null; reject(new Error(`no matching event within ${ms} ms`)); }, ms) };
+        check();
+      });
+    },
+    // the first event, sent when the stream opens
+    first(ms) {
+      return new Promise((resolve, reject) => {
+        waiter = { want: () => true, resolve, reject, timer: setTimeout(() => { waiter = null; reject(new Error(`no event within ${ms} ms`)); }, ms) };
+        check();
+      });
+    },
+    close: () => req.destroy(),
+  };
+}
+
+test('it listens on 127.0.0.1 and records itself in server.json (0600)', async () => {
+  await withHub(async (hub) => {
+    assert.match(hub.url, /^http:\/\/127\.0\.0\.1:\d+$/);
+    const file = path.join(hub.stateDir, 'server.json');
+    const s = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.deepEqual(Object.keys(s).sort(), ['pid', 'port', 'startedAt', 'token', 'url']);
+    assert.equal(s.url, hub.url);
+    assert.match(s.token, /^[0-9a-f]{32}$/);
+    if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  }, { projects: projects() });
+});
+
+test('the project list needs the hub token, and shows each project', async () => {
+  await withHub(async (hub) => {
+    assert.equal((await fetch(hub.url + '/hub/api/projects')).status, 403);
+    assert.equal((await hub.get('/hub/api/projects', { headers: { 'x-hub-token': 'wrong' } })).status, 403);
+    assert.equal((await hub.get('/hub/api/projects', { headers: { origin: 'https://evil.example' } })).status, 403);
+    const r = await hub.get('/hub/api/projects');
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('content-type'), /application\/json/);
+    assert.equal(r.headers.get('cache-control'), 'no-store');
+    const list = await r.json();
+    const shop = list.find((p) => p.name === 'shop');
+    assert.deepEqual(shop, { name: 'shop', root, waiting: 0, session: 'off', map: true });
+    assert.equal(list.find((p) => p.name === 'blank').map, false);
+  }, { projects: projects() });
+});
+
+test('the front page lists projects with the hub token and the page key, under its own policy', async () => {
+  await withHub(async (hub) => {
+    const r = await fetch(hub.url + '/');
+    assert.equal(r.status, 200);
+    const html = await r.text();
+    assert.match(html, /data-floorplan-policy="local"/);
+    assert.ok(html.includes(`"token":"${hub.token}"`));
+    assert.match(hub.pageKey || '', /^[0-9a-f]{32}$/);
+    assert.ok(html.includes('/hub/api/projects'));
+  }, { projects: projects() });
+});
+
+test('a project\'s map is served through the hub, with FLOORPLAN_HUB and the page key', async () => {
+  await withHub(async (hub) => {
+    const redirect = await fetch(hub.url + '/p/shop', { redirect: 'manual' });
+    assert.ok([301, 302, 307, 308].includes(redirect.status));
+    assert.equal(redirect.headers.get('location'), '/p/shop/');
+    const page = await (await fetch(hub.url + '/p/shop/')).text();
+    assert.ok(page.includes('window.FLOORPLAN_HUB='), 'the hub settings are in the map page');
+    assert.ok(page.includes(`"pageKey":"${hub.pageKey}"`));
+    assert.ok(page.includes('"mapBase":"/p/shop/"'));
+    assert.match(page, /data-floorplan-policy="hub"/);
+    // the map's own token, from the map page, works through the hub
+    const mapToken = /window\.FLOORPLAN_SERVER=\{"token":"([0-9a-f]+)"/.exec(page)?.[1];
+    assert.ok(mapToken, 'the map page carries its token');
+    assert.notEqual(mapToken, hub.token);
+    const flows = await fetch(hub.url + '/p/shop/api/flows', { headers: { 'x-floorplan-token': mapToken } });
+    assert.equal(flows.status, 200);
+    assert.deepEqual(await flows.json(), { flows: [] });
+    assert.equal((await fetch(hub.url + '/p/shop/api/flows')).status, 403, 'the map still wants its token');
+    // a write from the page itself: the hub checks the browser's origin, the map server sees its own
+    const flow = { id: 'f1', title: 'Refund', steps: [{ ref: 'GET /api/orders' }, { ref: 'POST /api/orders/:id/refund' }] };
+    const save = (origin) => fetch(hub.url + '/p/shop/api/flows', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-floorplan-token': mapToken, origin }, body: JSON.stringify({ flow }),
+    });
+    assert.equal((await save('https://evil.example')).status, 403);
+    const saved = await save(hub.url);
+    assert.equal(saved.status, 200);
+    assert.equal((await saved.json()).flows.length, 1);
+  }, { projects: projects() });
+});
+
+test('a project with no map gets a page that says so; unknown projects are not found', async () => {
+  await withHub(async (hub) => {
+    const r = await fetch(hub.url + '/p/blank/');
+    assert.equal(r.status, 200);
+    const html = await r.text();
+    assert.match(html, /no map yet/i);
+    assert.equal((await fetch(hub.url + '/p/nobody/')).status, 404);
+    assert.equal((await fetch(hub.url + '/p/..%2f..%2fetc/')).status, 404);
+    assert.equal((await hub.get('/hub/api/projects/nobody')).status, 404);
+  }, { projects: projects() });
+});
+
+test('requests under any other host name are refused (DNS rebinding)', async () => {
+  await withHub(async (hub) => {
+    const port = new URL(hub.url).port;
+    assert.equal(await asHost(hub.url, 'evil.example', '/'), 403);
+    assert.equal(await asHost(hub.url, `evil.example:${port}`, '/'), 403);
+    assert.equal(await asHost(hub.url, `evil.example:${port}`, '/p/shop/'), 403);
+    assert.equal(await asHost(hub.url, `evil.example:${port}`, '/hub/api/projects', { 'x-hub-token': hub.token }), 403);
+    assert.equal(await asHost(hub.url, `localhost:${port}`, '/'), 200);
+  }, { projects: projects() });
+});
+
+test('the payload, and a question reaching the events stream within 3 seconds', async () => {
+  await withHub(async (hub) => {
+    const r = await hub.get('/hub/api/projects/shop');
+    assert.equal(r.status, 200);
+    const payload = await r.json();
+    for (const k of ['project', 'today', 'plan', 'progress', 'approvals', 'blockers', 'outside', 'problems', 'prs', 'documents']) assert.ok(k in payload, k);
+    assert.deepEqual(payload.project, { name: 'shop', root, person: 'Todd', timeZone: 'America/Chicago', assistant: { engine: 'claude-code', enabled: false } });
+    assert.match(payload.today, /^\d{4}-\d{2}-\d{2}$/);
+    assert.deepEqual(payload.approvals, []);
+
+    const stream = `${hub.url}/hub/api/projects/shop/events?token=${hub.token}`;
+    assert.equal((await fetch(`${hub.url}/hub/api/projects/shop/events`)).status, 403);
+    // the stream sends the payload when it opens; once it has, the watch is armed
+    const events = openEvents(stream);
+    try {
+      assert.equal((await events.first(3000)).approvals.length, 0);
+      const got = events.next((e, d) => e === 'plan' && d.approvals.length === 1, 3000);
+      const q = await askQuestion('shop', { question: 'Add a goal?', recommendation: 'Yes', changes: [{ op: 'add', kind: 'goal', id: 'g1', value: { title: 'First' } }] }, hub.env);
+      assert.equal(q.ok, true);
+      const a = (await got).approvals[0];
+      assert.equal(a.kind, 'decision');
+      assert.equal(a.id, q.id);
+      assert.deepEqual(a.diff.added, [{ kind: 'goal', id: 'g1', title: 'First' }]);
+      assert.equal(a.draft.goals.length, 1);
+      assert.ok(Array.isArray(a.conflicts));
+    } finally { events.close(); }
+    const list = await (await hub.get('/hub/api/projects')).json();
+    assert.equal(list.find((p) => p.name === 'shop').waiting, 1);
+  }, { projects: projects() });
+});
+
+test('a rebuilt map sends the plan again, also after graph.json is replaced', async () => {
+  await withHub(async (hub) => {
+    const events = openEvents(`${hub.url}/hub/api/projects/shop/events?token=${hub.token}`);
+    const graph = path.join(root, 'floorplan', 'graph.json');
+    const text = fs.readFileSync(graph, 'utf8');
+    try {
+      await events.first(3000);
+      // replaced, as a build that writes a new file and renames it over the old one
+      let got = events.next((e) => e === 'plan', 3000);
+      fs.writeFileSync(graph + '.tmp', text);
+      fs.renameSync(graph + '.tmp', graph);
+      await got;
+      // written in place: the watch was set again on the new file
+      await new Promise((r) => setTimeout(r, 400));
+      got = events.next((e) => e === 'plan', 3000);
+      fs.writeFileSync(graph, text);
+      await got;
+    } finally { events.close(); }
+  }, { projects: projects() });
+});
+
+test('the page key is never written to disk', async () => {
+  await withHub(async (hub) => {
+    assert.match(hub.pageKey || '', /^[0-9a-f]{32}$/);
+    await fetch(hub.url + '/p/shop/'); // starts the map server, which records itself in the state folder
+    const files = fs.readdirSync(hub.stateDir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath ?? e.path, e.name));
+    assert.ok(files.some((f) => f.endsWith(path.join('maps', 'shop.json'))), 'the map server is recorded');
+    for (const f of files) assert.ok(!fs.readFileSync(f, 'utf8').includes(hub.pageKey), f);
+    assert.ok(!fs.readFileSync(path.join(hub.stateDir, 'server.json'), 'utf8').includes(hub.pageKey));
+  }, { projects: projects() });
+});
+
+test('stopping the hub stops its map servers and removes server.json', async () => {
+  let stateDir, pid;
+  await withHub(async (hub) => {
+    stateDir = hub.stateDir;
+    await fetch(hub.url + '/p/shop/');
+    pid = JSON.parse(fs.readFileSync(path.join(hub.stateDir, 'maps', 'shop.json'), 'utf8')).pid;
+    const { pid: hubPid } = JSON.parse(fs.readFileSync(path.join(hub.stateDir, 'server.json'), 'utf8'));
+    process.kill(hubPid, 'SIGTERM');
+    for (let i = 0; i < 100 && fs.existsSync(path.join(hub.stateDir, 'server.json')); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(!fs.existsSync(path.join(hub.stateDir, 'server.json')));
+    let alive = true;
+    for (let i = 0; i < 100 && alive; i++) { try { process.kill(pid, 0); await new Promise((r) => setTimeout(r, 50)); } catch { alive = false; } }
+    assert.equal(alive, false, 'the map server stopped');
+  }, { projects: projects() });
+  assert.ok(!fs.existsSync(stateDir), 'the temp state folder is gone');
+});
+
+test('programs: each found once, and the FLOORPLAN_* settings override them', () => {
+  const code = `import(${JSON.stringify(path.join(REPO, 'hub', 'lib', 'programs.mjs'))}).then((m) => console.log(JSON.stringify(m.PROGRAMS)))`;
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', code], {
+    encoding: 'utf8', env: { ...process.env, FLOORPLAN_TMUX: '/x/fake-tmux', FLOORPLAN_GH: '/x/fake-gh', FLOORPLAN_CLAUDE: '/x/fake-claude', FLOORPLAN_ALACRITTY: '/x/fake-alacritty', FLOORPLAN_GIT: '/x/fake-git' },
+  });
+  assert.deepEqual(JSON.parse(out), { claude: '/x/fake-claude', tmux: '/x/fake-tmux', alacritty: '/x/fake-alacritty', gh: '/x/fake-gh', git: '/x/fake-git' });
+});
+
+test('loadUi runs a page add-on against the stubbed window.Floorplan', () => {
+  const win = loadUi(['10-glossary.js'], { hub: { base: '/hub/', token: 't', project: 'x', pageKey: 'k', mapBase: '/p/x/' } });
+  assert.ok(Object.keys(win.Floorplan.__listeners).length > 0, 'the add-on registered its listeners');
+  assert.equal(win.FLOORPLAN_HUB.mapBase, '/p/x/');
+});

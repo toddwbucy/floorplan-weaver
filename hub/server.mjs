@@ -1,0 +1,270 @@
+#!/usr/bin/env node
+// The hub: one server on this machine for every project. It serves the list of projects, each project's map
+// under /p/<project>/ (the map's own server, started as a child and reached only through here), and each
+// project's plan as live events. Run it from this clone.
+//
+// usage: node hub/server.mjs [--port 4370] [--no-open]
+//
+// It listens on 127.0.0.1 only and answers only requests addressed to its own name. The API wants the token
+// written to <state folder>/server.json; the page key is made fresh at each start, kept in memory and in the
+// pages it serves, and never written to disk.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { scriptJson, withPolicy } from '../skills/floorplan/assets/page-safety.mjs';
+import { stateDir, projectDir, listProjects, readJson, writeJsonAtomic } from './lib/state.mjs';
+import { readRecord } from './lib/record.mjs';
+import { statusOf, STATUS_WORDS } from './lib/plan.mjs';
+import { loadMap } from './lib/maplookup.mjs';
+import { computeProject } from './lib/computed.mjs';
+import { configureMaps, forward, hasMap, graphFile, stopAll, stopAllNow } from './lib/maps.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const argv = process.argv.slice(2);
+const opt = (name, dflt) => { const i = argv.indexOf('--' + name); return i < 0 ? dflt : argv[i + 1]; };
+const has = (name) => argv.includes('--' + name);
+
+const env = process.env;
+const STATE = stateDir(env);
+const SERVER_FILE = path.join(STATE, 'server.json');
+const wantPort = Number(opt('port', 4370));
+if (!Number.isInteger(wantPort) || wantPort < 1 || wantPort > 65535) { console.error('The port must be a whole number from 1 to 65535.'); process.exit(1); }
+const DEBOUNCE = 300;
+
+const token = crypto.randomBytes(16).toString('hex');
+const pageKey = crypto.randomBytes(16).toString('hex');
+configureMaps({ token, pageKey });
+
+// ---------- pages ----------
+const inject = (html, value) => html.replace('</head>', `<script>window.FLOORPLAN_HUB=${scriptJson(value)};</script></head>`);
+const frontPage = withPolicy(inject(fs.readFileSync(path.join(here, 'front.html'), 'utf8'), { base: '/hub/', token, pageKey }), 'local');
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const PAGE_STYLE = `body{margin:0;background:#0f0f0f;color:#ececec;font-family:"Atkinson Hyperlegible Next",system-ui,-apple-system,"Segoe UI",sans-serif;font-size:17px;line-height:1.5}
+main{padding:24px;max-width:760px}h1{font-size:24px;margin:0 0 4px}h2{font-size:19px;margin:24px 0 8px}a{color:#8ab4ff}
+.dim{color:#a8a8a8}.goal{background:#191919;border:1px solid #2a2a2a;border-radius:8px;padding:12px 16px;margin:8px 0}ul{margin:4px 0 0;padding-left:20px}`;
+
+// A project without a map yet: its plan as plain text, and no script at all.
+async function noMapPage(name) {
+  let body;
+  try {
+    const { settings, plan, problems } = await readRecord(name, env);
+    const goals = plan.goals.map((g) => {
+      const steps = plan.steps.filter((s) => s.goal === g.id)
+        .map((s) => `<li>${esc(s.title || s.id)}: ${esc(STATUS_WORDS[statusOf(s).status] || statusOf(s).status)}</li>`).join('');
+      return `<div class="goal"><strong>${esc(g.title || g.id)}</strong>${steps ? `<ul>${steps}</ul>` : '<p class="dim">No steps yet.</p>'}</div>`;
+    }).join('');
+    body = `<p class="dim">${esc(settings.root)}</p>
+<p>This project has no map yet. When its map is drawn, this page shows it.</p>
+${problems.length ? `<p>${problems.map(esc).join('<br>')}</p>` : ''}
+<h2>The plan</h2>${goals || '<p class="dim">No goals yet.</p>'}`;
+  } catch (e) {
+    body = `<p>This project has no map yet, and its record could not be read: ${esc(e.message)}</p>`;
+  }
+  const html = `<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(name)}: no map yet</title>\n<style>${PAGE_STYLE}</style>\n</head>\n<body><main><p><a href="/">All projects</a></p><h1>${esc(name)}</h1>${body}</main></body>\n</html>\n`;
+  return withPolicy(html, 'local');
+}
+
+// ---------- projects ----------
+const projectExists = (name) => {
+  try { return fs.existsSync(path.join(projectDir(name, env), 'hub.json')); } catch { return false; }
+};
+const settingsOf = (name) => readJson(path.join(projectDir(name, env), 'hub.json'));
+
+function summary(name) {
+  try {
+    const settings = settingsOf(name);
+    const qFile = path.join(projectDir(name, env), 'questions.json');
+    let waiting = 0;
+    try { const q = fs.existsSync(qFile) ? readJson(qFile) : []; waiting = Array.isArray(q) ? q.length : 0; } catch { /* counted as none */ }
+    const session = settings.assistant && settings.assistant.enabled === true ? 'stopped' : 'off';
+    return { name, root: settings.root, waiting, session, map: hasMap(settings.root) };
+  } catch (e) {
+    return { name, root: null, waiting: 0, session: 'off', map: false, problem: e.message };
+  }
+}
+
+// The map lookup for a root, read again only when graph.json changes.
+const mapCache = new Map();
+function mapFor(root) {
+  let st;
+  try { st = fs.statSync(graphFile(root)); } catch { mapCache.delete(root); return null; }
+  const key = `${st.mtimeMs}:${st.size}`;
+  const have = mapCache.get(root);
+  if (have && have.key === key) return have.map;
+  const map = loadMap(root);
+  mapCache.set(root, { key, map });
+  return map;
+}
+
+const payloadFor = (name) => computeProject(name, { map: mapFor(settingsOf(name).root), prs: {}, documents: [] }, env);
+
+// ---------- live events: one set of watches per project with an open stream ----------
+const streams = new Map(); // name -> { clients: Set<res>, dir, graph, timer }
+
+const closeQuiet = (w) => { try { if (w) w.close(); } catch { /* already closed */ } };
+const send = (res, event, data) => { try { res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); } catch { /* gone */ } };
+
+function changed(s, name) {
+  clearTimeout(s.timer);
+  s.timer = setTimeout(() => flush(s, name), DEBOUNCE);
+}
+
+// A watch that fails or ends is put back on the next change; a watch error never stops the server.
+function watch(target, onEvent) {
+  try {
+    const w = fs.watch(target, onEvent);
+    w.on('error', () => closeQuiet(w));
+    return w;
+  } catch { return null; }
+}
+
+function armDir(s, name) {
+  closeQuiet(s.dir);
+  s.dir = watch(projectDir(name, env), () => changed(s, name));
+}
+
+// graph.json itself, or (while it does not exist) the nearest folder it will appear in. The build may replace
+// the file, which ends a watch on it, so the watch is set again after every change.
+function armGraph(s, name) {
+  closeQuiet(s.graph);
+  s.graph = null;
+  let root;
+  try { root = settingsOf(name).root; } catch { return; }
+  if (typeof root !== 'string') return;
+  const file = graphFile(root);
+  const chain = [[file, null], [path.dirname(file), 'graph.json'], [root, 'floorplan']];
+  for (const [target, child] of chain) {
+    if (!fs.existsSync(target)) continue;
+    s.graph = watch(target, (_ev, f) => { if (!child || !f || String(f) === child) changed(s, name); });
+    if (s.graph) return;
+  }
+}
+
+async function flush(s, name) {
+  if (!s.clients.size) return;
+  armDir(s, name);
+  armGraph(s, name);
+  let payload;
+  try { payload = await payloadFor(name); } catch (e) {
+    for (const res of s.clients) send(res, 'problem', { error: e.message });
+    return;
+  }
+  for (const res of s.clients) send(res, 'plan', payload);
+}
+
+async function openStream(req, res, name) {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
+  res.write('retry: 1000\n\n');
+  let s = streams.get(name);
+  if (!s) {
+    s = { clients: new Set(), dir: null, graph: null, timer: null };
+    streams.set(name, s);
+    armDir(s, name);
+    armGraph(s, name);
+  }
+  s.clients.add(res);
+  req.on('close', () => {
+    s.clients.delete(res);
+    if (!s.clients.size && streams.get(name) === s) {
+      clearTimeout(s.timer); closeQuiet(s.dir); closeQuiet(s.graph); streams.delete(name);
+    }
+  });
+  try { send(res, 'plan', await payloadFor(name)); } catch (e) { send(res, 'problem', { error: e.message }); }
+}
+// keeps idle streams open through anything that drops quiet connections
+setInterval(() => { for (const s of streams.values()) for (const res of s.clients) { try { res.write(': still here\n\n'); } catch { /* gone */ } } }, 30000).unref();
+
+// ---------- http ----------
+const JSON_HEADERS = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+const json = (res, status, value) => { res.writeHead(status, JSON_HEADERS); res.end(JSON.stringify(value)); };
+const text = (res, status, words) => { res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(words); };
+const page = (res, html) => { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(html); };
+const noProject = (name) => `There is no project named "${name}".`;
+
+async function handle(req, res) {
+  // only this machine's own names: a website that points its domain at 127.0.0.1 (DNS rebinding) would
+  // otherwise count as the same origin as the hub, and could read its token from the page
+  const host = String(req.headers.host || '').toLowerCase();
+  if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(host)) return text(res, 403, 'This address is not the hub\'s.');
+  // a request a browser sends from another site carries that site's Origin
+  if (req.headers.origin !== undefined && req.headers.origin !== `http://${host}`) return text(res, 403, 'Requests from other websites are refused.');
+  let url;
+  try { url = new URL(req.url, 'http://hub'); } catch { return text(res, 400, 'That address cannot be read.'); }
+  const p = url.pathname;
+
+  if (p.startsWith('/hub/api/')) {
+    const m = /^\/hub\/api\/projects(?:\/([^/]+)(?:\/(events))?)?$/.exec(p);
+    const events = !!(m && m[2]);
+    const given = req.headers['x-hub-token'] || (events ? url.searchParams.get('token') : null);
+    if (given !== token) return json(res, 403, { error: 'This needs the hub\'s token.' });
+    if (!m) return json(res, 404, { error: 'The hub has nothing at this address.' });
+    if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });
+    const name = m[1];
+    if (!name) return json(res, 200, listProjects(env).map(summary));
+    if (!projectExists(name)) return json(res, 404, { error: noProject(name) });
+    if (events) return openStream(req, res, name);
+    try { return json(res, 200, await payloadFor(name)); } catch (e) { return json(res, 500, { error: e.message }); }
+  }
+
+  const pm = /^\/p\/([^/]+)(\/.*)?$/.exec(p);
+  if (pm) {
+    const name = pm[1];
+    if (!projectExists(name)) return text(res, 404, noProject(name));
+    if (pm[2] === undefined) { res.writeHead(302, { Location: `/p/${name}/${url.search}`, 'Cache-Control': 'no-store' }); return res.end(); }
+    let root;
+    try { root = settingsOf(name).root; } catch (e) { return text(res, 500, e.message); }
+    if (hasMap(root)) return forward(req, res, name, pm[2], env);
+    if (pm[2] === '/' || pm[2] === '/index.html') return page(res, await noMapPage(name));
+    return text(res, 404, 'This project has no map yet.');
+  }
+
+  if (p === '/' || p === '/index.html') return page(res, frontPage);
+  return text(res, 404, 'The hub has nothing at this address.');
+}
+
+const server = http.createServer((req, res) => {
+  handle(req, res).catch((e) => {
+    console.error(`A request failed: ${e.message}`);
+    if (!res.headersSent) text(res, 500, 'The hub could not answer that.');
+    else res.destroy();
+  });
+});
+
+// something else on the port: take the next free one
+let port = wantPort;
+server.on('error', (e) => {
+  if (e.code === 'EADDRINUSE' && port < wantPort + 20) { port++; server.listen(port, '127.0.0.1'); return; }
+  console.error(`The hub could not start: ${e.message}`);
+  process.exit(1);
+});
+server.listen(port, '127.0.0.1');
+
+const forget = () => {
+  try { if (readJson(SERVER_FILE).pid === process.pid) fs.unlinkSync(SERVER_FILE); } catch { /* not ours, or gone */ }
+};
+let leaving = false;
+async function leave() {
+  if (leaving) return;
+  leaving = true;
+  forget();
+  setTimeout(() => process.exit(0), 4000).unref();
+  await stopAll();
+  process.exit(0);
+}
+
+server.on('listening', () => {
+  const u = `http://127.0.0.1:${port}`;
+  writeJsonAtomic(SERVER_FILE, { pid: process.pid, port, url: u, token, startedAt: new Date().toISOString() });
+  process.on('exit', () => { stopAllNow(); forget(); });
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, leave);
+  console.log(`Hub: ${u}`);
+  if (!has('no-open')) {
+    const opener = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', u]] : process.platform === 'darwin' ? ['open', [u]] : ['xdg-open', [u]];
+    try { const c = spawn(opener[0], opener[1], { stdio: 'ignore', detached: true }); c.on('error', () => {}); c.unref(); } catch { /* no browser to open */ }
+  }
+});

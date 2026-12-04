@@ -73,10 +73,18 @@ test('the only commands pre-approved are the skill’s own scripts, and that lis
 test('it never reaches the internet: every request goes to the map\'s own local server', () => {
   // no network modules except the map's own local server
   const netImports = find(/from\s+['"](?:node:)?(https?|http2|net|tls|dgram|dns|undici)['"]|require\(\s*['"](?:node:)?(https?|http2|net|tls|dgram|dns|undici)['"]\s*\)/);
-  assert.deepEqual(netImports.map((x) => `${x.file}: ${x.text}`), [`assets/serve.mjs: from 'node:http'`], `network modules. ${UPDATE}`);
-  // the server listens on this machine only
+  // the map's server, and the hub's: its server and the module that forwards to each project's map server
+  assert.deepEqual(netImports.map((x) => `${x.file}: ${x.text}`).sort(), [`assets/serve.mjs: from 'node:http'`, `hub/lib/maps.mjs: from 'node:http'`, `hub/server.mjs: from 'node:http'`], `network modules. ${UPDATE}`);
+  // the servers listen on this machine only
   assert.match(read(path.join(SKILL, 'assets', 'serve.mjs')), /server\.listen\(port, '127\.0\.0\.1'\);/);
   assert.doesNotMatch(read(path.join(SKILL, 'assets', 'serve.mjs')), /\.listen\([^)]*(0\.0\.0\.0|::)/);
+  assert.match(read(path.join(HUB, 'server.mjs')), /server\.listen\(port, '127\.0\.0\.1'\);/);
+  for (const f of ['server.mjs', path.join('lib', 'maps.mjs')]) {
+    const src = read(path.join(HUB, f));
+    assert.doesNotMatch(src, /0\.0\.0\.0|['"`]::['"`]|\[::\]/, `hub/${f} never listens on every address`);
+    // every .listen( names 127.0.0.1
+    for (const m of src.matchAll(/\.listen\(([^)]*)\)/g)) assert.match(m[1], /'127\.0\.0\.1'/, `hub/${f}: ${m[0]}`);
+  }
 
   // every request: to the map's own server
   const LOCAL = /^(['"`]\/|s\.url \+|API(?: \+)?$|API \+|(?:SC|Floorplan)\.api \+)/;
@@ -95,14 +103,14 @@ test('it never reaches the internet: every request goes to the map\'s own local 
 
 test('it runs a fixed list of programs, and never through a shell', () => {
   const importers = find(/from\s+['"](?:node:)?child_process['"]/).map((x) => x.file).sort();
-  assert.deepEqual(importers, ['assets/serve.mjs', 'scripts/lib/common.mjs', 'scripts/open.mjs', 'scripts/refresh.mjs'], `files that start programs. ${UPDATE}`);
+  assert.deepEqual(importers, ['assets/serve.mjs', 'hub/lib/maps.mjs', 'hub/lib/programs.mjs', 'hub/server.mjs', 'scripts/lib/common.mjs', 'scripts/open.mjs', 'scripts/refresh.mjs'], `files that start programs. ${UPDATE}`);
   // only spawn and execFileSync, which take a program and its arguments (regex .exec() is text matching)
   const names = find(/import\s*\{([^}]*)\}\s*from\s+['"](?:node:)?child_process['"]/).flatMap((x) => x.m[1].split(',').map((n) => n.trim()));
   assert.deepEqual([...new Set(names)].sort(), ['execFileSync', 'spawn'], `child_process functions used. ${UPDATE}`);
   assert.deepEqual(find(/(?<![.\w])(exec|execSync|fork|spawnSync|execFile)\(/).map((x) => `${x.file}:${x.line} ${x.text}`), [], `other ways to start programs. ${UPDATE}`);
   assert.deepEqual(find(/shell:\s*true/).map((x) => `${x.file}:${x.line}`), [], 'never through a shell');
-  // what each call starts: where/which, Node running the skill's own scripts,
-  // git, and the system's "open this address in the browser" command
+  // what each call starts: where/which, Node running the skill's own scripts (and the hub's map servers),
+  // git, the system's "open this address in the browser" command, and the hub's fixed programs (hub/lib/programs.mjs)
   const ALLOWED = new Set([
     "process.platform === 'win32' ? 'where' : 'which'",
     'process.execPath',
@@ -113,12 +121,19 @@ test('it runs a fixed list of programs, and never through a shell', () => {
   ]);
   const starts = find(/\b(spawn|execFileSync)\(\s*([^,]+),/).map((x) => ({ ...x, prog: x.m[2].trim() }));
   assert.ok(starts.length >= 7, 'found the calls');
-  assert.deepEqual(starts.filter((s) => !ALLOWED.has(s.prog)).map((s) => `${s.file}:${s.line} ${s.prog}`), [], `programs started. ${UPDATE}`);
+  const HUB_PROGRAM = /^PROGRAMS\.(claude|tmux|alacritty|gh|git)$/;
+  assert.deepEqual(starts.filter((s) => !ALLOWED.has(s.prog) && !(s.file.startsWith('hub/') && HUB_PROGRAM.test(s.prog))).map((s) => `${s.file}:${s.line} ${s.prog}`), [], `programs started. ${UPDATE}`);
+  // the hub's programs are the five named in programs.mjs, each overridable only by its own FLOORPLAN_ setting
+  const programs = read(path.join(HUB, 'lib', 'programs.mjs'));
+  assert.deepEqual([...programs.matchAll(/^\s+(\w+): 'FLOORPLAN_(\w+)',$/gm)].map((m) => [m[1], m[2]]), [['claude', 'CLAUDE'], ['tmux', 'TMUX'], ['alacritty', 'ALACRITTY'], ['gh', 'GH'], ['git', 'GIT']], `hub programs. ${UPDATE}`);
+  // the hub starts each map server with Node and the map's own server from this clone
+  assert.match(read(path.join(HUB, 'lib', 'maps.mjs')), /spawn\(process\.execPath, \[SERVE, /);
   assert.match(read(path.join(SKILL, 'scripts', 'refresh.mjs')), /const node = process\.execPath;/);
   // the browser openers open the map's local address and nothing else
   const openers = /\? \['cmd', \['\/c', 'start', '', u\]\] : process\.platform === 'darwin' \? \['open', \[u\]\] : \['xdg-open', \[u\]\]/;
   assert.match(read(path.join(SKILL, 'assets', 'serve.mjs')), openers);
   assert.match(read(path.join(SKILL, 'scripts', 'open.mjs')), openers);
+  assert.match(read(path.join(HUB, 'server.mjs')), openers);
 });
 
 test('no Ask bar, no waitlist, no account email', () => {
