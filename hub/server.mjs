@@ -16,7 +16,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { scriptJson, withPolicy } from '../skills/floorplan/assets/page-safety.mjs';
 import { stateDir, projectDir, listProjects, readJson, writeJsonAtomic } from './lib/state.mjs';
-import { readRecord } from './lib/record.mjs';
+import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setAssistant } from './lib/record.mjs';
 import { statusOf, STATUS_WORDS } from './lib/plan.mjs';
 import { loadMap } from './lib/maplookup.mjs';
 import { computeProject } from './lib/computed.mjs';
@@ -186,6 +186,53 @@ const text = (res, status, words) => { res.writeHead(status, { 'Content-Type': '
 const page = (res, html) => { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(html); };
 const noProject = (name) => `There is no project named "${name}".`;
 
+// ---------- writes ----------
+const MAX_BODY = 1024 * 1024;
+// Anyone with the token may propose and log a status. Only the page (it holds the page key) may rule.
+const WRITES = {
+  questions: { page: false, run: (name, b) => askQuestion(name, { question: b.question, recommendation: b.recommendation, changes: b.changes, by: b.by }, env) },
+  status: { page: false, run: (name, b) => setStatus(name, { step: b.step, status: b.status, note: b.note }, env) },
+  approve: { page: true, run: (name, b, settings) => approve(name, { id: b.id, note: b.note }, { map: loadMap(settings.root), prs: {} }, env) },
+  decline: { page: true, run: (name, b) => decline(name, { id: b.id }, env) },
+  undo: { page: true, run: (name) => undoLast(name, env) },
+  assistant: { page: true, run: (name, b) => setAssistant(name, { enabled: b.enabled }, env) },
+};
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > MAX_BODY) { if (size - c.length <= MAX_BODY) reject(Object.assign(new Error('That request is too large (the limit is 1 MB).'), { status: 413 })); chunks.length = 0; return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+async function writeRoute(req, res, name, action) {
+  const w = Object.prototype.hasOwnProperty.call(WRITES, action) ? WRITES[action] : null;
+  if (!w) return json(res, 404, { error: 'The hub has nothing at this address.' });
+  if (req.method !== 'POST') return json(res, 405, { error: 'This address takes a POST.' });
+  if (w.page && req.headers['x-hub-page'] !== pageKey) return json(res, 403, { error: 'Only the hub\'s own page can do this.' });
+  if (!projectExists(name)) return json(res, 404, { error: noProject(name) });
+  if (!/^application\/json\s*(;|$)/i.test(String(req.headers['content-type'] || ''))) return json(res, 400, { error: 'Send the request as JSON (Content-Type: application/json).' });
+  let body;
+  try {
+    const raw = await readBody(req);
+    body = raw.trim() ? JSON.parse(raw) : {};
+  } catch (e) {
+    if (e.status) return json(res, e.status, { error: e.message });
+    return json(res, 400, { error: 'The request is not valid JSON.' });
+  }
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return json(res, 400, { error: 'The request must be a JSON object.' });
+  let result;
+  try { result = await w.run(name, body, settingsOf(name)); } catch (e) { return json(res, 500, { error: e.message }); }
+  return json(res, result && result.ok ? 200 : 409, result);
+}
+
 async function handle(req, res) {
   // only this machine's own names: a website that points its domain at 127.0.0.1 (DNS rebinding) would
   // otherwise count as the same origin as the hub, and could read its token from the page
@@ -198,11 +245,12 @@ async function handle(req, res) {
   const p = url.pathname;
 
   if (p.startsWith('/hub/api/')) {
-    const m = /^\/hub\/api\/projects(?:\/([^/]+)(?:\/(events))?)?$/.exec(p);
-    const events = !!(m && m[2]);
+    const m = /^\/hub\/api\/projects(?:\/([^/]+)(?:\/([a-z]+))?)?$/.exec(p);
+    const events = !!(m && m[2] === 'events');
     const given = req.headers['x-hub-token'] || (events ? url.searchParams.get('token') : null);
     if (given !== token) return json(res, 403, { error: 'This needs the hub\'s token.' });
     if (!m) return json(res, 404, { error: 'The hub has nothing at this address.' });
+    if (m[2] && !events) return writeRoute(req, res, m[1], m[2]);
     if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });
     const name = m[1];
     if (!name) return json(res, 200, listProjects(env).map(summary));
