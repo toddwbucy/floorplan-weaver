@@ -440,9 +440,9 @@ test('without FLOORPLAN_HUB the page is unchanged', () => { /* loadUi with hub: 
 ### Task 13: The session column
 
 **Files:**
-- Create: `hub/lib/mirror.mjs`, `skills/floorplan/assets/ui/77-hub-session.js`
+- Create: `hub/lib/mirror.mjs`, `hub/lib/transcript.mjs`, `skills/floorplan/assets/ui/77-hub-session.js`, `tests/fixtures/transcript.jsonl`
 - Modify: `hub/server.mjs`, `skills/floorplan/assets/viewer.html` (the 16 terminal colours as `--term-0` ... `--term-15`, from the design system's `terminal` style)
-- Test: `tests/hub-session.test.mjs`
+- Test: `tests/hub-session.test.mjs`, `tests/hub-transcript.test.mjs`
 
 **Spike findings, 2026-12-04:**
 
@@ -471,18 +471,33 @@ The mirror works for both things that would have stopped the plan: it shows Clau
 - **Stop** sends one Escape per click and ignores further clicks for 1.5 s, since two Escapes close together clear Claude Code's input when it is idle.
 - **Column width:** do not assume 80 columns at 892px; compute it from the measured character width, as the column already does.
 
+**The history from the transcript (Todd, 2026-12-04):**
+
+The live screen has no scrollback, so the column shows the conversation's history above it, read from Claude Code's own conversation file. What was measured on this machine (Claude Code 2.1.336, one session's file of 19.7 MB): the file is `<sessionId>.jsonl` in a folder under `~/.claude/projects/` named from the working directory (a folder such as `/home/alex/Projects/My_App` gives `-home-alex-Projects-My-App`: every character other than a letter or digit becomes `-`); one JSON record per line, 24 record kinds, most of them bookkeeping. Records of `type` `user` and `assistant` carry `message.content`: a string, or blocks of `type` `text`, `tool_use` (`name`, `input`), `tool_result` and `thinking`. Records also carry `uuid`, `timestamp`, `isSidechain` and `isMeta`. Not measured: whether `--resume` keeps writing to the same file.
+
+- **Finding the file:** look for `<sessionId>.jsonl` in each direct subfolder of `<CLAUDE_CONFIG_DIR or ~/.claude>/projects/`; do not rebuild the folder name from the path. If `--resume` turns out to write a new file (Step 5 measures it), follow the newest `.jsonl` in the same folder changed after the session started, and save its id as `sessionId`.
+- **What is shown:** a `user` record whose content is a string or text blocks, not `isMeta`, not `isSidechain` (Todd's messages); `assistant` text blocks (Claude Code's replies, drawn with the viewer's `md`); each `tool_use` as one line, "Used <name>" plus a short subject (`file_path`, `path`, `pattern`, `url`, or the first 80 characters of `command` or `description`), with anything the Health check's secret patterns match masked. Thinking, tool results, sidechain records and every other record kind are skipped; a line that does not parse is skipped.
+- **Reading:** never the whole file on every change. On first watch, find where the last 200 shown entries start by reading back from the end; then read only what was appended since the last offset. A last line without its newline waits for the next read. A file that got shorter or was replaced (new inode) is read again from the start. Earlier entries load in pages of 200 when the page asks.
+- **The column's split:** the history above, the live screen below, with a draggable line between them (remembered with the layout). The live screen gets at least 24 rows; `resize` sends the rows of its part, not of the whole column. The history keeps its place unless Todd is at the bottom, then follows new entries.
+- **Privacy:** the hub reads only the file for the session it started, writes nothing under `~/.claude`, starts no program for it, and sends the entries only to its own page, behind the token. Task 16 adds one line about this to `docs/is-it-safe.md`.
+
 **Interfaces:**
 - Consumes: `sessions.mjs` (Task 12), `FloorplanHub.selection` (Task 10).
 - Produces, in `hub/lib/mirror.mjs`:
-  - `watch(project, onScreen): stop()`: while at least one page watches, every 250 ms (or the spike's interval) runs `tmux capture-pane -p -e -S -2000 -t =<name>:` and `tmux display -p -t =<name>: '#{cursor_x} #{cursor_y} #{pane_width} #{pane_height}'`, and calls `onScreen({ text, cursor: { x, y }, cols, rows })` only when either changed.
+  - `watch(project, onScreen): stop()`: while at least one page watches, every 250 ms runs `tmux capture-pane -p -e -t =<name>:` and `tmux display -p -t =<name>: '#{cursor_x} #{cursor_y} #{cursor_flag} #{pane_width} #{pane_height} #{mouse_sgr_flag}'`, and calls `onScreen({ text, cursor: { x, y, shown }, cols, rows, wheel })` only when either changed.
   - `sendText(project, text)`: `send-keys -l -t =<name>: -- <text>` then `send-keys -t =<name>: Enter`; multi-line text by the spike's paste method.
   - `sendKey(project, key)`: `key` must be one of `KEYS = ['Enter', 'Escape', 'Up', 'Down', 'Left', 'Right', 'Tab', 'BTab', 'BSpace', 'PageUp', 'PageDown', 'Home', 'End', 'Space']` or a single printable character (sent with `-l --`); anything else is refused.
   - `resize(project, cols, rows)`: `resize-window -t =<name> -x <cols> -y <rows>`, clamped to 40..400 and 10..200.
-  - Endpoints: `GET /hub/api/projects/<name>/screen` (event stream, token): events `screen`; page-only `POST .../keys` `{ text }` or `{ key }`, `POST .../resize` `{ cols, rows }`.
+  - Endpoints: `GET /hub/api/projects/<name>/screen` (event stream, token): events `screen` and `history` (new entries); `GET .../history?before=<entry id>` (token): the 200 entries before it; page-only `POST .../keys` `{ text }` or `{ key }`, `POST .../resize` `{ cols, rows }`.
+- Produces, in `hub/lib/transcript.mjs`:
+  - `findTranscript(sessionId, env): string | null`.
+  - `parseEntry(line): Entry | null`, `Entry = { id, at, who: 'you' | 'claude' | 'tool', text }` (`id` the record's `uuid`, plus a block index when one record gives several entries).
+  - `follow(file, onEntries, { last = 200 }): stop()`: the reading rules above.
+  - `before(file, id, count = 200): Entry[]`.
 - Produces, in `ui/77-hub-session.js`:
   - `FloorplanHub.lib.ansiToHtml(text): string`: HTML-escapes every character; draws SGR only (0, 1, 2, 4, 7, 22, 24, 27, 30-37, 39, 40-47, 49, 90-97, 100-107, `38;5;n`, `48;5;n`, `38;2;r;g;b`, `48;2;r;g;b`; 3 and 23 ignored, since the design system has no italics); basic colours as `var(--term-N)`, 256 and true colour as inline `rgb()`; every other escape sequence (cursor moves, OSC, a cut-off sequence at the end) dropped.
   - `FloorplanHub.lib.chipText(sel): string`: `[goal g2 "Plan on the map"]`, `[step s3 "..."]`, `[card <id> "<name>"]`, `[pr <repo>#<n>]`, `[passage <document> "<first 80 characters>"]`; quotes inside labels replaced with `'`.
-  - The column: header "Claude Code" with the rule line "Edits this project's files." and "Open in a window"; the screen in the `terminal` style, scrolled to the bottom unless Todd has scrolled up; chips above the input from `select` events, each removable; the input sends `chips + ' ' + message` with Enter; a click into the screen sends keys straight to the pane until Escape or a click back in the input; Stop sends `Escape`. Its width change calls `resize` with `floor((width - padding) / charWidth)` columns.
+  - The column: header "Claude Code" with the rule line "Edits this project's files." and "Open in a window"; the history (entries built with `textContent`, replies through `md`; "You" and "Claude Code" as words, the tool lines quieter; dates and times absolute), then the draggable split, then the screen in the `terminal` style, a grid of the pane's rows; chips above the input from `select` events, each removable; the input sends `chips + ' ' + message` with Enter; a click into the screen sends keys straight to the pane until Escape or a click back in the input; Stop sends `Escape`. Its width change calls `resize` with `floor((width - padding) / charWidth)` columns.
   - With Claude Code off: the column says "Claude Code is not enabled for this project", what enabling means (it reads this project's files and sends them to Anthropic), and an "Enable Claude Code" button calling `.../assistant` then `.../session`.
 
 - [ ] **Step 1: Write the failing tests:**
@@ -506,10 +521,22 @@ test('only the page types into the session', async () => { /* POST keys with tok
 test('the screen stream sends only changes', async () => { /* fake-tmux returns the same screen twice, then a new one -> two screen events */ });
 ```
 
+In `tests/hub-transcript.test.mjs`, with a small made-up `tests/fixtures/transcript.jsonl` (no real conversation; anything secret-looking assembled at run time):
+
+```js
+test('only messages, replies and tool names are shown', () => { /* user string -> you; assistant text -> claude; tool_use Bash {command} -> tool "Used Bash: <first 80>"; thinking, tool_result, isMeta, isSidechain, unknown types, a broken line -> nothing */ });
+test('a secret in a tool line is masked', () => { /* command with a FAKE token -> the value absent from the entry text */ });
+test('follow reads only what was appended', async () => { /* append two lines, one without its newline -> one entry; finish the line -> the second */ });
+test('a replaced or shorter file is read again', async () => { /* truncate and rewrite -> entries from the new content only */ });
+test('earlier entries load in pages', () => { /* 450 shown entries; follow starts at the last 200; before(oldest id) gives the 200 before */ });
+test('the transcript is found by session id', () => { /* CLAUDE_CONFIG_DIR temp folder with projects/x/<id>.jsonl -> that path; unknown id -> null */ });
+test('history text is never markup', () => { /* loadUi 77-hub-session.js; a reply '<img src=x onerror=alert(1)>' -> no img element */ });
+```
+
 - [ ] **Step 2: Run them and see them fail.** Run: `node --test tests/hub-session.test.mjs`. Expected: FAIL.
 - [ ] **Step 3: Implement** `mirror.mjs`, the endpoints and `77-hub-session.js`.
 - [ ] **Step 4: Run the whole suite.** Run: `npm test`. Expected: PASS.
-- [ ] **Step 5: Check by hand on the ThinkPad.** In this repository's page: talk with the session; answer one permission prompt from the page with the arrow keys and Enter; select a goal and send it as a chip; Stop an answer; widen the column and see Claude Code rewrap; open in a window and see the same conversation; close the page and reopen it with the conversation intact.
+- [ ] **Step 5: Check by hand on the ThinkPad.** In this repository's page: talk with the session; scroll the history back past the first screen and see earlier messages load; stop the tmux session, open it again (it resumes) and note whether the conversation file is the same or a new one; answer one permission prompt from the page with the arrow keys and Enter; select a goal and send it as a chip; Stop an answer; widen the column and see Claude Code rewrap; open in a window and see the same conversation; close the page and reopen it with the conversation intact.
 - [ ] **Step 6: Commit, push, open PR 3.** `git commit -m "code: the project's Claude Code session in the page"`. Push `feat/hub-3-session`; open a draft pull request "Hub stage one, part 3: the session in the page".
 
 ---
