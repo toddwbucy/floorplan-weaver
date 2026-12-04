@@ -171,3 +171,16 @@ test('type: 17px body, 18px running text, nothing under 14px, no letter spacing,
     assert.doesNotMatch(src, /font-style:\s*italic/, `${name}: no italics`);
   }
 });
+
+test('a clamped description has room for its whole line: no px max-height under the line height', () => {
+  const src = fs.readFileSync(path.join(ASSETS, 'viewer.html'), 'utf8');
+  let seen = 0;
+  for (const m of src.matchAll(/([^{}\n]*\.desc[^{}\n]*)\{([^}]*)\}/g)) {
+    const h = m[2].match(/max-height:\s*(\d+(?:\.\d+)?)px/);
+    if (!h) continue;
+    seen++;
+    const lh = m[2].match(/line-height:\s*(\d+(?:\.\d+)?)px/);
+    assert.ok(Number(h[1]) >= (lh ? Number(lh[1]) : 24), `${m[1].trim()}: max-height ${h[1]}px is under its line`);
+  }
+  assert.ok(seen >= 1, 'the mid-zoom rule is checked');
+});
