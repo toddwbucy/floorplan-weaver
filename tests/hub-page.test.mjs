@@ -32,7 +32,7 @@ const buttons = (el, word) => all(el).filter((x) => x.tagName === 'BUTTON' && x.
 const PLAN = {
   goals: [
     { id: 'g1', title: 'Customers see their refunds', touches: ['GET /api/orders'] },
-    { id: 'g2', title: 'Staff notes', touches: [] },
+    { id: 'g2', title: 'Staff notes', touches: ['Nothing by this name'] },
   ],
   steps: [
     { id: 's1', goal: 'g1', title: 'List refunds on the orders page', history: { '2026-12-01': 'in work' } },
@@ -86,9 +86,15 @@ async function page({ answers = {}, data = payload } = {}) {
   return { win, H: win.FloorplanHub, lib: win.FloorplanHub.lib, sections, marks };
 }
 
-test('the payload names the map card each reference touches', () => {
+test('the payload names the map card each reference touches', async () => {
   assert.notEqual(ordersId, 'r:-1');
   assert.equal(payload.mapIds['GET /api/orders'], ordersId);
+  // a reference with nothing on the map by that name is there, as null
+  assert.ok(Object.hasOwn(payload.mapIds, 'Nothing by this name'));
+  assert.equal(payload.mapIds['Nothing by this name'], null);
+  // with no map yet, every reference is null
+  const noMap = await computeProject('shop', {}, env);
+  assert.deepEqual({ ...noMap.mapIds }, { 'GET /api/orders': null, 'Nothing by this name': null });
 });
 
 test('the page shows the record\'s status words', async () => {
@@ -137,8 +143,11 @@ test('the goal row: a card per goal, Blocked on the blocked one, before and afte
   assert.match(banner, /adds 1/);
 });
 
+// what the hub answers an Approve whose question changed the plan: its ruling, with the copy Undo goes back to
+const RULED = { ok: true, ruling: { id: 'r-7', at: '2026-12-04T15:00:00.000Z', by: 'Todd', before: 'mx1' } };
+
 test('Approve opens a note field; Confirm posts the note with the page key, then Undo is offered', async () => {
-  const { win, H } = await page();
+  const { win, H } = await page({ answers: { approve: RULED } });
   const id = payload.approvals[0].id;
   const col = H.slots.approvals;
   assert.match(textOf(col), /decision/);
@@ -163,9 +172,72 @@ test('Approve opens a note field; Confirm posts the note with the page key, then
   const undo = buttons(col, 'Undo')[0];
   assert.ok(undo, 'Undo is offered');
   assert.match(textOf(col), /Undo for 30 seconds/);
+  // a double click sends one request, naming the ruling it undoes
+  undo.dispatch('click');
   undo.dispatch('click');
   await tick();
-  assert.ok(win.__fetches.some((f) => f.url === '/hub/api/projects/shop/undo' && f.headers['x-hub-page'] === 'pk'));
+  const undos = win.__fetches.filter((f) => f.url === '/hub/api/projects/shop/undo');
+  assert.equal(undos.length, 1);
+  assert.equal(undos[0].headers['x-hub-page'], 'pk');
+  assert.deepEqual(JSON.parse(undos[0].body), { ruling: 'r-7' });
+});
+
+test('a just-approved card is hidden until the hub drops it; a refused Undo shows its words', async () => {
+  const words = 'A newer ruling came after this one, so it cannot be undone from here.';
+  const { H } = await page({ answers: { approve: RULED, undo: { ok: false, error: words } } });
+  const col = H.slots.approvals;
+  buttons(col, 'Approve')[0].dispatch('click');
+  buttons(col, 'Confirm')[0].dispatch('click');
+  await tick();
+  // the payload still has the approval: no second Approve beside the Undo card
+  assert.equal(buttons(col, 'Approve').length, 0);
+  assert.equal(buttons(col, 'Undo').length, 1);
+  buttons(col, 'Undo')[0].dispatch('click');
+  await tick();
+  assert.ok(textOf(col).includes(words));
+  assert.equal(buttons(col, 'Undo').length, 1, 'the Undo card stays with the refusal');
+});
+
+test('approving a question that changes nothing offers no Undo', async () => {
+  const { win, H } = await page({ answers: { approve: { ok: true, ruling: { id: 'r-8', at: '2026-12-04T15:00:00.000Z', by: 'Todd' } } } });
+  const col = H.slots.approvals;
+  buttons(col, 'Approve')[0].dispatch('click');
+  buttons(col, 'Confirm')[0].dispatch('click');
+  await tick();
+  assert.equal(buttons(col, 'Undo').length, 0);
+  assert.equal(buttons(col, 'Approve').length, 0, 'the approved card is hidden');
+  win.__events[0].emit('plan', { ...payload, approvals: [] });
+  await tick();
+  assert.equal(buttons(col, 'Undo').length, 0);
+  assert.equal(win.__fetches.filter((f) => f.url.endsWith('/undo')).length, 0);
+});
+
+test('Confirm and Decline send once while a request is on its way', async () => {
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const win = loadUi(FILES, {
+    hub: HUB,
+    fetch: (url) => {
+      if (/\/(approve|decline)$/.test(url)) return held.then(() => ({ ok: true, status: 200, json: async () => ({ ok: false, error: 'Refused.' }) }));
+      return { ok: true, status: 200, json: async () => payload };
+    },
+  });
+  await tick();
+  const col = win.FloorplanHub.slots.approvals;
+  buttons(col, 'Approve')[0].dispatch('click');
+  buttons(col, 'Confirm')[0].dispatch('click');
+  await tick();
+  buttons(col, 'Confirm')[0].dispatch('click');
+  assert.match(textOf(col), /Sending/);
+  assert.equal(win.__fetches.filter((f) => f.url.endsWith('/approve')).length, 1);
+  release();
+  await tick();
+  buttons(col, 'Cancel')[0].dispatch('click');
+  const decline = buttons(col, 'Decline')[0];
+  decline.dispatch('click');
+  decline.dispatch('click');
+  await tick();
+  assert.equal(win.__fetches.filter((f) => f.url.endsWith('/decline')).length, 1);
 });
 
 test('a refused Approve shows the hub\'s words beside the button; Decline posts the id', async () => {
@@ -193,6 +265,16 @@ test('the Goals column: every goal, the blocked one open with its steps and thei
   assert.match(text, /Blocked/);
   assert.match(text, /Staff notes/);
   assert.doesNotMatch(text, /Save a note/, 'a goal with nothing to act on is one line');
+  // that one line: title, status word, done/total, and the control that shows its steps; no bar
+  const g2 = all(H.slots.goals).find((x) => x.dataset && x.dataset.goal === 'g2');
+  assert.match(textOf(g2), /Staff notes/);
+  assert.match(textOf(g2), /Done/);
+  assert.match(textOf(g2), /1\/1/);
+  assert.equal(all(g2).filter((x) => x.classList && x.classList.contains('hub-prog')).length, 0);
+  const show = buttons(g2, 'Show the step')[0];
+  assert.ok(show, 'the steps are behind the show control');
+  show.dispatch('click');
+  assert.match(textOf(H.slots.goals), /Save a note/);
 });
 
 test('Details: a selected goal shows its steps, blockers, approvals and the rulings that shaped it', async () => {

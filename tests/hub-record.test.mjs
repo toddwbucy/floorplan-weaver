@@ -321,3 +321,38 @@ test('a ruling records the changes as written, with the block stamped', async ()
     assert.equal(r.ruling.before.length > 0, true);
   });
 });
+test('undo naming a ruling that a newer one followed refuses and writes nothing', async () => {
+  await withProject(async (env, name, dir) => {
+    const ra = await rec.approve(name, { id: (await ask(env, name, [addGoal('g1')])).id }, undefined, env);
+    await rec.approve(name, { id: (await ask(env, name, [addGoal('g2')])).id }, undefined, env);
+    const before = fs.readFileSync(path.join(dir, 'plan.json'), 'utf8');
+    const u = await rec.undoLast(name, { ruling: ra.ruling.id }, env);
+    assert.deepEqual(u, { ok: false, error: 'A newer ruling came after this one, so it cannot be undone from here.' });
+    assert.equal(fs.readFileSync(path.join(dir, 'plan.json'), 'utf8'), before);
+    // a ruling id the plan never had is refused the same way
+    assert.equal((await rec.undoLast(name, { ruling: 'r-nothing' }, env)).ok, false);
+    assert.equal(fs.readFileSync(path.join(dir, 'plan.json'), 'utf8'), before);
+  });
+});
+test('undo naming the newest undoable ruling undoes it; once undone, naming it again refuses', async () => {
+  await withProject(async (env, name, dir) => {
+    await rec.approve(name, { id: (await ask(env, name, [addGoal('g1')])).id }, undefined, env);
+    const rb = await rec.approve(name, { id: (await ask(env, name, [addGoal('g2')])).id }, undefined, env);
+    const u = await rec.undoLast(name, { ruling: rb.ruling.id }, env);
+    assert.equal(u.ok, true);
+    assert.equal(u.ruling.undoes, rb.ruling.id);
+    assert.deepEqual(planOf(dir).goals.map((g) => g.id), ['g1']);
+    const again = await rec.undoLast(name, { ruling: rb.ruling.id }, env);
+    assert.equal(again.ok, false);
+    assert.equal(planOf(dir).rulings.length, 3);
+  });
+});
+test('undo with no ruling named undoes the newest, as before', async () => {
+  await withProject(async (env, name, dir) => {
+    await rec.approve(name, { id: (await ask(env, name, [addGoal('g1')])).id }, undefined, env);
+    const rb = await rec.approve(name, { id: (await ask(env, name, [addGoal('g2')])).id }, undefined, env);
+    const u = await rec.undoLast(name, {}, env);
+    assert.equal(u.ok, true);
+    assert.equal(u.ruling.undoes, rb.ruling.id);
+  });
+});

@@ -208,7 +208,21 @@ const stamp = (iso, timeZone) => {
   return `${today(timeZone, d)} ${time}`;
 };
 
-export function undoLast(name, env = process.env) {
+// An env passed where the options go (the old undoLast(name, env)): its keys are setting names like FLOORPLAN_HUB_STATE.
+const looksLikeEnv = (v) => !!v && typeof v === 'object' && !Object.hasOwn(v, 'ruling') && Object.keys(v).some((k) => /^[A-Z][A-Z0-9_]*$/.test(k));
+
+export const NEWER_RULING = 'A newer ruling came after this one, so it cannot be undone from here.';
+
+/**
+ * undoLast(name, { ruling }?, env): undoes the newest ruling that changed the plan and is not undone yet.
+ * With ruling (an id), only when that is the one: otherwise it refuses and writes nothing, so a page undoes only
+ * the ruling it names. undoLast(name, env) still works.
+ */
+export function undoLast(name, opts = {}, env) {
+  if (env === undefined) {
+    if (looksLikeEnv(opts)) { env = opts; opts = {}; } else env = process.env;
+  }
+  const want = opts && typeof opts.ruling === 'string' ? opts.ruling : null;
   return queued(name, () => {
     const f = files(name, env);
     const { settings, problem } = settingsFor(f);
@@ -217,7 +231,8 @@ export function undoLast(name, env = process.env) {
     if (problems.length) return { ok: false, error: problems.join('; ') };
     const undone = new Set(current.rulings.map((r) => r.undoes).filter(Boolean));
     const target = [...current.rulings].reverse().find((r) => r.before && !undone.has(r.id));
-    if (!target) return { ok: false, error: 'There is no ruling to undo.' };
+    if (!target && !want) return { ok: false, error: 'There is no ruling to undo.' };
+    if (want && (!target || target.id !== want)) return { ok: false, error: NEWER_RULING };
     const snap = snapshotPlan(f, target.before);
     if (!snap) return { ok: false, error: `The saved copy from before that ruling (${target.before}) is gone, so it cannot be undone.` };
     // goals and steps come back; each step still present keeps its daily log

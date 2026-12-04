@@ -28,6 +28,9 @@
     .hub-step .hub-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
     .hub-step .hub-t b { font-weight: 500; font-size: 17px; line-height: 1.35; }
     .hub-step .hub-t span { font-family: var(--mono); font-size: 14px; color: var(--text-2); }
+    .hub-gcard.hub-one { padding: 10px 16px; }
+    .hub-gcard .hub-gh .hub-num { font-family: var(--mono); font-size: 15px; white-space: nowrap; }
+    .hub-gcard.hub-one .hub-gname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .hub-gcard .hub-waits { margin: 0; font-size: 15px; color: var(--text-2); }
     .hub-details .hub-dt { margin: 0 0 6px; font-size: 19px; font-weight: 600; line-height: 1.35; color: var(--text); }
     .hub-details .hub-dl { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
@@ -84,18 +87,24 @@
       const name = button(c.title, 'hub-gname', () => pick('goal', c.id, c.title));
       name.setAttribute('aria-pressed', String(isSel('goal', c.id)));
       head.append(name, chip(L.goalStatus(p, c.id)));
-      card.append(head, L.progressLine(c));
+      const toggle = steps.length ? button(open ? 'Hide steps' : `Show ${steps.length === 1 ? 'the step' : `${steps.length} steps`}`, 'btn', () => { toggled.set(c.id, !open); draw(true); }) : null;
+      if (toggle) toggle.setAttribute('aria-expanded', String(open));
+      card.appendChild(head);
+      if (!open) {
+        // one line: the title, its status word, done/total and the control that shows its steps
+        card.classList.add('hub-one');
+        head.appendChild(make('span', 'hub-num', `${c.done}/${c.total}`));
+        if (toggle) head.appendChild(toggle);
+        return card;
+      }
+      card.appendChild(L.progressLine(c));
       if (waiting.length) card.appendChild(make('p', 'hub-waits', waiting.length === 1 ? '1 approval waits on this goal.' : `${waiting.length} approvals wait on this goal.`));
-      if (open && steps.length) {
+      if (steps.length) {
         const ul = make('ul', 'hub-steps');
         steps.forEach((s, i) => ul.appendChild(stepRow(s, i + 1, p)));
         card.appendChild(ul);
-      }
-      if (steps.length) {
-        const t = button(open ? 'Hide steps' : `Show ${steps.length === 1 ? 'the step' : `${steps.length} steps`}`, 'btn', () => { toggled.set(c.id, !open); draw(true); });
-        t.setAttribute('aria-expanded', String(open));
         const acts = make('div', 'hub-acts');
-        acts.appendChild(t);
+        acts.appendChild(toggle);
         card.appendChild(acts);
       }
       return card;

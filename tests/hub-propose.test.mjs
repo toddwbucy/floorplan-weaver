@@ -124,6 +124,26 @@ test('decline, undo and assistant are page-only, and assistant records Todd', as
   }, { projects: projects() });
 });
 
+test('undo passes the ruling it names: an older one is refused, the newest is undone', async () => {
+  await withHub(async (hub) => {
+    const approveOne = async (goal) => {
+      const changes = [{ op: 'add', kind: 'goal', id: goal, value: { title: goal } }];
+      assert.equal(propose(hub, root, 'ask', '--question', 'Add ' + goal, '--recommendation', 'R', '--changes', JSON.stringify(changes)).status, 0);
+      const id = (await (await hub.get('/hub/api/projects/shop')).json()).approvals[0].id;
+      return (await (await hub.post('/hub/api/projects/shop/approve', { id }, { page: true })).json()).ruling;
+    };
+    const a = await approveOne('ga');
+    const b = await approveOne('gb');
+    const stale = await hub.post('/hub/api/projects/shop/undo', { ruling: a.id }, { page: true });
+    assert.equal(stale.status, 409);
+    assert.match((await stale.json()).error, /newer ruling came after this one/);
+    assert.ok(planOf(hub).goals.some((g) => g.id === 'gb'), 'nothing was undone');
+    const ok = await hub.post('/hub/api/projects/shop/undo', { ruling: b.id }, { page: true });
+    assert.equal(ok.status, 200);
+    assert.equal((await ok.json()).ruling.undoes, b.id);
+  }, { projects: projects() });
+});
+
 test('propose.mjs outside every project says no project was found; with no hub it says how to start one', async () => {
   await withHub(async (hub) => {
     const r = propose(hub, outside, 'show');

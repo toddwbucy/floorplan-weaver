@@ -28,7 +28,8 @@
     },
     approve: (id, note = '') => send('approve', { id, note }),
     decline: (id) => send('decline', { id }),
-    undo: () => send('undo', {}),
+    /** rulingId: the ruling this Undo is for; the hub refuses when a newer one came after it */
+    undo: (rulingId) => send('undo', typeof rulingId === 'string' ? { ruling: rulingId } : {}),
     lib: {},
   };
   window.FloorplanHub = hub;

@@ -47,7 +47,10 @@
   if (!body) return;
   const emptyLine = body.children && body.children[0];
   const ui = new Map(); // approval id -> { noting, note, error, busy }
-  let offer = null; // { index, question, by, until, error, timer }: Undo after an Approve, for 30 seconds
+  // Undo after an Approve that changed the plan, for 30 seconds: { index, question, ruling, error, busy, timer }.
+  // It names its ruling, and the hub refuses it once a newer ruling came after that one.
+  let offer = null;
+  const approved = new Set(); // approvals approved here, hidden until a payload without them arrives
 
   const button = (word, cls, onClick) => {
     const b = make('button', 'btn' + (cls ? ' ' + cls : ''), word);
@@ -133,7 +136,8 @@
       const acts = make('div', 'hub-acts');
       const confirm = button('Confirm', 'primary', () => send(a, field.value));
       confirm.disabled = st.busy;
-      acts.append(confirm, button('Cancel', '', () => { st.noting = false; st.error = ''; draw(true); }));
+      acts.append(confirm, button('Cancel', '', () => { if (st.busy) return; st.noting = false; st.error = ''; draw(true); }));
+      if (st.busy) acts.appendChild(make('span', 'hub-note', 'Sending...'));
       card.append(label, field, acts);
       if (st.error) card.appendChild(msg());
       card.appendChild(make('p', 'hub-note', `Approve records a ruling: Decided by ${L.personOf(payload)}, with the date. An empty answer is recorded as "Approved".`));
@@ -146,12 +150,18 @@
     const review = button('Review on map', 'soft', () => H.select(selected ? null : { kind: 'approval', id: a.id, label: String(a.question || a.id) }));
     review.setAttribute('aria-pressed', String(selected));
     const decline = button('Decline', '', async () => {
-      st.error = '';
+      if (st.busy) return;
+      st.busy = true; st.error = '';
+      draw(true);
       const r = await H.decline(a.id);
+      st.busy = false;
       if (r && r.ok) { ui.delete(a.id); if (selected) H.select(null); }
-      else { st.error = refusal(r); draw(true); }
+      else st.error = refusal(r);
+      draw(true);
     });
+    decline.disabled = st.busy;
     acts.append(approve, review, decline);
+    if (st.busy) acts.appendChild(make('span', 'hub-note', 'Sending...'));
     card.appendChild(acts);
     if (problems.length) card.appendChild(make('p', 'hub-note', 'Approve waits until these changes apply to the plan as it is now.'));
     if (st.error) card.appendChild(msg());
@@ -166,14 +176,22 @@
     const st = stateOf(a.id);
     if (st.busy) return;
     st.busy = true; st.error = ''; st.note = String(note || '');
+    draw(true);
     const index = list(H.payload && H.payload.approvals).findIndex((x) => x.id === a.id);
     const r = await H.approve(a.id, st.note);
     st.busy = false;
     if (!r || !r.ok) { st.error = refusal(r); draw(true); return; }
     ui.delete(a.id);
+    approved.add(a.id);
     if (offer && offer.timer) clearTimeout(offer.timer);
-    offer = { index: Math.max(0, index), question: String(a.question || ''), until: Date.now() + UNDO_MS, error: '', timer: null };
-    offer.timer = setTimeout(() => { offer = null; draw(true); }, UNDO_MS);
+    offer = null;
+    // a ruling with no copy of the plan before it changed nothing, so there is nothing to undo
+    const ruling = r.ruling && typeof r.ruling === 'object' ? r.ruling : null;
+    if (ruling && typeof ruling.id === 'string' && ruling.before) {
+      const mine = { index: Math.max(0, index), question: String(a.question || ''), ruling: ruling.id, error: '', busy: false, timer: null };
+      mine.timer = setTimeout(() => { if (offer === mine) { offer = null; draw(true); } }, UNDO_MS);
+      offer = mine;
+    }
     if (H.selection && H.selection.kind === 'approval' && H.selection.id === a.id) H.select(null);
     draw(true);
   }
@@ -183,12 +201,19 @@
     card.appendChild(make('h3', '', `Approved: ${offer.question}`));
     card.appendChild(make('p', 'hub-what', `Decided by ${L.personOf(payload)}, ${L.dateWords(payload && payload.today) || 'today'}.`));
     const acts = make('div', 'hub-acts');
-    acts.append(button('Undo', 'soft', async () => {
-      const r = await H.undo();
-      if (r && r.ok) { if (offer && offer.timer) clearTimeout(offer.timer); offer = null; }
-      else if (offer) offer.error = refusal(r);
+    const mine = offer;
+    const undo = button('Undo', 'soft', async () => {
+      if (mine.busy || offer !== mine) return;
+      mine.busy = true; mine.error = '';
       draw(true);
-    }), make('span', 'hub-note', 'Undo for 30 seconds'));
+      const r = await H.undo(mine.ruling);
+      mine.busy = false;
+      if (r && r.ok) { clearTimeout(mine.timer); if (offer === mine) offer = null; }
+      else mine.error = refusal(r);
+      draw(true);
+    });
+    undo.disabled = mine.busy;
+    acts.append(undo, make('span', 'hub-note', mine.busy ? 'Sending...' : 'Undo for 30 seconds'));
     card.appendChild(acts);
     if (offer.error) { const m = make('p', 'hub-msg', offer.error); m.setAttribute('role', 'status'); card.appendChild(m); }
     return card;
@@ -198,7 +223,9 @@
   let drawn = null;
   function draw(force) {
     const p = H.payload;
-    const items = list(p && p.approvals).filter((a) => a && typeof a === 'object' && Object.prototype.hasOwnProperty.call(BUILDERS, a.kind));
+    const all = list(p && p.approvals);
+    for (const id of [...approved]) if (!all.some((a) => a && a.id === id)) approved.delete(id);
+    const items = all.filter((a) => a && typeof a === 'object' && Object.prototype.hasOwnProperty.call(BUILDERS, a.kind) && !approved.has(a.id));
     // a fresh payload that changes nothing here keeps the column as it is (and a note being typed)
     const key = JSON.stringify([items, p && p.project, p && p.today, H.selection, !!offer]);
     if (!force && key === drawn) return;

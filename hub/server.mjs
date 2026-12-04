@@ -194,7 +194,7 @@ const WRITES = {
   status: { page: false, run: (name, b) => setStatus(name, { step: b.step, status: b.status, note: b.note }, env) },
   approve: { page: true, run: (name, b, settings) => approve(name, { id: b.id, note: b.note }, { map: loadMap(settings.root), prs: {} }, env) },
   decline: { page: true, run: (name, b) => decline(name, { id: b.id }, env) },
-  undo: { page: true, run: (name) => undoLast(name, env) },
+  undo: { page: true, run: (name, b) => undoLast(name, { ruling: typeof b.ruling === 'string' ? b.ruling : undefined }, env) },
   assistant: { page: true, run: (name, b) => setAssistant(name, { enabled: b.enabled }, env) },
 };
 

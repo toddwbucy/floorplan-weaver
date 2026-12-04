@@ -44,7 +44,7 @@
   }
   const statusWord = (step) => { const s = statusOf(step).status; return has(STATUS_WORDS, s) ? STATUS_WORDS[s] : s; };
   function progressOf(plan) {
-    const out = {};
+    const out = Object.create(null); // keyed by goal id
     for (const g of list(plan && plan.goals)) out[g.id] = { done: 0, total: 0 };
     for (const s of list(plan && plan.steps)) {
       const p = has(out, s.goal) ? out[s.goal] : null;
@@ -131,7 +131,7 @@
    */
   function cardMarks(payload, approval) {
     const plan = (payload && payload.plan) || {};
-    const out = {};
+    const out = Object.create(null); // keyed by card id
     const mark = (refs, cls) => {
       for (const ref of refs) {
         const id = cardIdOf(payload, ref);
