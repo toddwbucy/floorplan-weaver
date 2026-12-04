@@ -72,6 +72,37 @@ test('a secret in a tool line is masked', () => {
     assert.ok(!e.text.includes(secret), `the secret is hidden: ${e.text}`);
     assert.ok(!e.text.includes(secret.slice(0, 12)), `no long part of it either: ${e.text}`);
   }
+  // credentials in an address, curl's -u, mysql's -p, docker login's -p and --password, api-key headers, an AWS secret
+  const aws = ['wJalrXUtnFEMI', 'K7MDENG', 'bPxRfiCY3xAmPL9KEY'].join('/').padEnd(40, 'Q');
+  assert.equal(aws.length, 40);
+  for (const [command, secret] of [
+    [`git clone https://alex:${FAKE_PASSWORD}@github.com/alex/app.git`, FAKE_PASSWORD],
+    [`redis-cli -u redis://default:${FAKE_PASSWORD}@127.0.0.1:6379`, FAKE_PASSWORD],
+    [`curl -u alex:${FAKE_PASSWORD} http://127.0.0.1:3000/`, FAKE_PASSWORD],
+    [`curl --user alex:${FAKE_PASSWORD} http://127.0.0.1:3000/`, FAKE_PASSWORD],
+    [`mysql -u root -p${FAKE_PASSWORD} shop`, FAKE_PASSWORD],
+    [`docker login -u alex -p ${FAKE_PASSWORD} registry.example.com`, FAKE_PASSWORD],
+    [`docker login --password ${FAKE_PASSWORD} registry.example.com`, FAKE_PASSWORD],
+    [`curl -H "x-api-key: ${random}" http://127.0.0.1:3000/`, random],
+    [`curl -H 'X-Api-Key: ${FAKE_PASSWORD}' http://127.0.0.1:3000/`, FAKE_PASSWORD],
+    [`aws configure set aws_secret_access_key ${aws}`, aws],
+    [`echo ${aws} | pbcopy`, aws],
+  ]) {
+    const [e] = parseEntries(tool({ command }));
+    assert.ok(!e.text.includes(secret), `the secret is hidden: ${e.text}`);
+    assert.ok(!e.text.includes(secret.slice(0, 12)), `no long part of it either: ${e.text}`);
+  }
+  // look-alikes stay as they are
+  for (const command of ['mysql -u root -p shop', 'docker login -u alex registry.example.com', 'curl -u alex http://127.0.0.1:3000/',
+    'ls packages/WebClient/src/features/Billing', 'git clone https://github.com/alex/app.git', 'curl -H "accept: application/json" http://127.0.0.1:3000/']) {
+    assert.equal(parseEntries(tool({ command }))[0].text, 'Used Bash: ' + command);
+  }
+  // the url field of a tool too
+  const fetched = parseEntries(JSON.stringify({ type: 'assistant', uuid: 'w', message: { content: [{ type: 'tool_use', name: 'WebFetch', input: { url: `https://alex:${FAKE_PASSWORD}@example.com/x` } }] } }))[0].text;
+  assert.ok(!fetched.includes(FAKE_PASSWORD), fetched);
+  assert.match(fetched, /^Used WebFetch: https:\/\/alex:.*@example\.com\/x$/);
+  // the person's own messages are shown as they wrote them
+  assert.equal(parseEntries(userLine('m', `API_KEY=${random} is the key`))[0].text, `API_KEY=${random} is the key`);
   // a file path is not a secret, however many letters and digits it mixes
   const read = (file_path) => parseEntries(JSON.stringify({ type: 'assistant', uuid: 'r', message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path } }] } }))[0].text;
   const deep = '/home/alex/Projects/My_App2/build-7Kx9Qz/src/routes/orders.js';
@@ -181,7 +212,7 @@ test('the transcript is found by session id', () => {
 test('history text is never markup', async () => {
   const HOSTILE = '<img src=x onerror=alert(1)>';
   const mdCalls = [];
-  const win = loadUi(['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '77-hub-session.js'], {
+  const win = loadUi(['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '76-hub-terminal.js', '77-hub-session.js'], {
     hub: { base: '/hub/', token: 'tok', project: 'shop', pageKey: 'pk', mapBase: '/p/shop/' },
     payload: { project: { name: 'shop', timeZone: 'America/Chicago', person: 'Todd' }, plan: { goals: [], steps: [], rulings: [] }, approvals: [] },
     floorplan: { md: (s) => { mdCalls.push(s); return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); } },

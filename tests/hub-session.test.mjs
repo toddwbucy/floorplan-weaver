@@ -8,8 +8,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { withHub, fakePrograms, loadUi } from './hub-helpers.mjs';
+import { REPO } from './helpers.mjs';
 
-const FILES = ['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '77-hub-session.js'];
+const FILES = ['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '76-hub-terminal.js', '77-hub-session.js'];
 const HUB = { base: '/hub/', token: 'tok', project: 'shop', pageKey: 'pk', mapBase: '/p/shop/' };
 const PAYLOAD = { project: { name: 'shop', timeZone: 'America/Chicago', person: 'Todd' }, plan: { goals: [], steps: [], rulings: [] }, approvals: [] };
 const page = (opts = {}) => loadUi(FILES, { hub: HUB, payload: PAYLOAD, ...opts });
@@ -71,6 +72,59 @@ test('characters the terminal font may not have keep their place on the grid', (
   assert.match(lib.ansiToHtml('\x1b[31m\u2502\x1b[0m'), /<span style="color:var\(--term-1\)"><span class="hub-c1">\u2502<\/span><\/span>/);
 });
 
+// the contrast ratio of two colours, as WCAG 2 counts it
+const luminance = (rgb) => {
+  const [r, g, b] = rgb.map((v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const ratio = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+const fgOf = (html) => /(?:^|[;"])color:rgb\((\d+), (\d+), (\d+)\)/.exec(html).slice(1).map(Number);
+
+test('on the light theme a colour too pale to read is darkened until it reads at 4.5:1; dark is unchanged', () => {
+  const [bg, fg] = [[...lib.TERM_LIGHT.bg], [...lib.TERM_LIGHT.fg]];
+  // the light ground and text are the viewer's own light --bg and --text
+  const viewer = fs.readFileSync(path.join(REPO, 'skills', 'floorplan', 'assets', 'viewer.html'), 'utf8');
+  const lightBlock = /:root\[data-theme="light"\] \{([\s\S]*?)\n\}/.exec(viewer)[1];
+  const hex = (name) => { const m = new RegExp(`--${name}: #([0-9a-f]{6});`).exec(lightBlock); return [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)); };
+  assert.deepEqual(bg, hex('bg'));
+  assert.deepEqual(fg, hex('text'));
+  assert.match(lightBlock, /--term-bg: var\(--bg\);/);
+  // Claude Code's selected option: 38;5;153, rgb(175, 215, 255), about 1.35:1 on the light ground
+  assert.ok(ratio([175, 215, 255], bg) < 1.5);
+  assert.deepEqual(fgOf(lib.ansiToHtml('\x1b[38;5;153mx')), [175, 215, 255], 'dark theme: as it is');
+  const light = fgOf(lib.ansiToHtml('\x1b[38;5;153mx', { light: true }));
+  assert.ok(ratio(light, bg) >= 4.5, `153 on light: ${light} at ${ratio(light, bg).toFixed(2)}:1`);
+  const tc = fgOf(lib.ansiToHtml('\x1b[38;2;250;240;120mx', { light: true }));
+  assert.ok(ratio(tc, bg) >= 4.5, `true colour on light: ${tc}`);
+  // already dark enough: unchanged; a background is never changed; the 16 named colours stay the theme's
+  assert.deepEqual(fgOf(lib.ansiToHtml('\x1b[38;5;17mx', { light: true })), [0, 0, 95]);
+  assert.deepEqual(fgOf(lib.ansiToHtml('\x1b[38;2;20;60;20mx', { light: true })), [20, 60, 20]);
+  assert.match(lib.ansiToHtml('\x1b[48;5;153mx', { light: true }), /background-color:rgb\(175, 215, 255\)/);
+  assert.match(lib.ansiToHtml('\x1b[33mx', { light: true }), /color:var\(--term-3\)/);
+  // inverse: the colour drawn as text is the one checked
+  const inv = /color:rgb\((\d+), (\d+), (\d+)\);background-color:rgb\(175, 215, 255\)/.exec(lib.ansiToHtml('\x1b[7;38;5;153;48;5;230mx', { light: true }));
+  assert.ok(inv, 'inverse keeps the pale colour as the ground');
+  // every style value is from the fixed table or an integer rgb()
+  for (const html of [lib.ansiToHtml('\x1b[38;5;153;48;2;1;2;3;1;4mx', { light: true }), lib.ansiToHtml('\x1b[7mx', { light: true })]) {
+    for (const [, style] of html.matchAll(/style="([^"]*)"/g)) {
+      for (const part of style.split(';')) assert.match(part, /^(color|background-color):(var\(--term-(\d+|fg|bg)\)|rgb\(\d{1,3}, \d{1,3}, \d{1,3}\))$|^font-weight:600$|^opacity:\.6$|^text-decoration:underline$/, part);
+    }
+  }
+});
+
+test('the 892px column holds 80 columns of the terminal font', () => {
+  // measured in Chromium: Atkinson Hyperlegible Mono at 17px is 10.743984375px wide and 25.5px tall, and the
+  // screen is 890px wide inside the column's 1px borders
+  const g = lib.termGrid(890, 683, 10.743984375, 25.5);
+  assert.equal(g.cols, 80);
+  assert.equal(g.rows, 25);
+  assert.ok(g.padX >= 4 && g.padX <= 16, `padding ${g.padX}`);
+  assert.ok(890 - 2 * g.padX >= 80 * 10.743984375);
+  // with room to spare the padding is the terminal style's 16px
+  assert.equal(lib.termGrid(1200, 683, 10.743984375, 25.5).padX, 16);
+  assert.equal(lib.termGrid(1200, 683, 10.743984375, 25.5).cols, Math.floor((1200 - 32) / 10.743984375));
+});
+
 test('chips are short plain references', () => {
   assert.equal(lib.chipText({ kind: 'goal', id: 'g2', label: 'Plan "on" the map' }), `[goal g2 "Plan 'on' the map"]`);
   assert.equal(lib.chipText({ kind: 'step', id: 's3', label: 'Save a note' }), '[step s3 "Save a note"]');
@@ -126,6 +180,56 @@ test('several lines go as one paste; a ";" at the end goes as a key, never as tm
       ['send-keys', '-t', '=fw-x:', 'Enter'],
     ]);
     assert.ok(!programs.calls('tmux').some((c) => c.some((a) => String(a).endsWith(';'))), 'no argument ends with ";"');
+  });
+});
+
+const KB8 = 8192;
+const bytes = (s) => Buffer.byteLength(s, 'utf8');
+// what the stand-in tmux was given to type, put back together: -l arguments as they are, -H 3b as ";"
+const typed = (calls) => calls.filter((c) => c[0] === 'send-keys' && !(c.at(-1) === 'Enter' && !c.includes('-l')))
+  .map((c) => (c.includes('-H') ? ';'.repeat(c.length - c.indexOf('-H') - 1) : c.at(-1))).join('');
+function assertChunks(programs, text) {
+  const calls = sendKeys(programs);
+  const pieces = calls.filter((c) => c.includes('-l')).map((c) => c.at(-1));
+  assert.ok(pieces.length >= 3, `sent in pieces: ${pieces.length}`);
+  for (const p of pieces) {
+    assert.ok(bytes(p) <= KB8, `a piece of ${bytes(p)} bytes`);
+    assert.equal(Buffer.from(p, 'utf8').toString('utf8'), p, 'no piece cuts a character in two');
+    assert.ok(!p.endsWith(';'), 'no piece ends with ";"');
+  }
+  for (const c of calls) assert.ok(c.every((a) => !String(a).endsWith(';')), JSON.stringify(c).slice(0, 80));
+  assert.ok(pieces[0].startsWith('\x1b[200~'), 'the paste opens before the first piece');
+  assert.equal(typed(calls), '\x1b[200~' + text + '\x1b[201~', 'the pieces rejoin to the text');
+  assert.deepEqual(calls.at(-1), ['send-keys', '-t', '=fw-x:', 'Enter'], 'Enter only after the whole paste');
+  assert.equal(calls.filter((c) => c.at(-1) === 'Enter' && !c.includes('-l')).length, 1);
+}
+
+test('a paste longer than tmux takes in one command goes in pieces of at most 8 KB', { skip: noTmux }, async () => {
+  await withSession(async (hub, programs) => {
+    const text = Array.from({ length: 900 }, (_, i) => `line ${i} of a long paste`).join('\n');
+    assert.ok(bytes(text) > 16 * 1024);
+    const r = await hub.post('/hub/api/projects/x/keys', { text }, { page: true });
+    assert.equal(r.status, 200, await r.clone().text());
+    assertChunks(programs, text);
+  });
+});
+
+test('a long paste of characters of several bytes is cut between characters', { skip: noTmux }, async () => {
+  await withSession(async (hub, programs) => {
+    const text = Array.from({ length: 1000 }, (_, i) => `\u65e5\u672c\u8a9e ${i} \u{1f600}\u00e9`).join('\n');
+    assert.ok(bytes(text) > 16 * 1024);
+    assert.equal((await hub.post('/hub/api/projects/x/keys', { text }, { page: true })).status, 200);
+    assertChunks(programs, text);
+  });
+});
+
+test('a cut that would end a piece with ";" moves it to the next piece; one long line is pasted too', { skip: noTmux }, async () => {
+  await withSession(async (hub, programs) => {
+    // the paste mark is 6 bytes, so the first 8 KB end exactly on the first ";"
+    const text = 'x'.repeat(KB8 - 6 - 1) + ';;;' + 'y'.repeat(KB8 + 100) + ';;' + 'z'.repeat(KB8);
+    assert.equal(text.includes('\n'), false);
+    assert.equal((await hub.post('/hub/api/projects/x/keys', { text }, { page: true })).status, 200);
+    assertChunks(programs, text);
   });
 });
 
@@ -344,6 +448,40 @@ test('the history comes from the session\'s conversation file, and earlier pages
   }, { settings: { sessionId: id } });
 });
 
+test('the history follows the conversation only while Claude Code is on', { skip: noTmux }, async () => {
+  const id = '3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+  await withSession(async (hub) => {
+    const folder = path.join(hub.claudeDir, 'projects', '-tmp-x');
+    fs.mkdirSync(folder, { recursive: true });
+    const file = path.join(folder, id + '.jsonl');
+    const line = (i) => JSON.stringify({ type: 'user', uuid: 'e' + i, timestamp: '2026-12-04T15:00:00.000Z', message: { content: 'message ' + i } }) + '\n';
+    fs.writeFileSync(file, line(0) + line(1));
+    const s = await openScreen(hub);
+    try {
+      await until(() => s.of('session').length >= 1);
+      assert.deepEqual(s.of('session'), [{ state: 'off' }]);
+      await pause(800);
+      assert.equal(s.of('history').length, 0, 'off: the conversation file is not read');
+      // turned on: it is read
+      assert.equal((await hub.post('/hub/api/projects/x/assistant', { enabled: true }, { page: true })).status, 200);
+      await until(() => s.of('history').length >= 1);
+      assert.deepEqual(s.of('history')[0].entries.map((e) => e.id), ['e0', 'e1']);
+      // turned off: no longer followed
+      assert.equal((await hub.post('/hub/api/projects/x/assistant', { enabled: false }, { page: true })).status, 200);
+      await until(() => s.of('session').at(-1).state === 'off');
+      fs.appendFileSync(file, line(2));
+      await pause(1200);
+      assert.equal(s.of('history').length, 1, 'off again: nothing more is read');
+      // on again: read afresh, with what was written meanwhile
+      assert.equal((await hub.post('/hub/api/projects/x/assistant', { enabled: true }, { page: true })).status, 200);
+      await until(() => s.of('history').length >= 2);
+      const again = s.of('history')[1];
+      assert.equal(again.reset, true);
+      assert.deepEqual(again.entries.map((e) => e.id), ['e0', 'e1', 'e2']);
+    } finally { s.close(); }
+  }, { settings: { sessionId: id, assistant: { engine: 'claude-code', enabled: false } } });
+});
+
 // ---------- the column ----------
 
 const HOOKS = { md: (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])) };
@@ -434,4 +572,43 @@ test('a click into the screen sends keys straight to the pane until Escape', asy
   await until(() => log.filter((f) => /\/keys$/.test(f.url)).length >= 4);
   await pause(30);
   assert.deepEqual(log.filter((f) => /\/keys$/.test(f.url)).map((k) => k.body), [{ key: 'Down' }, { key: 'Enter' }, { key: 'y' }, { key: 'WheelUp' }]);
+});
+
+test('a send that fails keeps the message and its chips', async () => {
+  const log = [];
+  const failing = (url, opts = {}) => {
+    log.push({ url, body: opts.body ? JSON.parse(opts.body) : null });
+    const out = /\/api\/projects\/shop$/.test(url) ? PAYLOAD : /\/keys$/.test(url) ? { ok: false, error: 'tmux could not send it.' } : { ok: true };
+    return { ok: true, status: 200, json: async () => out, text: async () => JSON.stringify(out) };
+  };
+  const win = page({ fetch: failing, floorplan: HOOKS });
+  await pause(20);
+  const screen = win.__events.find((e) => /\/screen\?/.test(e.url));
+  screen.emit('session', { state: 'running' });
+  await pause(10);
+  win.FloorplanHub.select({ kind: 'goal', id: 'g2', label: 'Plan on the map' });
+  await pause(10);
+  const col = win.FloorplanHub.slots.session;
+  const input = all(col).find((e) => e.tagName === 'TEXTAREA');
+  input.value = 'What is left?';
+  input.dispatch('keydown', { key: 'Enter', shiftKey: false });
+  await until(() => log.some((f) => /\/keys$/.test(f.url)));
+  await pause(20);
+  assert.equal(input.value, 'What is left?', 'the message is back');
+  const chips = all(col).filter((e) => e.classList.contains('hub-chip'));
+  assert.equal(chips.length, 1, 'the chip is back');
+  assert.ok(all(col).some((e) => e.textContent === 'tmux could not send it.'), 'and the page says why');
+});
+
+test('the screen is drawn legibly on the light theme', async () => {
+  const win = page({ fetch: okFetch([]), floorplan: HOOKS });
+  win.document.documentElement.setAttribute('data-theme', 'light');
+  await pause(20);
+  const screen = win.__events.find((e) => /\/screen\?/.test(e.url));
+  screen.emit('session', { state: 'running' });
+  screen.emit('screen', { text: '\x1b[38;5;153m> 1. Yes\x1b[0m', cursor: { x: 0, y: 0, shown: false }, cols: 80, rows: 24, wheel: true });
+  await pause(10);
+  const term = all(win.FloorplanHub.slots.session).find((e) => e.classList.contains('hub-term'));
+  const html = term.children.find((c) => c.classList.contains('hub-term-text')).innerHTML;
+  assert.ok(ratio(fgOf(html), win.FloorplanHub.lib.TERM_LIGHT.bg) >= 4.5, html);
 });

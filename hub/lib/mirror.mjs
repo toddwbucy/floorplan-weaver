@@ -38,13 +38,48 @@ function run(calls) {
   }
   return { ok: true };
 }
-// a run of ";" at the end goes as key codes: tmux reads an argument that ends with ";" as the end of its command
-const semicolons = (t, n) => ['send-keys', '-t', t, '-H', ...Array(n).fill('3b')];
+// a run of ";" goes as key codes: tmux reads an argument that ends with ";" as the end of its command
+const semicolons = (t, n) => {
+  const calls = [];
+  for (let i = 0; i < n; i += 500) calls.push(['send-keys', '-t', t, '-H', ...Array(Math.min(500, n - i)).fill('3b')]);
+  return calls;
+};
+// tmux refuses a command longer than its message limit ("command too long": a 15,000-character send-keys passed
+// and a 17,000-character one failed on tmux 3.8), so a long paste goes in pieces of at most this many bytes
+export const PIECE = 8192;
+const PASTE_START = '\x1b[200~', PASTE_END = '\x1b[201~';
+
+/**
+ * pieces(text) -> [string]: the text cut into pieces of at most PIECE bytes of UTF-8, between characters. A piece
+ * that would end with ";" gives its last run of ";" to the next piece; a piece that is nothing but ";" is returned
+ * as { semicolons: n }, typed as key codes.
+ */
+export function pieces(text) {
+  const out = [];
+  let cur = '', size = 0;
+  const flush = () => {
+    if (!cur) return;
+    const tail = /;+$/.exec(cur);
+    if (tail && tail[0].length === cur.length) { out.push({ semicolons: cur.length }); cur = ''; size = 0; return; }
+    if (tail) { out.push(cur.slice(0, -tail[0].length)); cur = tail[0]; size = tail[0].length; return; }
+    out.push(cur); cur = ''; size = 0;
+  };
+  for (const ch of text) {
+    const n = Buffer.byteLength(ch, 'utf8');
+    if (size + n > PIECE) flush();
+    // a run of ";" handed on may itself fill a piece
+    while (size + n > PIECE) flush();
+    cur += ch; size += n;
+  }
+  flush();
+  if (cur) out.push(/^;+$/.test(cur) ? { semicolons: cur.length } : cur);
+  return out;
+}
 
 /**
  * sendText(project, text, env) -> { ok, error?, status? }: types the text into the session and presses Enter.
- * Control characters other than newlines and tabs are left out. Text with a newline goes as one bracketed paste,
- * so Claude Code takes it as one message.
+ * Control characters other than newlines and tabs are left out. Text with a newline, or too long for one tmux
+ * command, goes as one bracketed paste (in pieces when long), so Claude Code takes it as one message.
  */
 export function sendText(project, text, env = process.env) {
   if (typeof text !== 'string') return refused('Send the text as a string.');
@@ -54,14 +89,11 @@ export function sendText(project, text, env = process.env) {
   const r = ready(project, env);
   if (r.error) return { ok: false, error: r.error };
   const calls = [];
-  if (clean.includes('\n')) {
-    // nothing inside can end the paste early: with ESC taken out above, no "ESC [201~" is left in it
-    calls.push(['send-keys', '-l', '-t', r.t, '--', '\x1b[200~' + clean + '\x1b[201~']);
-  } else {
-    const tail = /;+$/.exec(clean);
-    const body = tail ? clean.slice(0, -tail[0].length) : clean;
-    if (body) calls.push(['send-keys', '-l', '-t', r.t, '--', body]);
-    if (tail) calls.push(semicolons(r.t, tail[0].length));
+  const paste = clean.includes('\n') || Buffer.byteLength(clean, 'utf8') > PIECE;
+  // nothing inside a paste can end it early: with ESC taken out above, no "ESC [201~" is left in it
+  for (const piece of pieces(paste ? PASTE_START + clean + PASTE_END : clean)) {
+    if (typeof piece === 'string') calls.push(['send-keys', '-l', '-t', r.t, '--', piece]);
+    else calls.push(...semicolons(r.t, piece.semicolons));
   }
   calls.push(['send-keys', '-t', r.t, 'Enter']);
   return run(calls);
@@ -84,7 +116,7 @@ export function sendKey(project, key, env = process.env) {
     return run([['send-keys', '-l', '-t', r.t, '--', WHEEL[key]]]);
   }
   if (KEYS.includes(key)) return run([['send-keys', '-t', r.t, key]]);
-  if (key === ';') return run([semicolons(r.t, 1)]);
+  if (key === ';') return run(semicolons(r.t, 1));
   return run([['send-keys', '-l', '-t', r.t, '--', key]]);
 }
 

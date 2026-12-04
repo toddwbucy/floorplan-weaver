@@ -200,6 +200,21 @@ function findHistory(s, name) {
   });
 }
 
+// The conversation file is read only while Claude Code is on for the project: off stops following it (and forgets
+// what was read); on again starts afresh. Every page's watcher reports the state, so this is safe to repeat.
+function historyFor(s, name, state) {
+  if (state === 'off') {
+    clearTimeout(s.finder);
+    s.finder = null;
+    if (s.stopFollow) s.stopFollow();
+    s.stopFollow = null;
+    s.entries = null;
+    s.more = false;
+    return;
+  }
+  if (!s.stopFollow && !s.finder && screens.get(name) === s) findHistory(s, name);
+}
+
 function openScreen(req, res, name) {
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
   res.write('retry: 1000\n\n');
@@ -212,14 +227,15 @@ function openScreen(req, res, name) {
   s.clients.add(res);
   if (joining && s.entries) send(res, 'history', { entries: s.entries.slice(-HISTORY), reset: true, more: s.more || s.entries.length > HISTORY });
   // the mirror replays the current screen to this page; the others hear only changes
-  const stopScreen = watchScreen(name, (screen) => send(res, 'screen', screen), { env, onSession: (state) => send(res, 'session', { state }) });
-  if (!joining) findHistory(s, name);
+  const stopScreen = watchScreen(name, (screen) => send(res, 'screen', screen), {
+    env,
+    onSession: (state) => { historyFor(s, name, state); send(res, 'session', { state }); },
+  });
   req.on('close', () => {
     stopScreen();
     s.clients.delete(res);
     if (!s.clients.size && screens.get(name) === s) {
-      clearTimeout(s.finder);
-      if (s.stopFollow) s.stopFollow();
+      historyFor(s, name, 'off');
       screens.delete(name);
     }
   });

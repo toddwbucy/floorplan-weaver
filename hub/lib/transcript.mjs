@@ -40,6 +40,18 @@ export function findTranscript(sessionId, env = process.env) {
 const SECRETISH = /(api_?key|apikey|secret|token|passw(?:or)?d|passwd|pwd|credential|private_?key|auth)/i;
 function maskCommand(text) {
   let out = maskSecrets(String(text));
+  // a user and password in an address: scheme://user:password@host
+  out = out.replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@"'`]+:)([^\s@"'`]+)(@)/gi, (m, a, pass, at) => (pass.includes(HIDDEN) ? m : `${a}${HIDDEN}${at}`));
+  // curl's -u / --user user:password
+  out = out.replace(/((?:^|\s)(?:-u|--user)(?:\s+|=))(["']?)([^\s:"'`]+):([^\s"'`]+)\2/g, (m, flag, q, user, pass) => (pass.includes(HIDDEN) ? m : `${flag}${q}${user}:${HIDDEN}${q}`));
+  // mysql and its kin take the password glued to -p
+  out = out.replace(/(\b(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^;&|\n]*?\s-p)([^\s"'`;&|]+)/g, (m, a, pass) => (pass.includes(HIDDEN) ? m : `${a}${HIDDEN}`));
+  // docker login (and podman's, helm's registry login) -p <password>
+  out = out.replace(/(\blogin\b[^;&|\n]*?\s-p(?:\s+|=))([^\s"'`;&|-][^\s"'`;&|]*)/g, (m, a, pass) => (pass.includes(HIDDEN) ? m : `${a}${HIDDEN}`));
+  // a header that carries a key: x-api-key: ..., api_key: ...
+  out = out.replace(/(\b[\w-]*api[-_]?key\s*:\s*)([^\s"'`;&|]+)/gi, (m, a, v) => (v.includes(HIDDEN) ? m : `${a}${HIDDEN}`));
+  // an AWS secret access key: 40 characters of letters, digits, "/" and "+", mixing cases and digits
+  out = out.replace(/(?<![A-Za-z0-9/+=])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])/g, (v) => (/\d.*\d/.test(v) && /[a-z]/.test(v) && /[A-Z]/.test(v) && !/^\/|\/\/|\/$/.test(v) && v.split('/').length <= 4 ? HIDDEN : v));
   // Authorization: Bearer <value>, Basic and Token too
   out = out.replace(/(authorization\s*[:=]\s*(?:bearer|basic|token)\s+)([^\s"'`]+)/gi, `$1${HIDDEN}`);
   out = out.replace(/(\bbearer\s+)([A-Za-z0-9._~+/=-]{12,})/gi, `$1${HIDDEN}`);

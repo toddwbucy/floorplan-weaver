@@ -4,137 +4,14 @@
 // screen of the tmux pane, drawn from its colour codes in the terminal style; at the bottom, chips for what is
 // selected and the one input. A click into the screen sends keys straight to the pane (to answer a menu or a
 // permission prompt) until Escape. Stop sends Escape. With Claude Code off the column says what turning it on
-// means and offers to. Every word from the hub goes in as text, except the screen (through ansiToHtml, which
-// escapes every character) and the replies (through the viewer's md, which escapes before it formats).
+// means and offers to. Every word from the hub goes in as text, except the screen (drawn by ui/76-hub-terminal.js,
+// whose ansiToHtml escapes every character) and the replies (through the viewer's md, which escapes first).
 (() => {
   const H = window.FloorplanHub;
   const SC = window.Floorplan;
   const HUB = window.FLOORPLAN_HUB;
   if (!H || !SC || !HUB || !H.slots) return;
   const L = H.lib;
-
-  // ---------- the screen's colour codes as HTML (no page needed) ----------
-  const ESC_HTML = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-  const CUBE = [0, 95, 135, 175, 215, 255];
-  const plain = () => ({ fg: null, bg: null, bold: false, dim: false, under: false, inverse: false });
-  const color256 = (n) => {
-    if (n < 16) return `var(--term-${n})`;
-    if (n < 232) { const k = n - 16; return `rgb(${CUBE[Math.floor(k / 36)]}, ${CUBE[Math.floor(k / 6) % 6]}, ${CUBE[k % 6]})`; }
-    const g = 8 + 10 * (n - 232);
-    return `rgb(${g}, ${g}, ${g})`;
-  };
-  const byte = (v) => Number.isInteger(v) && v >= 0 && v <= 255;
-  // one SGR sequence's parameters applied to the style; italics (3, 23) and every code not listed are not drawn
-  function applySgr(st, params) {
-    const p = params === '' ? [0] : params.split(/[;:]/).map((x) => (x === '' ? 0 : Number(x)));
-    for (let i = 0; i < p.length; i++) {
-      const c = p[i];
-      if (c === 0) Object.assign(st, plain());
-      else if (c === 1) st.bold = true;
-      else if (c === 2) st.dim = true;
-      else if (c === 4) st.under = true;
-      else if (c === 7) st.inverse = true;
-      else if (c === 22) { st.bold = false; st.dim = false; }
-      else if (c === 24) st.under = false;
-      else if (c === 27) st.inverse = false;
-      else if (c >= 30 && c <= 37) st.fg = `var(--term-${c - 30})`;
-      else if (c === 39) st.fg = null;
-      else if (c >= 40 && c <= 47) st.bg = `var(--term-${c - 40})`;
-      else if (c === 49) st.bg = null;
-      else if (c >= 90 && c <= 97) st.fg = `var(--term-${c - 90 + 8})`;
-      else if (c >= 100 && c <= 107) st.bg = `var(--term-${c - 100 + 8})`;
-      else if (c === 38 || c === 48) {
-        let col = null;
-        if (p[i + 1] === 5 && i + 2 < p.length) { if (byte(p[i + 2])) col = color256(p[i + 2]); i += 2; }
-        else if (p[i + 1] === 2 && i + 4 < p.length) { const [r, g, b] = p.slice(i + 2, i + 5); if ([r, g, b].every(byte)) col = `rgb(${r}, ${g}, ${b})`; i += 4; }
-        else break; // a colour cut short: the rest of the sequence is not read
-        if (col) { if (c === 38) st.fg = col; else st.bg = col; }
-      }
-    }
-  }
-  function css(st) {
-    let fg = st.fg, bg = st.bg;
-    if (st.inverse) { fg = st.bg || 'var(--term-bg)'; bg = st.fg || 'var(--term-fg)'; }
-    const out = [];
-    if (fg) out.push(`color:${fg}`);
-    if (bg) out.push(`background-color:${bg}`);
-    if (st.bold) out.push('font-weight:600');
-    if (st.dim) out.push('opacity:.6');
-    if (st.under) out.push('text-decoration:underline');
-    return out.join(';');
-  }
-  const STRINGS = new Set([']', 'P', '_', '^', 'X']); // OSC, DCS, APC, PM, SOS: a string up to BEL or ESC \
-  // How many cells tmux gives a character, where the terminal font may not have it: wide characters (CJK and emoji)
-  // take two, symbols and box drawing one. Each is drawn in a box of exactly that many cells, so a glyph from
-  // another font cannot push the rest of its line off the grid. 0: an ordinary character, drawn as it is.
-  const EMOJI = /\p{Emoji_Presentation}/u;
-  function cells(cp, chr) {
-    if ((cp >= 0x1100 && cp <= 0x115f) || (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) || (cp >= 0xac00 && cp <= 0xd7a3)
-      || (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xfe30 && cp <= 0xfe4f) || (cp >= 0xff00 && cp <= 0xff60) || (cp >= 0xffe0 && cp <= 0xffe6)
-      || (cp >= 0x20000 && cp <= 0x3fffd) || (cp > 0xff && EMOJI.test(chr))) return 2;
-    if ((cp >= 0x2000 && cp <= 0x2bff) || (cp >= 0xe000 && cp <= 0xf8ff)) return 1;
-    return 0;
-  }
-
-  /**
-   * ansiToHtml(text) -> HTML: every character escaped; SGR colours, bold, dim, underline and inverse drawn as spans;
-   * every other escape sequence (cursor moves, OSC titles and links, a sequence cut off at the end) and every other
-   * control character dropped. Lines stay lines.
-   */
-  function ansiToHtml(text) {
-    const s = String(text ?? '');
-    const st = plain();
-    let out = '', open = '', want = '', dirty = false, i = 0;
-    while (i < s.length) {
-      const ch = s[i];
-      const code = s.charCodeAt(i);
-      if (ch === '\x1b') {
-        const next = s[i + 1];
-        if (next === undefined) break;
-        if (next === '[') {
-          let j = i + 2;
-          while (j < s.length && s.charCodeAt(j) >= 0x20 && s.charCodeAt(j) <= 0x3f) j++;
-          if (j >= s.length) break; // cut off at the end
-          const fin = s.charCodeAt(j);
-          if (fin >= 0x40 && fin <= 0x7e) {
-            const params = s.slice(i + 2, j);
-            if (s[j] === 'm' && /^[\d;:]*$/.test(params)) { applySgr(st, params); dirty = true; }
-            i = j + 1;
-          } else i = j; // not a sequence after all: what follows is text again
-          continue;
-        }
-        if (STRINGS.has(next)) {
-          let j = i + 2, end = -1;
-          for (; j < s.length; j++) {
-            if (s[j] === '\x07') { end = j + 1; break; }
-            if (s[j] === '\x1b' && s[j + 1] === '\\') { end = j + 2; break; }
-          }
-          if (end < 0) break; // cut off at the end
-          i = end;
-          continue;
-        }
-        // ESC, any intermediate bytes, one final byte (charset choices, saving the cursor, ...)
-        let j = i + 1;
-        while (j < s.length && s.charCodeAt(j) >= 0x20 && s.charCodeAt(j) <= 0x2f) j++;
-        i = j + 1;
-        continue;
-      }
-      if ((code < 0x20 && ch !== '\n' && ch !== '\t') || (code >= 0x7f && code <= 0x9f)) { i++; continue; }
-      if (dirty) { want = css(st); dirty = false; }
-      if (want !== open) {
-        if (open) out += '</span>';
-        if (want) out += `<span style="${want}">`;
-        open = want;
-      }
-      const cp = s.codePointAt(i);
-      const chr = String.fromCodePoint(cp);
-      const n = cells(cp, chr);
-      out += n ? `<span class="hub-c${n}">${chr}</span>` : (ESC_HTML[chr] || chr);
-      i += chr.length;
-    }
-    if (open) out += '</span>';
-    return out;
-  }
 
   // ---------- a selection as a reference the session can look up (no page needed) ----------
   const words = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().replace(/"/g, "'").slice(0, n);
@@ -150,16 +27,16 @@
       default: return null;
     }
   }
-  Object.assign(L, { ansiToHtml, chipText });
+  Object.assign(L, { chipText });
 
   // ---------- the column ----------
   const pane = H.slots.session;
   const body = L.body ? L.body('session') : null;
-  if (!pane || !body || !L.make) return;
+  if (!pane || !body || !L.make || !L.makeScreen) return;
   const make = L.make;
   const API = HUB.base + 'api/projects/' + encodeURIComponent(HUB.project);
   const SPLIT_KEY = 'floorplan-hub:session-split:' + HUB.project;
-  const PAD_X = 16, PAD_Y = 12, MIN_ROWS = 24, SPLIT = 16, STOP_WAIT = 1500, WHEEL_GAP = 50;
+  const MIN_ROWS = 24, SPLIT = 16, STOP_WAIT = 1500, WHEEL_GAP = 50;
 
   const style = make('style');
   style.textContent = `
@@ -182,13 +59,6 @@
     .hub-split::before { content: ''; position: absolute; left: 16px; right: 16px; top: 7px; height: 2px; border-radius: 1px; background: var(--hair-2); }
     .hub-split:hover::before, .hub-split:focus-visible::before, .hub-split.hub-dragging::before { background: var(--ring); }
     body.hub-splitting, body.hub-splitting * { cursor: row-resize !important; user-select: none; }
-    .hub-term { flex: 1; min-height: 0; position: relative; margin: 0; padding: ${PAD_Y}px ${PAD_X}px; font-family: var(--mono); font-size: 17px; line-height: 1.5; color: var(--term-fg); background: var(--term-bg); white-space: pre; overflow: hidden; outline: none; cursor: text; border-top: 1px solid var(--hair); }
-    .hub-term.hub-keys { box-shadow: inset 0 0 0 2px var(--ring); }
-    .hub-term-text { font: inherit; }
-    .hub-c1, .hub-c2 { display: inline-block; text-align: center; overflow: visible; vertical-align: top; }
-    .hub-c1 { width: 1ch; } .hub-c2 { width: 2ch; }
-    .hub-cursor { position: absolute; background: var(--term-fg); opacity: .55; pointer-events: none; }
-    .hub-measure { position: absolute; left: -9999px; top: 0; visibility: hidden; white-space: pre; font-family: var(--mono); font-size: 17px; line-height: 1.5; }
     .hub-ss-status { flex: none; margin: 0; padding: 6px 16px 0; min-height: 22px; font-size: 15px; color: var(--text-2); }
     .hub-ss-status.hub-err { color: var(--err-text); }
     .hub-foot { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 8px 16px 16px; }
@@ -244,16 +114,8 @@
   split.setAttribute('aria-orientation', 'horizontal');
   split.setAttribute('aria-label', 'Resize the history and the screen');
   split.setAttribute('tabindex', '0');
-  const term = make('div', 'hub-term');
-  term.setAttribute('tabindex', '0');
-  term.setAttribute('role', 'region');
-  term.setAttribute('aria-label', 'Claude Code\'s screen. Click to type into it; Escape to stop.');
-  const termText = make('div', 'hub-term-text');
-  const cursor = make('div', 'hub-cursor');
-  cursor.hidden = true;
-  term.append(termText, cursor);
-  const measure = make('span', 'hub-measure', 'M'.repeat(200));
-  measure.setAttribute('aria-hidden', 'true');
+  const view = L.makeScreen();
+  const { term, measure } = view;
   const status = make('p', 'hub-ss-status');
   status.setAttribute('role', 'status');
   const foot = make('div', 'hub-foot');
@@ -329,16 +191,7 @@
   }
 
   // ---------- sizes: the character cell, the split, the pane ----------
-  let charW = 0, lineH = 0;
-  function measureCell() {
-    const r = typeof measure.getBoundingClientRect === 'function' ? measure.getBoundingClientRect() : null;
-    if (r && r.width > 0) { charW = r.width / 200; lineH = r.height || lineH; }
-    // until the page has laid the column out (or where it cannot), the terminal style's own numbers
-    if (!(charW > 0)) charW = 17 * 0.6;
-    if (!(lineH > 0)) lineH = 17 * 1.5;
-  }
-  measureCell();
-  if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === 'function') document.fonts.ready.then(() => { measureCell(); fit(); });
+  if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === 'function') document.fonts.ready.then(() => { view.cell(); fit(); });
 
   const readSplit = () => { const v = Number(window.localStorage.getItem(SPLIT_KEY)); return Number.isFinite(v) && v > 0 ? v : null; };
   let histH = null;
@@ -347,7 +200,7 @@
   function room() {
     const used = num(rule.offsetHeight) + SPLIT + num(status.offsetHeight) + num(foot.offsetHeight);
     const avail = num(body.clientHeight) - used;
-    const minTerm = MIN_ROWS * lineH + 2 * PAD_Y + 1;
+    const minTerm = view.minHeight(MIN_ROWS);
     return { avail, max: Math.max(0, avail - minTerm) };
   }
   function fit() {
@@ -368,10 +221,9 @@
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
       if (mode !== 'running') return;
-      measureCell();
-      const w = num(term.clientWidth), h = num(term.clientHeight);
-      if (!w || !h) return;
-      const cols = Math.floor((w - 2 * PAD_X) / charW), rows = Math.floor((h - 2 * PAD_Y) / lineH);
+      const g = view.grid();
+      if (!g) return;
+      const { cols, rows } = g;
       if (cols < 1 || rows < 1 || (sent && sent.cols === cols && sent.rows === rows)) return;
       sent = { cols, rows };
       post('resize', { cols, rows }).then((r) => { if (!r.ok) say(r.error, true); });
@@ -415,19 +267,7 @@
 
   // ---------- the live screen ----------
   let screen = null;
-  function draw() {
-    if (!screen) { termText.innerHTML = ''; cursor.hidden = true; return; }
-    termText.innerHTML = ansiToHtml(screen.text);
-    const c = screen.cursor || {};
-    cursor.hidden = !(c.shown && keysOk(c));
-    if (!cursor.hidden) {
-      cursor.style.left = (PAD_X + c.x * charW) + 'px';
-      cursor.style.top = (PAD_Y + c.y * lineH) + 'px';
-      cursor.style.width = charW + 'px';
-      cursor.style.height = lineH + 'px';
-    }
-  }
-  const keysOk = (c) => Number.isFinite(c.x) && Number.isFinite(c.y) && c.x >= 0 && c.y >= 0;
+  const draw = () => view.draw(screen);
 
   // keys go out one after another, in the order they were pressed
   let queue = Promise.resolve();
@@ -530,6 +370,7 @@
     const refs = chips.map(chipText).filter(Boolean).join(' ');
     const text = [refs, msg.trim() ? msg : ''].filter(Boolean).join(' ');
     if (!text.trim() || mode !== 'running') return;
+    const sentChips = chips;
     input.value = '';
     grow();
     chips = [];
@@ -537,7 +378,10 @@
     queue = queue.then(() => post('keys', { text })).then((r) => {
       if (r.ok) return;
       say(r.error, true);
-      if (!input.value) input.value = msg; // nothing lost
+      // nothing lost: the message and its chips come back (with any chosen since)
+      if (!input.value) { input.value = msg; grow(); }
+      chips = [...sentChips, ...chips.filter((c) => !sentChips.some((x) => x.kind === c.kind && x.id === c.id))];
+      drawChips();
     });
   }
   function grow() {
