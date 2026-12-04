@@ -9,7 +9,6 @@ import { execFileSync } from 'node:child_process';
 import { PROGRAMS } from './programs.mjs';
 import { stateDir, projectDir, listProjects, readJson, defaultSettings } from './state.mjs';
 import { createRecord } from './record.mjs';
-import { tmuxName } from './sessions.mjs';
 
 const home = (p) => (p === '~' ? os.homedir() : p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p);
 
@@ -111,16 +110,13 @@ export async function newProject(dir, env = process.env) {
     try { r = readJson(path.join(projectDir(other, env), 'hub.json')).root; } catch { /* unreadable: not this folder */ }
     if (typeof r === 'string' && real(r) === where) return { ok: false, error: `This folder is already the project "${other}".` };
   }
-  // claim a name by making its folder: a name already taken, even by a folder left half-made, is skipped, and so is
-  // one whose tmux session name another project has (my.app and my_app would share one session)
+  // claim a name by making its folder: a name already taken, even by a folder left half-made, is skipped
   const base = baseName(where);
   const projects = path.join(stateDir(env), 'projects');
   fs.mkdirSync(projects, { recursive: true, mode: 0o700 });
-  const sessions = new Set(fs.readdirSync(projects).map(tmuxName));
   let name = null;
   for (let n = 1; n < 1000 && !name; n++) {
     const candidate = n === 1 ? base : `${base}-${n}`;
-    if (sessions.has(tmuxName(candidate))) continue;
     let folder;
     try { folder = projectDir(candidate, env); } catch { continue; }
     try { fs.mkdirSync(folder, { mode: 0o700 }); name = candidate; } catch (e) { if (e.code !== 'EEXIST') throw e; }

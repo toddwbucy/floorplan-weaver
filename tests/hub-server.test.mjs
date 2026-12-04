@@ -251,7 +251,8 @@ test('programs: each found once, and the FLOORPLAN_* settings override them', ()
   const out = execFileSync(process.execPath, ['--input-type=module', '-e', code], {
     encoding: 'utf8', env: { ...process.env, FLOORPLAN_TMUX: '/x/fake-tmux', FLOORPLAN_GH: '/x/fake-gh', FLOORPLAN_CLAUDE: '/x/fake-claude', FLOORPLAN_ALACRITTY: '/x/fake-alacritty', FLOORPLAN_GIT: '/x/fake-git' },
   });
-  assert.deepEqual(JSON.parse(out), { claude: '/x/fake-claude', tmux: '/x/fake-tmux', alacritty: '/x/fake-alacritty', gh: '/x/fake-gh', git: '/x/fake-git' });
+  // tmux is not one of the hub's programs any more: its setting is not read
+  assert.deepEqual(JSON.parse(out), { claude: '/x/fake-claude', alacritty: '/x/fake-alacritty', gh: '/x/fake-gh', git: '/x/fake-git' });
 });
 
 test('loadUi runs a page add-on against the stubbed window.Floorplan', () => {

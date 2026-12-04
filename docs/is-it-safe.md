@@ -31,6 +31,20 @@ Plugins for Claude Code and Codex can run code on your computer, so it's worth a
 
 Each is started directly with its arguments, never as a command line for a shell to interpret. The one shell is Windows' `cmd /c start`, given only the map's own local address.
 
+### The hub's programs
+
+The hub (`hub/server.mjs`, run from a clone, not part of the installed plugin) starts only the programs fixed in `hub/lib/programs.mjs`, each directly with its arguments:
+
+| Program | When | Why |
+|---|---|---|
+| `claude` | a message sent from a project's session column, only for a project whose Claude Code you turned on | The project's chat: `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-prompt-tool stdio --settings <...>` with `--session-id` or `--resume`, in the project's folder (`hub/lib/chat.mjs`, arguments from `hub/lib/engines.mjs`). It uses your own Claude Code login, and its own permission settings decide what it asks; each question comes to the page as a card. |
+| `alacritty` | Continue in a terminal | A window running `claude --resume <id>` in the project's folder (`hub/lib/sessions.mjs`) |
+| `git` | making a project | Read-only: each repository's GitHub address (`git -C <repo> remote get-url origin`) |
+| `gh` | reading pull requests | Read-only |
+| `node`, `xdg-open` | throughout; opening the hub | Each project's map server; the hub's local address in your browser |
+
+Only the hub's own page can send a message to Claude Code or answer its questions (it holds a value kept in memory, never written to disk). The hub no longer uses tmux.
+
 ### What runs without asking
 
 In Claude Code, while the skill is in use, it pre-approves one kind of command: `node` running one of its own scripts, each named exactly (`scripts/build.mjs`, `describe.mjs`, `open.mjs`, `plan.mjs`, `recent.mjs`, `refresh.mjs`, `scan.mjs` and `status.mjs`). That list is fixed by the tests below. Anything else Claude does asks according to your permission settings, as usual. Codex asks according to your approval settings.

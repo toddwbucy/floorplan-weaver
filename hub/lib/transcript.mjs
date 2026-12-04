@@ -38,7 +38,8 @@ export function findTranscript(sessionId, env = process.env) {
 
 // The usual ways a secret shows up in a command, beyond what the Health check's maskSecrets hides in prose.
 const SECRETISH = /(api_?key|apikey|secret|token|passw(?:or)?d|passwd|pwd|credential|private_?key|auth)/i;
-function maskCommand(text) {
+/** maskCommand(text) -> the text with every secret it can spot replaced by the Health check's hidden mark. */
+export function maskCommand(text) {
   let out = maskSecrets(String(text));
   // a user and password in an address: scheme://user:password@host
   out = out.replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@"'`]+:)([^\s@"'`]+)(@)/gi, (m, a, pass, at) => (pass.includes(HIDDEN) ? m : `${a}${HIDDEN}${at}`));
@@ -66,20 +67,23 @@ function maskCommand(text) {
 }
 
 const oneLine = (s) => String(s).replace(/\s+/g, ' ').trim();
-// the subject of a tool line: the first of these the tool was given
-function toolLine(block) {
-  const name = typeof block.name === 'string' && block.name ? oneLine(block.name).slice(0, 80) : 'a tool';
-  const input = block.input && typeof block.input === 'object' ? block.input : {};
-  let subject = '';
+/** toolName(name) -> a tool's name as one short line ("a tool" when it has none). */
+export const toolName = (name) => (typeof name === 'string' && name.trim() ? oneLine(name).slice(0, 80) : 'a tool');
+/** toolSubject(input) -> what a tool was used on, masked: the first of these the tool was given ('' when none). */
+export function toolSubject(input) {
+  const given = input && typeof input === 'object' ? input : {};
   for (const k of ['file_path', 'path', 'pattern', 'url']) {
-    if (typeof input[k] === 'string' && input[k].trim()) { subject = oneLine(input[k]); break; }
+    if (typeof given[k] === 'string' && given[k].trim()) return maskCommand(oneLine(given[k])).slice(0, 200);
   }
-  if (!subject) {
-    for (const k of ['command', 'description']) {
-      if (typeof input[k] === 'string' && input[k].trim()) { subject = oneLine(maskCommand(input[k])).slice(0, 80); break; }
-    }
-  } else subject = maskCommand(subject).slice(0, 200);
-  return `Used ${name}` + (subject ? `: ${subject}` : '');
+  for (const k of ['command', 'description']) {
+    if (typeof given[k] === 'string' && given[k].trim()) return oneLine(maskCommand(given[k])).slice(0, 80);
+  }
+  return '';
+}
+/** toolLine({ name, input }) -> "Used Bash: npm test", the history's line for one tool use. */
+export function toolLine(block) {
+  const subject = toolSubject(block.input);
+  return `Used ${toolName(block.name)}` + (subject ? `: ${subject}` : '');
 }
 
 // A message the person typed. A slash command is shown as they typed it; the program's own output is not shown.

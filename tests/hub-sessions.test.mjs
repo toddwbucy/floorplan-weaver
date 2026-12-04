@@ -1,7 +1,7 @@
-// Each project's Claude Code session (hub/lib/sessions.mjs, hub/lib/engines.mjs): it runs inside tmux only when
-// the person turned Claude Code on for the project, and new projects (hub/lib/projects.mjs) start with it off.
-// Every program here is a stand-in from tests/fixtures that records its arguments; the real tmux, alacritty and
-// claude are never started.
+// What each project's Claude Code session needs (hub/lib/sessions.mjs) and its "Continue in a terminal" window,
+// and new projects (hub/lib/projects.mjs), which start with Claude Code off. The chat itself is tested in
+// tests/hub-chat.test.mjs. Every program here is a stand-in from tests/fixtures that records its arguments; the
+// real alacritty and claude are never started.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -21,16 +21,15 @@ Object.assign(process.env, fakes.env);
 const lib = (f) => import(path.join(REPO, 'hub', 'lib', f));
 let mods;
 try {
-  mods = await Promise.all(['programs.mjs', 'sessions.mjs', 'engines.mjs', 'record.mjs', 'state.mjs', 'projects.mjs'].map(lib));
+  mods = await Promise.all(['programs.mjs', 'sessions.mjs', 'record.mjs', 'state.mjs'].map(lib));
   assertFakePrograms(mods[0].PROGRAMS, fakes.dir);
 } catch (e) { fakes.cleanup(); throw e; }
-const [{ PROGRAMS }, { tmuxName, isRunning, openSession, openWindow, stopSession, checkTmuxArgs }, { ENGINES }, { setAssistant }, { defaultSettings, writeJsonAtomic, projectDir, readJson }, { newProject }] = mods;
+const [{ PROGRAMS }, { openWindow, readyToRun, NOT_ENABLED }, { setAssistant }, { defaultSettings, writeJsonAtomic, projectDir, readJson }] = mods;
 
 const tempDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); temps.push(d); return d; };
 
-const noTmux = process.platform === 'win32' && 'tmux and the stand-ins need a POSIX system';
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const SETTINGS = '{"enabledPlugins":{"floorplan@floorplan":false},"tui":"fullscreen"}';
+const POSIX = process.platform === 'win32' && 'the stand-ins need a POSIX system';
+const ID = '3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
 
 /** A fresh state folder holding one project rooted at root. */
 function project(name, root, settings = {}) {
@@ -38,180 +37,58 @@ function project(name, root, settings = {}) {
   writeJsonAtomic(path.join(projectDir(name, env), 'hub.json'), { ...defaultSettings(name, root), ...settings });
   return env;
 }
-/** Another project in the same state folder. */
-const addProject = (env, name, root, settings = {}) => writeJsonAtomic(path.join(projectDir(name, env), 'hub.json'), { ...defaultSettings(name, root), ...settings });
-const hubJson = (name, env) => readJson(path.join(projectDir(name, env), 'hub.json'));
-/** The new-session call among the tmux calls from index n on, with the working directory it ran in. */
-const startedFrom = (n) => {
-  const calls = tmuxCalls(), cwds = fakes.cwds();
-  for (let i = n; i < calls.length; i++) if (calls[i][0] === 'new-session') return { argv: calls[i], cwd: cwds[i] };
-  return null;
-};
-const tmuxCalls = () => fakes.calls('tmux');
-const notHas = (calls) => calls.filter((c) => c[0] !== 'has-session');
 const until = async (check, ms = 5000) => {
   const end = Date.now() + ms;
   while (Date.now() < end) { const v = check(); if (v) return v; await new Promise((r) => setTimeout(r, 25)); }
   return check();
 };
 
-test('a tmux name keeps only letters, digits, - and _', () => {
-  assert.equal(tmuxName('my project.v2'), 'fw-my_project_v2');
-  assert.equal(tmuxName('shop'), 'fw-shop');
-  assert.equal(tmuxName('a;b:c=d'), 'fw-a_b_c_d');
-});
-
-test('Claude Code\'s arguments: a new session id the first time, resume after; the installed plugin off; the hub\'s instructions', () => {
-  const engine = ENGINES['claude-code'];
-  assert.equal(engine.name, 'Claude Code');
-  assert.equal(engine.program, 'claude');
-  const first = engine.args({ sessionId: 'id-1', first: true, clone: '/clone' });
-  const again = engine.args({ sessionId: 'id-1', first: false, clone: '/clone' });
-  assert.deepEqual(first.slice(0, 4), ['--session-id', 'id-1', '--settings', SETTINGS]);
-  assert.deepEqual(again.slice(0, 4), ['--resume', 'id-1', '--settings', SETTINGS]);
-  assert.equal(first[4], '--append-system-prompt');
-  assert.equal(first.length, 6);
-  const text = first[5];
-  assert.match(text, /\/clone\/skills\/floorplan\/scripts\//);
-  assert.match(text, /node \/clone\/hub\/propose\.mjs ask/);
-  assert.match(text, /propose\.mjs status/);
-  assert.match(text, /never write the plan file/i);
-  assert.match(text, /\[goal g2 "/);
-  assert.match(text, /\[pr <repo>#<n>\]/);
-  assert.match(text, /blueprint/);
-  assert.doesNotMatch(text, /[^\x20-\x7e\n]/, 'ASCII only');
-});
-
-test('with Claude Code off, nothing is started', { skip: noTmux }, async () => {
+test('ready to run: refused in words while Claude Code is off, the engine unknown or the folder gone', () => {
   const root = tempDir('hub-sessions-root-');
-  const env = project('quiet', root);
-  const before = tmuxCalls().length;
-  assert.deepEqual(await openSession('quiet', env), { ok: false, error: 'Claude Code is not enabled for this project' });
-  assert.deepEqual(await openWindow('quiet', env), { ok: false, error: 'Claude Code is not enabled for this project' });
-  assert.equal(tmuxCalls().length, before, 'tmux was not called');
-  assert.deepEqual(fakes.calls('alacritty'), []);
-  assert.deepEqual(fakes.calls('claude'), []);
-  assert.equal(isRunning('quiet'), false);
-  assert.equal(hubJson('quiet', env).sessionId, null);
+  assert.deepEqual(readyToRun('quiet', project('quiet', root)), { error: NOT_ENABLED });
+  assert.match(readyToRun('odd', project('odd', root, { assistant: { engine: 'other', enabled: true } })).error, /does not know the assistant "other"/);
+  assert.match(readyToRun('gone', project('gone', path.join(root, 'not-here'), { assistant: { engine: 'claude-code', enabled: true } })).error, /folder is not there/);
+  const ok = readyToRun('fine', project('fine', root, { assistant: { engine: 'claude-code', enabled: true } }));
+  assert.equal(ok.root, root);
+  assert.equal(ok.engine.program, 'claude');
 });
 
-test('enabled: the first open starts claude in tmux with a new session id, again does nothing, after a restart it resumes', { skip: noTmux }, async () => {
-  const root = tempDir('hub-sessions-root-');
-  const env = project('demo', root);
-  assert.equal((await setAssistant('demo', { enabled: true }, env)).ok, true);
-
-  const n0 = tmuxCalls().length;
-  assert.deepEqual(await openSession('demo', env), { ok: true });
-  const first = notHas(tmuxCalls().slice(n0));
-  assert.equal(first.length, 2, JSON.stringify(first));
-  const [start, size] = first;
-  const id = hubJson('demo', env).sessionId;
-  assert.match(id, UUID, 'the session id is saved in hub.json');
-  const clone = REPO;
-  assert.deepEqual(start.slice(0, 9), ['new-session', '-d', '-s', 'fw-demo', '-x', '80', '-y', '50', '--']);
-  assert.deepEqual(start.slice(9), [PROGRAMS.claude, ...ENGINES['claude-code'].args({ sessionId: id, first: true, clone })]);
-  assert.deepEqual(start.slice(10, 14), ['--session-id', id, '--settings', SETTINGS]);
-  assert.equal(startedFrom(n0).cwd, root, 'tmux runs in the project\'s folder');
-  assert.deepEqual(size, ['set-option', '-w', '-t', '=fw-demo:', 'window-size', 'manual'], 'the window size is set right after new-session');
-  assert.equal(isRunning('demo'), true);
-  assert.deepEqual(tmuxCalls().at(-1), ['has-session', '-t', '=fw-demo']);
-
-  // running: nothing new is started
-  const n1 = tmuxCalls().length;
-  assert.deepEqual(await openSession('demo', env), { ok: true });
-  assert.deepEqual(notHas(tmuxCalls().slice(n1)), []);
-
-  // the tmux session is gone (a restart): the same conversation is resumed
-  fakes.setRunning(fakes.running().filter((n) => n !== 'fw-demo'));
-  assert.equal(isRunning('demo'), false);
-  const n2 = tmuxCalls().length;
-  assert.deepEqual(await openSession('demo', env), { ok: true });
-  const again = notHas(tmuxCalls().slice(n2));
-  assert.equal(again.length, 2);
-  assert.deepEqual(again[0].slice(9, 12), [PROGRAMS.claude, '--resume', id]);
-  assert.ok(!again[0].includes('--session-id'));
-  assert.deepEqual(again[1], ['set-option', '-w', '-t', '=fw-demo:', 'window-size', 'manual']);
-  assert.equal(hubJson('demo', env).sessionId, id, 'the id is kept');
-});
-
-test('a folder named "-weird dir" reaches tmux as its working directory and alacritty as one argument', { skip: noTmux }, async () => {
-  const root = path.join(tempDir('hub-sessions-root-'), '-weird dir');
+test('Continue in a terminal: Alacritty gets the folder as one argument and runs claude --resume; refused while off or before a conversation', { skip: POSIX }, async () => {
+  const root = path.join(tempDir('hub-sessions-root-'), '-weird dir; #(x) "y"');
   fs.mkdirSync(root);
-  const env = project('weird.one', root);
-  await setAssistant('weird.one', { enabled: true }, env);
-  const n0 = tmuxCalls().length;
-  assert.deepEqual(await openSession('weird.one', env), { ok: true });
-  const { argv: start, cwd } = startedFrom(n0);
-  assert.equal(start[3], 'fw-weird_one');
-  assert.equal(cwd, root);
-  assert.ok(!start.includes(root), 'the folder is not an argument');
+  const off = project('weird.off', root, { sessionId: ID });
+  assert.deepEqual(await openWindow('weird.off', off), { ok: false, error: NOT_ENABLED });
+  const fresh = project('weird.new', root, { assistant: { engine: 'claude-code', enabled: true } });
+  const none = await openWindow('weird.new', fresh);
+  assert.equal(none.ok, false);
+  assert.match(none.error, /no conversation to continue yet/);
+  assert.deepEqual(fakes.calls('alacritty'), [], 'nothing was started');
 
-  // a window attaches to the same session, and the hub does not wait for it
-  const a0 = fakes.calls('alacritty').length;
-  assert.deepEqual(await openWindow('weird.one', env), { ok: true });
-  const win = await until(() => fakes.calls('alacritty')[a0]);
-  assert.deepEqual(win, ['--working-directory', root, '--title', 'weird.one', '-e', PROGRAMS.tmux, 'attach-session', '-t', '=fw-weird_one']);
+  const env = project('weird.one', root, { assistant: { engine: 'claude-code', enabled: true }, sessionId: ID });
+  let closed = false;
+  fakes.hold(true);
+  try {
+    assert.deepEqual(await openWindow('weird.one', env, { onExit: () => { closed = true; } }), { ok: true });
+    const win = await until(() => fakes.calls('alacritty')[0]);
+    assert.deepEqual(win, ['--working-directory', root, '-e', PROGRAMS.claude, '--resume', ID]);
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(closed, false, 'the window is still open');
+  } finally { fakes.hold(false); }
+  await until(() => closed);
+  assert.equal(closed, true, 'onExit when the window closes');
+  assert.deepEqual(fakes.calls('claude'), [], 'claude itself was not started');
 });
 
-test('a folder whose name tmux would read as a format (#S, #(...)) reaches tmux only as its working directory', { skip: noTmux }, async () => {
-  for (const [name, folder] of [['hash', 'a#S b'], ['shell', 'x#(y)']]) {
-    const root = path.join(tempDir('hub-sessions-root-'), folder);
-    fs.mkdirSync(root);
-    const env = project(name, root);
-    await setAssistant(name, { enabled: true }, env);
-    const n0 = tmuxCalls().length;
-    assert.deepEqual(await openSession(name, env), { ok: true });
-    const { argv, cwd } = startedFrom(n0);
-    assert.equal(cwd, root);
-    for (const call of tmuxCalls().slice(n0)) {
-      assert.ok(!call.includes('-c'), `no -c: ${JSON.stringify(call)}`);
-      assert.ok(!call.some((a) => a.includes(folder)), `the folder's name is in no argument: ${JSON.stringify(call)}`);
-    }
-    assert.equal(argv[0], 'new-session');
-  }
-});
-
-test('no argument given to tmux ends with ";", which tmux would read as the end of a command', { skip: noTmux }, () => {
-  assert.throws(() => checkTmuxArgs(['send-keys', '-t', '=fw-x:', 'ls;']), /;/);
-  assert.doesNotThrow(() => checkTmuxArgs(['has-session', '-t', '=fw-x']));
-  assert.deepEqual(tmuxCalls().filter((c) => c.some((a) => a.endsWith(';'))), [], 'none of the calls so far');
-});
-
-test('two projects whose names would share one tmux session: the second is refused, in words', { skip: noTmux }, async () => {
-  const env = project('my.app', tempDir('hub-sessions-root-'), { assistant: { engine: 'claude-code', enabled: true } });
-  addProject(env, 'my_app', tempDir('hub-sessions-root-'), { assistant: { engine: 'claude-code', enabled: true } });
-  const n0 = tmuxCalls().length;
-  const r = await openSession('my_app', env);
+test('a session id that is not a session id never reaches Alacritty', { skip: POSIX }, async () => {
+  const env = project('odd', tempDir('hub-sessions-root-'), { assistant: { engine: 'claude-code', enabled: true }, sessionId: '--dangerously-skip-permissions' });
+  const n0 = fakes.calls('alacritty').length;
+  const r = await openWindow('odd', env);
   assert.equal(r.ok, false);
-  assert.match(r.error, /my\.app/);
-  assert.equal(tmuxCalls().length, n0, 'tmux was not called');
+  assert.equal(fakes.calls('alacritty').length, n0);
 });
 
-test('a new project never takes a name whose tmux session another project has', async () => {
-  const root = tempDir('hub-projects-root-');
-  fs.mkdirSync(path.join(root, 'my_app'));
-  const env = { FLOORPLAN_HUB_STATE: tempDir('hub-sessions-state-') };
-  writeJsonAtomic(path.join(env.FLOORPLAN_HUB_STATE, 'settings.json'), { projectsRoot: root });
-  addProject(env, 'my.app', tempDir('hub-sessions-root-'));
-  assert.deepEqual(await newProject(path.join(root, 'my_app'), env), { ok: true, name: 'my_app-2' });
-});
-
-test('turning Claude Code off stops its session; with none running, nothing is stopped', { skip: noTmux }, async () => {
-  const env = project('stopme', tempDir('hub-sessions-root-'));
-  await setAssistant('stopme', { enabled: true }, env);
-  assert.deepEqual(await openSession('stopme', env), { ok: true });
-  assert.equal(isRunning('stopme'), true);
-  const n0 = tmuxCalls().length;
-  assert.deepEqual(await stopSession('stopme', env), { ok: true });
-  assert.deepEqual(notHas(tmuxCalls().slice(n0)), [['kill-session', '-t', '=fw-stopme']]);
-  assert.equal(isRunning('stopme'), false);
-  const n1 = tmuxCalls().length;
-  assert.deepEqual(await stopSession('stopme', env), { ok: true });
-  assert.deepEqual(notHas(tmuxCalls().slice(n1)), []);
-});
-
-test('an Alacritty that cannot start is reported', { skip: noTmux }, async () => {
-  const env = project('nowindow', tempDir('hub-sessions-root-'));
+test('an Alacritty that cannot start is reported', { skip: POSIX }, async () => {
+  const env = project('nowindow', tempDir('hub-sessions-root-'), { sessionId: ID });
   await setAssistant('nowindow', { enabled: true }, env);
   const wrapper = path.join(fakes.dir, 'alacritty');
   fs.chmodSync(wrapper, 0o644);
@@ -220,29 +97,6 @@ test('an Alacritty that cannot start is reported', { skip: noTmux }, async () =>
     assert.equal(r.ok, false);
     assert.match(r.error, /Alacritty could not start/);
   } finally { fs.chmodSync(wrapper, 0o755); }
-});
-
-test('a stopped session opened in a window is started first', { skip: noTmux }, async () => {
-  const root = tempDir('hub-sessions-root-');
-  const env = project('later', root);
-  await setAssistant('later', { enabled: true }, env);
-  const n0 = tmuxCalls().length;
-  assert.deepEqual(await openWindow('later', env), { ok: true });
-  assert.equal(notHas(tmuxCalls().slice(n0))[0][0], 'new-session');
-  await until(() => fakes.calls('alacritty').some((c) => c.includes('=fw-later')));
-});
-
-test('a session id that is not a session id is replaced, never passed on', { skip: noTmux }, async () => {
-  const root = tempDir('hub-sessions-root-');
-  const env = project('odd', root, { sessionId: '--dangerously-skip-permissions' });
-  await setAssistant('odd', { enabled: true }, env);
-  const n0 = tmuxCalls().length;
-  assert.deepEqual(await openSession('odd', env), { ok: true });
-  const start = notHas(tmuxCalls().slice(n0))[0];
-  assert.ok(!start.includes('--dangerously-skip-permissions'));
-  assert.equal(start[10], '--session-id');
-  assert.match(start[11], UUID);
-  assert.equal(hubJson('odd', env).sessionId, start[11]);
 });
 
 // ---------- through the hub ----------
@@ -331,50 +185,8 @@ test('a new project: only a folder inside the projects folder, from the page; Cl
 
     const list = await (await hub.get('/hub/api/projects')).json();
     assert.deepEqual(list.map((p) => [p.name, p.session]), [['empty-thing', 'off'], ['widgets', 'off'], ['widgets-2', 'off']]);
-    assert.deepEqual(hub.programs.calls('tmux'), [], 'nothing asked tmux about projects with Claude Code off');
+    assert.deepEqual(hub.programs.calls('claude'), [], 'nothing started Claude Code for projects with it off');
   }, { settings: { projectsRoot: root } });
-});
-
-test('the session through the hub: from the page only, refused while off, then started; the list says running', { skip: noTmux }, async () => {
-  const root = tempDir('hub-sessions-root-');
-  const programs = fakePrograms();
-  try {
-    await withHub(async (hub) => {
-      const session = (page = true) => hub.post('/hub/api/projects/demo/session', {}, { page });
-      assert.equal((await session(false)).status, 403);
-      assert.equal((await hub.post('/hub/api/projects/demo/window', {}, {})).status, 403);
-      const off = await session();
-      assert.equal(off.status, 409);
-      assert.deepEqual(await off.json(), { ok: false, error: 'Claude Code is not enabled for this project' });
-      assert.deepEqual(programs.calls('tmux'), []);
-
-      assert.equal((await hub.post('/hub/api/projects/demo/assistant', { enabled: true }, { page: true })).status, 200);
-      const summary = async () => (await (await hub.get('/hub/api/projects')).json())[0].session;
-      assert.equal(await summary(), 'stopped');
-      const on = await session();
-      assert.equal(on.status, 200);
-      assert.deepEqual(await on.json(), { ok: true });
-      const start = programs.calls('tmux').find((c) => c[0] === 'new-session');
-      assert.deepEqual(start.slice(0, 4), ['new-session', '-d', '-s', 'fw-demo']);
-      assert.equal(start[9], programs.env.FLOORPLAN_CLAUDE);
-      assert.equal(await summary(), 'running');
-
-      const win = await hub.post('/hub/api/projects/demo/window', {}, { page: true });
-      assert.equal(win.status, 200);
-      await until(() => programs.calls('alacritty').length);
-      assert.equal(programs.calls('alacritty')[0][5], programs.env.FLOORPLAN_TMUX);
-
-      // turning Claude Code off from the page stops the session
-      const n0 = programs.calls('tmux').length;
-      assert.equal((await hub.post('/hub/api/projects/demo/assistant', { enabled: false }, { page: true })).status, 200);
-      assert.deepEqual(programs.calls('tmux').slice(n0).filter((c) => c[0] !== 'has-session'), [['kill-session', '-t', '=fw-demo']]);
-      assert.equal(await summary(), 'off');
-      // off again, with nothing running: nothing is stopped
-      const n1 = programs.calls('tmux').length;
-      assert.equal((await hub.post('/hub/api/projects/demo/assistant', { enabled: false }, { page: true })).status, 200);
-      assert.deepEqual(programs.calls('tmux').slice(n1).filter((c) => c[0] !== 'has-session'), []);
-    }, { projects: [{ name: 'demo', root }], programs });
-  } finally { programs.cleanup(); }
 });
 
 // ---------- the front page ----------

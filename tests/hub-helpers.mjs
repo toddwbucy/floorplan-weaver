@@ -17,7 +17,7 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
  * Starts `node hub/server.mjs` on a random port with a fresh state folder holding `projects`
  * ([{ name, root, settings }], settings merged over the defaults) and, when given, the hub's own `settings`
  * (settings.json), runs fn(hub), then stops everything.
- * The hub's tmux, alacritty and claude are always stand-ins in a temp folder: `programs` (from fakePrograms())
+ * The hub's alacritty and claude are always stand-ins in a temp folder: `programs` (from fakePrograms())
  * when given, else a fresh set made and removed here. A hub started here never runs the real ones.
  * Its CLAUDE_CONFIG_DIR is always a folder inside the temp state folder (hub.claudeDir), so it never reads ~/.claude.
  * hub: { url, token, pageKey, stateDir, claudeDir, env, programs, out(), get(path, { headers }), post(path, body, { page, headers }) }.
@@ -91,43 +91,45 @@ export async function withHub(fn, { projects = [], settings = null, programs = n
 
 // ---------- stand-ins for the hub's programs ----------
 
-const FAKE = { tmux: 'FLOORPLAN_TMUX', alacritty: 'FLOORPLAN_ALACRITTY', claude: 'FLOORPLAN_CLAUDE' };
+// each program's FLOORPLAN_ setting and the stand-in that plays it
+const FAKE = { alacritty: ['FLOORPLAN_ALACRITTY', 'fake-alacritty.mjs'], claude: ['FLOORPLAN_CLAUDE', 'fake-claude-chat.mjs'] };
 const shellQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
 /**
- * Makes a temp folder with an executable stand-in for tmux, alacritty and claude (tests/fixtures/fake-*.mjs run
- * by Node), each recording its arguments there. Returns { dir, env (the FLOORPLAN_ settings that point the hub at
- * them), calls(program) -> [argv], cwds() -> [the working directory of each tmux call], running() -> [tmux session
- * names], setRunning(names), cleanup() }.
+ * Makes a temp folder with an executable stand-in for alacritty and claude (tests/fixtures/fake-alacritty.mjs and
+ * fake-claude-chat.mjs run by Node), each recording what it was given there. Returns { dir, env (the FLOORPLAN_
+ * settings that point the hub at them), calls(program) -> [argv], cwds() -> [claude's working directory per start],
+ * stdin() -> [each line written to claude, as written], pids() -> [claude's process id per start], hold(on) (keeps the stand-in Alacritty's window open while on),
+ * cleanup() }.
  */
 export function fakePrograms() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-fake-programs-'));
   const env = {};
-  for (const [name, setting] of Object.entries(FAKE)) {
+  for (const [name, [setting, file]] of Object.entries(FAKE)) {
     const wrapper = path.join(dir, name);
-    const fixture = path.join(REPO, 'tests', 'fixtures', `fake-${name}.mjs`);
+    const fixture = path.join(REPO, 'tests', 'fixtures', file);
     fs.writeFileSync(wrapper, `#!/bin/sh\nFAKE_PROGRAMS_DIR=${shellQuote(dir)} exec ${shellQuote(process.execPath)} ${shellQuote(fixture)} "$@"\n`, { mode: 0o755 });
     env[setting] = wrapper;
   }
   const lines = (f) => { try { return fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
-  const stateFile = path.join(dir, 'tmux-sessions.json');
   const cleanup = () => fs.rmSync(dir, { recursive: true, force: true });
   return {
     dir, env,
     calls: (program) => lines(path.join(dir, `${program}.log`)),
-    cwds: () => lines(path.join(dir, 'tmux-cwd.log')),
-    running: () => { try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { return []; } },
-    setRunning: (names) => fs.writeFileSync(stateFile, JSON.stringify(names)),
+    cwds: () => lines(path.join(dir, 'claude-cwd.log')),
+    stdin: () => lines(path.join(dir, 'claude-stdin.log')),
+    pids: () => lines(path.join(dir, 'claude-pid.log')),
+    hold: (on) => { const f = path.join(dir, 'alacritty-hold'); if (on) fs.writeFileSync(f, ''); else fs.rmSync(f, { force: true }); },
     cleanup,
   };
 }
 
-/** Fails unless every one of tmux, alacritty and claude (in an env of FLOORPLAN_ settings, or PROGRAMS) points into dir, a temp folder. */
+/** Fails unless both alacritty and claude (in an env of FLOORPLAN_ settings, or PROGRAMS) point into dir, a temp folder. */
 export function assertFakePrograms(given, dir) {
   const tmp = fs.realpathSync(os.tmpdir());
   const inside = (p, d) => { const r = path.relative(d, p); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
   if (!inside(fs.realpathSync(dir), tmp)) throw new Error(`the stand-ins' folder ${dir} is not a temp folder`);
-  for (const [name, setting] of Object.entries(FAKE)) {
+  for (const [name, [setting]] of Object.entries(FAKE)) {
     const p = given[setting] ?? given[name];
     if (typeof p !== 'string' || !inside(fs.realpathSync(p), fs.realpathSync(dir))) throw new Error(`${name} is not a stand-in in ${dir}: ${p}`);
   }

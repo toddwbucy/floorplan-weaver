@@ -2,9 +2,8 @@
 // person from the page. An engine names its program (one of hub/lib/programs.mjs) and the arguments the hub
 // gives it; nothing here comes from the page or from saved settings except the session id.
 
-// Claude Code's installed Floorplan plugin is turned off for the hub's sessions, which use this clone's scripts,
-// and its fullscreen renderer is chosen so the page's mirror of the screen does not depend on the person's own setting.
-const SETTINGS = JSON.stringify({ enabledPlugins: { 'floorplan@floorplan': false }, tui: 'fullscreen' });
+// Claude Code's installed Floorplan plugin is turned off for the hub's sessions, which use this clone's scripts.
+const SETTINGS = JSON.stringify({ enabledPlugins: { 'floorplan@floorplan': false } });
 
 function instructions(clone) {
   const propose = `node ${clone}/hub/propose.mjs`;
@@ -22,10 +21,13 @@ export const ENGINES = Object.freeze({
   'claude-code': Object.freeze({
     name: 'Claude Code',
     program: 'claude',
+    // The chat's arguments: Claude Code without a terminal, reading messages and writing replies as one JSON object
+    // per line, with the reply's text as it is written and its permission questions asked on the same pipes. What
+    // needs asking stays Claude Code's own settings' choice: the hub gives no permission mode.
     args({ sessionId, first, clone }) {
       return [
+        '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--settings', SETTINGS,
         ...(first ? ['--session-id', sessionId] : ['--resume', sessionId]),
-        '--settings', SETTINGS,
         '--append-system-prompt', instructions(clone),
       ];
     },

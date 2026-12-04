@@ -7,7 +7,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { REPO, FAKE_PASSWORD } from './helpers.mjs';
-import { loadUi } from './hub-helpers.mjs';
 
 const { parseEntry, parseEntries, findTranscript, follow, before } = await import(path.join(REPO, 'hub', 'lib', 'transcript.mjs'));
 
@@ -209,32 +208,4 @@ test('the transcript is found by session id', () => {
   assert.equal(findTranscript(id, { CLAUDE_CONFIG_DIR: path.join(config, 'nothing-here') }), null);
 });
 
-test('history text is never markup', async () => {
-  const HOSTILE = '<img src=x onerror=alert(1)>';
-  const mdCalls = [];
-  const win = loadUi(['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '76-hub-terminal.js', '77-hub-session.js'], {
-    hub: { base: '/hub/', token: 'tok', project: 'shop', pageKey: 'pk', mapBase: '/p/shop/' },
-    payload: { project: { name: 'shop', timeZone: 'America/Chicago', person: 'Todd' }, plan: { goals: [], steps: [], rulings: [] }, approvals: [] },
-    floorplan: { md: (s) => { mdCalls.push(s); return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); } },
-  });
-  await pause(20);
-  const screen = win.__events.find((e) => /\/screen\?token=tok$/.test(e.url));
-  assert.ok(screen, 'the column opens the screen stream');
-  screen.emit('session', { state: 'running' });
-  screen.emit('history', { reset: true, more: false, entries: [
-    { id: 'u1', at: '2026-12-04T15:00:00.000Z', who: 'you', text: HOSTILE },
-    { id: 'a1', at: '2026-12-04T15:00:05.000Z', who: 'claude', text: HOSTILE },
-    { id: 't1', at: '2026-12-04T15:00:06.000Z', who: 'tool', text: 'Used Bash: ' + HOSTILE },
-  ] });
-  await pause(20);
-  const all = (el) => [el, ...(el.children || []).flatMap(all)];
-  const els = all(win.FloorplanHub.slots.session);
-  assert.ok(!els.some((e) => e.tagName === 'IMG'), 'no img element');
-  assert.ok(!els.some((e) => /<img/i.test(e.innerHTML || '')), 'no markup in any innerHTML');
-  assert.deepEqual(mdCalls, [HOSTILE], 'the reply goes through the viewer\'s md, which escapes');
-  const texts = els.map((e) => e.textContent);
-  assert.ok(texts.includes(HOSTILE), 'your message is text');
-  assert.ok(texts.includes('Used Bash: ' + HOSTILE), 'the tool line is text');
-  assert.ok(texts.includes('You') && texts.includes('Claude Code'), 'who said it, in words');
-  assert.ok(texts.some((t) => /4 Dec 2026, 09:00/.test(t)), `the time is absolute, in the project's time zone: ${texts.filter(Boolean).join(' | ')}`);
-});
+// How the column shows the history (as text, a hostile reply too) is tested with the column, in tests/hub-chat.test.mjs.

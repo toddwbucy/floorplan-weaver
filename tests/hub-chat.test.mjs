@@ -1,0 +1,810 @@
+// The session column as a chat with Claude Code (hub/lib/chat.mjs, the chat routes in hub/server.mjs and
+// skills/floorplan/assets/ui/77-hub-chat.js). Claude Code runs in its stream-json mode, without a terminal.
+// Every program here is a stand-in from tests/fixtures (fake-claude-chat.mjs speaks the lines Claude Code spoke in
+// the trial of 2026-12-04); the real claude and alacritty are never started, and ~/.claude is never read.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { REPO, FAKE_PASSWORD } from './helpers.mjs';
+import { withHub, fakePrograms, assertFakePrograms, loadUi } from './hub-helpers.mjs';
+
+const fakes = fakePrograms();
+const temps = [];
+const tempDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); temps.push(d); return d; };
+// the stand-in writes its conversation files here, never in ~/.claude
+const claudeDir = tempDir('hub-chat-claude-');
+Object.assign(process.env, fakes.env, { CLAUDE_CONFIG_DIR: claudeDir });
+const lib = (f) => import(path.join(REPO, 'hub', 'lib', f));
+let mods;
+try {
+  mods = await Promise.all(['programs.mjs', 'chat.mjs', 'engines.mjs', 'record.mjs', 'state.mjs', 'sessions.mjs'].map(lib));
+  assertFakePrograms(mods[0].PROGRAMS, fakes.dir);
+} catch (e) { fakes.cleanup(); fs.rmSync(claudeDir, { recursive: true, force: true }); throw e; }
+const [{ PROGRAMS }, { openChat, chatFor, stopAllChats }, { ENGINES }, { setAssistant }, { defaultSettings, writeJsonAtomic, projectDir, readJson }, { NOT_ENABLED }] = mods;
+after(async () => {
+  await stopAllChats();
+  for (const d of temps) fs.rmSync(d, { recursive: true, force: true });
+  fakes.cleanup();
+});
+
+const POSIX = process.platform === 'win32' && 'the stand-ins need a POSIX system';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const SETTINGS = '{"enabledPlugins":{"floorplan@floorplan":false}}';
+const HIDDEN = '\u00abhidden\u00bb'; // the Health check's mark for a hidden value
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (check, ms = 8000) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { const v = check(); if (v) return v; await pause(25); }
+  return check();
+};
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+/** A fresh state folder holding one project, Claude Code on unless said otherwise. Returns { env, root, settings }. */
+function project(name, { root = tempDir('hub-chat-root-'), enabled = true, ...more } = {}) {
+  const env = { FLOORPLAN_HUB_STATE: tempDir('hub-chat-state-') };
+  const settings = { ...defaultSettings(name, root), assistant: { engine: 'claude-code', enabled }, ...more };
+  writeJsonAtomic(path.join(projectDir(name, env), 'hub.json'), settings);
+  return { env, root, settings };
+}
+const hubJson = (name, env) => readJson(path.join(projectDir(name, env), 'hub.json'));
+/** Opens the project's chat and records its events. */
+function chatOf(name, p) {
+  const chat = openChat(name, p.settings, p.env);
+  const events = [];
+  chat.on('event', (e) => events.push(e));
+  const of = (kind) => events.filter((e) => e.kind === kind);
+  return { chat, events, of, idle: () => until(() => chat.state === 'idle') };
+}
+const claudeStarts = () => fakes.calls('claude');
+const userLines = () => fakes.stdin().filter((l) => JSON.parse(l).type === 'user');
+const controlResponses = () => fakes.stdin().filter((l) => JSON.parse(l).type === 'control_response');
+
+// ---------- the engine ----------
+
+test('the engine gives the chat\'s argv: stream-json both ways, partial messages, questions on stdio, the plugin off, the session id', () => {
+  const engine = ENGINES['claude-code'];
+  assert.equal(engine.program, 'claude');
+  const CHAT = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--settings', SETTINGS];
+  const first = engine.args({ sessionId: 'id-1', first: true, clone: '/clone' });
+  const again = engine.args({ sessionId: 'id-1', first: false, clone: '/clone' });
+  assert.deepEqual(first.slice(0, 13), [...CHAT, '--session-id', 'id-1']);
+  assert.deepEqual(again.slice(0, 13), [...CHAT, '--resume', 'id-1']);
+  assert.equal(first[13], '--append-system-prompt');
+  assert.equal(first.length, 15);
+  assert.ok(!first.includes('--permission-mode'), 'Claude Code\'s own settings decide what is asked');
+  assert.ok(!first.includes('tui') && !first[10].includes('tui'), 'no terminal renderer');
+  const text = first[14];
+  assert.match(text, /\/clone\/skills\/floorplan\/scripts\//);
+  assert.match(text, /node \/clone\/hub\/propose\.mjs ask/);
+  assert.match(text, /never write the plan file/i);
+  assert.match(text, /\[goal g2 "/);
+  assert.doesNotMatch(text, /[^\x20-\x7e\n]/, 'ASCII only');
+});
+
+// ---------- the chat ----------
+
+test('openChat spawns the engine\'s argv exactly, in the project\'s folder, without a shell: --session-id first, --resume once the id is recorded', { skip: POSIX }, async () => {
+  const root = path.join(tempDir('hub-chat-root-'), '-weird dir "x"; $(y)');
+  fs.mkdirSync(root);
+  const p = project('argv', { root });
+  const c = chatOf('argv', p);
+  assert.equal(openChat('argv', p.settings, p.env), c.chat, 'one chat per project');
+  assert.equal(chatFor('argv'), c.chat);
+  assert.equal(c.chat.state, 'stopped', 'nothing runs until a message is sent');
+  const n0 = claudeStarts().length;
+
+  assert.deepEqual(await c.chat.send('hi'), { ok: true });
+  await c.idle();
+  const id = hubJson('argv', p.env).sessionId;
+  assert.match(id, UUID, 'the session id is recorded in hub.json');
+  const starts = claudeStarts().slice(n0);
+  assert.equal(starts.length, 1);
+  assert.deepEqual(starts[0], ENGINES['claude-code'].args({ sessionId: id, first: true, clone: REPO }));
+  assert.equal(fakes.cwds().at(-1), root, 'in the project\'s folder');
+  // the first line is the initialize request, as the SDK sends; then the message, exactly
+  const lines = fakes.stdin();
+  assert.deepEqual(JSON.parse(lines.at(-2)).request, { subtype: 'initialize' });
+  assert.equal(lines.at(-1), `{"type":"user","message":{"role":"user","content":"hi"},"parent_tool_use_id":null,"session_id":"${id}"}`);
+
+  // the process stays between messages: its stdin stays open
+  assert.deepEqual(await c.chat.send('and again'), { ok: true });
+  await c.idle();
+  assert.equal(claudeStarts().length, n0 + 1, 'the same process took the second message');
+
+  // after it is stopped, the next message resumes the same conversation
+  await c.chat.stop();
+  assert.equal(c.chat.state, 'stopped');
+  assert.deepEqual(await c.chat.send('back'), { ok: true });
+  await c.idle();
+  assert.deepEqual(claudeStarts().at(-1), ENGINES['claude-code'].args({ sessionId: id, first: false, clone: REPO }));
+  assert.equal(hubJson('argv', p.env).sessionId, id, 'the id is kept');
+  await c.chat.stop();
+});
+
+test('a session id that is not a session id is replaced, never passed on', { skip: POSIX }, async () => {
+  const p = project('oddid', { sessionId: '--dangerously-skip-permissions' });
+  const c = chatOf('oddid', p);
+  assert.deepEqual(await c.chat.send('hi'), { ok: true });
+  await c.idle();
+  const start = claudeStarts().at(-1);
+  assert.ok(!start.includes('--dangerously-skip-permissions'));
+  assert.equal(start[11], '--session-id');
+  assert.match(start[12], UUID);
+  assert.equal(hubJson('oddid', p.env).sessionId, start[12]);
+  await c.chat.stop();
+});
+
+test('with Claude Code off, send is refused and nothing is spawned', { skip: POSIX }, async () => {
+  const p = project('quiet', { enabled: false });
+  const c = chatOf('quiet', p);
+  const n0 = claudeStarts().length;
+  const r = await c.chat.send('hi');
+  assert.equal(r.ok, false);
+  assert.equal(r.error, NOT_ENABLED);
+  assert.equal(claudeStarts().length, n0, 'claude was not started');
+  assert.equal(c.chat.state, 'stopped');
+  assert.equal(hubJson('quiet', p.env).sessionId, null);
+});
+
+test('refs are sent as the plain prefix chips; a ref that is not a chip is refused', { skip: POSIX }, async () => {
+  const p = project('refs');
+  const c = chatOf('refs', p);
+  assert.deepEqual(await c.chat.send('What is left?', ['[goal g2 "Plan on the map"]', '[step s3 "Save a note"]']), { ok: true });
+  await c.idle();
+  assert.equal(JSON.parse(userLines().at(-1)).message.content, '[goal g2 "Plan on the map"] [step s3 "Save a note"] What is left?');
+  const you = c.of('message').find((e) => e.entry.who === 'you');
+  assert.equal(you.entry.text, '[goal g2 "Plan on the map"] [step s3 "Save a note"] What is left?', 'your message shows at once');
+  const n = userLines().length;
+  for (const refs of ['[goal g2]', [42], ['goal g2'], ['[goal g2]\n[x]'], ['[' + 'x'.repeat(500) + ']']]) {
+    const r = await c.chat.send('hi', refs);
+    assert.equal(r.ok, false, JSON.stringify(refs));
+    assert.equal(r.status, 400);
+  }
+  assert.equal((await c.chat.send('   ')).status, 400, 'an empty message');
+  assert.equal(userLines().length, n, 'nothing was sent');
+  await c.chat.stop();
+});
+
+test('streamed deltas become text events in order and one message at the end; a tool is one line with its secret masked', { skip: POSIX }, async () => {
+  const p = project('stream');
+  const c = chatOf('stream', p);
+  await c.chat.send('hello there');
+  await c.idle();
+  const texts = c.of('text');
+  assert.ok(texts.length >= 3, 'the reply came in pieces');
+  assert.equal(new Set(texts.map((t) => t.id)).size, 1, 'one block');
+  assert.equal(texts.map((t) => t.delta).join(''), 'You said: hello there');
+  const messages = c.of('message').filter((e) => e.entry.who === 'claude');
+  assert.equal(messages.length, 1, 'one finished message (the thinking block is skipped)');
+  assert.equal(messages[0].entry.text, 'You said: hello there');
+  assert.equal(messages[0].replaces, texts[0].id, 'it takes the place of the streamed text');
+  assert.ok(typeof messages[0].entry.id === 'string' && messages[0].entry.at, 'in the history\'s Entry shape');
+  const order = c.events.map((e) => e.kind);
+  assert.ok(order.lastIndexOf('text') < order.indexOf('message', order.indexOf('text')), 'the message comes after the text');
+  assert.deepEqual(c.of('state').map((e) => e.state), ['working', 'idle']);
+
+  // a tool used without asking: one tool event, its secret masked, its output never shown
+  const secret = FAKE_PASSWORD + 'Zz9';
+  await c.chat.send(`use: curl -H "Authorization: Bearer ${secret}" https://example.com/api`);
+  await c.idle();
+  const tools = c.of('tool');
+  assert.equal(tools.length, 1);
+  assert.equal(tools[0].name, 'Bash');
+  assert.ok(!tools[0].subject.includes(secret), tools[0].subject);
+  assert.ok(tools[0].subject.includes(HIDDEN));
+  // (your own message is shown as you wrote it, as in the history)
+  assert.ok(!JSON.stringify(c.events.filter((e) => !(e.kind === 'message' && e.entry.who === 'you'))).includes(secret), 'the secret is in no event from Claude Code');
+  assert.ok(!JSON.stringify(c.events).includes('secret output'), 'tool output is not shown');
+
+  // a helper agent's lines are left out
+  await c.chat.send('agent');
+  await c.idle();
+  assert.ok(!JSON.stringify(c.events).includes('A helper agent at work'));
+  assert.equal(c.of('problem').length, 0, 'the lines it does not show are no problem');
+  await c.chat.stop();
+});
+
+test('a permission question: allow sends the original input, deny the reason, a suggestion goes back as updatedPermissions; unknown ids are refused', { skip: POSIX }, async () => {
+  const p = project('asks');
+  const c = chatOf('asks', p);
+  const file = path.join(p.root, 'hello.txt');
+  const r0 = controlResponses().length;
+  await c.chat.send(`write: ${file}`);
+  const q = await until(() => c.of('question')[0]);
+  assert.deepEqual(q, { kind: 'question', requestId: q.requestId, tool: 'Write', subject: file, description: 'hello.txt', suggestions: [{ id: 's0', label: 'Allow edits for this session' }] });
+  assert.equal(c.chat.state, 'asking');
+  // a page that connects now gets the open question
+  assert.deepEqual(c.chat.replay().filter((e) => e.kind === 'question'), [q]);
+  assert.deepEqual(c.chat.replay()[0], { kind: 'state', state: 'asking' });
+
+  const unknown = c.chat.answer('not-a-request', { behavior: 'allow' });
+  assert.equal(unknown.ok, false);
+  assert.equal(unknown.status, 409);
+  assert.equal(c.chat.answer(q.requestId, { behavior: 'maybe' }).status, 400);
+  assert.equal(c.chat.answer(q.requestId, { behavior: 'allow', suggestion: 's9' }).status, 400);
+  assert.equal(controlResponses().length, r0, 'nothing was answered');
+
+  assert.deepEqual(c.chat.answer(q.requestId, { behavior: 'allow' }), { ok: true });
+  await until(() => controlResponses().length === r0 + 1);
+  assert.equal(controlResponses().at(-1), JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: q.requestId, response: { behavior: 'allow', updatedInput: { file_path: file, content: 'hi' } } } }));
+  assert.deepEqual(c.of('answered'), [{ kind: 'answered', requestId: q.requestId, behavior: 'allow' }]);
+  assert.equal(c.chat.answer(q.requestId, { behavior: 'allow' }).status, 409, 'answered once only');
+  await c.idle();
+  assert.ok(c.of('message').some((e) => e.entry.text === 'Written.'));
+
+  // deny, with a reason Claude Code reads
+  await c.chat.send('ask: npm test');
+  const q2 = await until(() => c.of('question')[1]);
+  assert.equal(q2.tool, 'Bash');
+  assert.equal(q2.subject, 'npm test');
+  assert.deepEqual(q2.suggestions, [{ id: 's0', label: 'Always allow Bash(npm test) in this project' }]);
+  assert.deepEqual(c.chat.answer(q2.requestId, { behavior: 'deny', message: 'Not now' }), { ok: true });
+  await until(() => controlResponses().length === r0 + 2);
+  assert.deepEqual(JSON.parse(controlResponses().at(-1)).response.response, { behavior: 'deny', message: 'Not now' });
+  await c.idle();
+  assert.ok(c.of('message').some((e) => e.entry.text === 'I did not run it: Not now'));
+
+  // a chosen suggestion goes back with allow
+  await c.chat.send(`write: ${file}`);
+  const q3 = await until(() => c.of('question')[2]);
+  assert.deepEqual(c.chat.answer(q3.requestId, { behavior: 'allow', suggestion: 's0' }), { ok: true });
+  await until(() => controlResponses().length === r0 + 3);
+  assert.deepEqual(JSON.parse(controlResponses().at(-1)).response.response, {
+    behavior: 'allow', updatedInput: { file_path: file, content: 'hi' }, updatedPermissions: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }],
+  });
+  await c.idle();
+  await c.chat.stop();
+});
+
+test('a question\'s subject and suggestions are masked', { skip: POSIX }, async () => {
+  const p = project('maskq');
+  const c = chatOf('maskq', p);
+  const secret = FAKE_PASSWORD + 'Qq7';
+  await c.chat.send(`ask: mysql -u root -p${secret} shop`);
+  const q = await until(() => c.of('question')[0]);
+  assert.ok(!JSON.stringify(q).includes(secret), JSON.stringify(q));
+  assert.ok(q.subject.includes(HIDDEN));
+  assert.ok(q.suggestions[0].label.includes(HIDDEN));
+  c.chat.answer(q.requestId, { behavior: 'deny' });
+  await c.idle();
+  assert.ok(JSON.parse(controlResponses().at(-1)).response.response.message, 'a deny always carries a message');
+  await c.chat.stop();
+});
+
+test('interrupt writes the interrupt request; the turn ends and the process stays', { skip: POSIX }, async () => {
+  const p = project('stopper');
+  const c = chatOf('stopper', p);
+  assert.equal(c.chat.interrupt().status, 409, 'nothing to stop');
+  await c.chat.send('slow');
+  await until(() => c.of('text').length >= 2);
+  const n0 = claudeStarts().length;
+  assert.deepEqual(c.chat.interrupt(), { ok: true });
+  await until(() => JSON.parse(fakes.stdin().at(-1)).type === 'control_request');
+  const sent = JSON.parse(fakes.stdin().at(-1));
+  assert.equal(sent.type, 'control_request');
+  assert.deepEqual(sent.request, { subtype: 'interrupt' });
+  assert.ok(typeof sent.request_id === 'string' && sent.request_id);
+  await until(() => c.chat.state === 'idle', 2000);
+  assert.equal(c.chat.state, 'idle');
+  assert.equal(c.of('problem').length, 0, 'a turn that was stopped is no problem');
+  await c.chat.send('hi');
+  await c.idle();
+  assert.equal(claudeStarts().length, n0, 'the same process goes on');
+  await c.chat.stop();
+});
+
+test('a Claude Code that ignores the interrupt is ended after 3 seconds, and the next message resumes', { skip: POSIX }, async () => {
+  const p = project('hanger');
+  const c = chatOf('hanger', p);
+  await c.chat.send('hang');
+  await until(() => c.of('text').length >= 1);
+  const pid = fakes.pids().at(-1);
+  const t0 = Date.now();
+  c.chat.interrupt();
+  await until(() => c.chat.state === 'stopped', 6000);
+  const took = Date.now() - t0;
+  assert.equal(c.chat.state, 'stopped');
+  assert.ok(took >= 2900 && took < 4500, `ended after ${took} ms`);
+  assert.equal(alive(pid), false);
+  const n0 = claudeStarts().length;
+  await c.chat.send('hi');
+  await c.idle();
+  assert.equal(claudeStarts().length, n0 + 1);
+  assert.equal(claudeStarts().at(-1)[11], '--resume');
+  await c.chat.stop();
+});
+
+test('one that ignores SIGINT too is killed 2 seconds later', { skip: POSIX }, async () => {
+  const p = project('stubborn');
+  const c = chatOf('stubborn', p);
+  await c.chat.send('stubborn');
+  await until(() => c.of('text').length >= 1);
+  const pid = fakes.pids().at(-1);
+  const t0 = Date.now();
+  c.chat.interrupt();
+  await until(() => c.chat.state === 'stopped', 8000);
+  const took = Date.now() - t0;
+  assert.ok(took >= 4900 && took < 6500, `ended after ${took} ms`);
+  assert.equal(alive(pid), false);
+});
+
+test('the process exits: state stopped with a plain problem, and the next message starts it again with --resume', { skip: POSIX }, async () => {
+  const p = project('dies');
+  const c = chatOf('dies', p);
+  await c.chat.send('hi');
+  await c.idle();
+  const id = hubJson('dies', p.env).sessionId;
+  await c.chat.send('die');
+  await until(() => c.chat.state === 'stopped');
+  assert.equal(c.of('state').at(-1).state, 'stopped');
+  const problem = c.of('problem').at(-1);
+  assert.ok(problem, 'it says so');
+  assert.match(problem.text, /Claude Code stopped/);
+  assert.match(problem.text, /something went wrong/);
+  const n0 = claudeStarts().length;
+  await c.chat.send('again');
+  await c.idle();
+  assert.equal(claudeStarts().length, n0 + 1);
+  assert.deepEqual(claudeStarts().at(-1).slice(11, 13), ['--resume', id]);
+  await c.chat.stop();
+});
+
+test('Continue in a terminal: after the turn, the process ends, Alacritty runs claude --resume in the folder; terminal until it exits', { skip: POSIX }, async () => {
+  const root = path.join(tempDir('hub-chat-root-'), '-a dir; with "quotes"');
+  fs.mkdirSync(root);
+  const p = project('handoff', { root });
+  const c = chatOf('handoff', p);
+  const none = await c.chat.continueInTerminal();
+  assert.equal(none.ok, false, 'no conversation yet');
+  assert.match(none.error, /first message/);
+
+  // asked during a turn: it waits for the turn to end
+  fakes.hold(true);
+  try {
+    await c.chat.send('slow');
+    await until(() => c.of('text').length >= 1);
+    const pid = fakes.pids().at(-1);
+    const a0 = fakes.calls('alacritty').length;
+    const r = await c.chat.continueInTerminal();
+    assert.equal(r.ok, true);
+    assert.equal(r.waiting, true);
+    assert.equal(fakes.calls('alacritty').length, a0, 'not before the turn ends');
+    assert.equal(c.chat.state, 'working');
+    const busy = await c.chat.send('more');
+    assert.equal(busy.ok, false);
+    await until(() => c.chat.state === 'terminal', 10000);
+    const id = hubJson('handoff', p.env).sessionId;
+    const win = await until(() => fakes.calls('alacritty')[a0]);
+    assert.deepEqual(win, ['--working-directory', root, '-e', PROGRAMS.claude, '--resume', id]);
+    assert.equal(alive(pid), false, 'the hub\'s own process ended');
+    const refused = await c.chat.send('hi');
+    assert.equal(refused.ok, false);
+    assert.match(refused.error, /terminal/);
+    assert.equal(c.chat.state, 'terminal');
+  } finally { fakes.hold(false); }
+  await until(() => c.chat.state === 'idle');
+  assert.equal(c.chat.state, 'idle', 'the column takes over when the window\'s claude ends');
+  assert.deepEqual(await c.chat.send('back here'), { ok: true });
+  await c.idle();
+  await c.chat.stop();
+});
+
+// ---------- through the hub ----------
+
+/** Opens a project's events stream: { events, of(event), close() }. */
+function openEvents(hub, name) {
+  const events = [];
+  let buf = '';
+  const req = http.get(`${hub.url}/hub/api/projects/${encodeURIComponent(name)}/events?token=${hub.token}`, (res) => {
+    res.setEncoding('utf8');
+    res.on('data', (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const block = buf.slice(0, i); buf = buf.slice(i + 2);
+        const ev = /^event: (.*)$/m.exec(block), data = /^data: (.*)$/m.exec(block);
+        if (ev && data) events.push({ event: ev[1], data: JSON.parse(data[1]) });
+      }
+    });
+  });
+  req.on('error', () => {});
+  const of = (event) => events.filter((e) => e.event === event).map((e) => e.data);
+  return { events, of, chat: (kind) => of('chat').filter((e) => e.kind === kind), close: () => req.destroy() };
+}
+
+test('every chat route without the page key is 403 and starts nothing; with Claude Code off, send is refused', { skip: POSIX }, async () => {
+  const root = tempDir('hub-chat-root-');
+  const programs = fakePrograms();
+  try {
+    await withHub(async (hub) => {
+      for (const route of ['chat/send', 'chat/answer', 'chat/stop', 'window']) {
+        const r = await hub.post(`/hub/api/projects/x/${route}`, { text: 'hi', requestId: 'r', behavior: 'allow' });
+        assert.equal(r.status, 403, route);
+        assert.equal((await hub.post(`/hub/api/projects/x/${route}`, { text: 'hi' }, { page: 'wrong' })).status, 403, route);
+      }
+      const off = await hub.post('/hub/api/projects/x/chat/send', { text: 'hi' }, { page: true });
+      assert.equal(off.status, 409);
+      assert.equal((await off.json()).error, 'Claude Code is not enabled for this project');
+      assert.equal((await hub.post('/hub/api/projects/x/window', {}, { page: true })).status, 409);
+      await pause(200);
+      assert.deepEqual(programs.calls('claude'), [], 'nothing was spawned');
+      assert.deepEqual(programs.calls('alacritty'), []);
+      // the screen, keys and resize routes are gone
+      for (const route of ['keys', 'resize', 'session']) assert.equal((await hub.post(`/hub/api/projects/x/${route}`, {}, { page: true })).status, 404, route);
+      assert.equal((await hub.get('/hub/api/projects/x/screen')).status, 404);
+    }, { projects: [{ name: 'x', root }], programs });
+  } finally { programs.cleanup(); }
+});
+
+test('through the hub: the reply streams as chat events, a later page gets the open question, the page answers; off stops the chat', { skip: POSIX }, async () => {
+  const root = tempDir('hub-chat-root-');
+  const programs = fakePrograms();
+  try {
+    await withHub(async (hub) => {
+      const s = openEvents(hub, 'x');
+      try {
+        await until(() => s.chat('state').length);
+        assert.deepEqual(s.chat('state'), [{ kind: 'state', state: 'stopped' }], 'a page that connects hears the state');
+        const list = async () => (await (await hub.get('/hub/api/projects')).json())[0].session;
+        assert.equal(await list(), 'stopped');
+
+        const sent = await hub.post('/hub/api/projects/x/chat/send', { text: 'hello', refs: ['[goal g1 "Ship it"]'] }, { page: true });
+        assert.equal(sent.status, 200);
+        await until(() => s.chat('state').some((e) => e.state === 'idle'));
+        assert.equal(s.chat('text').map((e) => e.delta).join(''), 'You said: [goal g1 "Ship it"] hello');
+        const reply = s.chat('message').find((e) => e.entry.who === 'claude');
+        assert.equal(reply.entry.text, 'You said: [goal g1 "Ship it"] hello');
+        assert.equal(await list(), 'running');
+        // the conversation file catches up: the same reply, with the same id, so the page shows it once
+        const history = await until(() => s.of('history').flatMap((h) => h.entries).find((e) => e.who === 'claude'));
+        assert.equal(history.id, reply.entry.id);
+
+        await hub.post('/hub/api/projects/x/chat/send', { text: 'write: ' + path.join(root, 'a.txt') }, { page: true });
+        const q = await until(() => s.chat('question')[0]);
+        const later = openEvents(hub, 'x');
+        try {
+          await until(() => later.chat('question').length);
+          assert.deepEqual(later.chat('question'), [q], 'a page that connects gets the open question');
+          assert.deepEqual(later.chat('state').at(-1), { kind: 'state', state: 'asking' });
+        } finally { later.close(); }
+        assert.equal((await hub.post('/hub/api/projects/x/chat/answer', { requestId: q.requestId, behavior: 'allow' })).status, 403);
+        assert.equal((await hub.post('/hub/api/projects/x/chat/answer', { requestId: 'nope', behavior: 'allow' }, { page: true })).status, 409);
+        assert.equal((await hub.post('/hub/api/projects/x/chat/answer', { requestId: q.requestId, behavior: 'sure' }, { page: true })).status, 400);
+        const ok = await hub.post('/hub/api/projects/x/chat/answer', { requestId: q.requestId, behavior: 'deny', message: 'No' }, { page: true });
+        assert.equal(ok.status, 200);
+        await until(() => s.chat('answered').length);
+        assert.deepEqual(s.chat('answered'), [{ kind: 'answered', requestId: q.requestId, behavior: 'deny' }]);
+        await until(() => s.chat('state').at(-1).state === 'idle');
+        // questions are Claude Code's, not the plan's: nothing in the record
+        assert.ok(!fs.existsSync(path.join(hub.stateDir, 'projects', 'x', 'questions.json')) || !fs.readFileSync(path.join(hub.stateDir, 'projects', 'x', 'questions.json'), 'utf8').includes(q.requestId));
+
+        // Stop from the page: the interrupt
+        await hub.post('/hub/api/projects/x/chat/send', { text: 'slow' }, { page: true });
+        await until(() => s.chat('state').at(-1).state === 'working');
+        assert.equal((await hub.post('/hub/api/projects/x/chat/stop', {}, { page: true })).status, 200);
+        await until(() => s.chat('state').at(-1).state === 'idle', 3000);
+        assert.ok(programs.stdin().some((l) => JSON.parse(l).request?.subtype === 'interrupt'));
+
+        // an open question, then Claude Code turned off: the chat ends, with no problem
+        await hub.post('/hub/api/projects/x/chat/send', { text: 'ask: ls' }, { page: true });
+        await until(() => s.chat('question').length >= 2);
+        const pid = programs.pids().at(-1);
+        const problems = s.chat('problem').length;
+        assert.equal((await hub.post('/hub/api/projects/x/assistant', { enabled: false }, { page: true })).status, 200);
+        await until(() => s.chat('state').at(-1).state === 'stopped');
+        await until(() => !alive(pid));
+        assert.equal(alive(pid), false, 'its process ended');
+        assert.equal(s.chat('problem').length, problems, 'turning it off is no problem');
+        assert.equal(await list(), 'off');
+        const refused = await hub.post('/hub/api/projects/x/chat/send', { text: 'hi' }, { page: true });
+        assert.equal(refused.status, 409);
+      } finally { s.close(); }
+    }, { projects: [{ name: 'x', root, settings: { assistant: { engine: 'claude-code', enabled: true } } }], programs });
+  } finally { programs.cleanup(); }
+});
+
+test('Continue in a terminal from the page; the hub stops every chat process when it stops', { skip: POSIX }, async () => {
+  const root = tempDir('hub-chat-root-');
+  const programs = fakePrograms();
+  let pid;
+  try {
+    await withHub(async (hub) => {
+      const s = openEvents(hub, 'x');
+      try {
+        await hub.post('/hub/api/projects/x/chat/send', { text: 'hello' }, { page: true });
+        await until(() => s.chat('state').some((e) => e.state === 'idle'));
+        const win = await hub.post('/hub/api/projects/x/window', {}, { page: true });
+        assert.equal(win.status, 200);
+        await until(() => programs.calls('alacritty').length);
+        const id = readJson(path.join(hub.stateDir, 'projects', 'x', 'hub.json')).sessionId;
+        assert.deepEqual(programs.calls('alacritty')[0], ['--working-directory', root, '-e', programs.env.FLOORPLAN_CLAUDE, '--resume', id]);
+        assert.ok(s.chat('state').some((e) => e.state === 'terminal'));
+        await until(() => s.chat('state').at(-1).state === 'idle');
+        // a chat running when the hub stops
+        await hub.post('/hub/api/projects/x/chat/send', { text: 'hang' }, { page: true });
+        await until(() => s.chat('text').some((e) => e.delta === 'Thinking about it'));
+        pid = programs.pids().at(-1);
+        assert.equal(alive(pid), true);
+      } finally { s.close(); }
+    }, { projects: [{ name: 'x', root, settings: { assistant: { engine: 'claude-code', enabled: true } } }], programs });
+    await until(() => !alive(pid), 3000);
+    assert.equal(alive(pid), false, 'the chat process stopped with the hub');
+  } finally { programs.cleanup(); }
+});
+
+// ---------- the column ----------
+
+const FILES = ['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '77-hub-chat.js'];
+const HUB = { base: '/hub/', token: 'tok', project: 'shop', pageKey: 'pk', mapBase: '/p/shop/' };
+const payloadWith = (enabled) => ({ project: { name: 'shop', timeZone: 'America/Chicago', person: 'Todd', assistant: { engine: 'claude-code', enabled } }, plan: { goals: [], steps: [], rulings: [] }, approvals: [] });
+const escape = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const all = (el) => [el, ...(el.children || []).flatMap(all)];
+const shown = (el) => { for (let e = el; e; e = e.parent) if (e.hidden) return false; return true; };
+const buttons = (el, word) => all(el).filter((x) => x.tagName === 'BUTTON' && x.textContent === word);
+const texts = (el) => all(el).map((e) => e.textContent);
+
+/** The column in a stub page. answer(url, body) gives a POST's answer ({ ok: true } when it gives none). */
+async function column({ enabled = true, answer = () => null, md = escape } = {}) {
+  const log = [];
+  const mdCalls = [];
+  const payload = payloadWith(enabled);
+  const win = loadUi(FILES, {
+    hub: HUB, payload,
+    floorplan: { md: (s) => { mdCalls.push(s); return md(s); } },
+    fetch: (url, opts = {}) => {
+      const body = opts.body ? JSON.parse(opts.body) : null;
+      log.push({ url, body, headers: opts.headers || {} });
+      const out = /\/api\/projects\/shop$/.test(url) ? payload : (answer(url, body) || { ok: true });
+      return { ok: true, status: 200, json: async () => out, text: async () => JSON.stringify(out) };
+    },
+  });
+  await pause(20);
+  const stream = win.__events.find((e) => /\/api\/projects\/shop\/events\?token=tok$/.test(e.url));
+  assert.ok(stream, 'the page opens the project\'s events stream');
+  // parents, so a test can tell whether an element is shown
+  const link = (el) => { for (const k of el.children || []) { if (k && typeof k === 'object') { k.parent = el; link(k); } } };
+  const col = win.FloorplanHub.slots.session;
+  const chat = (data) => { stream.emit('chat', data); link(col); };
+  const history = (data) => { stream.emit('history', data); link(col); };
+  link(col);
+  return { win, H: win.FloorplanHub, col, log, mdCalls, chat, history, posts: (re) => log.filter((f) => f.body && re.test(f.url)), relink: () => link(col) };
+}
+
+test('chips are short plain references', async () => {
+  const { H } = await column();
+  const { chipText } = H.lib;
+  assert.equal(chipText({ kind: 'goal', id: 'g2', label: 'Plan "on" the map' }), `[goal g2 "Plan 'on' the map"]`);
+  assert.equal(chipText({ kind: 'step', id: 's3', label: 'Save a note' }), '[step s3 "Save a note"]');
+  assert.equal(chipText({ kind: 'card', id: 'GET /api/orders', label: 'Orders' }), '[card GET /api/orders "Orders"]');
+  assert.equal(chipText({ kind: 'pr', id: 'WeaverWeb#318', label: 'Loop page' }), '[pr WeaverWeb#318]');
+  const long = 'x'.repeat(100);
+  assert.equal(chipText({ kind: 'passage', id: 'spec.md', label: `say "hi"\n${long}` }), `[passage spec.md "${`say 'hi' ${long}`.slice(0, 80)}"]`);
+  assert.equal(chipText({ kind: 'approval', id: 'q1', label: 'x' }), null, 'only the kinds the session knows');
+});
+
+test('history entries and streamed text render as text: a hostile reply shows as text', async () => {
+  const HOSTILE = '<img src=x onerror=alert(1)>';
+  const c = await column();
+  c.chat({ kind: 'state', state: 'idle' });
+  c.history({ reset: true, more: false, entries: [
+    { id: 'u1', at: '2026-12-04T15:00:00.000Z', who: 'you', text: HOSTILE },
+    { id: 'a1', at: '2026-12-04T15:00:05.000Z', who: 'claude', text: HOSTILE },
+    { id: 't1', at: '2026-12-04T15:00:06.000Z', who: 'tool', text: 'Used Bash: ' + HOSTILE },
+  ] });
+  c.chat({ kind: 'state', state: 'working' });
+  c.chat({ kind: 'text', id: 'm1:1', delta: '<script>alert(1)' });
+  c.chat({ kind: 'text', id: 'm1:1', delta: '</script> done' });
+  c.chat({ kind: 'tool', id: 't2', name: 'Bash', subject: HOSTILE });
+  await pause(30);
+  c.relink();
+  const els = all(c.col);
+  assert.ok(!els.some((e) => ['IMG', 'SCRIPT'].includes(e.tagName)), 'no img or script element');
+  assert.ok(!els.some((e) => /<img|<script/i.test(e.innerHTML || '')), 'no markup in any innerHTML');
+  assert.ok(c.mdCalls.includes(HOSTILE), 'the reply goes through the viewer\'s md, which escapes');
+  assert.ok(c.mdCalls.includes('<script>alert(1)</script> done'), 'the streamed text too, whole');
+  const t = texts(c.col);
+  assert.ok(t.includes(HOSTILE), 'your message is text');
+  assert.ok(t.includes('Used Bash: ' + HOSTILE), 'the tool line from the history is text');
+  assert.ok(t.includes('Used Bash: ' + HOSTILE) && t.filter((x) => x === 'Used Bash: ' + HOSTILE).length === 2, 'and the live one');
+  assert.ok(t.includes('You') && t.includes('Claude Code'), 'who said it, in words');
+  assert.ok(t.some((x) => /4 Dec 2026, 09:00/.test(x)), `the time is absolute, in the project's time zone: ${t.filter(Boolean).join(' | ')}`);
+});
+
+test('a finished message takes the streamed text\'s place, and the history replaces what the stream showed, once', async () => {
+  const c = await column();
+  c.chat({ kind: 'state', state: 'idle' });
+  c.history({ reset: true, more: false, entries: [{ id: 'u0', at: '2026-12-04T15:00:00.000Z', who: 'you', text: 'Earlier' }] });
+  c.chat({ kind: 'message', entry: { id: 'you-1', at: '2026-12-04T15:01:00.000Z', who: 'you', text: 'Plan the week' } });
+  c.chat({ kind: 'state', state: 'working' });
+  c.chat({ kind: 'text', id: 'm1:1', delta: 'Here is ' });
+  c.chat({ kind: 'text', id: 'm1:1', delta: 'the plan.' });
+  await pause(30);
+  c.relink();
+  const count = (s) => texts(c.col).filter((x) => x === s).length;
+  assert.equal(count('Plan the week'), 1);
+  c.chat({ kind: 'message', replaces: 'm1:1', entry: { id: 'a9', at: '2026-12-04T15:01:02.000Z', who: 'claude', text: 'Here is the plan.' } });
+  c.chat({ kind: 'tool', id: 'a10', name: 'Read', subject: 'plan.json' });
+  c.chat({ kind: 'state', state: 'idle' });
+  await pause(30);
+  c.relink();
+  const replies = () => all(c.col).filter((e) => e.classList.contains('hub-say') && /Here is the plan\./.test(e.innerHTML || e.textContent));
+  assert.equal(replies().length, 1, 'one reply, not the streamed text and the message');
+  // the conversation file catches up: the reply by its id, your message by its words, the tool line by its words
+  c.history({ reset: false, entries: [
+    { id: 'u-file-1', at: '2026-12-04T15:01:00.000Z', who: 'you', text: 'Plan the week' },
+    { id: 'a9', at: '2026-12-04T15:01:02.000Z', who: 'claude', text: 'Here is the plan.' },
+    { id: 'a10', at: '2026-12-04T15:01:03.000Z', who: 'tool', text: 'Used Read: plan.json' },
+  ] });
+  await pause(30);
+  c.relink();
+  assert.equal(count('Plan the week'), 1, 'your message once');
+  assert.equal(replies().length, 1, 'the reply once');
+  assert.equal(count('Used Read: plan.json'), 1, 'the tool line once');
+});
+
+test('a page that reconnects mid-reply gets the text so far whole, and shows it once', async () => {
+  const c = await column();
+  c.chat({ kind: 'state', state: 'working' });
+  c.chat({ kind: 'text', id: 'm2:1', delta: 'Half ' });
+  c.chat({ kind: 'text', id: 'm2:1', delta: 'a reply', whole: true }); // the hub's replay after a reconnect
+  c.chat({ kind: 'text', id: 'm2:1', delta: 'Half a reply', whole: true });
+  c.chat({ kind: 'text', id: 'm2:1', delta: ', then more.' });
+  await pause(30);
+  c.relink();
+  const said = all(c.col).filter((e) => e.classList.contains('hub-say'));
+  assert.equal(said.length, 1);
+  assert.equal(c.mdCalls.at(-1), 'Half a reply, then more.');
+});
+
+test('a question card has Allow, Deny and the suggestion\'s label; each answer goes to the hub from the page', async () => {
+  const c = await column();
+  c.chat({ kind: 'state', state: 'asking' });
+  c.chat({ kind: 'question', requestId: 'r1', tool: 'Write', subject: '/p/hello.txt', description: 'hello.txt', suggestions: [{ id: 's0', label: 'Allow edits for this session' }] });
+  await pause(20);
+  c.relink();
+  const card = all(c.col).find((e) => e.classList.contains('hub-q'));
+  assert.ok(card, 'a card in the chat');
+  assert.ok(texts(card).some((t) => /Write/.test(t)) && texts(card).includes('/p/hello.txt'), 'what Claude Code wants to do');
+  assert.ok(buttons(card, 'Allow')[0] && buttons(card, 'Deny')[0] && buttons(card, 'Allow edits for this session')[0]);
+  buttons(card, 'Allow edits for this session')[0].dispatch('click');
+  await until(() => c.posts(/\/chat\/answer$/).length);
+  assert.deepEqual(c.posts(/\/chat\/answer$/)[0].body, { requestId: 'r1', behavior: 'allow', suggestion: 's0' });
+  assert.equal(c.posts(/\/chat\/answer$/)[0].headers['x-hub-page'], 'pk');
+  c.chat({ kind: 'answered', requestId: 'r1', behavior: 'allow' });
+  await pause(10);
+  c.relink();
+  assert.ok(!all(c.col).some((e) => e.classList.contains('hub-q') && shown(e)), 'the card leaves once answered');
+
+  c.chat({ kind: 'question', requestId: 'r2', tool: 'Bash', subject: 'rm -rf build', description: 'Remove the build', suggestions: [] });
+  await pause(10);
+  c.relink();
+  const card2 = all(c.col).find((e) => e.classList.contains('hub-q') && e.dataset.request === 'r2');
+  const reason = all(card2).find((e) => e.tagName === 'INPUT' || e.tagName === 'TEXTAREA');
+  assert.ok(reason, 'Deny can carry a reason');
+  reason.value = 'Not the build folder';
+  buttons(card2, 'Deny')[0].dispatch('click');
+  await until(() => c.posts(/\/chat\/answer$/).length >= 2);
+  assert.deepEqual(c.posts(/\/chat\/answer$/)[1].body, { requestId: 'r2', behavior: 'deny', message: 'Not the build folder' });
+  c.chat({ kind: 'question', requestId: 'r3', tool: 'Bash', subject: 'ls', description: '', suggestions: [] });
+  await pause(10);
+  c.relink();
+  const card3 = all(c.col).find((e) => e.classList.contains('hub-q') && e.dataset.request === 'r3');
+  buttons(card3, 'Allow')[0].dispatch('click');
+  await until(() => c.posts(/\/chat\/answer$/).length >= 3);
+  assert.deepEqual(c.posts(/\/chat\/answer$/)[2].body, { requestId: 'r3', behavior: 'allow' });
+  // the chat process stopped: open cards go
+  c.chat({ kind: 'state', state: 'stopped' });
+  await pause(10);
+  c.relink();
+  assert.ok(!all(c.col).some((e) => e.classList.contains('hub-q') && shown(e)));
+});
+
+test('Enter sends the message and its chips, Shift+Enter makes a new line; a send that fails keeps both', async () => {
+  let fail = false;
+  const c = await column({ answer: (url) => (/\/chat\/send$/.test(url) && fail ? { ok: false, error: 'Claude Code is still working on the last message.' } : null) });
+  c.chat({ kind: 'state', state: 'idle' });
+  c.H.select({ kind: 'goal', id: 'g2', label: 'Plan "on" the map' });
+  c.H.select({ kind: 'step', id: 's3', label: 'Save a note' });
+  c.H.select({ kind: 'goal', id: 'g2', label: 'Plan "on" the map' }); // the same again: one chip
+  await pause(10);
+  c.relink();
+  const chips = () => all(c.col).filter((e) => e.classList.contains('hub-chip'));
+  assert.equal(chips().length, 2);
+  all(chips()[1]).find((e) => e.tagName === 'BUTTON').dispatch('click');
+  await pause(10);
+  c.relink();
+  assert.equal(chips().length, 1);
+  const input = all(c.col).find((e) => e.tagName === 'TEXTAREA');
+  input.value = 'What is left?';
+  input.dispatch('keydown', { key: 'Enter', shiftKey: true });
+  await pause(20);
+  assert.equal(c.posts(/\/chat\/send$/).length, 0, 'Shift+Enter is a new line');
+  input.dispatch('keydown', { key: 'Enter', shiftKey: false });
+  await until(() => c.posts(/\/chat\/send$/).length);
+  const sent = c.posts(/\/chat\/send$/)[0];
+  assert.deepEqual(sent.body, { text: 'What is left?', refs: [`[goal g2 "Plan 'on' the map"]`] });
+  assert.equal(sent.headers['x-hub-page'], 'pk');
+  await pause(10);
+  assert.equal(input.value, '', 'the input is cleared');
+
+  fail = true;
+  c.H.select({ kind: 'goal', id: 'g4', label: 'Ship' });
+  input.value = 'Again?';
+  input.dispatch('keydown', { key: 'Enter' });
+  await until(() => c.posts(/\/chat\/send$/).length >= 2);
+  await pause(20);
+  c.relink();
+  assert.equal(input.value, 'Again?', 'the message is back');
+  assert.equal(chips().length, 1, 'the chip is back');
+  assert.ok(texts(c.col).includes('Claude Code is still working on the last message.'), 'and the page says why');
+});
+
+test('Stop shows only while working, and sends Stop to the hub', async () => {
+  const c = await column();
+  const stop = () => buttons(c.col, 'Stop')[0];
+  c.chat({ kind: 'state', state: 'idle' });
+  await pause(10);
+  c.relink();
+  assert.ok(stop() && !shown(stop()), 'hidden while idle');
+  c.chat({ kind: 'state', state: 'working' });
+  c.relink();
+  assert.ok(shown(stop()), 'shown while working');
+  stop().dispatch('click');
+  await until(() => c.posts(/\/chat\/stop$/).length);
+  assert.equal(c.posts(/\/chat\/stop$/)[0].headers['x-hub-page'], 'pk');
+  c.chat({ kind: 'state', state: 'asking' });
+  c.relink();
+  assert.ok(shown(stop()), 'and while a question is open');
+  c.chat({ kind: 'state', state: 'stopped' });
+  c.relink();
+  assert.ok(!shown(stop()));
+});
+
+test('in a terminal the input waits, with a plain line; Continue in a terminal is asked from the page', async () => {
+  const c = await column();
+  c.chat({ kind: 'state', state: 'idle' });
+  await pause(10);
+  const [cont] = buttons(c.col, 'Continue in a terminal');
+  assert.ok(cont, 'the button');
+  cont.dispatch('click');
+  await until(() => c.posts(/\/window$/).length);
+  assert.equal(c.posts(/\/window$/)[0].headers['x-hub-page'], 'pk');
+  c.chat({ kind: 'state', state: 'terminal' });
+  await pause(10);
+  c.relink();
+  const input = all(c.col).find((e) => e.tagName === 'TEXTAREA');
+  assert.equal(input.disabled, true, 'the input waits');
+  assert.ok(texts(c.col).some((t) => /open in a terminal window/.test(t)), 'and says why, in words');
+  assert.equal(cont.disabled, true);
+  input.value = 'hi';
+  input.dispatch('keydown', { key: 'Enter' });
+  await pause(20);
+  assert.equal(c.posts(/\/chat\/send$/).length, 0, 'nothing is sent');
+  c.chat({ kind: 'state', state: 'idle' });
+  c.relink();
+  assert.equal(input.disabled, false, 'back here');
+});
+
+test('the Enable button shows only when Claude Code is off, and says enabling lets it read and change the project\'s files', async () => {
+  const off = await column({ enabled: false });
+  const [enable] = buttons(off.col, 'Enable Claude Code');
+  assert.ok(enable && shown(enable), 'shown while off');
+  const words = texts(off.col).join(' ');
+  assert.match(words, /Claude Code is not enabled for this project/);
+  assert.match(words, /read and change this project's files/);
+  assert.ok(!all(off.col).some((e) => e.tagName === 'TEXTAREA' && shown(e)), 'no input while off');
+  enable.dispatch('click');
+  await until(() => off.posts(/\/assistant$/).length);
+  assert.deepEqual(off.log.filter((f) => f.body).map((f) => [f.url.replace(/^.*\/shop\//, ''), f.body]), [['assistant', { enabled: true }]], 'only the switch: the chat starts with the first message');
+  assert.equal(off.posts(/\/assistant$/)[0].headers['x-hub-page'], 'pk');
+
+  const on = await column({ enabled: true });
+  on.chat({ kind: 'state', state: 'stopped' });
+  on.relink();
+  const [hidden] = buttons(on.col, 'Enable Claude Code');
+  assert.ok(!hidden || !shown(hidden), 'hidden while on');
+  assert.ok(all(on.col).some((e) => e.tagName === 'TEXTAREA' && shown(e)), 'the input while on');
+});

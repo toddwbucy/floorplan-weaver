@@ -1,6 +1,7 @@
 // The hub's link to its own server, for a map page opened through the hub (window.FLOORPLAN_HUB is set by the
 // hub when it serves the page). It reads the project's payload, keeps it fresh from the project's events stream,
-// holds the one selection every column shares, and sends Approve, Decline and Undo with the page key.
+// holds the one selection every column shares, and sends Approve, Decline and Undo with the page key. The same
+// stream's session events (chat and history) are passed on as FloorplanHub events of those names.
 // Opened without the hub (a map from open.mjs) it does nothing at all: no requests, no window.FloorplanHub.
 (() => {
   const HUB = window.FLOORPLAN_HUB;
@@ -70,6 +71,9 @@
     const events = new EventSource(API + '/events?token=' + encodeURIComponent(HUB.token));
     events.addEventListener('plan', (ev) => { try { const p = JSON.parse(ev.data); streamed = true; take(p); } catch { /* a broken message is skipped */ } });
     events.addEventListener('problem', (ev) => { try { trouble(JSON.parse(ev.data).error); } catch { /* skipped */ } });
+    for (const type of ['chat', 'history']) {
+      events.addEventListener(type, (ev) => { let d; try { d = JSON.parse(ev.data); } catch { return; } if (d && typeof d === 'object') emit(type, d); });
+    }
     // while it reconnects by itself the error is passing; once the browser gives up (CLOSED, 2) the page says so
     events.addEventListener('error', () => { if (events.readyState === 2) trouble('Lost touch with the hub. Reload the page to reconnect.'); });
   }

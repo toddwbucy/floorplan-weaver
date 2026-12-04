@@ -21,9 +21,8 @@ import { statusOf, STATUS_WORDS } from './lib/plan.mjs';
 import { loadMap } from './lib/maplookup.mjs';
 import { computeProject } from './lib/computed.mjs';
 import { configureMaps, forward, hasMap, graphFile, stopAll, stopAllNow } from './lib/maps.mjs';
-import { isRunning, openSession, openWindow, stopSession } from './lib/sessions.mjs';
 import { newProject, listFolders } from './lib/projects.mjs';
-import { watch as watchScreen, sendText, sendKey, resize } from './lib/mirror.mjs';
+import { openChat, chatFor, stopAllChats, stopAllChatsNow } from './lib/chat.mjs';
 import { findTranscript, follow, before } from './lib/transcript.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -85,8 +84,8 @@ function summary(name) {
     const qFile = path.join(projectDir(name, env), 'questions.json');
     let waiting = 0;
     try { const q = fs.existsSync(qFile) ? readJson(qFile) : []; waiting = Array.isArray(q) ? q.length : 0; } catch { /* counted as none */ }
-    // tmux is asked only about a project whose Claude Code is on
-    const session = settings.assistant && settings.assistant.enabled === true ? (isRunning(name) ? 'running' : 'stopped') : 'off';
+    const chat = chatFor(name);
+    const session = settings.assistant && settings.assistant.enabled === true ? (chat && chat.running ? 'running' : 'stopped') : 'off';
     return { name, root: settings.root, waiting, session, map: hasMap(settings.root) };
   } catch (e) {
     return { name, root: null, waiting: 0, session: 'off', map: false, problem: e.message };
@@ -109,7 +108,9 @@ function mapFor(root) {
 const payloadFor = (name) => computeProject(name, { map: mapFor(settingsOf(name).root), prs: {}, documents: [] }, env);
 
 // ---------- live events: one set of watches per project with an open stream ----------
-const streams = new Map(); // name -> { clients: Set<res>, dir, graph, timer }
+// The same stream carries the plan, the session's chat (chat.mjs) and the conversation's history (read from
+// Claude Code's own conversation file, only while Claude Code is on for the project).
+const streams = new Map(); // name -> { clients: Set<res>, dir, graph, timer, stopFollow, finder, entries, more }
 
 const closeQuiet = (w) => { try { if (w) w.close(); } catch { /* already closed */ } };
 const send = (res, event, data) => { try { res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); } catch { /* gone */ } };
@@ -154,6 +155,10 @@ async function flush(s, name) {
   if (!s.clients.size) return;
   armDir(s, name);
   armGraph(s, name);
+  historyFor(s, name);
+  // Claude Code turned off by hand in hub.json: its chat stops as it does when turned off from the page
+  const chat = chatFor(name);
+  if (chat && chat.running) { let on = true; try { on = settingsOf(name).assistant?.enabled === true; } catch { /* unreadable for now: left as it is */ } if (!on) chat.stop(); }
   let payload;
   try { payload = await payloadFor(name); } catch (e) {
     for (const res of s.clients) send(res, 'problem', { error: e.message });
@@ -166,24 +171,47 @@ async function openStream(req, res, name) {
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
   res.write('retry: 1000\n\n');
   let s = streams.get(name);
+  const joining = !!s;
   if (!s) {
-    s = { clients: new Set(), dir: null, graph: null, timer: null };
+    s = { clients: new Set(), dir: null, graph: null, timer: null, stopFollow: null, finder: null, entries: null, more: false };
     streams.set(name, s);
     armDir(s, name);
     armGraph(s, name);
   }
   s.clients.add(res);
+  res.chatReady = false; // the chat's events reach this page once it has had the chat as it is (below)
   req.on('close', () => {
     s.clients.delete(res);
     if (!s.clients.size && streams.get(name) === s) {
-      clearTimeout(s.timer); closeQuiet(s.dir); closeQuiet(s.graph); streams.delete(name);
+      clearTimeout(s.timer); closeQuiet(s.dir); closeQuiet(s.graph); historyFor(s, name, false); streams.delete(name);
     }
   });
   try { send(res, 'plan', await payloadFor(name)); } catch (e) { send(res, 'problem', { error: e.message }); }
+  // the chat as it is now (its state, the turn so far, its open questions), and the history already read
+  const chat = chatFor(name);
+  for (const e of chat ? chat.replay() : [{ kind: 'state', state: 'stopped' }]) send(res, 'chat', e);
+  res.chatReady = true;
+  if (joining && s.entries) send(res, 'history', { entries: s.entries.slice(-HISTORY), reset: true, more: s.more || s.entries.length > HISTORY });
+  historyFor(s, name);
 }
 
-// ---------- the session column: the live screen and the conversation's history, one watcher per project ----------
-const screens = new Map(); // name -> { clients: Set<res>, stopFollow, finder, entries, more }
+/** tellChat(name, event): a chat event to every page with the project's stream open and the chat replayed. */
+function tellChat(name, event) {
+  const s = streams.get(name);
+  if (s) for (const res of s.clients) if (res.chatReady) send(res, 'chat', event);
+}
+
+// The project's chat, its events going to the project's pages. chat.mjs keeps one per project; the hub listens once.
+function chatOf(name) {
+  let chat = chatFor(name);
+  if (!chat) {
+    chat = openChat(name, settingsOf(name), env);
+    chat.on('event', (e) => tellChat(name, e));
+  }
+  return chat;
+}
+
+// ---------- the conversation's history, one watcher per project with an open stream ----------
 const KEEP = 1000; // entries kept for a page that joins; it is sent the last HISTORY of them
 const HISTORY = 200;
 const sessionIdOf = (name) => { try { return settingsOf(name).sessionId; } catch { return null; } };
@@ -201,9 +229,11 @@ function findHistory(s, name) {
 }
 
 // The conversation file is read only while Claude Code is on for the project: off stops following it (and forgets
-// what was read); on again starts afresh. Every page's watcher reports the state, so this is safe to repeat.
-function historyFor(s, name, state) {
-  if (state === 'off') {
+// what was read); on again starts afresh. It is asked again whenever the project's folder changes (hub.json is in
+// it), so this is safe to repeat. on: true or false, or read from hub.json when not given.
+function historyFor(s, name, on) {
+  if (on === undefined) { try { on = settingsOf(name).assistant?.enabled === true; } catch { on = false; } }
+  if (!on) {
     clearTimeout(s.finder);
     s.finder = null;
     if (s.stopFollow) s.stopFollow();
@@ -212,33 +242,7 @@ function historyFor(s, name, state) {
     s.more = false;
     return;
   }
-  if (!s.stopFollow && !s.finder && screens.get(name) === s) findHistory(s, name);
-}
-
-function openScreen(req, res, name) {
-  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
-  res.write('retry: 1000\n\n');
-  let s = screens.get(name);
-  const joining = !!s;
-  if (!s) {
-    s = { clients: new Set(), stopFollow: null, finder: null, entries: null, more: false };
-    screens.set(name, s);
-  }
-  s.clients.add(res);
-  if (joining && s.entries) send(res, 'history', { entries: s.entries.slice(-HISTORY), reset: true, more: s.more || s.entries.length > HISTORY });
-  // the mirror replays the current screen to this page; the others hear only changes
-  const stopScreen = watchScreen(name, (screen) => send(res, 'screen', screen), {
-    env,
-    onSession: (state) => { historyFor(s, name, state); send(res, 'session', { state }); },
-  });
-  req.on('close', () => {
-    stopScreen();
-    s.clients.delete(res);
-    if (!s.clients.size && screens.get(name) === s) {
-      historyFor(s, name, 'off');
-      screens.delete(name);
-    }
-  });
+  if (!s.stopFollow && !s.finder && streams.get(name) === s) findHistory(s, name);
 }
 
 // The entries before one the page has: { entries, more }.
@@ -252,7 +256,7 @@ function historyRoute(res, name, url) {
 
 // keeps idle streams open through anything that drops quiet connections
 setInterval(() => {
-  for (const group of [streams, screens]) for (const s of group.values()) for (const res of s.clients) { try { res.write(': still here\n\n'); } catch { /* gone */ } }
+  for (const s of streams.values()) for (const res of s.clients) { try { res.write(': still here\n\n'); } catch { /* gone */ } }
 }, 30000).unref();
 
 // ---------- http ----------
@@ -271,22 +275,20 @@ const WRITES = {
   approve: { page: true, run: (name, b, settings) => approve(name, { id: b.id, note: b.note }, { map: loadMap(settings.root), prs: {} }, env) },
   decline: { page: true, run: (name, b) => decline(name, { id: b.id }, env) },
   undo: { page: true, run: (name, b) => undoLast(name, { ruling: typeof b.ruling === 'string' ? b.ruling : undefined }, env) },
-  // off means nothing runs Claude Code for the project: its session is stopped too
+  // off means nothing runs Claude Code for the project: its chat process is stopped too, and its open questions dropped
   assistant: { page: true, run: async (name, b) => {
     const result = await setAssistant(name, { enabled: b.enabled }, env);
     if (!result.ok || b.enabled === true) return result;
-    const stopped = await stopSession(name, env);
-    return stopped.ok ? result : { ...result, warning: stopped.error };
+    const chat = chatFor(name);
+    if (chat) await chat.stop();
+    return result;
   } },
-  session: { page: true, run: (name) => openSession(name, env) },
-  window: { page: true, run: (name) => openWindow(name, env) },
-  // typing into the session and sizing its screen: only the page, so the session cannot answer its own prompts
-  keys: { page: true, run: (name, b) => {
-    if (typeof b.text === 'string') return sendText(name, b.text, env);
-    if (typeof b.key === 'string') return sendKey(name, b.key, env);
-    return { ok: false, status: 400, error: 'Send { text } or { key }.' };
-  } },
-  resize: { page: true, run: (name, b) => resize(name, b.cols, b.rows, env) },
+  // the session's chat: only the page sends messages and answers questions, so the session cannot answer its own
+  'chat/send': { page: true, run: (name, b) => chatOf(name).send(b.text, b.refs) },
+  'chat/answer': { page: true, run: (name, b) => chatOf(name).answer(b.requestId, { behavior: b.behavior, message: b.message, suggestion: b.suggestion }) },
+  'chat/stop': { page: true, run: (name) => chatOf(name).interrupt() },
+  // Continue in a terminal
+  window: { page: true, run: (name) => chatOf(name).continueInTerminal() },
 };
 
 function readBody(req) {
@@ -359,9 +361,9 @@ async function handle(req, res) {
   const p = url.pathname;
 
   if (p.startsWith('/hub/api/')) {
-    const m = /^\/hub\/api\/projects(?:\/([^/]+)(?:\/([a-z]+))?)?$/.exec(p);
-    // the page's event streams (EventSource sends no headers) carry the token in the address
-    const events = !!(m && (m[2] === 'events' || m[2] === 'screen'));
+    const m = /^\/hub\/api\/projects(?:\/([^/]+)(?:\/([a-z]+(?:\/[a-z]+)?))?)?$/.exec(p);
+    // the page's event stream (EventSource sends no headers) carries the token in the address
+    const events = !!(m && m[2] === 'events');
     const given = req.headers['x-hub-token'] || (events ? url.searchParams.get('token') : null);
     if (given !== token) return json(res, 403, { error: 'This needs the hub\'s token.' });
     if (p === '/hub/api/folders') {
@@ -369,10 +371,10 @@ async function handle(req, res) {
       return json(res, 200, listFolders(env));
     }
     if (!m) return json(res, 404, { error: 'The hub has nothing at this address.' });
-    if (m[2] && (m[2] === 'screen' || m[2] === 'history') && m[1]) {
+    if (m[2] === 'history' && m[1]) {
       if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });
       if (!projectExists(m[1])) return json(res, 404, { error: noProject(m[1]) });
-      return m[2] === 'screen' ? openScreen(req, res, m[1]) : historyRoute(res, m[1], url);
+      return historyRoute(res, m[1], url);
     }
     if (m[2] && !events) return writeRoute(req, res, m[1], m[2]);
     if (!m[1] && req.method === 'POST') return createRoute(req, res);
@@ -426,14 +428,14 @@ async function leave() {
   leaving = true;
   forget();
   setTimeout(() => process.exit(0), 4000).unref();
-  await stopAll();
+  await Promise.all([stopAll(), stopAllChats()]);
   process.exit(0);
 }
 
 server.on('listening', () => {
   const u = `http://127.0.0.1:${port}`;
   writeJsonAtomic(SERVER_FILE, { pid: process.pid, port, url: u, token, startedAt: new Date().toISOString() });
-  process.on('exit', () => { stopAllNow(); forget(); });
+  process.on('exit', () => { stopAllNow(); stopAllChatsNow(); forget(); });
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, leave);
   console.log(`Hub: ${u}`);
   if (!has('no-open')) {

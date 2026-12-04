@@ -5,7 +5,6 @@ import { execFileSync } from 'node:child_process';
 
 const SETTINGS = {
   claude: 'FLOORPLAN_CLAUDE',
-  tmux: 'FLOORPLAN_TMUX',
   alacritty: 'FLOORPLAN_ALACRITTY',
   gh: 'FLOORPLAN_GH',
   git: 'FLOORPLAN_GIT',
