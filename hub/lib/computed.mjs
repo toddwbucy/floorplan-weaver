@@ -5,14 +5,20 @@ import { readRecord } from './record.mjs';
 import { applyChanges, diffPlans, progress as progressOf, today as dateIn } from './plan.mjs';
 import { findConflicts } from './conflicts.mjs';
 import { findBlockers } from './blockers.mjs';
-import { repoNames, stacks as stacksOf } from './github.mjs';
+import { repoNames, stacks as stacksOf, sameRepo, DEFAULT_BRANCH } from './github.mjs';
 
 const DEFAULT_ZONE = 'America/Chicago';
 const DEFAULT_STUCK = 3;
-// the branch a pull request merges into to reach main (spec: main; the hub asks GitHub nothing more)
-const DEFAULT_BRANCH = 'main';
-
 const prKey = (repo, number) => `${repo}#${number}`;
+// repository names are matched whatever their capitals (a step's prs, hub.json's repos and gh's answers)
+const linkKey = (repo, number) => `${String(repo).toLowerCase()}#${number}`;
+/** The value under the key that names the same repository as repo, capitals aside. */
+const byRepo = (obj, repo) => {
+  if (!obj || typeof obj !== 'object') return null;
+  if (Object.hasOwn(obj, repo)) return obj[repo];
+  const k = Object.keys(obj).find((x) => sameRepo(x, repo));
+  return k === undefined ? null : obj[k];
+};
 
 /**
  * pullRequests(settings, prs, plan, timeZone) -> { [repo]: { status, message?, items, stacks } }
@@ -26,16 +32,17 @@ export function pullRequests(settings, prs, plan, timeZone) {
   for (const s of (plan && plan.steps) || []) {
     for (const p of Array.isArray(s && s.prs) ? s.prs : []) {
       if (!p || typeof p.repo !== 'string' || !Number.isInteger(p.number)) continue;
-      const k = prKey(p.repo, p.number);
+      const k = linkKey(p.repo, p.number);
       if (!linked.has(k)) linked.set(k, []);
       if (!linked.get(k).includes(s.id)) linked.get(k).push(s.id);
     }
   }
   const out = Object.create(null); // a repository named like "__proto__" is a key like any other
   for (const repo of repoNames(settings)) {
-    const got = prs && Object.hasOwn(prs, repo) && prs[repo] && typeof prs[repo] === 'object' ? prs[repo] : null;
+    const found = byRepo(prs, repo);
+    const got = found && typeof found === 'object' ? found : null;
     if (!got) { out[repo] = { status: 'reading', items: [], stacks: [] }; continue; }
-    const items = (Array.isArray(got.items) ? got.items : []).map((p) => ({ ...p, openedOn: localDate(p.opened), closedOn: localDate(p.closed), steps: linked.get(prKey(repo, p.number)) || [] }));
+    const items = (Array.isArray(got.items) ? got.items : []).map((p) => ({ ...p, openedOn: localDate(p.opened), closedOn: localDate(p.closed), steps: linked.get(linkKey(repo, p.number)) || [] }));
     const byNumber = new Map(items.map((p) => [p.number, p]));
     const stacks = stacksOf(items).map((st) => ({ ...st, steps: [...new Set(st.members.flatMap((n) => byNumber.get(n).steps))] }));
     out[repo] = { status: got.status, ...(got.message ? { message: got.message } : {}), items, stacks };
@@ -49,7 +56,7 @@ export function prsByStep(plan, pulls) {
   for (const s of (plan && plan.steps) || []) {
     const mine = [];
     for (const p of Array.isArray(s && s.prs) ? s.prs : []) {
-      const repo = p && typeof p.repo === 'string' && pulls && Object.hasOwn(pulls, p.repo) ? pulls[p.repo] : null;
+      const repo = p && typeof p.repo === 'string' ? byRepo(pulls, p.repo) : null;
       const pr = repo && Array.isArray(repo.items) ? repo.items.find((x) => x.number === p.number) : null;
       if (pr) mine.push({ ...pr, open: pr.state === 'open' });
     }

@@ -60,12 +60,12 @@ test('fetchPrs runs gh pr list read only and maps the fields', async () => {
   assert.equal(got.status, 'ok');
   assert.deepEqual(ghCalls().slice(before), [[
     'pr', 'list', '-R', 'acme/shop', '--state', 'all', '--limit', '200', '--search', 'updated:>=2026-11-20',
-    '--json', 'number,title,url,state,isDraft,createdAt,mergedAt,closedAt,headRefName,baseRefName,statusCheckRollup,reviewDecision',
+    '--json', 'number,title,url,state,isDraft,createdAt,mergedAt,closedAt,headRefName,baseRefName,statusCheckRollup,reviewDecision,isCrossRepository',
   ]]);
   const by = Object.fromEntries(got.items.map((p) => [p.number, p]));
   assert.deepEqual(plain(by[12]), {
     repo: 'acme/shop', number: 12, title: `Refund list ${HOSTILE}`, url: 'https://github.com/acme/shop/pull/12', state: 'open', draft: false,
-    opened: '2026-11-28T15:00:00Z', closed: null, merged: false, head: 'refund-list', base: 'main', checks: 'passing', review: 'approved',
+    opened: '2026-11-28T15:00:00Z', closed: null, merged: false, head: 'refund-list', base: 'main', checks: 'passing', review: 'approved', cross: false,
   });
   assert.deepEqual([by[13].checks, by[13].review], ['pending', 'waiting']);
   assert.deepEqual([by[14].checks, by[14].review], ['failing', 'changes requested']);
@@ -96,6 +96,13 @@ test('a pull request based on another one\'s branch joins its stack', async () =
   // three high, and the order of the list does not matter
   const pr = (number, head, base) => ({ repo: 'acme/x', number, head, base, state: 'open' });
   assert.deepEqual(plain(stacks([pr(3, 'c', 'b'), pr(1, 'a', 'main'), pr(2, 'b', 'a'), pr(4, 'd', 'main')])), [{ root: 1, members: [1, 2, 3] }, { root: 4, members: [4] }]);
+  // a branch named main is never a stack's base: a release pull request from main, or one from a fork's main
+  const rel = [{ ...pr(5, 'main', 'production') }, pr(6, 'feat-a', 'main'), pr(7, 'feat-b', 'main')];
+  assert.deepEqual(plain(stacks(rel)), [{ root: 5, members: [5] }, { root: 6, members: [6] }, { root: 7, members: [7] }]);
+  const fork = [{ ...pr(8, 'main', 'main'), cross: true }, pr(6, 'feat-a', 'main'), pr(7, 'feat-b', 'main')];
+  assert.deepEqual(plain(stacks(fork)), [{ root: 6, members: [6] }, { root: 7, members: [7] }, { root: 8, members: [8] }]);
+  // a fork's branch is never the base of a branch in the repository, even with the same name
+  assert.deepEqual(plain(stacks([{ ...pr(9, 'refund-list', 'main'), cross: true }, pr(10, 'refund-export', 'refund-list')])), [{ root: 9, members: [9] }, { root: 10, members: [10] }]);
   // branches that point at each other in a circle do not loop
   assert.equal(stacks([pr(1, 'a', 'b'), pr(2, 'b', 'a')]).flatMap((s) => s.members).sort().join(), '1,2');
 });
@@ -233,6 +240,32 @@ test('the payload: pull requests per repository with their stacks, and merge app
   assert.deepEqual(plain(payload.events), [{ kind: 'ruling', id: 'r1', on: '2026-12-02', label: `Add refunds? ${HOSTILE}` }]);
 });
 
+test('a release pull request from main and one from a fork\'s main leave the others their own merge approvals', async () => {
+  const env = await record(['acme/shop']);
+  const items = [
+    { repo: 'acme/shop', number: 5, title: 'Release', url: 'https://github.com/acme/shop/pull/5', state: 'open', draft: false, opened: '2026-12-01T15:00:00Z', closed: null, merged: false, head: 'main', base: 'production', checks: 'passing', review: 'none', cross: false },
+    { repo: 'acme/shop', number: 6, title: 'A', url: 'https://github.com/acme/shop/pull/6', state: 'open', draft: false, opened: '2026-12-01T15:00:00Z', closed: null, merged: false, head: 'feat-a', base: 'main', checks: 'passing', review: 'none', cross: false },
+    { repo: 'acme/shop', number: 7, title: 'B', url: 'https://github.com/acme/shop/pull/7', state: 'open', draft: false, opened: '2026-12-01T15:00:00Z', closed: null, merged: false, head: 'feat-b', base: 'main', checks: 'passing', review: 'none', cross: false },
+    { repo: 'acme/shop', number: 8, title: 'From a fork', url: 'https://github.com/acme/shop/pull/8', state: 'open', draft: false, opened: '2026-12-01T15:00:00Z', closed: null, merged: false, head: 'main', base: 'main', checks: 'none', review: 'waiting', cross: true },
+  ];
+  const payload = await computeProject('shop', { prs: { 'acme/shop': { status: 'ok', items } } }, env);
+  const merges = payload.approvals.filter((a) => a.kind === 'merge');
+  assert.deepEqual(merges.map((a) => [a.number, a.stacked.length]), [[6, 0], [7, 0], [8, 0]]);
+});
+
+test('repository names match whatever their capitals', async () => {
+  const env = await record(['Acme/Shop', 'acme/shop']);
+  const dir = projectDir('shop', env);
+  writeJsonAtomic(path.join(dir, 'plan.json'), { ...PLAN, steps: PLAN.steps.map((s) => (s.id === 's1' ? { ...s, prs: [{ repo: 'ACME/shop', number: 12 }] } : s)) });
+  const payload = await computeProject('shop', { prs: await shopPrs() }, env);
+  assert.deepEqual(Object.keys(payload.prs), ['Acme/Shop']);
+  assert.equal(payload.prs['Acme/Shop'].status, 'ok');
+  assert.deepEqual(plain(payload.prs['Acme/Shop'].stacks.find((st) => st.root === 12).steps), ['s1', 's2']);
+  assert.deepEqual(payload.approvals.filter((a) => a.kind === 'merge').map((a) => a.number), [12, 14]);
+  assert.deepEqual(payload.blockers.filter((b) => b.kind === 'checks').map((b) => b.step), ['s3']);
+  assert.deepEqual(repoNames({ repos: ['Acme/Shop', 'acme/shop', { github: 'ACME/SHOP' }] }), ['Acme/Shop']);
+});
+
 test('a draft that changes a step with an open pull request is a "started" conflict', async () => {
   const env = await record();
   const { askQuestion } = await lib('record.mjs');
@@ -254,7 +287,7 @@ async function stripPayload(overrides = {}) {
   const payload = await computeProject('shop', { prs: await shopPrs() }, env);
   payload.today = TODAY;
   // s1 stuck since 1 Dec, s3 held by its failing checks (no date)
-  payload.blockers = [{ step: 's1', kind: 'stuck', reason: 'Step s1 has had the same status for 3 days.', since: '2026-12-01' }, { step: 's3', kind: 'checks', reason: 'A pull request for step s3 has failing checks.', since: null }];
+  payload.blockers = [{ step: 's1', kind: 'stuck', reason: 'Step s1 has had the same status for 6 days.', since: '2026-11-28', from: '2026-12-01' }, { step: 's3', kind: 'checks', reason: 'A pull request for step s3 has failing checks.', since: null, from: TODAY }];
   return { ...payload, ...overrides };
 }
 async function page(data, answers = {}) {
@@ -271,6 +304,20 @@ async function page(data, answers = {}) {
   return { win, H: win.FloorplanHub, selected };
 }
 const byClass = (el, cls) => all(el).filter((x) => x.classList && x.classList.contains(cls));
+
+test('a blocker says the day it began to hold the step up: a stuck one when the stuck days ran out, failing checks today', async () => {
+  const { findBlockers } = await lib('blockers.mjs');
+  const plan = { goals: [{ id: 'g1' }], steps: [
+    { id: 's1', goal: 'g1', history: { '2026-11-28': 'in work' } },
+    { id: 's2', goal: 'g1', history: { '2026-12-03': 'waiting on you' } },
+  ], rulings: [] };
+  const got = findBlockers({ plan, prs: { s1: [{ open: true, checks: 'failing' }] }, openQuestions: [], today: TODAY, stuckDays: 3 });
+  assert.deepEqual(got.map((b) => [b.step, b.kind, b.since, b.from]), [
+    ['s1', 'checks', null, TODAY],
+    ['s1', 'stuck', '2026-11-28', '2026-12-01'],
+    ['s2', 'waiting', '2026-12-03', '2026-12-03'],
+  ]);
+});
 
 test('stripBars: one bar per stack, its days counted from the strip\'s first day, blocked from the day its step stuck', async () => {
   const data = await stripPayload();
@@ -468,6 +515,24 @@ test('the hub reads pull requests when it starts, refreshes on the page\'s word,
       assert.equal(p.prs['acme/shop'].items.length, SHOP.length, 'the last good list stays');
       programs.setGhMode('ok');
       assert.equal((await hub.post('/hub/api/projects/nobody/refresh', {}, { page: true })).status, 404);
+      // a repository name that is not owner/name, even "__proto__", is a repository like any other, in error
+      assert.equal(p.prs.__proto__ && p.prs.__proto__.status, 'error');
+    }, { programs, projects: [{ name: 'shop', root, settings: { repos: ['acme/shop', '__proto__'] } }] });
+  } finally { programs.cleanup(); }
+});
+
+test('stopping the hub stops a gh still reading', async () => {
+  const programs = fakePrograms();
+  programs.setGhMode('sleep');
+  const root = tempDir('hub-github-root-');
+  const pidFile = path.join(programs.dir, 'gh-sleep.pid');
+  try {
+    await withHub(async () => {
+      for (let i = 0; i < 100 && !fs.existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 50));
+      assert.ok(fs.existsSync(pidFile), 'gh started when the hub did');
     }, { programs, projects: [{ name: 'shop', root, settings: { repos: ['acme/shop'] } }] });
+    const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+    for (let i = 0; i < 40 && alive(pid); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(alive(pid), false, 'the hub stopped its gh');
   } finally { programs.cleanup(); }
 });

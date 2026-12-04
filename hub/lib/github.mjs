@@ -7,23 +7,36 @@ import { PROGRAMS } from './programs.mjs';
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const FIELDS = 'number,title,url,state,isDraft,createdAt,mergedAt,closedAt,headRefName,baseRefName,statusCheckRollup,reviewDecision';
+const FIELDS = 'number,title,url,state,isDraft,createdAt,mergedAt,closedAt,headRefName,baseRefName,statusCheckRollup,reviewDecision,isCrossRepository';
 const TIMEOUT = 30000;
 const MAX_OUTPUT = 32 * 1024 * 1024;
+/** The branch pull requests merge into to reach main (spec: main; the hub asks GitHub nothing more). Never a stack's base. */
+export const DEFAULT_BRANCH = 'main';
 // the gh commands that only read; anything else is refused before gh starts
 const READ_ONLY = [['pr', 'list'], ['pr', 'view'], ['auth', 'status']];
 
 /** isRepoName(repo): a GitHub owner/name, with neither part starting with "-" (gh would read it as an option). */
 export const isRepoName = (repo) => typeof repo === 'string' && REPO_RE.test(repo) && !repo.split('/').some((part) => part.startsWith('-') || part === '.' || part === '..');
 
-/** repoNames(settings) -> ['owner/name']: hub.json's repos, given as "owner/name" or as { path, github }, once each. */
+/** sameRepo(a, b): GitHub names repositories whatever their capitals. */
+export const sameRepo = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
+
+/** repoNames(settings) -> ['owner/name']: hub.json's repos, given as "owner/name" or as { path, github }, once each (capitals aside), as first written. */
 export function repoNames(settings) {
   const out = [];
   for (const r of Array.isArray(settings && settings.repos) ? settings.repos : []) {
     const name = typeof r === 'string' ? r : r && typeof r === 'object' && typeof r.github === 'string' ? r.github : null;
-    if (name && !out.includes(name)) out.push(name);
+    if (name && !out.some((x) => sameRepo(x, name))) out.push(name);
   }
   return out;
+}
+
+// the gh programs still running, so the hub can stop them when it stops
+const running = new Set();
+/** stopGh(): stops every gh still running (when the hub stops). */
+export function stopGh() {
+  for (const child of running) { try { child.kill('SIGKILL'); } catch { /* gone */ } }
+  running.clear();
 }
 
 /**
@@ -46,9 +59,10 @@ export function runGh(args, { timeout = TIMEOUT } = {}) {
       resolve(e && e.code === 'ENOENT' ? { ok: false, missing: true, error: 'gh is not installed' } : { ok: false, error: String((e && e.message) || e) });
       return;
     }
+    running.add(child);
     const out = [], err = [];
     let size = 0, done = false, timedOut = false;
-    const finish = (value) => { if (done) return; done = true; clearTimeout(timer); resolve(value); };
+    const finish = (value) => { running.delete(child); if (done) return; done = true; clearTimeout(timer); resolve(value); };
     const timer = setTimeout(() => { timedOut = true; try { child.kill('SIGKILL'); } catch { /* gone */ } }, timeout);
     child.stdout.on('data', (d) => { size += d.length; if (size <= MAX_OUTPUT) out.push(d); else { try { child.kill('SIGKILL'); } catch { /* gone */ } } });
     child.stderr.on('data', (d) => { if (err.length < 64) err.push(d); });
@@ -103,6 +117,7 @@ function toPr(repo, x) {
     base: str(x.baseRefName),
     checks: checksOf(x.statusCheckRollup),
     review: reviewOf(x.reviewDecision),
+    cross: x.isCrossRepository === true,
   };
 }
 
@@ -110,7 +125,8 @@ function toPr(repo, x) {
  * fetchPrs(repo, { since, timeout }) -> Promise<{ status: 'ok'|'missing'|'signed-out'|'error', message?, items: Pr[] }>
  * The repository's pull requests updated on or after since (YYYY-MM-DD), up to 200.
  * Pr = { repo, number, title, url, state: 'open'|'closed'|'merged', draft, opened, closed: string|null, merged,
- *        head, base, checks: 'passing'|'failing'|'pending'|'none', review: 'approved'|'changes requested'|'waiting'|'none' }
+ *        head, base, checks: 'passing'|'failing'|'pending'|'none', review: 'approved'|'changes requested'|'waiting'|'none',
+ *        cross: whether its branch is in another repository (a fork) }
  */
 export async function fetchPrs(repo, { since, timeout = TIMEOUT } = {}) {
   if (!isRepoName(repo)) return { status: 'error', message: `"${String(repo)}" is not a GitHub repository name written as owner/name.`, items: [] };
@@ -133,13 +149,15 @@ export async function fetchPrs(repo, { since, timeout = TIMEOUT } = {}) {
  * stacks(prs) -> [{ root, members }]: a pull request whose base is another one's branch (head) joins that one's
  * stack. members start with the root, each after the one it is based on; stacks are sorted by root. Pull requests
  * of different repositories never join. When two share a branch, the open one (else the newest) is the base.
+ * Never a base: a pull request from main (a release from main into production, say) or from a fork's branch
+ * (cross), whose branch only shares its name with one here.
  */
 export function stacks(prs) {
   const list = (Array.isArray(prs) ? prs : []).filter((p) => p && Number.isInteger(p.number));
   const key = (p) => `${p.repo || ''}\n${p.number}`;
   const byHead = new Map();
   for (const p of list) {
-    if (!p.head) continue;
+    if (!p.head || p.head === DEFAULT_BRANCH || p.cross) continue;
     const k = `${p.repo || ''}\n${p.head}`;
     const have = byHead.get(k);
     const better = !have || (p.state === 'open') > (have.state === 'open') || ((p.state === 'open') === (have.state === 'open') && p.number > have.number);

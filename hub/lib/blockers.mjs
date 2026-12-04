@@ -3,8 +3,14 @@ import { statusOf, today as dateIn } from './plan.mjs';
 
 const ACTIVE = new Set(['in work', 'in review']);
 const DAY = 86400000;
+const plusDays = (date, n) => new Date(Date.parse(`${date}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 const days = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY);
 
+/**
+ * findBlockers(...) -> [{ step, kind, reason, since, from }]. since: the date the reason dates from, or null.
+ * from: the day it began to hold the step up (the strip turns Blocked there): for a stuck step the day its stuck
+ * days ran out, else since, else today (failing checks and a step waited on carry no date of their own).
+ */
 export function findBlockers({ plan, prs, openQuestions, today, stuckDays, timeZone = 'America/Chicago' }) {
   const out = [];
   // a moment in time becomes a local date in the project's time zone
@@ -12,7 +18,7 @@ export function findBlockers({ plan, prs, openQuestions, today, stuckDays, timeZ
   const byId = new Map((plan.steps || []).map((s) => [s.id, s]));
   for (const s of plan.steps || []) {
     const { status, note, since } = statusOf(s);
-    const add = (kind, reason, when = null) => out.push({ step: s.id, kind, reason, since: when });
+    const add = (kind, reason, when = null, from = when || today) => out.push({ step: s.id, kind, reason, since: when, from });
 
     if (status === 'waiting on you') add('waiting', note || `Step ${s.id} is waiting for your approval.`, since);
 
@@ -26,7 +32,7 @@ export function findBlockers({ plan, prs, openQuestions, today, stuckDays, timeZ
     if (ACTIVE.has(status)) {
       const open = (s.waitsOn || []).filter((w) => byId.has(w) && statusOf(byId.get(w)).status !== 'done');
       if (open.length) add('waits-on', `Step ${s.id} waits on ${open.length > 1 ? 'steps' : 'step'} ${open.join(', ')}, not done yet.`);
-      if (since && days(since, today) >= stuckDays) add('stuck', `Step ${s.id} has had the same status for ${days(since, today)} days.`, since);
+      if (since && days(since, today) >= stuckDays) add('stuck', `Step ${s.id} has had the same status for ${days(since, today)} days.`, since, plusDays(since, stuckDays));
     }
 
     if (s.block) add('hand', s.block.reason || `Step ${s.id} was marked blocked by hand.`, localDate(s.block.at));

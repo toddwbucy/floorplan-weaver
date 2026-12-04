@@ -34,7 +34,8 @@
    * stripBars(payload, today) -> [{ lane, root, startDay, endDay, blockedFrom, steps }]
    * One bar per stack of pull requests that shows in the strip's days, lane by lane in the hub's order. Days count
    * 0..13 from the strip's first day. blockedFrom: for a stack still open, the day the first blocker on one of its
-   * steps began (today when the blocker has no date), or null.
+   * steps began to hold it up (the hub's from: for a stuck step the day its stuck days ran out; today when the
+   * blocker has no date), or null.
    */
   function stripBars(payload, today) {
     const days = stripDays(today);
@@ -63,7 +64,7 @@
         if (open) {
           const mine = blockers.filter((b) => b && steps.includes(b.step));
           if (mine.length) {
-            const from = Math.min(...mine.map((b) => (isDate(b.since) ? indexIn(first, b.since) : endDay)));
+            const from = Math.min(...mine.map((b) => (isDate(b.from) ? indexIn(first, b.from) : isDate(b.since) ? indexIn(first, b.since) : endDay)));
             blockedFrom = Math.min(endDay, Math.max(startDay, from));
           }
         }
@@ -72,9 +73,9 @@
     }
     return out;
   }
-  /** The date the bar's blocker began, as people read it: the earliest dated blocker on its steps, else today. */
+  /** The date the bar's blocker began, as people read it: the earliest blocker on its steps, else today. */
   function blockedSince(payload, bar, today) {
-    const dates = list(payload && payload.blockers).filter((b) => b && bar.steps.includes(b.step) && isDate(b.since)).map((b) => b.since).sort();
+    const dates = list(payload && payload.blockers).filter((b) => b && bar.steps.includes(b.step)).map((b) => (isDate(b.from) ? b.from : b.since)).filter(isDate).sort();
     return L.dateWords(dates[0] || today);
   }
   Object.assign(H.lib, { stripDays, stripBars });

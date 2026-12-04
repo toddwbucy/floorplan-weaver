@@ -20,7 +20,7 @@ import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setAssi
 import { statusOf, STATUS_WORDS, today as dateIn } from './lib/plan.mjs';
 import { loadMap } from './lib/maplookup.mjs';
 import { computeProject, pullRequests, prsByStep } from './lib/computed.mjs';
-import { fetchPrs, repoNames } from './lib/github.mjs';
+import { fetchPrs, repoNames, stopGh } from './lib/github.mjs';
 import { configureMaps, forward, hasMap, graphFile, stopAll, stopAllNow } from './lib/maps.mjs';
 import { newProject, listFolders } from './lib/projects.mjs';
 import { openChat, chatFor, stopAllChats, stopAllChatsNow } from './lib/chat.mjs';
@@ -126,15 +126,18 @@ function sinceFor(settings) {
  */
 function refreshPrs(name) {
   let entry = pulls.get(name);
-  if (!entry) { entry = { repos: {}, running: null, at: 0 }; pulls.set(name, entry); }
+  if (!entry) { entry = { repos: Object.create(null), running: null, at: 0 }; pulls.set(name, entry); }
   if (entry.running) return entry.running;
   entry.running = (async () => {
     let settings;
-    try { settings = settingsOf(name); } catch (e) { return { ok: false, error: e.message }; }
+    try { settings = settingsOf(name); } catch (e) {
+      if (!projectExists(name)) pulls.delete(name);
+      return { ok: false, error: e.message };
+    }
     const since = sinceFor(settings);
     const names = repoNames(settings);
     const read = await Promise.all(names.map((repo) => fetchPrs(repo, { since }).catch((e) => ({ status: 'error', message: e.message, items: [] }))));
-    const next = {};
+    const next = Object.create(null); // a repository named "__proto__" is a key like any other
     names.forEach((repo, i) => {
       const got = read[i];
       const last = entry.repos[repo];
@@ -152,6 +155,8 @@ function refreshPrs(name) {
 }
 
 function refreshAll() {
+  // a project removed since the last read is forgotten
+  for (const name of [...pulls.keys()]) if (!projectExists(name)) pulls.delete(name);
   for (const name of listProjects(env)) {
     if (projectExists(name)) refreshPrs(name).catch((e) => console.error(`Pull requests for ${name} could not be read: ${e.message}`));
   }
@@ -488,6 +493,7 @@ async function leave() {
   if (leaving) return;
   leaving = true;
   forget();
+  stopGh();
   setTimeout(() => process.exit(0), 4000).unref();
   await Promise.all([stopAll(), stopAllChats()]);
   process.exit(0);
@@ -496,7 +502,7 @@ async function leave() {
 server.on('listening', () => {
   const u = `http://127.0.0.1:${port}`;
   writeJsonAtomic(SERVER_FILE, { pid: process.pid, port, url: u, token, startedAt: new Date().toISOString() });
-  process.on('exit', () => { stopAllNow(); stopAllChatsNow(); forget(); });
+  process.on('exit', () => { stopGh(); stopAllNow(); stopAllChatsNow(); forget(); });
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, leave);
   console.log(`Hub: ${u}`);
   // pull requests: read once now, without holding up the start, then every 15 minutes
