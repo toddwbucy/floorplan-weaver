@@ -1,0 +1,459 @@
+// The hub's cockpit layout, for a map page opened through the hub: on a wide screen six columns side by side
+// (goals, approvals, the map with its goal row and two-week strip, details, the Claude Code session, the open
+// document). Side columns fold to a 44px rail and resize by dragging the 16px gap beside them (or with the arrow
+// keys and Home on a focused gap); the map gives or takes the difference. The map and the session never fold.
+// Below 2560px wide the page is the laptop layout: the map's area and the session (40% of the width) side by
+// side, with a Map / Documents / Work switch for the map's area.
+// Each column's element is in FloorplanHub.slots; later parts fill their slot. Without the hub nothing happens.
+(() => {
+  const H = window.FloorplanHub;
+  const SC = window.Floorplan;
+  const HUB = window.FLOORPLAN_HUB;
+  if (!H || !SC || !HUB) return;
+
+  // ---------- the layout as numbers (no page needed) ----------
+  const COLUMNS = [
+    { id: 'goals', width: 660, floor: 360 },
+    { id: 'approvals', width: 480, floor: 360 },
+    { id: 'map', floor: 1200 },
+    { id: 'details', width: 360, floor: 360 },
+    { id: 'session', width: 892, floor: 892, neverFolds: true },
+    { id: 'document', width: 760, floor: 360 },
+  ];
+  const GAP = 16, RAIL = 44, MARGIN = 16, WIDE = 2560, LAPTOP_SESSION = 0.4, STEP = 16;
+  // heights of the bands inside the map column: the goal row above the map, the two-week strip under it
+  const BANDS = { wide: { goalRow: 116, strip: 296 }, laptop: { goalRow: 96, strip: 120 } };
+  // when the screen is too narrow for every column, they give way in this order: first back to their default
+  // width, then down to their floor, then folded (the session keeps its 892px: narrower breaks its 80 characters)
+  const GIVE_WAY = ['document', 'details', 'goals', 'approvals'];
+
+  const def = (id) => COLUMNS.find((c) => c.id === id);
+  const MAP = def('map');
+  const foldable = (c) => !!c && c.id !== 'map' && !c.neverFolds;
+  const leftOfMap = (id) => COLUMNS.findIndex((c) => c.id === id) < COLUMNS.findIndex((c) => c.id === 'map');
+  const whole = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : null);
+  const copy = (state) => ({ ...(state || {}), widths: { ...((state && state.widths) || {}) }, folded: { ...((state && state.folded) || {}) } });
+
+  // each side column's width and fold as the state asks, before anything gives way
+  function asked(state) {
+    const out = {};
+    for (const c of COLUMNS) {
+      if (c.id === 'map') continue;
+      const folded = foldable(c) && state.folded?.[c.id] === true;
+      out[c.id] = { width: folded ? RAIL : Math.max(c.floor, whole(state.widths?.[c.id]) ?? c.width), folded };
+    }
+    return out;
+  }
+  const mapWidth = (total, sides) => total - 2 * MARGIN - GAP * (COLUMNS.length - 1) - Object.values(sides).reduce((a, s) => a + s.width, 0);
+
+  function laptop(total) {
+    const session = Math.round(total * LAPTOP_SESSION);
+    const map = Math.max(0, total - 2 * MARGIN - GAP - session);
+    return { mode: 'laptop', columns: [
+      { id: 'map', left: MARGIN, width: map, folded: false },
+      { id: 'session', left: MARGIN + map + GAP, width: session, folded: false },
+    ] };
+  }
+
+  /** layoutColumns(width, state) -> { mode: 'wide'|'laptop', columns: [{ id, left, width, folded }] } */
+  function layoutColumns(width, state = { widths: {}, folded: {} }) {
+    const total = Math.max(0, Math.round(Number(width) || 0));
+    if (total < WIDE) return laptop(total);
+    const sides = asked(state || {});
+    let map = mapWidth(total, sides);
+    const give = (id, to) => {
+      const s = sides[id];
+      if (s.folded || map >= MAP.floor || s.width <= to) return;
+      const take = Math.min(s.width - to, MAP.floor - map);
+      s.width -= take; map += take;
+    };
+    for (const id of GIVE_WAY) give(id, def(id).width);
+    for (const id of GIVE_WAY) give(id, def(id).floor);
+    for (const id of GIVE_WAY) {
+      if (map >= MAP.floor) break;
+      const s = sides[id];
+      if (!s.folded) { map += s.width - RAIL; s.width = RAIL; s.folded = true; }
+    }
+    let left = MARGIN;
+    const columns = COLUMNS.map((c) => {
+      const s = c.id === 'map' ? { width: map, folded: false } : sides[c.id];
+      const col = { id: c.id, left, width: s.width, folded: s.folded };
+      left += s.width + GAP;
+      return col;
+    });
+    return { mode: 'wide', columns };
+  }
+
+  /**
+   * resizeColumn(state, id, width, totalWidth) -> a new state. Below its floor a column folds (the session
+   * stays at its floor; the map has no width of its own). It never grows so far that the map goes under 1200px:
+   * only the map gives the width.
+   */
+  function resizeColumn(state, id, width, totalWidth) {
+    const next = copy(state);
+    const c = def(id);
+    let w = Math.round(Number(width));
+    if (!c || c.id === 'map' || !Number.isFinite(w)) return next;
+    if (w < c.floor) {
+      if (!foldable(c)) w = c.floor;
+      else { next.folded[id] = true; return next; }
+    }
+    const atFloor = copy(next);
+    atFloor.widths[id] = c.floor;
+    atFloor.folded[id] = false;
+    const room = mapWidth(Math.round(Number(totalWidth) || 0), asked(atFloor)) - MAP.floor;
+    next.widths[id] = Math.min(w, Math.max(c.floor, c.floor + room));
+    if (foldable(c)) next.folded[id] = false;
+    return next;
+  }
+
+  /** resetColumn(state, id) -> a new state with the column open at its default width. */
+  function resetColumn(state, id) {
+    const next = copy(state);
+    delete next.widths[id];
+    if (foldable(def(id))) next.folded[id] = false;
+    return next;
+  }
+
+  /**
+   * nudgeColumn(state, id, key, totalWidth): what a key does on a focused gap. ArrowLeft and ArrowRight move
+   * the gap 16px (a left column's gap is on its right, the others' on their left); Home resets the column.
+   * From a rail, the key that widens reopens the column at its floor.
+   */
+  function nudgeColumn(state, id, key, totalWidth) {
+    if (key === 'Home') return resetColumn(state, id);
+    const c = def(id);
+    if (!c || c.id === 'map' || (key !== 'ArrowLeft' && key !== 'ArrowRight')) return copy(state);
+    const grow = (key === 'ArrowRight') === leftOfMap(id);
+    if (foldable(c) && state?.folded?.[id] === true) {
+      if (!grow) return copy(state);
+      const open = copy(state);
+      open.folded[id] = false;
+      return resizeColumn(open, id, c.floor, totalWidth);
+    }
+    const shown = layoutColumns(Math.max(WIDE, Number(totalWidth) || 0), state).columns.find((x) => x.id === id);
+    const now = shown && !shown.folded ? shown.width : asked(state || {})[id].width;
+    return resizeColumn(state, id, now + (grow ? STEP : -STEP), totalWidth);
+  }
+
+  Object.assign(H.lib, { COLUMNS, GAP, RAIL, MARGIN, WIDE, BANDS, layoutColumns, resizeColumn, resetColumn, nudgeColumn });
+
+  // ---------- the page ----------
+  const NAMES = { goals: 'Goals', approvals: 'Approvals', map: 'Map', details: 'Details', session: 'Claude Code', document: 'Document' };
+  const EMPTY = {
+    goals: 'Goals will appear here when the plan has some.',
+    approvals: 'Nothing waits for your approval.',
+    session: 'The Claude Code session appears here when it is turned on for this project.',
+    document: 'Open a report or document to read it here.',
+    goalRow: 'The plan\'s goals show here, above the map.',
+    strip: 'Pull requests and rulings of the last two weeks show here.',
+  };
+  const VIEWS = [['map', 'Map'], ['documents', 'Documents'], ['work', 'Work']];
+  const KEY = 'floorplan-hub:layout:' + HUB.project;
+
+  // the saved layout, kept only where it makes sense
+  function load() {
+    const state = { widths: {}, folded: {}, view: 'map' };
+    let saved = null;
+    try { saved = JSON.parse(window.localStorage.getItem(KEY) || 'null'); } catch { saved = null; }
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return state;
+    for (const c of COLUMNS) {
+      if (c.id === 'map') continue;
+      const w = whole(saved.widths?.[c.id]);
+      if (w !== null) state.widths[c.id] = w;
+      if (foldable(c) && typeof saved.folded?.[c.id] === 'boolean') state.folded[c.id] = saved.folded[c.id];
+    }
+    if (VIEWS.some(([v]) => v === saved.view)) state.view = saved.view;
+    return state;
+  }
+  const save = () => { try { window.localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* storage is off: kept for this visit */ } };
+  let state = load();
+
+  const make = (tag, cls, text) => {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text !== undefined) el.textContent = text;
+    return el;
+  };
+  const place = (el, left, top, width, height) => {
+    el.hidden = false;
+    el.style.left = left + 'px'; el.style.top = top + 'px'; el.style.width = Math.max(0, width) + 'px'; el.style.height = Math.max(0, height) + 'px';
+  };
+
+  const style = make('style');
+  style.textContent = `
+    body.hub-cockpit #btn-panel, body.hub-cockpit #panel-resize { display: none; }
+    #hub-cockpit [hidden] { display: none !important; }
+    .hub-pane, .hub-band, .hub-rail, .hub-gap, .hub-switch { position: fixed; box-sizing: border-box; }
+    .hub-pane { z-index: 4; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border: 1px solid var(--hair-2); border-radius: var(--r-panel); color: var(--text); }
+    .hub-ph { display: flex; align-items: center; gap: 10px; flex: none; min-height: 56px; padding: 10px 16px; background: var(--raise); border-bottom: 1px solid var(--hair-2); }
+    .hub-ph h2 { margin: 0; font-size: 19px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hub-ph .hub-fold { margin-left: auto; }
+    .hub-pb { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
+    .hub-empty { margin: 0; color: var(--text-2); font-size: 17px; line-height: 1.5; max-width: 720px; }
+    .hub-badge { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 999px; background: var(--on); color: var(--on-text); font-size: 14px; font-weight: 600; flex: none; }
+    .hub-band { z-index: 3; display: flex; align-items: center; padding: 0 16px; }
+    .hub-band.hub-strip { background: var(--surface); border: 1px solid var(--hair-2); border-radius: var(--r-panel); }
+    .hub-band.hub-goalrow { border: 1px dashed var(--hair-2); border-radius: var(--r-panel); }
+    .hub-rail { z-index: 4; display: flex; flex-direction: column; align-items: center; gap: 12px; width: ${RAIL}px; padding: 12px 0; border-radius: 22px; background: var(--surface); border: 1px solid var(--hair-2); color: var(--text); font: inherit; cursor: pointer; touch-action: none; }
+    .hub-rail:hover { background: var(--raise); }
+    .hub-rail .hub-op { font-size: 14px; color: var(--text-2); }
+    .hub-rail .hub-nm { writing-mode: vertical-rl; font-size: 15px; font-weight: 500; white-space: nowrap; }
+    .hub-rail:focus-visible, .hub-fold:focus-visible, .hub-switch button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+    .hub-gap { z-index: 6; width: ${GAP}px; cursor: col-resize; touch-action: none; outline: none; }
+    .hub-gap .hub-line { position: absolute; left: 7px; top: 0; bottom: 0; width: 2px; border-radius: 1px; background: var(--ring); opacity: 0; }
+    .hub-gap .hub-mark { position: absolute; top: 50%; display: inline-flex; align-items: center; height: 28px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--ring); background: var(--surface); color: var(--text); font-family: var(--mono); font-size: 14px; white-space: nowrap; pointer-events: none; opacity: 0; }
+    .hub-gap.hub-left .hub-mark { left: 24px; }
+    .hub-gap.hub-right .hub-mark { right: 24px; }
+    .hub-gap:hover .hub-line, .hub-gap:focus-visible .hub-line, .hub-gap.hub-dragging .hub-line,
+    .hub-gap:hover .hub-mark, .hub-gap:focus-visible .hub-mark, .hub-gap.hub-dragging .hub-mark { opacity: 1; }
+    body.hub-resizing, body.hub-resizing * { cursor: col-resize !important; user-select: none; }
+    .hub-switch { z-index: 4; display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--raise); }
+    .hub-switch button { height: 36px; padding: 0 16px; border: 0; border-radius: 999px; background: transparent; color: var(--text-2); font: inherit; font-size: 16px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
+    .hub-switch button[aria-pressed="true"] { background: var(--surface); color: var(--text); font-weight: 600; }`;
+  document.head.appendChild(style);
+
+  const root = make('div');
+  root.id = 'hub-cockpit';
+  document.body.appendChild(root);
+  document.body.classList.add('hub-cockpit');
+
+  const panes = {}, rails = {}, gaps = {}, badges = {}, bodies = {}, empties = {};
+  const slots = {};
+
+  for (const c of COLUMNS) {
+    if (c.id === 'map') {
+      const col = make('div', 'hub-mapcol');
+      col.dataset.col = 'map';
+      slots.goalRow = make('div', 'hub-band hub-goalrow');
+      slots.goalRow.appendChild(make('p', 'hub-empty', EMPTY.goalRow));
+      slots.strip = make('section', 'hub-band hub-strip');
+      slots.strip.setAttribute('aria-label', 'Last two weeks');
+      slots.strip.appendChild(make('p', 'hub-empty', EMPTY.strip));
+      col.append(slots.goalRow, slots.strip);
+      panes.map = col;
+      root.appendChild(col);
+      continue;
+    }
+    const name = NAMES[c.id];
+    const pane = make(c.id === 'goals' || c.id === 'approvals' ? 'section' : 'aside', 'hub-pane');
+    pane.dataset.col = c.id;
+    pane.setAttribute('aria-label', name);
+    const head = make('div', 'hub-ph');
+    head.appendChild(make('h2', '', name));
+    const badge = make('span', 'hub-badge');
+    badge.hidden = true;
+    head.appendChild(badge);
+    badges[c.id] = [badge];
+    if (foldable(c)) {
+      const fold = make('button', 'btn hub-fold', 'Fold');
+      fold.type = 'button';
+      fold.setAttribute('aria-label', 'Fold ' + name);
+      fold.addEventListener('click', () => setState({ ...copy(state), folded: { ...state.folded, [c.id]: true } }, true));
+      head.appendChild(fold);
+    }
+    pane.appendChild(head);
+    if (c.id !== 'details') {
+      const body = make('div', 'hub-pb');
+      empties[c.id] = body.appendChild(make('p', 'hub-empty', EMPTY[c.id]));
+      pane.appendChild(body);
+      bodies[c.id] = body;
+    }
+    panes[c.id] = pane;
+    slots[c.id] = pane;
+    root.appendChild(pane);
+
+    if (foldable(c)) {
+      const rail = make('button', 'hub-rail');
+      rail.type = 'button';
+      rail.dataset.col = c.id;
+      rail.hidden = true;
+      const rb = make('span', 'hub-badge');
+      rb.hidden = true;
+      rail.append(make('span', 'hub-op', 'open'), rb, make('span', 'hub-nm', name));
+      badges[c.id].push(rb);
+      rail.setAttribute('aria-label', 'Open ' + name);
+      rail.addEventListener('click', () => {
+        if (rail.dataset.dragged === '1') { rail.dataset.dragged = ''; return; }
+        setState({ ...copy(state), folded: { ...state.folded, [c.id]: false } }, true);
+      });
+      rail.addEventListener('pointerdown', (ev) => startDrag(ev, c.id, rail));
+      rails[c.id] = rail;
+      root.appendChild(rail);
+    }
+
+    const gap = make('div', 'hub-gap ' + (leftOfMap(c.id) ? 'hub-left' : 'hub-right'));
+    gap.dataset.col = c.id;
+    gap.setAttribute('role', 'separator');
+    gap.setAttribute('aria-orientation', 'vertical');
+    gap.setAttribute('aria-label', 'Resize ' + name);
+    gap.setAttribute('aria-valuemin', String(c.floor));
+    gap.setAttribute('tabindex', '0');
+    gap.append(make('span', 'hub-line'), make('span', 'hub-mark', 'Resize ' + name));
+    gap.addEventListener('keydown', (ev) => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home'].includes(ev.key)) return;
+      ev.preventDefault();
+      ev.stopPropagation(); // the map's own keys (arrows in a flow) stay out of it
+      setState(nudgeColumn(state, c.id, ev.key, window.innerWidth), true);
+    });
+    gap.addEventListener('dblclick', () => setState(resetColumn(state, c.id), true));
+    gap.addEventListener('pointerdown', (ev) => startDrag(ev, c.id, gap));
+    gaps[c.id] = gap;
+  }
+  // gaps go after every pane, so they sit above the panes they border
+  for (const c of COLUMNS) if (gaps[c.id]) root.appendChild(gaps[c.id]);
+
+  // the laptop layout's switch for the map's area
+  const sw = make('div', 'hub-switch');
+  sw.setAttribute('role', 'group');
+  sw.setAttribute('aria-label', 'Show in the main area');
+  const viewButtons = {};
+  for (const [v, word] of VIEWS) {
+    const b = make('button', '', word);
+    b.type = 'button';
+    if (v === 'work') { const wb = make('span', 'hub-badge'); wb.hidden = true; b.appendChild(wb); badges.work = [wb]; }
+    b.addEventListener('click', () => setState({ ...copy(state), view: v }, true));
+    viewButtons[v] = b;
+    sw.appendChild(b);
+  }
+  root.appendChild(sw);
+
+  H.slots = slots;
+  H.lib.body = (id) => bodies[id] || slots[id] || null;
+  SC.movePanel(slots.details);
+
+  // ---------- counts on headers, rails and the switch ----------
+  function counts() {
+    const p = H.payload || {};
+    const goals = Array.isArray(p.plan?.goals) ? p.plan.goals : null;
+    const notDone = goals ? goals.filter((g) => { const pr = p.progress?.[g.id]; return !(pr && pr.total > 0 && pr.done === pr.total); }).length : null;
+    const waiting = Array.isArray(p.approvals) ? p.approvals.length : null;
+    return { goals: notDone, approvals: waiting, work: waiting };
+  }
+  const WORDS = { goals: 'not done', approvals: 'waiting' };
+  const plural = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+  function showCounts() {
+    const n = counts();
+    // until a later part draws the column, its line says what there is (a line that part replaced is detached)
+    const p = H.payload || {};
+    const goalCount = Array.isArray(p.plan?.goals) ? p.plan.goals.length : 0;
+    empties.goals.textContent = goalCount ? `The plan has ${plural(goalCount, 'goal', 'goals')}.` : EMPTY.goals;
+    empties.approvals.textContent = n.approvals ? `${plural(n.approvals, 'approval waits', 'approvals wait')} for you.` : EMPTY.approvals;
+    for (const id of ['goals', 'approvals', 'work']) {
+      for (const b of badges[id] || []) { b.textContent = n[id] ? String(n[id]) : ''; b.hidden = !n[id]; }
+      if (rails[id]) rails[id].setAttribute('aria-label', `Open ${NAMES[id]}` + (n[id] ? `, ${n[id]} ${WORDS[id]}` : ''));
+    }
+  }
+  H.on('payload', showCounts);
+
+  // ---------- placing everything ----------
+  const headerHeight = () => { const hd = document.querySelector('header'); return (hd && hd.offsetHeight) || 64; };
+  // the map column itself is a plain holder for its two bands and is never hidden
+  const hideAll = () => { for (const el of [...COLUMNS.filter((c) => c.id !== 'map').map((c) => panes[c.id]), ...Object.values(rails), ...Object.values(gaps), slots.goalRow, slots.strip, sw]) el.hidden = true; };
+
+  function apply() {
+    const W = window.innerWidth, top = headerHeight() + 16;
+    const height = Math.max(240, window.innerHeight - top - 16);
+    const lay = layoutColumns(W, state);
+    hideAll();
+    document.body.classList.toggle('hub-wide', lay.mode === 'wide');
+    document.body.classList.toggle('hub-laptop', lay.mode === 'laptop');
+    const by = Object.fromEntries(lay.columns.map((c) => [c.id, c]));
+    let stage;
+    if (lay.mode === 'wide') {
+      const band = BANDS.wide;
+      for (const c of lay.columns) {
+        if (c.id === 'map') continue;
+        if (c.folded) place(rails[c.id], c.left, top, RAIL, height);
+        else place(panes[c.id], c.left, top, c.width, height);
+        const g = gaps[c.id];
+        place(g, leftOfMap(c.id) ? c.left + c.width : c.left - GAP, top, GAP, height);
+        g.setAttribute('aria-valuenow', String(c.width));
+      }
+      const m = by.map;
+      place(slots.goalRow, m.left, top, m.width, band.goalRow);
+      // the strip keeps its place and width when columns fold: it sits where the map would be with none folded
+      const open = layoutColumns(W, { ...state, folded: {} }).columns.find((c) => c.id === 'map');
+      const sl = Math.max(m.left, open.left), sr = Math.min(m.left + m.width, open.left + open.width);
+      place(slots.strip, sl, top + height - band.strip, sr - sl, band.strip);
+      stage = { left: m.left, top: top + band.goalRow + GAP, width: m.width, height: height - band.goalRow - band.strip - 2 * GAP };
+    } else {
+      const band = BANDS.laptop, m = by.map, s = by.session;
+      place(panes.session, s.left, top, s.width, height);
+      place(sw, m.left, top, Math.min(m.width, 420), 42);
+      for (const [v] of VIEWS) viewButtons[v].setAttribute('aria-pressed', String(state.view === v));
+      const at = top + 42 + GAP, h = height - 42 - GAP;
+      stage = { left: m.left, top: at, width: 0, height: 0 };
+      if (state.view === 'documents') place(panes.document, m.left, at, m.width, h);
+      else if (state.view === 'work') {
+        const half = Math.floor((m.width - GAP) / 2);
+        place(panes.goals, m.left, at, half, h);
+        place(panes.approvals, m.left + half + GAP, at, m.width - half - GAP, h);
+      } else {
+        // the map, with the details beside it (or its rail)
+        const d = state.folded.details ? RAIL : def('details').width;
+        if (state.folded.details) place(rails.details, m.left + m.width - RAIL, at, RAIL, h);
+        else place(panes.details, m.left + m.width - d, at, d, h);
+        const w = Math.max(0, m.width - d - GAP);
+        place(slots.goalRow, m.left, at, w, band.goalRow);
+        place(slots.strip, m.left, at + h - band.strip, w, band.strip);
+        stage = { left: m.left, top: at + band.goalRow + GAP, width: w, height: h - band.goalRow - band.strip - 2 * GAP };
+      }
+    }
+    SC.setStageBox(stage);
+    H.emit('layout', { mode: lay.mode, columns: lay.columns, stage });
+  }
+
+  function setState(next, keep) {
+    state = { ...next, view: next.view || state.view || 'map' };
+    if (keep) save();
+    apply();
+  }
+
+  // ---------- dragging a gap or a rail ----------
+  let frame = null;
+  function startDrag(ev, id, handle) {
+    if (ev.button !== undefined && ev.button !== 0) return;
+    if (!document.body.classList.contains('hub-wide')) return;
+    const c = def(id);
+    const W = window.innerWidth;
+    const shown = layoutColumns(W, state).columns.find((x) => x.id === id);
+    const from = { x: ev.clientX, width: shown ? shown.width : c.width, folded: !!(shown && shown.folded), state: copy(state) };
+    const sign = leftOfMap(id) ? 1 : -1;
+    let moved = false;
+    handle.dataset.dragged = '';
+    try { handle.setPointerCapture?.(ev.pointerId); } catch { /* not a real pointer */ }
+    const gap = gaps[id];
+    const move = (e) => {
+      const delta = (e.clientX - from.x) * sign;
+      if (!moved && Math.abs(e.clientX - from.x) < 4) return;
+      if (!moved) { moved = true; document.body.classList.add('hub-resizing'); gap.classList.add('hub-dragging'); }
+      let next;
+      if (from.folded) {
+        // dragging a rail outward reopens the column at its floor, then follows the pointer
+        if (delta < 24) next = from.state;
+        else { const open = copy(from.state); open.folded[id] = false; next = resizeColumn(open, id, Math.max(c.floor, from.width + delta), W); }
+      } else next = resizeColumn(from.state, id, from.width + delta, W);
+      state = { ...next, view: state.view };
+      if (frame === null) frame = window.requestAnimationFrame(() => { frame = null; apply(); });
+    };
+    const end = () => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', end);
+      handle.removeEventListener('pointercancel', end);
+      document.body.classList.remove('hub-resizing');
+      gap.classList.remove('hub-dragging');
+      // the click that ends a drag on a rail must not also toggle it; the next press clears the flag
+      if (moved) { handle.dataset.dragged = '1'; save(); apply(); }
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+  }
+
+  window.addEventListener('resize', apply);
+  // the top bar can grow a row; everything under it follows
+  if (typeof ResizeObserver === 'function') { const hd = document.querySelector('header'); if (hd) new ResizeObserver(() => apply()).observe(hd); }
+  showCounts();
+  apply();
+})();

@@ -117,12 +117,13 @@ function element(tag) {
 /**
  * Runs files from skills/floorplan/assets/ui/ in a node:vm context with a minimal window and document, and
  * window.Floorplan stubbed with the hooks the hub's add-ons use. `hub` becomes window.FLOORPLAN_HUB (null
- * leaves it out); `payload` is what a fetch of the project's payload answers; `floorplan` adds or replaces hooks.
+ * leaves it out); `payload` is what a fetch of the project's payload answers; `floorplan` adds or replaces hooks;
+ * `storage` ({ key: string }) is what localStorage holds when the page opens.
  * Returns window: window.__fetches records every fetch, window.__events every EventSource,
  * window.Floorplan.__listeners every on(event, fn).
  */
-export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetch: answer } = {}) {
-  const store = new Map();
+export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetch: answer, storage = {} } = {}) {
+  const store = new Map(Object.entries(storage).map(([k, v]) => ['ls:' + k, String(v)]));
   const fetches = [];
   const events = [];
   const listeners = {};

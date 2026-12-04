@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The hub's project page is a cockpit:** opened through the hub on a wide screen, the map sits between goals and approvals on the left and details, the Claude Code session and the open document on the right. Side columns fold to a rail with a count and open again with a click; each column resizes by dragging the gap beside it, or with the arrow keys and Home, and the map gives or takes the width. The map never goes under 1200px and the session never under 892px. Below 2560px the page is the map beside the session, with a Map / Documents / Work switch. A map opened on its own is unchanged.
 - **The map takes the design system's look:** Atkinson Hyperlegible Next and Mono replace Inter and JetBrains Mono, the colours are the design system's tokens (dark and light, with the blocked colours and the Weaver-Web role names), the page text is 17px, nothing is under 14px and there is no letter spacing. Cards are wider and taller to fit the larger text.
 - **The Ask bar, the cloud sign-up and the links to the original author's site are gone:** the map no longer runs `claude -p` or `codex exec`, no longer offers to join a waitlist, and sends nothing outside this computer. Questions go to the agent session you are already in, and changes to a blueprint go there too.
 

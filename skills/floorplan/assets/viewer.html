@@ -341,6 +341,15 @@ body.no-panel #panel-resize { opacity: 0; pointer-events: none; }
 #panel::-webkit-scrollbar { width: 12px; } #panel::-webkit-scrollbar-thumb { background: rgba(var(--ink), .1); border-radius: 10px; border: 4px solid transparent; background-clip: padding-box; }
 #panel > * { animation: panelIn .4s var(--ease) both; }
 @keyframes panelIn { from { opacity: 0; transform: translateY(6px); } }
+/* in the hub's cockpit (ui/71-hub-layout.js) the map has a column of its own (setStageBox) and the details
+   panel lives in the Details column (movePanel): no glass, no slide-out, no resize handle of its own */
+body.hub-stage { --pw: 0px; }
+body.hub-stage #stage { inset: auto; }
+body.hub-stage #context { top: 12px; }
+body.hub-stage #flowbar { top: 12px; }
+body.hub-stage #tour { left: calc(var(--stage-left, 0px) + 16px); bottom: calc(var(--stage-bottom, 0px) + 76px); } /* the tour card stays over the map */
+body.panel-moved #panel, body.panel-moved.no-panel #panel { position: static; flex: 1; min-height: 0; width: auto; border-radius: 0; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; transform: none; opacity: 1; pointer-events: auto; visibility: visible; }
+body.panel-moved #panel-resize { display: none; }
 .sec { padding: 18px 20px 6px; }
 .sec:first-child { padding-top: 22px; }
 .sec:last-child { padding-bottom: 22px; }
@@ -1117,6 +1126,7 @@ function draw(view, res) {
     g.addEventListener('mouseleave', hideTip);
     state.chipEls.set(c.id, g);
   }
+  applyMarks();
 }
 
 /** Brackets over the three columns of a view that has outside connections: what uses this part (left),
@@ -1250,6 +1260,7 @@ function applyTransform() {
   vp.style.transform = `translate(${x}px,${y}px) scale(${k})`;
   svg.classList.toggle('lod-low', k < 0.42);
   svg.classList.toggle('lod-mid', k >= 0.42 && k < 0.65);
+  emit('transform', { x, y, k });
 }
 const stageRect = () => svg.getBoundingClientRect();
 function setT(t, animate) {
@@ -1261,9 +1272,10 @@ function freeArea() {
   const r = stageRect();
   const open = !document.body.classList.contains('no-panel');
   const sheet = isPhone(); // on a phone the details panel is a sheet at the bottom, not a column at the side
-  const panelW = open && !sheet ? $('#panel').offsetWidth + 32 : 0;
-  // the whole heading is kept clear (a long description used to run over the boxes), but never more than 45% of the map
-  const top = ($('header').offsetHeight || 64) + 8 + Math.min(r.height * 0.45, $('#context').offsetHeight + 8);
+  const panelW = open && !sheet && !panelMoved ? $('#panel').offsetWidth + 32 : 0;
+  // the whole heading is kept clear (a long description used to run over the boxes), but never more than 45% of the map;
+  // in the hub's cockpit the map sits under the top bar, not behind it
+  const top = (stageBox ? 4 : ($('header').offsetHeight || 64)) + 8 + Math.min(r.height * 0.45, $('#context').offsetHeight + 8);
   const bottom = open && sheet ? $('#panel').offsetHeight + 24 : 36;
   return { x: 16, y: top, w: Math.max(200, r.width - panelW - 32), h: Math.max(140, r.height - top - bottom) };
 }
@@ -2040,6 +2052,53 @@ function playFlow({ title = 'Tour', description = '', steps = [], inPlace = fals
   state.flow = { f: { id: 'tmp-' + Date.now(), title, description, steps: st }, i: 0, inPlace };
   flowStep();
 }
+// ---------- hooks for the hub's cockpit (ui/7x-hub*.js); a map opened on its own never calls them ----------
+let stageBox = null, panelMoved = false, cardMarks = {};
+/** Puts the map (#stage) in this box of the window and fits it again. A box with no width or height hides it. */
+function setStageBox(box) {
+  const n = (v) => Math.max(0, Math.round(Number(v) || 0));
+  stageBox = { left: n(box?.left), top: n(box?.top), width: n(box?.width), height: n(box?.height) };
+  document.body.classList.add('hub-stage');
+  const st = $('#stage').style;
+  st.left = stageBox.left + 'px'; st.top = stageBox.top + 'px'; st.width = stageBox.width + 'px'; st.height = stageBox.height + 'px';
+  st.visibility = stageBox.width && stageBox.height ? '' : 'hidden';
+  // for what sits over the map but outside #stage (the tour card)
+  document.documentElement.style.setProperty('--stage-left', stageBox.left + 'px');
+  document.documentElement.style.setProperty('--stage-bottom', Math.max(0, innerHeight - stageBox.top - stageBox.height) + 'px');
+  fit(false);
+}
+/** The details panel renders inside `into` (the hub's Details column) from now on, always open. */
+function movePanel(into) {
+  if (!into || typeof into.appendChild !== 'function') return;
+  panelMoved = true;
+  document.body.classList.add('panel-moved');
+  into.appendChild(panel);
+  fit(false);
+}
+/** The screen box of the card for id on this board, or of the card on this board that contains it. */
+function cardRect(id) {
+  let cur = id;
+  for (let i = 0; cur && i < 64; i++) {
+    const g = state.chipEls?.get(cur);
+    if (g) return (g.querySelector('.card') || g).getBoundingClientRect();
+    cur = parentOf.get(cur);
+  }
+  return null;
+}
+/** Classes ({ id: ['hub-blocked', ...] }) kept on those cards across renders until the next call replaces them. */
+const MARK_CLASS = /^hub-[a-z-]{1,40}$/;
+function applyMarks() {
+  for (const [id, g] of state.chipEls || []) {
+    const card = g.querySelector('.card'); if (!card) continue;
+    for (const c of [...card.classList]) if (MARK_CLASS.test(c)) card.classList.remove(c);
+    const m = cardMarks[id];
+    if (Array.isArray(m)) card.classList.add(...m.map(String).filter((c) => MARK_CLASS.test(c)));
+  }
+}
+function markCards(marks) {
+  cardMarks = marks && typeof marks === 'object' ? { ...marks } : {};
+  applyMarks();
+}
 const ext = { sections: { overview: [], item: [] }, listeners: {} };
 const custom = { panel: null };
 function emit(event, data) { for (const fn of ext.listeners[event] || []) { try { fn(data); } catch (e) { console.error('floorplan extension', e); } } }
@@ -2055,6 +2114,7 @@ window.Floorplan = Object.freeze({
   go, reveal, select, open, up, fit, render: (o) => render({ keepTransform: true, ...o }), refreshPanel: () => renderPanel(),
   showBoard, playFlow, startFlow, stopFlow: () => { if (state.flow) stopFlow(); },
   freeArea: () => freeArea(),
+  setStageBox, movePanel, cardRect, markCards,
   closeMenus: () => { closeMenu(); fm.classList.remove('open'); legendEl.classList.remove('open'); },
   // chrome
   addHeaderButton({ id, label = '', icon: ic, svg, title = '', onClick }) {

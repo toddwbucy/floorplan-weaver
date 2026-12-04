@@ -1,0 +1,71 @@
+// The hub's link to its own server, for a map page opened through the hub (window.FLOORPLAN_HUB is set by the
+// hub when it serves the page). It reads the project's payload, keeps it fresh from the project's events stream,
+// holds the one selection every column shares, and sends Approve, Decline and Undo with the page key.
+// Opened without the hub (a map from open.mjs) it does nothing at all: no requests, no window.FloorplanHub.
+(() => {
+  const HUB = window.FLOORPLAN_HUB;
+  const SC = window.Floorplan;
+  if (!HUB || !SC || typeof HUB.base !== 'string' || typeof HUB.project !== 'string') return;
+
+  // the hub serves this page, so its API is on the same address (the page's policy allows only 'self')
+  const API = HUB.base + 'api/projects/' + encodeURIComponent(HUB.project);
+  const listeners = {};
+  const emit = (event, data) => {
+    for (const fn of listeners[event] || []) { try { fn(data); } catch (e) { console.error('floorplan hub', e); } }
+  };
+
+  const hub = {
+    payload: null,
+    selection: null,
+    problem: null,
+    slots: null, // set by ui/71-hub-layout.js: the element each column draws into
+    on(event, fn) { (listeners[event] ||= []).push(fn); },
+    emit,
+    /** sel: { kind: 'goal'|'step'|'card'|'pr'|'passage', id, label } or null */
+    select(sel) {
+      hub.selection = sel && typeof sel === 'object' ? { kind: String(sel.kind), id: String(sel.id), label: String(sel.label ?? sel.id) } : null;
+      emit('select', hub.selection);
+    },
+    approve: (id, note = '') => send('approve', { id, note }),
+    decline: (id) => send('decline', { id }),
+    undo: () => send('undo', {}),
+    lib: {},
+  };
+  window.FloorplanHub = hub;
+
+  const take = (p) => {
+    if (!p || typeof p !== 'object') return;
+    hub.payload = p;
+    hub.problem = null;
+    emit('payload', p);
+  };
+  const trouble = (message) => { hub.problem = String(message); emit('problem', hub.problem); };
+
+  // Approve, Decline and Undo: the answer is { ok: true } or { ok: false, problems | error }, never a throw
+  async function send(action, body) {
+    try {
+      const r = await fetch(API + '/' + action, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-hub-token': HUB.token, 'x-hub-page': HUB.pageKey },
+        body: JSON.stringify(body),
+      });
+      let out = null;
+      try { out = await r.json(); } catch { /* no JSON in the answer */ }
+      return out && typeof out === 'object' ? out : { ok: false, error: `The hub answered ${r.status}.` };
+    } catch (e) {
+      return { ok: false, error: 'The hub could not be reached.' };
+    }
+  }
+
+  fetch(API, { headers: { 'x-hub-token': HUB.token } })
+    .then(async (r) => { if (!r.ok) throw new Error(`The hub answered ${r.status} for this project.`); return r.json(); })
+    .then(take)
+    .catch((e) => trouble(e.message || 'The hub could not be reached.'));
+
+  // each message on the stream is a fresh payload; the browser reconnects by itself if the hub restarts
+  if (typeof EventSource === 'function') {
+    const events = new EventSource(API + '/events?token=' + encodeURIComponent(HUB.token));
+    events.addEventListener('plan', (ev) => { try { take(JSON.parse(ev.data)); } catch { /* a broken message is skipped */ } });
+    events.addEventListener('problem', (ev) => { try { trouble(JSON.parse(ev.data).error); } catch { /* skipped */ } });
+  }
+})();
