@@ -65,6 +65,10 @@
   --panel: var(--surface); --inset: var(--raise); --line: var(--hair-2); --line-soft: var(--hair);
   --fg: var(--text); --dim: var(--text-2); --faint: var(--text-3); --accent: var(--ring); --accent-soft: var(--focus);
   --hold: var(--sev-medium); --fail: var(--sev-high); --ok-soft: var(--ok-bg); --hold-soft: var(--warn-bg); --fail-soft: var(--fail-bg);
+  /* the session column's terminal: the 16 colours a program names by number (SGR 30-37, 90-97), its text and ground */
+  --term-0: #3b3b3b; --term-1: #f28b8b; --term-2: #6fd7a8; --term-3: #f0c36b; --term-4: #7aa7ff; --term-5: #c7a3ff; --term-6: #63d2b8; --term-7: #d0d0d0;
+  --term-8: #8b8b8b; --term-9: #f6a5a5; --term-10: #a9e5c9; --term-11: #f3d79b; --term-12: #a3c2ff; --term-13: #e3a6f0; --term-14: #9be3d3; --term-15: #ececec;
+  --term-fg: var(--text); --term-bg: var(--bg);
   --panel-w: 360px; --pw: calc(var(--panel-w) + 32px); --gutter: 28px;
   color-scheme: dark;
 }
@@ -95,6 +99,10 @@
   --blocked: #96410f; --on-blocked: #ffffff;
   --fail-bg: rgba(201, 74, 74, .10); --blocked-bg: rgba(150, 65, 15, .10);
   --m-GET: #1a8a5b; --m-POST: #2f6fe0; --m-PUT: #a8710c; --m-PATCH: #7a4fd0; --m-DELETE: #c94a4a; --m-CALL: #0d7f8c; --m-ANY: #666666;
+  /* on a light ground, "white" and the bright colours are drawn dark enough to read */
+  --term-0: #161616; --term-1: #b42323; --term-2: #14603f; --term-3: #6b4500; --term-4: #1f5fd6; --term-5: #6a45d6; --term-6: #0b6b5a; --term-7: #595959;
+  --term-8: #666666; --term-9: #c94a4a; --term-10: #1a7a50; --term-11: #855400; --term-12: #2f6fe0; --term-13: #8f3fa6; --term-14: #0d6f7a; --term-15: #3f3f3f;
+  --term-fg: var(--text); --term-bg: var(--bg);
 }
 :root[data-theme="light"] .mark { filter: invert(1); } /* the logo image is white, so it is inverted to black */
 :root[data-theme="light"] #search::placeholder { color: var(--text-3); } /* the browser's default grey is too faint on white */

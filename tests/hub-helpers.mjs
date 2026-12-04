@@ -19,7 +19,8 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
  * (settings.json), runs fn(hub), then stops everything.
  * The hub's tmux, alacritty and claude are always stand-ins in a temp folder: `programs` (from fakePrograms())
  * when given, else a fresh set made and removed here. A hub started here never runs the real ones.
- * hub: { url, token, pageKey, stateDir, env, programs, out(), get(path, { headers }), post(path, body, { page, headers }) }.
+ * Its CLAUDE_CONFIG_DIR is always a folder inside the temp state folder (hub.claudeDir), so it never reads ~/.claude.
+ * hub: { url, token, pageKey, stateDir, claudeDir, env, programs, out(), get(path, { headers }), post(path, body, { page, headers }) }.
  * get and post send the hub token and return fetch's Response; post sends the hub's own Origin, and with
  * page: true also the page key (a string is sent as given).
  */
@@ -28,7 +29,9 @@ export async function withHub(fn, { projects = [], settings = null, programs = n
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-test-state-'));
   const fakes = programs || fakePrograms();
   assertFakePrograms(fakes.env, fakes.dir);
-  const env = { FLOORPLAN_HUB_STATE: stateDir };
+  const claudeDir = path.join(stateDir, 'claude-config');
+  fs.mkdirSync(claudeDir, { recursive: true });
+  const env = { FLOORPLAN_HUB_STATE: stateDir, CLAUDE_CONFIG_DIR: claudeDir };
   for (const p of projects) {
     writeJsonAtomic(path.join(projectDir(p.name, env), 'hub.json'), { ...defaultSettings(p.name, p.root), ...(p.settings || {}) });
   }
@@ -80,7 +83,7 @@ export async function withHub(fn, { projects = [], settings = null, programs = n
       },
       body: JSON.stringify(body),
     });
-    return await fn({ url, token, pageKey, stateDir, env, programs: fakes, out: () => out, get, post });
+    return await fn({ url, token, pageKey, stateDir, claudeDir, env, programs: fakes, out: () => out, get, post });
   } finally {
     await stop();
   }

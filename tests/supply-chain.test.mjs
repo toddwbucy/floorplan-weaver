@@ -148,8 +148,21 @@ test('it runs a fixed list of programs, and never through a shell', () => {
 });
 
 test('no Ask bar, no waitlist, no account email', () => {
-  for (const f of code) assert.doesNotMatch(read(f), /WAITLIST_URL|joinWaitlist|floorplan-waitlist|\/api\/cloud|claude-email|\/api\/ask|ask-form|codex exec|'-p'/i, rel(f));
+  // '-p' is claude's one-shot mode; the session mirror's tmux capture-pane and display take a -p of their own (print)
+  const tmuxPrint = (f, src) => (rel(f) === 'hub/lib/mirror.mjs' ? src.replace(/\['(capture-pane|display)', '-p', /g, '') : src);
+  for (const f of code) assert.doesNotMatch(tmuxPrint(f, read(f)), /WAITLIST_URL|joinWaitlist|floorplan-waitlist|\/api\/cloud|claude-email|\/api\/ask|ask-form|codex exec|'-p'/i, rel(f));
   assert.ok(!fs.existsSync(path.join(SKILL, 'assets', 'ui', '50-cloud.js')));
+});
+
+test('the session column only reads Claude Code\'s conversation file, and types only through tmux', () => {
+  // hub/lib/transcript.mjs reads the file of the session the hub started: no writes, no programs, no network
+  const transcript = read(path.join(HUB, 'lib', 'transcript.mjs'));
+  assert.doesNotMatch(transcript, /\b(writeFile|appendFile|createWriteStream|mkdir|mkdtemp|rm|rmdir|unlink|rename|copyFile|cp|truncate|ftruncate|chmod|chown|symlink|link|utimes|write|writev)(Sync)?\s*\(/, `transcript.mjs never writes. ${UPDATE}`);
+  assert.doesNotMatch(transcript, /child_process|node:https?|node:net|\bfetch\(/, `transcript.mjs starts nothing and sends nothing. ${UPDATE}`);
+  // the mirror starts no program itself: every tmux call goes through sessions.mjs (above)
+  const mirror = read(path.join(HUB, 'lib', 'mirror.mjs'));
+  assert.doesNotMatch(mirror, /child_process|PROGRAMS/, `mirror.mjs runs tmux only through sessions.mjs. ${UPDATE}`);
+  assert.match(mirror, /from '\.\/sessions\.mjs'/);
 });
 
 test('no code is downloaded, decoded or built from text at run time', () => {

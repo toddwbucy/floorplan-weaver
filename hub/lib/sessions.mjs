@@ -41,6 +41,28 @@ function tmux(args, { cwd } = {}) {
   return execFileSync(PROGRAMS.tmux, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10000, env: childEnv(), ...(cwd ? { cwd } : {}) });
 }
 
+/** runTmux(args) -> what tmux printed; throws when it fails. The page's mirror (mirror.mjs) types and resizes with it. */
+export const runTmux = (args) => tmux(args);
+
+/**
+ * readTmux(args) -> Promise<string>: runs tmux without holding up the hub, for the mirror's polls of the screen.
+ * Rejects when tmux is missing, fails or takes more than 5 seconds.
+ */
+export function readTmux(args) {
+  try { checkTmuxArgs(args); } catch (e) { return Promise.reject(e); }
+  if (!PROGRAMS.tmux) return Promise.reject(new Error('tmux is not installed on this computer.'));
+  return new Promise((resolve, reject) => {
+    let out = '', err = '';
+    const child = spawn(PROGRAMS.tmux, args, { stdio: ['ignore', 'pipe', 'pipe'], env: childEnv() });
+    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } }, 5000);
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { err += d; });
+    child.once('error', (e) => { clearTimeout(timer); reject(e); });
+    child.once('close', (code) => { clearTimeout(timer); if (code === 0) resolve(out); else reject(new Error(String(err).trim() || `tmux ended with ${code}`)); });
+  });
+}
+
 /** The other project whose tmux session name is the same as this one's (my.app and my_app), or null. */
 export function sharesTmuxName(project, env = process.env) {
   const name = tmuxName(project);

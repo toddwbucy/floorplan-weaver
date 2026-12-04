@@ -2,6 +2,8 @@
 // to start in a state file, so has-session answers from that file. It starts nothing.
 // The wrapper that runs it sets FAKE_PROGRAMS_DIR, where it writes tmux.log (one JSON array per call),
 // tmux-cwd.log (the working directory of each call, line for line) and tmux-sessions.json (the running sessions).
+// capture-pane prints tmux-screen.txt and display prints tmux-display.txt (default "0 0 1 80 24 0"), both written
+// by the test; like tmux, every call that names a session that is not running fails.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -35,6 +37,18 @@ switch (args[0]) {
     save(running().filter((n) => n !== exact(flag('-t'))));
     process.exit(0);
     break;
+  case 'capture-pane':
+  case 'display':
+  case 'send-keys':
+  case 'resize-window': {
+    const name = exact(flag('-t'));
+    if (!running().includes(name)) { console.error(`can't find session: ${name}`); process.exit(1); }
+    const answer = (file, dflt) => { try { return fs.readFileSync(path.join(dir, file), 'utf8'); } catch { return dflt; } };
+    if (args[0] === 'capture-pane') process.stdout.write(answer('tmux-screen.txt', ''));
+    if (args[0] === 'display') process.stdout.write(answer('tmux-display.txt', '0 0 1 80 24 0\n'));
+    process.exit(0);
+    break;
+  }
   default:
     process.exit(0);
 }

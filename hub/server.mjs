@@ -23,6 +23,8 @@ import { computeProject } from './lib/computed.mjs';
 import { configureMaps, forward, hasMap, graphFile, stopAll, stopAllNow } from './lib/maps.mjs';
 import { isRunning, openSession, openWindow, stopSession } from './lib/sessions.mjs';
 import { newProject, listFolders } from './lib/projects.mjs';
+import { watch as watchScreen, sendText, sendKey, resize } from './lib/mirror.mjs';
+import { findTranscript, follow, before } from './lib/transcript.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -179,8 +181,63 @@ async function openStream(req, res, name) {
   });
   try { send(res, 'plan', await payloadFor(name)); } catch (e) { send(res, 'problem', { error: e.message }); }
 }
+
+// ---------- the session column: the live screen and the conversation's history, one watcher per project ----------
+const screens = new Map(); // name -> { clients: Set<res>, stopFollow, finder, entries, more }
+const KEEP = 1000; // entries kept for a page that joins; it is sent the last HISTORY of them
+const HISTORY = 200;
+const sessionIdOf = (name) => { try { return settingsOf(name).sessionId; } catch { return null; } };
+
+// Claude Code writes the conversation file once the conversation has started: look for it until it is there.
+function findHistory(s, name) {
+  const file = findTranscript(sessionIdOf(name), env);
+  if (!file) { s.finder = setTimeout(() => findHistory(s, name), 2000); return; }
+  s.finder = null;
+  s.stopFollow = follow(file, (entries, { reset, more }) => {
+    if (reset) { s.entries = entries.slice(); s.more = more; } else s.entries.push(...entries);
+    if (s.entries.length > KEEP) { s.entries.splice(0, s.entries.length - KEEP); s.more = true; }
+    for (const res of s.clients) send(res, 'history', { entries, reset, more: reset ? more : s.more });
+  });
+}
+
+function openScreen(req, res, name) {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
+  res.write('retry: 1000\n\n');
+  let s = screens.get(name);
+  const joining = !!s;
+  if (!s) {
+    s = { clients: new Set(), stopFollow: null, finder: null, entries: null, more: false };
+    screens.set(name, s);
+  }
+  s.clients.add(res);
+  if (joining && s.entries) send(res, 'history', { entries: s.entries.slice(-HISTORY), reset: true, more: s.more || s.entries.length > HISTORY });
+  // the mirror replays the current screen to this page; the others hear only changes
+  const stopScreen = watchScreen(name, (screen) => send(res, 'screen', screen), { env, onSession: (state) => send(res, 'session', { state }) });
+  if (!joining) findHistory(s, name);
+  req.on('close', () => {
+    stopScreen();
+    s.clients.delete(res);
+    if (!s.clients.size && screens.get(name) === s) {
+      clearTimeout(s.finder);
+      if (s.stopFollow) s.stopFollow();
+      screens.delete(name);
+    }
+  });
+}
+
+// The entries before one the page has: { entries, more }.
+function historyRoute(res, name, url) {
+  const id = url.searchParams.get('before');
+  if (typeof id !== 'string' || !id || id.length > 200) return json(res, 400, { error: 'Say which entry the history should end before (?before=<entry id>).' });
+  const file = findTranscript(sessionIdOf(name), env);
+  const entries = file ? before(file, id, HISTORY) : [];
+  return json(res, 200, { entries, more: entries.length === HISTORY });
+}
+
 // keeps idle streams open through anything that drops quiet connections
-setInterval(() => { for (const s of streams.values()) for (const res of s.clients) { try { res.write(': still here\n\n'); } catch { /* gone */ } } }, 30000).unref();
+setInterval(() => {
+  for (const group of [streams, screens]) for (const s of group.values()) for (const res of s.clients) { try { res.write(': still here\n\n'); } catch { /* gone */ } }
+}, 30000).unref();
 
 // ---------- http ----------
 const JSON_HEADERS = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
@@ -207,6 +264,13 @@ const WRITES = {
   } },
   session: { page: true, run: (name) => openSession(name, env) },
   window: { page: true, run: (name) => openWindow(name, env) },
+  // typing into the session and sizing its screen: only the page, so the session cannot answer its own prompts
+  keys: { page: true, run: (name, b) => {
+    if (typeof b.text === 'string') return sendText(name, b.text, env);
+    if (typeof b.key === 'string') return sendKey(name, b.key, env);
+    return { ok: false, status: 400, error: 'Send { text } or { key }.' };
+  } },
+  resize: { page: true, run: (name, b) => resize(name, b.cols, b.rows, env) },
 };
 
 function readBody(req) {
@@ -252,6 +316,8 @@ async function writeRoute(req, res, name, action) {
   if (!body) return;
   let result;
   try { result = await w.run(name, body, settingsOf(name)); } catch (e) { return json(res, 500, { error: e.message }); }
+  // a request the hub cannot act on as sent is a 400; one refused in the project's present state, a 409
+  if (result && !result.ok && result.status === 400) { const { status, ...rest } = result; return json(res, 400, rest); }
   return json(res, result && result.ok ? 200 : 409, result);
 }
 
@@ -278,7 +344,8 @@ async function handle(req, res) {
 
   if (p.startsWith('/hub/api/')) {
     const m = /^\/hub\/api\/projects(?:\/([^/]+)(?:\/([a-z]+))?)?$/.exec(p);
-    const events = !!(m && m[2] === 'events');
+    // the page's event streams (EventSource sends no headers) carry the token in the address
+    const events = !!(m && (m[2] === 'events' || m[2] === 'screen'));
     const given = req.headers['x-hub-token'] || (events ? url.searchParams.get('token') : null);
     if (given !== token) return json(res, 403, { error: 'This needs the hub\'s token.' });
     if (p === '/hub/api/folders') {
@@ -286,6 +353,11 @@ async function handle(req, res) {
       return json(res, 200, listFolders(env));
     }
     if (!m) return json(res, 404, { error: 'The hub has nothing at this address.' });
+    if (m[2] && (m[2] === 'screen' || m[2] === 'history') && m[1]) {
+      if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });
+      if (!projectExists(m[1])) return json(res, 404, { error: noProject(m[1]) });
+      return m[2] === 'screen' ? openScreen(req, res, m[1]) : historyRoute(res, m[1], url);
+    }
     if (m[2] && !events) return writeRoute(req, res, m[1], m[2]);
     if (!m[1] && req.method === 'POST') return createRoute(req, res);
     if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });
