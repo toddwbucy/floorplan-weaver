@@ -24,7 +24,15 @@ systemctl --user daemon-reload
 systemctl --user enable --now floorplan-weaver-hub
 ```
 
-Then open `http://127.0.0.1:4370/`. To see what it says, run `journalctl --user -u floorplan-weaver-hub`. To stop it, run `systemctl --user disable --now floorplan-weaver-hub`. Nothing in this repository installs or starts the unit for you.
+A user service starts with a short PATH (normally `/usr/local/bin:/usr/bin`). If `claude`, `gh` or `alacritty` are in `~/.local/bin` or a node version manager's folder, the hub does not find them: the chat and the pull request reads then say the program is missing. Fix it in either of two ways. Remove the `#` on the `Environment=PATH=` line in the unit and list the folders that hold them, or point the hub at each program with the `FLOORPLAN_CLAUDE`, `FLOORPLAN_GH` and `FLOORPLAN_ALACRITTY` settings (a full path each; add `Environment=FLOORPLAN_CLAUDE=/full/path/to/claude` lines to the unit). The hub looks the programs up once, when it starts, so restart it after a change.
+
+A user service runs only while you are logged in. To keep it running after you log out and from boot, run this once (it is your command to run; nothing here runs it):
+
+```bash
+loginctl enable-linger "$USER"
+```
+
+Then open `http://127.0.0.1:4370/`. If that port is taken, the hub takes the next free one, up to 19 higher. It prints the address it chose (`Hub: http://127.0.0.1:<port>`, in the journal for the service) and writes it as `url` in `server.json` in the state folder. To see what it says, run `journalctl --user -u floorplan-weaver-hub`. To stop it, run `systemctl --user disable --now floorplan-weaver-hub`. Nothing in this repository installs or starts the unit for you.
 
 ## Adding a project
 
@@ -56,7 +64,7 @@ The column is a chat with the project's own Claude Code, which the hub runs with
 
 ### Changing a plan from a terminal
 
-Inside a project folder, a Claude Code session or you can run:
+Inside a project folder, a Claude Code session or you can run these. The hub must be running, because they talk to it:
 
 ```bash
 node hub/propose.mjs show
