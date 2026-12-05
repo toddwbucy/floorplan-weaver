@@ -15,7 +15,7 @@ const args = parseArgs(process.argv.slice(2));
 const root = path.resolve(args._[0] || '.');
 // unattended: nobody is there to look, so start nothing and open nothing
 if (unattendedMode(args)) {
-  console.log('Unattended mode: not starting the map\'s server or opening a browser. The map is floorplan/index.html; to look around in it with Ask, run node floorplan/serve.mjs in the codebase.');
+  console.log('Unattended mode: not starting the map\'s server or opening a browser. The map is .floorplan_weaver/index.html; to look around in it with Ask, run node .floorplan_weaver/serve.mjs in the codebase.');
   process.exit(0);
 }
 const dir = mapDir(root);

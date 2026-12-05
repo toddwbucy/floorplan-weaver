@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { lib, shopApp, run, readGraph, readJson, cleanup } from './helpers.mjs';
+import { MAP_DIR, lib, shopApp, run, readGraph, readJson, cleanup } from './helpers.mjs';
 
 const { detectAgent, cliLabel } = await lib('agent.mjs');
 
@@ -43,7 +43,7 @@ test('a map built under Claude Code records it, and adds the CLAUDE.local.md not
     assert.equal(readGraph(root).meta.agent, 'claude');
     assert.ok(!fs.existsSync(notes), 'no CLAUDE.local.md until the user says yes');
     run('build.mjs', root, '--agent', 'claude', '--claude-md');
-    assert.match(fs.readFileSync(notes, 'utf8'), /floorplan\/query\.mjs/);
+    assert.match(fs.readFileSync(notes, 'utf8'), /\.floorplan_weaver\/query\.mjs/);
   } finally { cleanup(root); }
 });
 
@@ -56,7 +56,7 @@ test('a CLAUDE.local.md note that already exists is kept current, and the opt-ou
     run('build.mjs', root, '--agent', 'claude');
     const text = fs.readFileSync(notes, 'utf8');
     assert.match(text, /^my notes/);
-    assert.match(text, /floorplan\/query\.mjs/);
+    assert.match(text, /\.floorplan_weaver\/query\.mjs/);
     assert.doesNotMatch(text, /\nold\n/);
     fs.writeFileSync(notes, 'my notes\n<!-- floorplan:off -->\n');
     assert.match(run('build.mjs', root, '--agent', 'claude', '--claude-md'), /CLAUDE\.LOCAL\.MD {2}skipped \(opted out\)/);
@@ -69,9 +69,9 @@ test('the copy for the Claude app always says Claude, whoever built the map', ()
   try {
     run('scan.mjs', root);
     run('build.mjs', root, '--agent', 'codex', '--artifact', '--no-claude-md');
-    const html = fs.readFileSync(path.join(root, 'floorplan', 'artifact.html'), 'utf8');
+    const html = fs.readFileSync(path.join(root, MAP_DIR, 'artifact.html'), 'utf8');
     assert.match(html, /"agent":"claude"/);
-    assert.equal(readJson(path.join(root, 'floorplan', 'graph.json')).meta.agent, 'codex');
+    assert.equal(readJson(path.join(root, MAP_DIR, 'graph.json')).meta.agent, 'codex');
   } finally { cleanup(root); }
 });
 

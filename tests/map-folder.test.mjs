@@ -1,0 +1,174 @@
+// The map folder: every map this fork makes goes into .floorplan_weaver/ at the chosen folder, never floorplan/.
+// It is kept out of git two ways, and neither touches a tracked file: the folder's own .gitignore ignores
+// everything in it, and when the chosen folder is inside a git repository, /.floorplan_weaver/ is added to that
+// clone's private .git/info/exclude (unless git already ignores it, and never in unattended runs). An old
+// floorplan/ map has its inputs copied over once, and is left where it is.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { SKILL, lib, makeProject, shopApp, run, readJson, writeJson, cleanup } from './helpers.mjs';
+
+const MAP = '.floorplan_weaver';
+const LINE = '/.floorplan_weaver/';
+const ARCH = { project: { name: 'Tiny' }, nodes: [{ id: 'app', label: 'App', kind: 'service', paths: ['app/**'] }] };
+const TINY = { 'app/index.js': 'export const x = 1;\n' };
+
+const git = (dir, ...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const commitAll = (dir) => { git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'start'); };
+const excludeFile = (dir) => path.resolve(dir, git(dir, 'rev-parse', '--git-path', 'info/exclude').trim());
+const readExclude = (dir) => (fs.existsSync(excludeFile(dir)) ? fs.readFileSync(excludeFile(dir), 'utf8') : '');
+const countLine = (text) => text.split(/\r?\n/).filter((l) => l === LINE).length;
+/** scan + build, with extra environment (FLOORPLAN_UNATTENDED=1). Returns what build printed. */
+function scanAndBuildEnv(root, env = {}) {
+  const opts = { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, ...env } };
+  execFileSync(process.execPath, [path.join(SKILL, 'scripts', 'scan.mjs'), root], opts);
+  return execFileSync(process.execPath, [path.join(SKILL, 'scripts', 'build.mjs'), root, '--no-claude-md'], opts);
+}
+/** A sample that is a git repository itself, its files committed. */
+function gitSample(extra = {}) {
+  const p = makeProject({ ...TINY, ...extra }, { repos: ['.'] });
+  commitAll(p);
+  writeJson(path.join(p, MAP, 'architecture.json'), ARCH);
+  return p;
+}
+
+test('the folder name is one constant: .floorplan_weaver', async () => {
+  const { MAP_DIR } = await lib('common.mjs');
+  assert.equal(MAP_DIR, MAP);
+});
+
+test('a scanned and built sample has .floorplan_weaver/index.html and no floorplan/', () => {
+  const p = makeProject(TINY);
+  try {
+    writeJson(path.join(p, MAP, 'architecture.json'), ARCH);
+    const out = scanAndBuildEnv(p);
+    assert.ok(fs.existsSync(path.join(p, MAP, 'index.html')), 'the map is in .floorplan_weaver/');
+    assert.ok(fs.existsSync(path.join(p, MAP, 'graph.json')));
+    assert.ok(!fs.existsSync(path.join(p, 'floorplan')), 'floorplan/ is never written');
+    assert.match(out, /wrote \.floorplan_weaver[\\/]index\.html/);
+  } finally { cleanup(p); }
+});
+
+test('.floorplan_weaver/.gitignore ignores everything in the folder, itself included', () => {
+  const p = makeProject(TINY);
+  try {
+    writeJson(path.join(p, MAP, 'architecture.json'), ARCH);
+    scanAndBuildEnv(p);
+    const lines = fs.readFileSync(path.join(p, MAP, '.gitignore'), 'utf8').split('\n').filter((l) => l && !l.startsWith('#'));
+    assert.deepEqual(lines, ['*']);
+  } finally { cleanup(p); }
+});
+
+test('outside git, a second scan does not map the .floorplan_weaver/ folder', () => {
+  const p = makeProject(TINY);
+  try {
+    writeJson(path.join(p, MAP, 'architecture.json'), ARCH);
+    scanAndBuildEnv(p);
+    run('scan.mjs', p);
+    const scan = readJson(path.join(p, MAP, '.cache', 'scan.json'));
+    const paths = scan.files.map((f) => f.path);
+    assert.ok(paths.includes('app/index.js'));
+    assert.deepEqual(paths.filter((f) => f.includes(MAP)), []);
+  } finally { cleanup(p); }
+});
+
+test('in a git sample the exclude file gains /.floorplan_weaver/ once over two builds, and git status stays clean', () => {
+  const p = gitSample();
+  try {
+    const out = scanAndBuildEnv(p);
+    assert.match(out, /GIT {2}\.floorplan_weaver\/ ignored locally via \.git\/info\/exclude/);
+    scanAndBuildEnv(p);
+    assert.equal(countLine(readExclude(p)), 1, readExclude(p));
+    assert.equal(git(p, 'status', '--porcelain'), '');
+    assert.equal(git(p, 'diff', '--stat', 'HEAD'), '', 'no tracked file changed');
+  } finally { cleanup(p); }
+});
+
+test('a sample whose .gitignore already lists the folder gets no exclude line', () => {
+  const p = gitSample({ '.gitignore': '.floorplan_weaver/\n' });
+  try {
+    const before = readExclude(p);
+    const out = scanAndBuildEnv(p);
+    assert.equal(readExclude(p), before);
+    assert.match(out, /GIT {2}\.floorplan_weaver\/ already ignored/);
+    assert.equal(fs.readFileSync(path.join(p, '.gitignore'), 'utf8'), '.floorplan_weaver/\n', '.gitignore untouched');
+  } finally { cleanup(p); }
+});
+
+test('with FLOORPLAN_UNATTENDED=1 the exclude file is unchanged', () => {
+  const p = gitSample();
+  try {
+    const before = readExclude(p);
+    scanAndBuildEnv(p, { FLOORPLAN_UNATTENDED: '1' });
+    assert.equal(readExclude(p), before);
+    assert.ok(fs.existsSync(path.join(p, MAP, 'index.html')));
+    assert.equal(git(p, 'status', '--porcelain'), '', 'the folder hides itself anyway');
+  } finally { cleanup(p); }
+});
+
+test('a folder holding two git repositories (not itself one) gets the map, and neither inner exclude file changes', () => {
+  const p = shopApp();
+  try {
+    const before = ['shop-api', 'shop-web'].map((r) => readExclude(path.join(p, r)));
+    const out = run('scan.mjs', p) + run('build.mjs', p, '--no-claude-md');
+    assert.ok(fs.existsSync(path.join(p, MAP, 'index.html')));
+    assert.ok(!fs.existsSync(path.join(p, 'floorplan')));
+    assert.deepEqual(['shop-api', 'shop-web'].map((r) => readExclude(path.join(p, r))), before);
+    assert.match(out, /GIT {2}\.floorplan_weaver\/ .*not in a git repository/);
+    const scan = readJson(path.join(p, MAP, '.cache', 'scan.json'));
+    assert.deepEqual(scan.files.map((f) => f.path).filter((f) => f.includes(MAP)), []);
+  } finally { cleanup(p); }
+});
+
+test('a chosen folder inside a git repository adds the line with its own prefix, once', () => {
+  const p = makeProject({ 'sub/app/index.js': 'export const x = 1;\n' }, { repos: ['.'] });
+  try {
+    commitAll(p);
+    const sub = path.join(p, 'sub');
+    writeJson(path.join(sub, MAP, 'architecture.json'), ARCH);
+    scanAndBuildEnv(sub);
+    scanAndBuildEnv(sub);
+    const lines = readExclude(p).split(/\r?\n/).filter((l) => l.includes(MAP));
+    assert.deepEqual(lines, ['/sub/.floorplan_weaver/']);
+    assert.equal(git(p, 'status', '--porcelain'), '');
+  } finally { cleanup(p); }
+});
+
+test('an old floorplan/ map has its inputs copied into .floorplan_weaver/ once, and is left where it is', () => {
+  const p = makeProject(TINY);
+  try {
+    const old = path.join(p, 'floorplan');
+    writeJson(path.join(old, 'architecture.json'), ARCH);
+    writeJson(path.join(old, 'descriptions', 'app.json'), { files: { 'app/index.js': { name: 'Start', description: 'Starts the app.' } } });
+    writeJson(path.join(old, 'custom-flows.json'), { flows: [] });
+    const out = scanAndBuildEnv(p);
+    assert.deepEqual(readJson(path.join(p, MAP, 'architecture.json')), ARCH, 'architecture carried over');
+    assert.deepEqual(readJson(path.join(p, MAP, 'descriptions', 'app.json')), readJson(path.join(old, 'descriptions', 'app.json')));
+    assert.ok(fs.existsSync(path.join(p, MAP, 'custom-flows.json')));
+    assert.ok(fs.existsSync(path.join(p, MAP, 'index.html')));
+    assert.ok(fs.existsSync(path.join(old, 'architecture.json')), 'the old floorplan/ is still there');
+    assert.ok(!fs.existsSync(path.join(old, 'index.html')), 'nothing new is written into floorplan/');
+    assert.match(out, /floorplan\/ .*can be deleted/);
+    // an edited architecture.json in the new folder is never copied over again
+    const edited = { ...ARCH, project: { name: 'Edited' } };
+    writeJson(path.join(p, MAP, 'architecture.json'), edited);
+    scanAndBuildEnv(p);
+    assert.deepEqual(readJson(path.join(p, MAP, 'architecture.json')), edited);
+  } finally { cleanup(p); }
+});
+
+test('in a linked git worktree the line goes into the shared exclude file, once', () => {
+  const p = gitSample();
+  const wt = `${p}-wt`;
+  try {
+    git(p, 'worktree', 'add', '-q', wt);
+    writeJson(path.join(wt, MAP, 'architecture.json'), ARCH);
+    scanAndBuildEnv(wt);
+    scanAndBuildEnv(wt);
+    assert.equal(excludeFile(wt), excludeFile(p), 'git names the shared exclude file');
+    assert.equal(countLine(readExclude(p)), 1, readExclude(p));
+    assert.equal(git(wt, 'status', '--porcelain'), '');
+  } finally { cleanup(wt); cleanup(p); }
+});

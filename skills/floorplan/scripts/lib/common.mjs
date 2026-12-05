@@ -127,11 +127,25 @@ export const HARD_IGNORE_DIRS = new Set([
   '.parcel-cache', '.gradle', '.idea',
 ]);
 
-/** The folder the map lives in, at the codebase root. Maps made before the rename used show-code/. */
-export const MAP_DIR = 'floorplan';
+/**
+ * The folder the map lives in, at the chosen folder (the codebase root). This fork's own name, so it never
+ * writes the original plugin's floorplan/. Maps made before used floorplan/, and before that show-code/.
+ */
+export const MAP_DIR = '.floorplan_weaver';
+export const UPSTREAM_MAP_DIR = 'floorplan';
 export const LEGACY_MAP_DIR = 'show-code';
+/** Folders older maps lived in, newest first. They are read from once and never written, moved or deleted. */
+export const OLD_MAP_DIRS = [UPSTREAM_MAP_DIR, LEGACY_MAP_DIR];
 /** True for a folder holding a map, so a project's own folder that happens to be called "floorplan" isn't taken for one. */
 export const isMapDir = (d) => ['architecture.json', 'plan.json', 'graph.json', '.cache'].some((f) => fs.existsSync(path.join(d, f)));
+/** The first old map folder (floorplan/, then show-code/) at root, by name, or null. */
+export const oldMapDir = (root) => OLD_MAP_DIRS.find((n) => isMapDir(path.join(root, n))) || null;
+/**
+ * What an old map holds that someone or a model wrote, so no description work is lost: the architecture,
+ * a blueprint's plan, the descriptions and their worksheets, flows, recent work and dismissed Health issues.
+ * graph.json comes too, so an update (refresh.mjs) can compare against the last build.
+ */
+const OLD_MAP_INPUTS = ['architecture.json', 'plan.json', 'descriptions', path.join('.cache', 'worksheets'), 'custom-flows.json', 'recent-work.json', 'health-dismissed.json', 'graph.json'];
 /**
  * Keeps the map folder out of git: its own .gitignore ignores everything in it, itself included, so
  * nothing in the project's tracked files changes. Returns a warning when git already tracks files
@@ -149,18 +163,68 @@ export function keepOutOfGit(dir) {
 }
 
 /**
- * The map folder for a codebase root. Moves an old show-code/ map into place unless migrate is false,
- * or in unattended mode, which never writes outside the map folder.
+ * Adds `name` (a file at root, or a folder when it ends in /) to the enclosing repository's private ignore
+ * list, the clone's .git/info/exclude, unless git already ignores it. The repository's own .gitignore and
+ * other tracked files are never touched. In a linked worktree, git names the shared exclude file. Returns
+ * what happened, in plain words.
  */
-export function mapDir(root, { migrate = !isUnattended() } = {}) {
+export function excludeLocally(root, name, { comment = 'added by Floorplan', committed = `${name} is committed in this repo` } = {}) {
+  const bare = name.replace(/\/$/, '');
+  if (git(root, ['rev-parse', '--is-inside-work-tree']) !== 'true') return 'not in a git repository';
+  if (git(root, ['ls-files', '--', bare])) return committed;
+  // the bare name: with a trailing slash, git counts a folder whose own .gitignore says * as ignored itself
+  if (git(root, ['check-ignore', '-q', bare]) !== null) return 'already ignored';
+  const prefix = git(root, ['rev-parse', '--show-prefix']) || '';
+  const excl = git(root, ['rev-parse', '--git-path', 'info/exclude']);
+  if (!excl) return 'could not find .git/info/exclude';
+  const file = path.resolve(root, excl);
+  const line = '/' + toPosix(prefix) + name;
+  let cur = '';
+  try { cur = fs.readFileSync(file, 'utf8'); } catch {}
+  if (!cur.split(/\r?\n/).includes(line)) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, cur.replace(/\s*$/, cur.trim() ? '\n' : '') + `# ${comment}\n${line}\n`);
+  }
+  return 'ignored locally via .git/info/exclude';
+}
+
+/**
+ * Adds /.floorplan_weaver/ to the private ignore list of the git repository the chosen folder is in, as a
+ * second guard next to the folder's own .gitignore. A folder that only holds repositories (and is not one)
+ * gets nothing: the inner repositories never see the map. Unattended runs write nothing outside the map
+ * folder, so they skip it.
+ */
+export function excludeMapDir(root) {
+  if (isUnattended()) return 'kept out of git by its own .gitignore (unattended runs leave .git/info/exclude alone)';
+  const said = excludeLocally(root, MAP_DIR + '/', { comment: 'Floorplan Weaver maps (added by Floorplan)', committed: `files in ${MAP_DIR}/ are committed in this repo` });
+  return said === 'not in a git repository' ? 'kept out of git by its own .gitignore (not in a git repository)' : said;
+}
+
+/** Copies a file, or a folder's files and subfolders, keeping anything already at the destination. Links are skipped. */
+function copyMissing(from, to) {
+  let st;
+  try { st = fs.lstatSync(from); } catch { return; }
+  if (st.isDirectory()) { for (const n of fs.readdirSync(from)) copyMissing(path.join(from, n), path.join(to, n)); return; }
+  if (!st.isFile() || fs.existsSync(to)) return;
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.writeFileSync(to, fs.readFileSync(from));
+}
+
+/**
+ * The map folder for a codebase root. On the first run into it, an old map's inputs (floorplan/, or an
+ * older show-code/) are copied over unless migrate is false; the old folder is left as it is. The copy
+ * writes only inside the map folder, so unattended runs make it too.
+ */
+export function mapDir(root, { migrate = true } = {}) {
   const dir = path.join(root, MAP_DIR);
-  const old = path.join(root, LEGACY_MAP_DIR);
-  if (migrate && !fs.existsSync(dir) && isMapDir(old)) {
-    fs.renameSync(old, dir);
-    console.error(`(moved the existing map from ${LEGACY_MAP_DIR}/ to ${MAP_DIR}/)`);
+  const oldName = migrate && !isMapDir(dir) ? oldMapDir(root) : null;
+  if (oldName) {
+    const old = path.join(root, oldName);
+    for (const f of OLD_MAP_INPUTS) copyMissing(path.join(old, f), path.join(dir, f));
+    console.error(`(copied the existing map's own files from ${oldName}/ to ${MAP_DIR}/; ${oldName}/ is left as it is)`);
   }
   if (fs.existsSync(dir) && !isMapDir(dir) && fs.readdirSync(dir).length) {
-    console.error(`✗ ${MAP_DIR}/ already exists here and isn't a map (it's part of the project). Pass --out <folder> to put the map somewhere else.`);
+    console.error(`✗ ${MAP_DIR}/ already exists here and isn't a map. Pass --out <folder> to put the map somewhere else.`);
     process.exit(1);
   }
   return dir;
@@ -275,7 +339,7 @@ export function discover(root, { includeWorktrees = false, maxLooseFiles = 5000 
       if (e.isSymbolicLink()) continue;
       if (e.isDirectory()) {
         if (WALK_IGNORE_DIRS.has(e.name) || (e.name.startsWith('.') && e.name !== '.github')) {
-          if (!['.git', 'node_modules', '__pycache__'].includes(e.name)) skipped.push({ path: rel(root, abs), reason: 'ignored directory' });
+          if (!['.git', 'node_modules', '__pycache__', MAP_DIR].includes(e.name)) skipped.push({ path: rel(root, abs), reason: 'ignored directory' });
           continue;
         }
         walk(abs, depth + 1);

@@ -6,10 +6,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { shopApp, scanAndBuild, cleanup } from './helpers.mjs';
+import { MAP_DIR, shopApp, scanAndBuild, cleanup } from './helpers.mjs';
 
 let root, html;
-before(() => { root = shopApp(); scanAndBuild(root); html = fs.readFileSync(path.join(root, 'floorplan', 'index.html'), 'utf8'); });
+before(() => { root = shopApp(); scanAndBuild(root); html = fs.readFileSync(path.join(root, MAP_DIR, 'index.html'), 'utf8'); });
 after(() => cleanup(root));
 
 /** The CSS inside every @media block of the page with this exact condition, joined (a page can have several with the same condition). */

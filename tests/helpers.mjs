@@ -11,6 +11,10 @@ export const SKILL = path.join(REPO, 'skills', 'floorplan');
 export const lib = (name) => import(new URL(`../skills/floorplan/scripts/lib/${name}`, import.meta.url));
 /** import() of a module by its path on disk, as a file:// address: Windows refuses a path like C:\... in import(). */
 export const importFile = (file) => import(pathToFileURL(file).href);
+/** The map folder's name (.floorplan_weaver), from the one constant the scripts use. */
+export const { MAP_DIR } = await lib('common.mjs');
+/** A path inside a project's map folder: mapPath(root, 'graph.json'). */
+export const mapPath = (root, ...parts) => path.join(root, MAP_DIR, ...parts);
 
 /**
  * Writes `files` ({ 'relative/path': 'contents' }) into a new temp folder. Each folder in `repos`
@@ -23,7 +27,7 @@ export function makeProject(files, { repos = [], arch } = {}) {
     fs.writeFileSync(path.join(root, p), src);
   }
   for (const r of repos) execFileSync('git', ['init', '-q', path.join(root, r)]);
-  if (arch) writeJson(path.join(root, 'floorplan', 'architecture.json'), arch);
+  if (arch) writeJson(mapPath(root, 'architecture.json'), arch);
   return root;
 }
 
@@ -39,7 +43,7 @@ export function scanAndBuild(root) {
 
 export const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 export const writeJson = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(data, null, 2)); };
-export const readGraph = (root) => readJson(path.join(root, 'floorplan', 'graph.json'));
+export const readGraph = (root) => readJson(mapPath(root, 'graph.json'));
 export const cleanup = (root) => fs.rmSync(root, { recursive: true, force: true });
 
 /** Every file under a folder, as { path, text }. */

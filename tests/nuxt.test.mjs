@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { lib, makeProject, run, scanAndBuild, readGraph, readJson, cleanup } from './helpers.mjs';
+import { MAP_DIR, lib, makeProject, run, scanAndBuild, readGraph, readJson, cleanup } from './helpers.mjs';
 
 const { componentName } = await lib('nuxt.mjs');
 
@@ -82,7 +82,7 @@ function nuxtApp({ generated = false } = {}) {
   return makeProject(files, { arch: { project: { name: 'Teams', summary: 'A sample Nuxt app.' }, nodes: [{ id: 'web', label: 'Website', kind: 'ui', summary: 'The website.', paths: ['app/**', 'nuxt.config.ts'] }, { id: 'api', label: 'Server', kind: 'service', summary: 'The server.', paths: ['server/**'] }] } });
 }
 
-const scanOf = (root) => readJson(path.join(root, 'floorplan', '.cache', 'scan.json'));
+const scanOf = (root) => readJson(path.join(root, MAP_DIR, '.cache', 'scan.json'));
 const linksFrom = (scan, from) => scan.edges.filter((e) => e.from === from).map((e) => `${e.to} ${(e.names || []).join(',')}`).sort();
 
 test('Nuxt components are named the way Nuxt names them', () => {

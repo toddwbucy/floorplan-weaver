@@ -5,7 +5,7 @@
 // blueprint | map, plus the text as "text".
 import fs from 'node:fs';
 import path from 'node:path';
-import { git, mapDir, LEGACY_MAP_DIR, isMapDir, parseArgs, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
+import { git, mapDir, MAP_DIR, oldMapDir, isMapDir, parseArgs, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 unattendedMode(args);
@@ -14,10 +14,11 @@ const data = { schema: SCHEMA, ok: true, state: 'none', legacy: false };
 const lines = [];
 try {
   const root = path.resolve(args._[0] || '.');
-  const legacy = !fs.existsSync(path.join(root, 'floorplan')) && isMapDir(path.join(root, LEGACY_MAP_DIR));
+  const oldName = isMapDir(path.join(root, MAP_DIR)) ? null : oldMapDir(root);
+  const legacy = !!oldName;
   data.legacy = legacy;
-  if (legacy) lines.push(`(a map from before the rename is in ${LEGACY_MAP_DIR}/; the next scan, build or refresh moves it to floorplan/)`);
-  const dir = legacy ? path.join(root, LEGACY_MAP_DIR) : mapDir(root, { migrate: false });
+  if (legacy) lines.push(`(a map from before the move is in ${oldName}/; the next scan, build or refresh copies its own files into ${MAP_DIR}/ and leaves ${oldName}/ as it is)`);
+  const dir = legacy ? path.join(root, oldName) : mapDir(root, { migrate: false });
   const graphFile = path.join(dir, 'graph.json');
   const hasArch = fs.existsSync(path.join(dir, 'architecture.json'));
   if (!fs.existsSync(graphFile)) {
@@ -29,7 +30,7 @@ try {
     Object.assign(data, { builtAt: g.meta.generatedAt, files: g.meta.counts.files, nodes: g.nodes.length, agent: g.meta.agent || null });
     if (g.meta.blueprint) {
       data.state = 'blueprint';
-      lines.push(`a blueprint (planned, not built${g.meta.blueprint.source ? `, from ${g.meta.blueprint.source}` : ''}) built ${g.meta.generatedAt}: ${g.meta.counts.files} planned files, ${g.nodes.length} nodes.\nTo change the plan, edit floorplan/plan.json and architecture.json, then run refresh.mjs (it redraws from plan.json). If the code now exists and the user wants a map of it, run refresh.mjs --from-code.`);
+      lines.push(`a blueprint (planned, not built${g.meta.blueprint.source ? `, from ${g.meta.blueprint.source}` : ''}) built ${g.meta.generatedAt}: ${g.meta.counts.files} planned files, ${g.nodes.length} nodes.\nTo change the plan, edit ${MAP_DIR}/plan.json and architecture.json, then run refresh.mjs (it redraws from plan.json). If the code now exists and the user wants a map of it, run refresh.mjs --from-code.`);
     } else {
       data.state = 'map';
       data.repos = [];

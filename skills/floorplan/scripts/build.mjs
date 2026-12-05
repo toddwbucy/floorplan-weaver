@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// floorplan builder: validate floorplan/architecture.json against the scan, assign every file to a
-// node, attach import/HTTP/external edges, and write floorplan/graph.json + floorplan/index.html.
+// floorplan builder: validate .floorplan_weaver/architecture.json against the scan, assign every file to a
+// node, attach import/HTTP/external edges, and write .floorplan_weaver/graph.json + .floorplan_weaver/index.html.
 //
 // usage: node build.mjs [root] [--arch <file>] [--scan <file>] [--out <dir>] [--check] [--json] [--unattended]
 //
@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compileGlob, globProblem, parseArgs, fmtNum, mapDir, keepOutOfGit, toPosix, unattendedMode, printJson, readJsonFile, notMapped } from './lib/common.mjs';
+import { compileGlob, globProblem, parseArgs, fmtNum, mapDir, MAP_DIR, oldMapDir, keepOutOfGit, excludeMapDir, toPosix, unattendedMode, printJson, readJsonFile, notMapped } from './lib/common.mjs';
 import { fallbackFileName, fallbackRouteName, routeKey, jargonIn } from './lib/names.mjs';
 import { buildHealth, withDismissed, dismissalFor, maskSecrets } from './lib/health.mjs';
 import { scriptJson, scriptCode, withPolicy, editorTemplate } from '../assets/page-safety.mjs';
@@ -42,6 +42,8 @@ const unattended = unattendedMode(args);
 const agent = detectAgent(args);
 const root = path.resolve(args._[0] || '.');
 const outDir = path.resolve(args.out || mapDir(root));
+// the map is in the usual place (.floorplan_weaver/ at the chosen folder), not a folder given with --out
+const defaultOut = outDir === path.resolve(root, MAP_DIR);
 const archFile = path.resolve(args.arch || path.join(outDir, 'architecture.json'));
 const scanFile = path.resolve(args.scan || path.join(outDir, '.cache', 'scan.json'));
 
@@ -349,7 +351,7 @@ if (arch.tour !== undefined) {
   });
 }
 // "Recent work": what Claude just changed, per task, framed against what the user asked for
-// (floorplan/recent-work.json, rewritten on every make/update). Stale refs are warnings, never errors.
+// (.floorplan_weaver/recent-work.json, rewritten on every make/update). Stale refs are warnings, never errors.
 let outRecent = null;
 const recentFile = path.join(outDir, 'recent-work.json');
 if (fs.existsSync(recentFile)) {
@@ -393,7 +395,7 @@ annotations.forEach((a, i) => {
 });
 for (const ep of arch.project?.entrypoints || []) if (!includedSet.has(ep)) warn(`project.entrypoints "${ep}" is not an included file`);
 
-// ---------- names + descriptions (floorplan/descriptions/*.json) ----------
+// ---------- names + descriptions (.floorplan_weaver/descriptions/*.json) ----------
 const descDir = path.join(outDir, 'descriptions');
 const fileDesc = new Map(), routeDesc = new Map();
 const routeKeys = new Set(routesIn.map(routeKey));
@@ -615,6 +617,8 @@ if (graph.health?.issues && fs.existsSync(dismissedFile)) {
 }
 fs.mkdirSync(outDir, { recursive: true });
 const trackedWarning = keepOutOfGit(outDir);
+// a second guard for the usual folder: a line in the clone's private .git/info/exclude (never in unattended runs)
+const gitExclude = defaultOut ? excludeMapDir(root) : null;
 fs.writeFileSync(path.join(outDir, 'graph.json'), JSON.stringify(graph, null, 0));
 
 const template = fs.readFileSync(path.join(SKILL_DIR, 'assets', 'viewer.html'), 'utf8');
@@ -691,10 +695,13 @@ report.push(graph.recent
 if (agent === 'codex') report.push('AGENT  Codex: questions on the map run through Codex');
 if (agent === 'none') report.push("AGENT  none: made without an agent session, so the map's prompts don't name one");
 let claudeNote = null;
-if (scan.blueprint) report.push('BLUEPRINT  planned, not built yet: drawn from floorplan/plan.json');
+if (scan.blueprint) report.push(`BLUEPRINT  planned, not built yet: drawn from ${MAP_DIR}/plan.json`);
 else if (unattended) report.push(`CLAUDE.LOCAL.MD  ${claudeNote = 'left alone (unattended mode writes only inside the map folder)'}`);
 else if (agent === 'claude' && !args['no-claude-md']) report.push(`CLAUDE.LOCAL.MD  ${claudeNote = writeClaudeMd(root, outDir, { add: !!args['claude-md'] })}`);
-report.push(trackedWarning ? `GIT  ! ${trackedWarning}` : 'GIT  floorplan/ is kept out of git (it ignores itself)');
+report.push(trackedWarning ? `GIT  ! ${trackedWarning}` : `GIT  ${toPosix(path.relative(root, outDir)) || '.'}/ ${gitExclude || 'is kept out of git (it ignores itself)'}`);
+// an old map (the original plugin's floorplan/, or show-code/) was copied over and is no longer used
+const oldName = defaultOut ? oldMapDir(root) : null;
+if (oldName) report.push(`OLD MAP  ${oldName}/ is from before maps moved to ${MAP_DIR}/; its own files were copied here, so ${oldName}/ is no longer used and can be deleted`);
 report.push('');
 report.push(`✓ wrote ${path.relative(root, path.join(outDir, 'index.html'))} (${fmtNum(Math.round(html.length / 1024))} KB) and graph.json`);
 if (pct > 10) report.push(`  Unassigned is ${pct.toFixed(0)}%: add nodes or globs for the directories above (or "ignore" them) and rebuild.`);
@@ -709,7 +716,7 @@ else {
     } : null,
     screens: graph.screens?.length || 0,
     recentWork: { cards: graph.recent?.items.length || 0, tasks: graph.recent?.tasks.length || 0, file: fs.existsSync(recentFile) },
-    notes: { claudeLocalMd: claudeNote, git: trackedWarning || null },
+    notes: { claudeLocalMd: claudeNote, git: trackedWarning || null, gitExclude, oldMap: oldName ? `${oldName}/` : null },
     // files written in the map folder; anything outside it is described in notes.claudeLocalMd (never in unattended mode)
     wrote: [
       path.join(outDir, '.gitignore'), path.join(outDir, 'graph.json'), path.join(outDir, 'index.html'),

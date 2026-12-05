@@ -17,7 +17,7 @@
   const ISSUES_URL = null;
 
   // ---------- "not a problem" ----------
-  // Saved by serve.mjs to floorplan/health-dismissed.json (build folds it into graph.health.dismissed);
+  // Saved by serve.mjs to .floorplan_weaver/health-dismissed.json (build folds it into graph.health.dismissed);
   // a map opened without the server keeps them in this browser. A dismissal covers the issue as it was: it
   // shows again if it gets more or less serious or finds something new in a file (counted per file, so an
   // edit higher up doesn't bring it back; the same rule as dismissalFor in lib/health.mjs).

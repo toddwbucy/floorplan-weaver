@@ -61,7 +61,7 @@ test('Fastify object-form endpoints match real website calls through scan', () =
   });
   try {
     run('scan.mjs', root);
-    const scan = readJson(path.join(root, 'floorplan/.cache/scan.json'));
+    const scan = readJson(path.join(root, '.floorplan_weaver/.cache/scan.json'));
     assert.ok(scan.routes.some((x) => x.path === '/api/v1/invites/accept' && x.method === 'POST'));
     assert.ok(scan.http.some((x) => x.from === 'web/src/api.ts' && x.to === 'api/src/app.ts'));
   } finally { cleanup(root); }

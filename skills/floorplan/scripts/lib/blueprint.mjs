@@ -1,6 +1,6 @@
 // Blueprints: a floorplan of a system that hasn't been built yet, planned from a PRD or a description.
 //
-// planToScan(plan, root) — turns floorplan/plan.json (the planned files, endpoints and calls, written by
+// planToScan(plan, root) — turns .floorplan_weaver/plan.json (the planned files, endpoints and calls, written by
 //                          the agent) into the same scan.json shape scan.mjs writes for real code, so
 //                          build.mjs and the viewer work unchanged. Returns { scan, errors, warnings }.
 // buildPlanHealth(ctx)   — called by build.mjs instead of buildHealth for a blueprint: a design review of
@@ -163,7 +163,7 @@ export function buildPlanHealth({ graph, scan }) {
     items: openWrites.slice(0, 24).map(({ i }) => 'r:' + i),
     notes: Object.fromEntries(openWrites.slice(0, 24).map(({ i }) => ['r:' + i, 'Planned as open to anyone, and changes data'])),
     locations: [],
-    fix: [`Design review of floorplan/plan.json: these planned endpoints change data and are marked "access": "public":`, ...openWrites.map(({ r }) => line(r)), ``, `For each one, tell me in plain words whether a stranger should really be able to use it. Where they shouldn't, change its access to "signed-in" (with "who" if only some users may) in plan.json. Where it must stay public (sign-in, sign-up, guest checkout), set "publicBecause" to why, including what limits abuse (rate limits, a CAPTCHA, email confirmation). Ask me if you're unsure.`, rebuild].join('\n'),
+    fix: [`Design review of .floorplan_weaver/plan.json: these planned endpoints change data and are marked "access": "public":`, ...openWrites.map(({ r }) => line(r)), ``, `For each one, tell me in plain words whether a stranger should really be able to use it. Where they shouldn't, change its access to "signed-in" (with "who" if only some users may) in plan.json. Where it must stay public (sign-in, sign-up, guest checkout), set "publicBecause" to why, including what limits abuse (rate limits, a CAPTCHA, email confirmation). Ask me if you're unsure.`, rebuild].join('\n'),
   });
   const unknown = routes.map((r, i) => ({ r, i })).filter(({ r }) => !accessOf(r));
   if (unknown.length) issues.push({
@@ -174,7 +174,7 @@ export function buildPlanHealth({ graph, scan }) {
     items: unknown.slice(0, 24).map(({ i }) => 'r:' + i),
     notes: Object.fromEntries(unknown.slice(0, 24).map(({ i }) => ['r:' + i, 'Who may use this isn’t decided'])),
     locations: [],
-    fix: [`Design review of floorplan/plan.json: these planned endpoints have no "access" set:`, ...unknown.map(({ r }) => line(r)), ``, `For each, choose who may use it: "public" (anyone), "signed-in" (plus "who" when only some users may, such as "managers of that location"), "team" (only the people who run the service), "webhook" (another company's service, which must prove it's them) or "internal" (only our own services). Base it on the PRD; ask me where the PRD doesn't say.`, rebuild].join('\n'),
+    fix: [`Design review of .floorplan_weaver/plan.json: these planned endpoints have no "access" set:`, ...unknown.map(({ r }) => line(r)), ``, `For each, choose who may use it: "public" (anyone), "signed-in" (plus "who" when only some users may, such as "managers of that location"), "team" (only the people who run the service), "webhook" (another company's service, which must prove it's them) or "internal" (only our own services). Base it on the PRD; ask me where the PRD doesn't say.`, rebuild].join('\n'),
   });
 
   // ---------- open questions from the PRD ----------
@@ -187,7 +187,7 @@ export function buildPlanHealth({ graph, scan }) {
       detail: 'The PRD doesn’t answer this, and the answer changes what gets built. Decide it before building the parts it touches.',
       items, notes: Object.fromEntries(items.map((id) => [id, 'Depends on an open question'])),
       locations: [],
-      fix: [`Open question in the blueprint (floorplan/plan.json): ${q.question}`, ``, `Explain the options to me in plain words, with what each would mean for the parts it touches${q.about.length ? ` (${q.about.join(', ')})` : ''}, and recommend one. After I decide, update plan.json and architecture.json to match and remove the question from plan.json's questions.`, rebuild].join('\n'),
+      fix: [`Open question in the blueprint (.floorplan_weaver/plan.json): ${q.question}`, ``, `Explain the options to me in plain words, with what each would mean for the parts it touches${q.about.length ? ` (${q.about.join(', ')})` : ''}, and recommend one. After I decide, update plan.json and architecture.json to match and remove the question from plan.json's questions.`, rebuild].join('\n'),
     });
   });
 
@@ -202,7 +202,7 @@ export function buildPlanHealth({ graph, scan }) {
     items: unusedRoutes.slice(0, 24).map(({ i }) => 'r:' + i),
     notes: Object.fromEntries(unusedRoutes.slice(0, 24).map(({ i }) => ['r:' + i, 'No planned caller'])),
     locations: [],
-    fix: [`Design review of floorplan/plan.json: nothing in the plan calls these endpoints:`, ...unusedRoutes.map(({ r }) => line(r)), ``, `For each, find which planned screen or service should call it and add it to that file's "calls", or tell me it isn't needed and remove it.`, rebuild].join('\n'),
+    fix: [`Design review of .floorplan_weaver/plan.json: nothing in the plan calls these endpoints:`, ...unusedRoutes.map(({ r }) => line(r)), ``, `For each, find which planned screen or service should call it and add it to that file's "calls", or tell me it isn't needed and remove it.`, rebuild].join('\n'),
   });
   const linked = new Set();
   for (const l of graph.links) { linked.add(l.a); linked.add(l.b); }
@@ -217,7 +217,7 @@ export function buildPlanHealth({ graph, scan }) {
     items: loose.slice(0, 24).map((f) => 'f:' + f.p),
     notes: Object.fromEntries(loose.slice(0, 24).map((f) => ['f:' + f.p, 'Not connected to anything in the plan'])),
     locations: [],
-    fix: [`Design review of floorplan/plan.json: these planned files aren't connected to anything:`, ...loose.map((f) => `- ${f.p}`), ``, `Add the missing "uses", "calls", "services" or "data" entries, or remove files that aren't needed.`, rebuild].join('\n'),
+    fix: [`Design review of .floorplan_weaver/plan.json: these planned files aren't connected to anything:`, ...loose.map((f) => `- ${f.p}`), ``, `Add the missing "uses", "calls", "services" or "data" entries, or remove files that aren't needed.`, rebuild].join('\n'),
   });
 
   const ORDER = { high: 0, medium: 1, low: 2 };

@@ -7,7 +7,7 @@
 //        node describe.mjs [root] --max-files 40   files per worksheet before splitting into parts
 //        node describe.mjs [root] --json           the index as one JSON object (floorplan/describe-result@1)
 //
-// Run build.mjs first: worksheets are generated from floorplan/graph.json.
+// Run build.mjs first: worksheets are generated from .floorplan_weaver/graph.json.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,8 +22,8 @@ const outDir = mapDir(root);
 const graphFile = path.join(outDir, 'graph.json');
 const SCHEMA = 'floorplan/describe-result@1';
 if (!fs.existsSync(graphFile)) {
-  if (args.json) await printJson({ schema: SCHEMA, ok: false, errors: ['No floorplan/graph.json. Run build.mjs first.'] }, 1);
-  console.error('✗ No floorplan/graph.json. Run build.mjs first.'); process.exit(1);
+  if (args.json) await printJson({ schema: SCHEMA, ok: false, errors: ['No .floorplan_weaver/graph.json. Run build.mjs first.'] }, 1);
+  console.error('✗ No .floorplan_weaver/graph.json. Run build.mjs first.'); process.exit(1);
 }
 const g = readJsonFile(graphFile);
 const maxFiles = Number(args['max-files']) || 40;
@@ -235,7 +235,7 @@ for (const [nid, list] of byNode) {
     out.push(`# Worksheet ${key}: ${n?.label || nid}${parts > 1 ? ` (part ${i + 1}/${parts})` : ''}`);
     out.push(`Audience: ${audience}. Write in ${STYLE}`);
     if (n?.summary) out.push(`Module: ${n.summary}`);
-    out.push(`Write to: floorplan/descriptions/${key}.json (a skeleton is already there; fill in every "description", improve every "name").`);
+    out.push(`Write to: .floorplan_weaver/descriptions/${key}.json (a skeleton is already there; fill in every "description", improve every "name").`);
     out.push('Entries marked REVIEW already have a description but their code changed: update name/description if the change matters, then delete the "review" field. Entries not listed here are fine; leave them alone.');
     // the code to quote: endpoints first (they're where placeholders hide), then very short files, within the cap
     const quotes = new Map(chunk.map((f) => [f.p, quotesFor(f)]));
@@ -315,8 +315,8 @@ if (args.json) {
   }, 0);
 }
 if (!index.length) { console.log('✓ Every file and route already has a description. Use --all to regenerate worksheets for everything.'); process.exit(0); }
-console.log(`${index.length} worksheet(s) in floorplan/.cache/worksheets/ covering ${totals.files} files and ${totals.routes} routes still to describe.`);
-console.log('Each has a matching skeleton in floorplan/descriptions/<key>.json. Fill those in, then run build.mjs.');
+console.log(`${index.length} worksheet(s) in .floorplan_weaver/.cache/worksheets/ covering ${totals.files} files and ${totals.routes} routes still to describe.`);
+console.log('Each has a matching skeleton in .floorplan_weaver/descriptions/<key>.json. Fill those in, then run build.mjs.');
 console.log(`Audience: ${audience}. Write in ${STYLE}\n`);
 console.log('key'.padEnd(34) + 'files'.padStart(6) + 'routes'.padStart(8) + 'loc'.padStart(8) + '  module');
 for (const w of index.sort((a, b) => b.files - a.files)) console.log(w.key.padEnd(34) + String(w.files).padStart(6) + String(w.routes).padStart(8) + fmtNum(w.loc).padStart(8) + '  ' + w.node);

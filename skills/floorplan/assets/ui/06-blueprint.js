@@ -61,7 +61,7 @@
     const inside = (x) => x === id || paths.has(x) || (x.startsWith('r:') && paths.has('f:' + SC.routes[+x.slice(2)]?.f)) || (SC.exists(x) && SC.chain(x).includes(id));
     const questions = (G.health?.issues || []).filter((q) => q.kind === 'question' && (q.items || []).some(inside)).map((q) => q.title);
     return [
-      `Build "${i.name}" from the ${G.project.name} blueprint: floorplan/plan.json and floorplan/architecture.json${BP.source ? `, planned from ${BP.source}` : ''}.`,
+      `Build "${i.name}" from the ${G.project.name} blueprint: .floorplan_weaver/plan.json and .floorplan_weaver/architecture.json${BP.source ? `, planned from ${BP.source}` : ''}.`,
       i.desc ? `\nWhat it's for: ${i.desc}` : '',
       BP.stack?.length ? `\nStack: ${BP.stack.join('; ')}.` : '',
       `\nFiles to create:`,

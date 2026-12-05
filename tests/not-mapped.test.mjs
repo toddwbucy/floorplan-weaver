@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { makeProject, run, readJson, writeJson, cleanup } from './helpers.mjs';
+import { MAP_DIR, makeProject, run, readJson, writeJson, cleanup } from './helpers.mjs';
 
 const arch = (extra = {}) => ({
   project: { name: 'Notes app' },
@@ -62,11 +62,11 @@ test('near miss: when every file is on the map, nothing is said', () => {
     assert.deepEqual(json.notMapped, { byCategory: {}, ignored: 0 });
     assert.doesNotMatch(json.report, /NOT MAPPED/);
     // and an architecture.json the scan can't read yet (it's being written) falls back to code only
-    fs.writeFileSync(path.join(root, 'floorplan', 'architecture.json'), '{ "include": ');
+    fs.writeFileSync(path.join(root, MAP_DIR, 'architecture.json'), '{ "include": ');
     fs.writeFileSync(path.join(root, 'README.md'), '# Notes\n');
     assert.match(line(run('scan.mjs', root)), /^NOT MAPPED {2}1 docs \(the map shows code files;/);
-    writeJson(path.join(root, 'floorplan', 'architecture.json'), arch({ include: ['code', 'docs'] }));
+    writeJson(path.join(root, MAP_DIR, 'architecture.json'), arch({ include: ['code', 'docs'] }));
     assert.equal(line(run('scan.mjs', root)), undefined);
-    assert.equal(readJson(path.join(root, 'floorplan', '.cache', 'scan.json')).files.length, 3);
+    assert.equal(readJson(path.join(root, MAP_DIR, '.cache', 'scan.json')).files.length, 3);
   } finally { cleanup(root); }
 });

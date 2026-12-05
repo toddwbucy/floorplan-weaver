@@ -25,7 +25,7 @@ const outDir = mapDir(root);
 const graphFile = path.join(outDir, 'graph.json');
 const archFile = path.join(outDir, 'architecture.json');
 if (!fs.existsSync(graphFile) || !fs.existsSync(archFile)) {
-  const msg = 'No existing map here (floorplan/graph.json + architecture.json). Do a full run instead.';
+  const msg = 'No existing map here (.floorplan_weaver/graph.json + architecture.json). Do a full run instead.';
   if (args.json) await printJson({ schema: SCHEMA, ok: false, map: false, errors: [msg], build: null, next: [{ code: 'first_map', text: msg }], report: msg }, unattended ? 1 : 0);
   console.log(msg);
   process.exit(unattended ? 1 : 0);
@@ -45,7 +45,7 @@ function runBuild(...extra) {
 // A blueprint is redrawn from plan.json, not from code. --from-code maps the real code instead
 // (plan.json is kept, so the blueprint can be drawn again with plan.mjs + build.mjs).
 if (old.meta?.blueprint && !args['from-code']) {
-  const next = 'This map is a blueprint, redrawn from floorplan/plan.json. Edit plan.json and architecture.json to change the plan. Once the code exists, run refresh.mjs --from-code for a map of the real code; plan.json stays.';
+  const next = 'This map is a blueprint, redrawn from .floorplan_weaver/plan.json. Edit plan.json and architecture.json to change the plan. Once the code exists, run refresh.mjs --from-code for a map of the real code; plan.json stays.';
   let planOut;
   try { planOut = execFileSync(node, [path.join(HERE, 'plan.mjs'), root], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }); }
   catch (e) {
@@ -234,7 +234,7 @@ else {
       fingerprints: !!before.values().next().value?.h,
     },
     newFilesByDirectory: [...byDir.entries()].sort((a, b) => b[1] - a[1]).map(([dir, files]) => ({ dir, files })),
-    changesFile: 'floorplan/.cache/changes.json',
+    changesFile: '.floorplan_weaver/.cache/changes.json',
     build: B,
     next: todo,
     report: L.join('\n'),

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { spawn, execFileSync } from 'node:child_process';
-import { SKILL, shopApp, run, readGraph, readJson, writeJson, cleanup } from './helpers.mjs';
+import { MAP_DIR, SKILL, shopApp, run, readGraph, readJson, writeJson, cleanup } from './helpers.mjs';
 
 const { editorTemplate, EDITOR_PRESETS, EDITOR_SCHEMES } = await import(new URL('../skills/floorplan/assets/page-safety.mjs', import.meta.url));
 
@@ -24,7 +24,7 @@ const fails = (fn) => { try { fn(); } catch (e) { return String(e.stdout || '') 
 function built(editor) {
   const root = shopApp();
   roots.push(root);
-  const file = path.join(root, 'floorplan', 'architecture.json');
+  const file = path.join(root, MAP_DIR, 'architecture.json');
   if (editor !== undefined) writeJson(file, { ...readJson(file), editor });
   run('scan.mjs', root);
   run('build.mjs', root, '--no-claude-md');
@@ -40,7 +40,7 @@ function pageLinks(html, G, server) {
   const ctx = { window: server ? { FLOORPLAN_SERVER: server } : {}, G, PLAN: !!G.meta.blueprint };
   return vm.runInNewContext(html.slice(a, b) + '\n;({ editorUrl, EDITOR, EDITOR_SCHEMES })', ctx);
 }
-const page = (root) => fs.readFileSync(path.join(root, 'floorplan', 'index.html'), 'utf8');
+const page = (root) => fs.readFileSync(path.join(root, MAP_DIR, 'index.html'), 'utf8');
 const rootPath = (root) => encodeURI(readGraph(root).meta.root.replace(/\\/g, '/'));
 
 test('editor settings: named editors and link templates in an editor\'s scheme are taken, anything else is named', () => {
@@ -115,7 +115,7 @@ test('a path that would break the link is encoded: query and fragment characters
 test('a hostile "editor" is a build error, and one put in the page some other way is never used', () => {
   const root = shopApp();
   roots.push(root);
-  const file = path.join(root, 'floorplan', 'architecture.json');
+  const file = path.join(root, MAP_DIR, 'architecture.json');
   run('scan.mjs', root);
   for (const bad of ['javascript:alert(document.domain)//{path}', 'https://example.com/?f={path}', 'data:text/html;base64,PHNjcmlwdD4={path}', 'vscode://file/{path}"><img src=x onerror=alert(1)>']) {
     writeJson(file, { ...readJson(file), editor: bad });
@@ -149,7 +149,7 @@ test('the page and page-safety.mjs allow the same editor schemes', () => {
 /** Starts the map's server with these arguments and environment; resolves { page } or { exit, out }. */
 function serve(root, args = [], env = {}) {
   const port = 20000 + Math.floor(Math.random() * 20000);
-  const s = spawn(process.execPath, [path.join(root, 'floorplan', 'serve.mjs'), '--port', String(port), '--no-open', ...args], {
+  const s = spawn(process.execPath, [path.join(root, MAP_DIR, 'serve.mjs'), '--port', String(port), '--no-open', ...args], {
     cwd: root, env: { ...process.env, FLOORPLAN_EDITOR: '', ...env }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   servers.push(s);
@@ -199,5 +199,5 @@ test('open.mjs names a bad --editor before starting anything', () => {
   const root = built(undefined);
   const out = fails(() => execFileSync(process.execPath, [path.join(SKILL, 'scripts', 'open.mjs'), root, '--no-open', '--editor=file:///{path}'], { encoding: 'utf8', stdio: 'pipe' }));
   assert.match(out, /--editor "file:\/\/\/\{path\}" starts with "file:"/);
-  assert.ok(!fs.existsSync(path.join(root, 'floorplan', '.cache', 'server.json')), 'no server was started');
+  assert.ok(!fs.existsSync(path.join(root, MAP_DIR, '.cache', 'server.json')), 'no server was started');
 });

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // floorplan scanner: discover every repo under a codebase root, list files, extract imports,
-// symbols and HTTP routes/calls, resolve them, and write floorplan/.cache/scan.json.
+// symbols and HTTP routes/calls, resolve them, and write .floorplan_weaver/.cache/scan.json.
 // Prints a compact summary meant to be read by Claude (the JSON itself can be large).
 //
 // usage: node scan.mjs [root] [--out <file>] [--include-worktrees] [--max-file-kb 2048] [--json] [--unattended]
@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { discover, listGitFiles, explainGitError, gitInfo, classify, themeRoots, toPosix, parseArgs, fmtNum, HARD_IGNORE_DIRS, MAP_DIR, LEGACY_MAP_DIR, isMapDir, mapDir, keepOutOfGit, unattendedMode, printJson, skippedConfigs, MAX_CONFIG_BYTES, readJsonFile, notMapped } from './lib/common.mjs';
+import { discover, listGitFiles, explainGitError, gitInfo, classify, themeRoots, toPosix, parseArgs, fmtNum, HARD_IGNORE_DIRS, MAP_DIR, OLD_MAP_DIRS, isMapDir, mapDir, keepOutOfGit, unattendedMode, printJson, skippedConfigs, MAX_CONFIG_BYTES, readJsonFile, notMapped } from './lib/common.mjs';
 import { extract, callableCallsVia, phpPages } from './lib/extract.mjs';
 import { findIssues } from './lib/health.mjs';
 import { findScreens } from './lib/screens.mjs';
@@ -35,12 +35,12 @@ const found = discover(root, { includeWorktrees: !!args['include-worktrees'] });
 const repos = [];
 const fileList = []; // { path, repo }
 const seen = new Set();
-// map folders (ours, or an old show-code/ one) are output, not code
+// map folders (ours, or an old floorplan/ or show-code/ one) are output, not code
 const mapDirs = new Map();
 const inMap = (p) => {
   const segs = p.split('/');
   for (let i = 0; i < segs.length - 1; i++) {
-    if (segs[i] !== MAP_DIR && segs[i] !== LEGACY_MAP_DIR) continue;
+    if (segs[i] !== MAP_DIR && !OLD_MAP_DIRS.includes(segs[i])) continue;
     const d = segs.slice(0, i + 1).join('/');
     if (!mapDirs.has(d)) mapDirs.set(d, isMapDir(path.join(root, d)));
     if (mapDirs.get(d)) return true;
@@ -405,7 +405,7 @@ if (unread.length) {
   if (unread.length > 15) line(`  … ${unread.length - 15} more`);
   line();
 }
-line('Next: read references/schema.md, explore entrypoints, then write floorplan/architecture.json and run build.mjs.');
+line('Next: read references/schema.md, explore entrypoints, then write .floorplan_weaver/architecture.json and run build.mjs.');
 if (!args.json) console.log(out.join('\n'));
 else {
   await printJson({

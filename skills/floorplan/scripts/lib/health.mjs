@@ -2253,7 +2253,7 @@ function whatWasChecked({ graph, scan, perRepo, live, usesSupabase, supabaseTabl
 }
 
 // ---------- "not a problem": issues people dismissed from the Health panel ----------
-// serve.mjs saves them to floorplan/health-dismissed.json as { dismissed: [{ id, locations: ['file:line'], reason, at }] }.
+// serve.mjs saves them to .floorplan_weaver/health-dismissed.json as { dismissed: [{ id, locations: ['file:line'], reason, at }] }.
 // A dismissal covers the issue as it was: it shows again if it gets more or less serious, or finds something new
 // in a file. It counts per file, not per line, so an edit higher up the file doesn't bring it back.
 // (assets/ui/20-health.js has the same rule for the page.)

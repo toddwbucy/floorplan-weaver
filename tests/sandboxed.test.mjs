@@ -7,10 +7,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { shopApp, scanAndBuild, cleanup } from './helpers.mjs';
+import { MAP_DIR, shopApp, scanAndBuild, cleanup } from './helpers.mjs';
 
 let root, html;
-before(() => { root = shopApp(); scanAndBuild(root); html = fs.readFileSync(path.join(root, 'floorplan', 'index.html'), 'utf8'); });
+before(() => { root = shopApp(); scanAndBuild(root); html = fs.readFileSync(path.join(root, MAP_DIR, 'index.html'), 'utf8'); });
 after(() => cleanup(root));
 
 const START = 'const h = (s) =>';
@@ -234,7 +234,7 @@ test('a refused copy reports failure and shows the text, selected, to copy by ha
 test('a refused copy of text already on screen selects it there and says so plainly', async () => {
   const b = browser({ clipboard: 'refused', execCopy: false });
   const shown = { isConnected: true };
-  assert.equal(await b.copy('node floorplan/serve.mjs', { select: shown }), false);
+  assert.equal(await b.copy('node .floorplan_weaver/serve.mjs', { select: shown }), false);
   assert.deepEqual(b.seen.selected, [shown]);
   assert.equal(b.seen.modals.length, 0);
   assert.match(b.seen.toasts[0], /blocked copying/);

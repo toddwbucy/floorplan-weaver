@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { REPO, shopApp, makeProject, run, readGraph, readJson, cleanup } from './helpers.mjs';
+import { MAP_DIR, REPO, shopApp, makeProject, run, readGraph, readJson, cleanup } from './helpers.mjs';
 
 // built at runtime, so no editor or tool along the way can drop or add it
 const BOM = String.fromCharCode(0xfeff);
@@ -16,7 +16,7 @@ const fails = (fn) => { try { fn(); } catch (e) { return String(e.stdout || '') 
 
 test('a map builds and updates from files that start with a byte order mark', () => {
   const root = shopApp();
-  const map = (f) => path.join(root, 'floorplan', f);
+  const map = (f) => path.join(root, MAP_DIR, f);
   try {
     addBom(map('architecture.json'));
     run('scan.mjs', root);
@@ -56,8 +56,8 @@ test('a blueprint\'s plan.json with a byte order mark is planned and drawn', () 
   const root = makeProject({});
   try {
     fs.cpSync(path.join(REPO, 'tests', 'fixtures', 'blueprint'), root, { recursive: true });
-    addBom(path.join(root, 'floorplan', 'plan.json'));
-    addBom(path.join(root, 'floorplan', 'architecture.json'));
+    addBom(path.join(root, MAP_DIR, 'plan.json'));
+    addBom(path.join(root, MAP_DIR, 'architecture.json'));
     assert.match(run('plan.mjs', root), /BLUEPRINT/);
     run('build.mjs', root, '--no-claude-md');
     assert.equal(readGraph(root).files.length, 21);
@@ -66,7 +66,7 @@ test('a blueprint\'s plan.json with a byte order mark is planned and drawn', () 
 
 test('near miss: a file that isn\'t JSON after the mark is still an error naming it, and a mark inside text is kept', () => {
   const root = shopApp();
-  const archFile = path.join(root, 'floorplan', 'architecture.json');
+  const archFile = path.join(root, MAP_DIR, 'architecture.json');
   try {
     run('scan.mjs', root);
     const arch = readJson(archFile);

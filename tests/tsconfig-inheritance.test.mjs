@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { lib, makeProject, run, readJson, cleanup } from './helpers.mjs';
+import { MAP_DIR, lib, makeProject, run, readJson, cleanup } from './helpers.mjs';
 
 const { createResolver } = await lib('resolve.mjs');
 const json = JSON.stringify;
@@ -25,7 +25,7 @@ test('scan: array-form extends preserves internal aliases (#126)', () => {
   });
   try {
     run('scan.mjs', root);
-    const scan = readJson(path.join(root, 'floorplan', '.cache', 'scan.json'));
+    const scan = readJson(path.join(root, MAP_DIR, '.cache', 'scan.json'));
     assert.equal(scan.edges.length, 1);
     assert.equal(scan.externals.length, 0);
     const edge = scan.edges[0];

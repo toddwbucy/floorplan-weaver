@@ -8,14 +8,14 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { shopApp, scanAndBuild, cleanup, REPO, importFile } from './helpers.mjs';
+import { MAP_DIR, shopApp, scanAndBuild, cleanup, REPO, importFile } from './helpers.mjs';
 
 let root, server, base, token;
 before(async () => {
   root = shopApp();
   scanAndBuild(root);
   const port = 20000 + Math.floor(Math.random() * 20000);
-    server = spawn(process.execPath, [path.join(root, 'floorplan', 'serve.mjs'), '--port', String(port), '--no-open'], {
+    server = spawn(process.execPath, [path.join(root, MAP_DIR, 'serve.mjs'), '--port', String(port), '--no-open'], {
     cwd: root, env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   base = await new Promise((resolve, reject) => {
@@ -99,7 +99,7 @@ async function startHubServer(env, extra = []) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-hub-'));
   const stateFile = path.join(tmp, 's.json');
   const port = 20000 + Math.floor(Math.random() * 20000);
-  const child = spawn(process.execPath, [path.join(hubRoot, 'floorplan', 'serve.mjs'), '--map', path.join(hubRoot, 'floorplan'), '--state', stateFile, '--port', String(port), '--no-open', ...extra], {
+  const child = spawn(process.execPath, [path.join(hubRoot, MAP_DIR, 'serve.mjs'), '--map', path.join(hubRoot, MAP_DIR), '--state', stateFile, '--port', String(port), '--no-open', ...extra], {
     cwd: hubRoot, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   const result = await new Promise((resolve) => {
@@ -126,13 +126,13 @@ test('behind the hub: the page carries FLOORPLAN_HUB, a same-origin frame policy
     assert.match(html, /frame-src 'self'/);
     assert.match(html, /connect-src 'self'/);
     // every inline script is allowed by hash, and nothing else is
-    const { scriptBlocks } = await importFile(path.join(s.hubRoot, 'floorplan', 'page-safety.mjs'));
+    const { scriptBlocks } = await importFile(path.join(s.hubRoot, MAP_DIR, 'page-safety.mjs'));
     const want = new Set(scriptBlocks(html).map((b) => `'sha256-${crypto.createHash('sha256').update(b.body.replace(/\r\n?/g, '\n')).digest('base64')}'`));
     const csp = /Content-Security-Policy" [^>]*content="([^"]*)"/.exec(html)[1];
     const got = new Set(/script-src ([^;]*)/.exec(csp)[1].split(/\s+/));
     assert.deepEqual(got, want);
     assert.ok(fs.existsSync(s.stateFile), 'the record is where --state said');
-    assert.ok(!fs.existsSync(path.join(s.hubRoot, 'floorplan', '.cache', 'server.json')), 'nothing in the map folder');
+    assert.ok(!fs.existsSync(path.join(s.hubRoot, MAP_DIR, '.cache', 'server.json')), 'nothing in the map folder');
   } finally { await s.stop(); }
 });
 
@@ -157,7 +157,7 @@ test('behind the hub: settings that do not parse, or lack a part, stop it with a
 });
 
 test('a standalone map still keeps its record in its own .cache and uses the local policy', async () => {
-  assert.ok(fs.existsSync(path.join(root, 'floorplan', '.cache', 'server.json')));
+  assert.ok(fs.existsSync(path.join(root, MAP_DIR, '.cache', 'server.json')));
   const html = await (await fetch(base + '/')).text();
   assert.match(html, /data-floorplan-policy="local"/);
   assert.ok(!html.includes('window.FLOORPLAN_HUB='));

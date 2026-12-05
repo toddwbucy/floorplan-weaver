@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Facts for marking "recent work" on the map: what changed since the last map (from refresh.mjs),
 // uncommitted changes, and recent commits, each tied to the card it shows up as. Claude adds the why
-// (what the user asked for) and writes floorplan/recent-work.json. Read-only.
+// (what the user asked for) and writes .floorplan_weaver/recent-work.json. Read-only.
 // usage: node recent.mjs [root] [--days 7] [--json]
 // --json prints one JSON object (floorplan/recent-result@1): the same facts as data, plus the text as "text".
 import fs from 'node:fs';
@@ -15,8 +15,8 @@ const dir = mapDir(root);
 const graphFile = path.join(dir, 'graph.json');
 const SCHEMA = 'floorplan/recent-result@1';
 if (!fs.existsSync(graphFile)) {
-  if (args.json) await printJson({ schema: SCHEMA, ok: false, errors: ['No floorplan/graph.json. Run build.mjs first.'] }, 1);
-  console.error('✗ No floorplan/graph.json. Run build.mjs first.'); process.exit(1);
+  if (args.json) await printJson({ schema: SCHEMA, ok: false, errors: ['No .floorplan_weaver/graph.json. Run build.mjs first.'] }, 1);
+  console.error('✗ No .floorplan_weaver/graph.json. Run build.mjs first.'); process.exit(1);
 }
 const G = readJsonFile(graphFile);
 const readJson = (f) => { try { return readJsonFile(f); } catch { return null; } };
@@ -102,7 +102,7 @@ for (const r of G.meta.repos || []) {
   }
 }
 
-L.push('', 'Write floorplan/recent-work.json (refs: a file path, a node id, or "METHOD /path"; see references/schema.md#recent-work):',
+L.push('', 'Write .floorplan_weaver/recent-work.json (refs: a file path, a node id, or "METHOD /path"; see references/schema.md#recent-work):',
   '  { "tasks": [ { "title": "…", "request": "what the user asked for", "summary": "what was done toward it, and where it stands",',
   '      "items": [ { "ref": "<file path>", "change": "changed|new", "note": "what changed here, and how it serves the request" } ] } ] }',
   'Then run build.mjs. Use { "tasks": [] } when nothing was worked on.');

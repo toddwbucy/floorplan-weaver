@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { lib, makeProject, scanAndBuild, readGraph, cleanup, openEndpoints } from './helpers.mjs';
+import { MAP_DIR, lib, makeProject, scanAndBuild, readGraph, cleanup, openEndpoints } from './helpers.mjs';
 
 const { findIssues, leakyPublicVar } = await lib('health.mjs');
 const find = (src, file, lang, k) => findIssues(src, { path: file, category: 'code', lang }).filter((x) => x.k === k);
@@ -285,8 +285,8 @@ test('a whole app: each mistake becomes one plain-English issue with a fix to pa
 
     // important issues come first, and no key value reaches anything Floorplan writes
     assert.equal(issues[0].severity, 'high');
-    for (const f of fs.readdirSync(path.join(root, 'floorplan'), { recursive: true })) {
-      const p = path.join(root, 'floorplan', f);
+    for (const f of fs.readdirSync(path.join(root, MAP_DIR), { recursive: true })) {
+      const p = path.join(root, MAP_DIR, f);
       if (fs.statSync(p).isFile()) assert.ok(!fs.readFileSync(p, 'utf8').includes(FAKE_OPENAI_KEY.slice(4)), `${f} contains the key`);
     }
   } finally { cleanup(root); }

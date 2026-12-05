@@ -8,7 +8,7 @@
 // kept current. Put <!-- floorplan:off --> in CLAUDE.local.md to opt out.
 import fs from 'node:fs';
 import path from 'node:path';
-import { git } from './common.mjs';
+import { git, excludeLocally } from './common.mjs';
 
 const START = '<!-- floorplan:start -->';
 const END = '<!-- floorplan:end -->';
@@ -36,24 +36,6 @@ const stripBlock = (text) => {
   if (a < 0 || b < a) return null;
   return [text.slice(0, a).trimEnd(), text.slice(b + END.length).trimStart()].filter(Boolean).join('\n\n').replace(/\r\n/g, '\n');
 };
-
-/** Adds CLAUDE.local.md to the enclosing repo's .git/info/exclude unless git already ignores it. */
-function excludeLocally(root) {
-  if (git(root, ['rev-parse', '--is-inside-work-tree']) !== 'true') return 'not in a git repo';
-  if (git(root, ['ls-files', '--', NAME])) return `${NAME} is committed in this repo; the Floorplan section will show up in it`;
-  if (git(root, ['check-ignore', '-q', NAME]) !== null) return 'already ignored';
-  const prefix = git(root, ['rev-parse', '--show-prefix']) || '';
-  const excl = git(root, ['rev-parse', '--git-path', 'info/exclude']);
-  if (!excl) return 'could not find .git/info/exclude';
-  const file = path.resolve(root, excl);
-  const line = '/' + prefix + NAME;
-  const cur = read(file) || '';
-  if (!cur.split(/\r?\n/).includes(line)) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, cur.replace(/\s*$/, cur.trim() ? '\n' : '') + `# personal Claude Code notes (added by Floorplan)\n${line}\n`);
-  }
-  return 'ignored locally via .git/info/exclude';
-}
 
 /** Refreshes the block, or adds it when `add` (the user asked for it); moves it out of a committed CLAUDE.md written by older versions. */
 export function writeClaudeMd(root, outDir, { add = false } = {}) {
@@ -88,6 +70,6 @@ export function writeClaudeMd(root, outDir, { add = false } = {}) {
   }
   if (next !== old) { fs.writeFileSync(file, next); notes.unshift(`${old == null ? 'created' : 'updated'} ${NAME}`); }
   else notes.unshift(`${NAME} unchanged`);
-  notes.push(excludeLocally(root));
+  notes.push(excludeLocally(root, NAME, { comment: 'personal Claude Code notes (added by Floorplan)', committed: `${NAME} is committed in this repo; the Floorplan section will show up in it` }));
   return notes.join('; ');
 }

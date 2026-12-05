@@ -4,10 +4,10 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { shopApp, scanAndBuild, cleanup } from './helpers.mjs';
+import { MAP_DIR, shopApp, scanAndBuild, cleanup } from './helpers.mjs';
 
 let root, html;
-before(() => { root = shopApp(); scanAndBuild(root); html = fs.readFileSync(path.join(root, 'floorplan', 'index.html'), 'utf8'); });
+before(() => { root = shopApp(); scanAndBuild(root); html = fs.readFileSync(path.join(root, MAP_DIR, 'index.html'), 'utf8'); });
 after(() => cleanup(root));
 
 test('the map takes the touch itself, and the page does not bounce under it (touch screens only)', () => {

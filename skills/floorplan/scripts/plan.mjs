@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// floorplan blueprint: turn floorplan/plan.json (the files, endpoints and connections a system would
-// have, planned from a PRD or a description) into floorplan/.cache/scan.json, the same shape scan.mjs
+// floorplan blueprint: turn .floorplan_weaver/plan.json (the files, endpoints and connections a system would
+// have, planned from a PRD or a description) into .floorplan_weaver/.cache/scan.json, the same shape scan.mjs
 // writes for real code. build.mjs then draws it as a blueprint: the same map, marked as planned.
 //
 // usage: node plan.mjs [root] [--plan <file>]
@@ -51,5 +51,5 @@ const screens = scan.files.filter((f) => f.screens).length;
 if (screens) out.push(`SCREENS  ${screens} planned`);
 if (bp.questions.length) out.push(`OPEN QUESTIONS  ${bp.questions.length} (shown in Health until answered)`);
 out.push('');
-out.push(`✓ wrote ${toPosix(path.relative(root, outFile))}. Next: run build.mjs${fs.existsSync(archFile) ? '' : ' once floorplan/architecture.json is written'}.`);
+out.push(`✓ wrote ${toPosix(path.relative(root, outFile))}. Next: run build.mjs${fs.existsSync(archFile) ? '' : ' once .floorplan_weaver/architecture.json is written'}.`);
 console.log(out.join('\n'));

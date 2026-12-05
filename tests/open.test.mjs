@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { shopApp, run, SKILL } from './helpers.mjs';
+import { MAP_DIR, shopApp, run, SKILL } from './helpers.mjs';
 
 test('open.mjs prints the address and the server note, and no line about asking questions', () => {
   const root = shopApp();
@@ -17,7 +17,7 @@ test('open.mjs prints the address and the server note, and no line about asking 
     try {
       out = execFileSync(process.execPath, [path.join(SKILL, 'scripts', 'open.mjs'), root, '--no-open', '--port', port], { encoding: 'utf8', stdio: 'pipe' });
     } finally {
-      try { execFileSync(process.execPath, [path.join(root, 'floorplan', 'serve.mjs'), '--stop'], { stdio: 'pipe' }); } catch {}
+      try { execFileSync(process.execPath, [path.join(root, MAP_DIR, 'serve.mjs'), '--stop'], { stdio: 'pipe' }); } catch {}
     }
     assert.match(out, /^FLOORPLAN {2}http:\/\/127\.0\.0\.1:\d+/m);
     assert.match(out, /^SERVER /m);
