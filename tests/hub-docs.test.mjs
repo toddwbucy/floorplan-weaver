@@ -58,10 +58,19 @@ test('the flags docs/hub.md names exist in the server', () => {
 
 test('the unit starts the hub server and the docs never name tmux', () => {
   const unit = read('hub', 'floorplan-weaver-hub.service');
-  assert.match(unit, /^ExecStart=.*hub\/server\.mjs --no-open$/m);
+  assert.match(unit, /^ExecStart=.*hub\/server\.mjs"? --no-open$/m);
+  // a clone path with a space stays one argument
+  assert.match(unit, /^ExecStart=\S+ "[^"]*hub\/server\.mjs" --no-open$/m);
   assert.match(unit, /^Restart=on-failure$/m);
   // a second hub exits 3 while another holds the lock: not restarted, and not a failure
   assert.match(unit, /^RestartPreventExitStatus=3$/m);
   assert.match(unit, /^SuccessExitStatus=3$/m);
   assert.doesNotMatch(DOC, /tmux/i);
+});
+
+test('the New project form and the guide say a blueprint is planned by an agent session in the folder', () => {
+  const front = read('hub', 'front.html');
+  assert.match(front, /ask an agent session there, such as Claude Code, for a Floorplan blueprint/);
+  assert.doesNotMatch(front, /planned from a conversation/, 'the form promises no conversation the page cannot hold');
+  assert.match(DOC, /ask an agent session there, such as Claude Code, for a Floorplan map\. For an empty folder, ask it for a blueprint/);
 });

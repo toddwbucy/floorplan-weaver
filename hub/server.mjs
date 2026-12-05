@@ -125,7 +125,7 @@ async function noMapPage(name) {
       return `<div class="goal"><strong>${esc(g.title || g.id)}</strong>${steps ? `<ul>${steps}</ul>` : '<p class="dim">No steps yet.</p>'}</div>`;
     }).join('');
     body = `<p class="dim">${esc(settings.root)}</p>
-<p>This project has no map yet. When its map is drawn, this page shows it.</p>
+<p>This project has no map yet. To make one, open a terminal in the project's folder and ask an agent session there, such as Claude Code, for a Floorplan map, or for a blueprint if the folder is still empty. Build it with the scripts in the hub's own clone, so the map carries the hub's columns. This page shows the map once it is written.</p>
 ${problems.length ? `<p>${problems.map(esc).join('<br>')}</p>` : ''}
 <h2>The plan</h2>${goals || '<p class="dim">No goals yet.</p>'}`;
   } catch (e) {

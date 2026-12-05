@@ -15,7 +15,7 @@ The hub listens on `127.0.0.1` only, so no other machine can reach it, and it an
 
 ### Every day, as a user service
 
-`hub/floorplan-weaver-hub.service` is a systemd user unit that starts the hub with `--no-open` and restarts it if it stops with an error. Edit the two paths in it (the full path to `node`, and your clone), then run:
+`hub/floorplan-weaver-hub.service` is a systemd user unit that starts the hub with `--no-open` and restarts it if it stops with an error. Edit the two paths in it (the full path to `node`, and your clone; keep the quotes around a path with a space in it), then run:
 
 ```bash
 mkdir -p ~/.config/systemd/user
@@ -24,7 +24,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now floorplan-weaver-hub
 ```
 
-A user service starts with a short PATH (normally `/usr/local/bin:/usr/bin`). If `claude`, `gh` or `alacritty` are in `~/.local/bin` or a node version manager's folder, the hub does not find them: the chat and the pull request reads then say the program is missing. Fix it in either of two ways. Remove the `#` on the `Environment=PATH=` line in the unit and list the folders that hold them, or point the hub at each program with the `FLOORPLAN_CLAUDE`, `FLOORPLAN_GH` and `FLOORPLAN_ALACRITTY` settings (a full path each; add `Environment=FLOORPLAN_CLAUDE=/full/path/to/claude` lines to the unit). The hub looks the programs up once, when it starts, so restart it after a change.
+A user service starts with a short PATH (normally `/usr/local/bin:/usr/bin`). If `claude`, `gh` or `alacritty` are in `~/.local/bin` or a node version manager's folder, the hub does not find them: the chat and the pull request reads then say the program is missing. Fix it in either of two ways. Remove the `#` on the `Environment=PATH=` line in the unit and list the folders that hold them, or point the hub at each program with the `FLOORPLAN_CLAUDE`, `FLOORPLAN_GH` and `FLOORPLAN_ALACRITTY` settings (a full path each; add `Environment=FLOORPLAN_CLAUDE=/full/path/to/claude` lines to the unit). The hub looks the programs up once, when it starts, so restart it after a change. After you edit the installed unit, run `systemctl --user daemon-reload`, then `systemctl --user restart floorplan-weaver-hub`.
 
 A user service runs only while you are logged in. To keep it running after you log out and from boot, run this once (it is your command to run; nothing here runs it):
 
@@ -38,7 +38,9 @@ Then open `http://127.0.0.1:4370/`. If that port is taken, the hub takes the nex
 
 On the hub's front page choose **New project**. You pick a folder from the projects folder (`~/Projects` unless `projectsRoot` in `settings.json` in the state folder says another full path); folders outside it cannot be chosen. The hub reads each repository's GitHub address with `git` and starts the project with Claude Code off. The page's folder list comes from `/hub/api/folders` and a new project is made with a POST to `/hub/api/projects`.
 
-If the project has a map (`floorplan/graph.json`, made as [Getting started](getting-started.md) describes), the hub shows it in the middle of the page. The hub never writes in your project's repository; the map's `floorplan/` folder is written only by Floorplan's own scripts.
+If the project has a map (`floorplan/graph.json`, made as [Getting started](getting-started.md) describes), the hub shows it in the middle of the page. Build the map with this clone's scripts (`node /path/to/clone/skills/floorplan/scripts/build.mjs /path/to/project`) at least once: a map built by an older Floorplan opens without the hub's goals, approvals and session column. The hub never writes in your project's repository; the map's `floorplan/` folder is written only by Floorplan's own scripts.
+
+A project without a map shows its plan as plain text, and the page says how to make the map. The hub does not draw maps itself: open a terminal in the project's folder and ask an agent session there, such as Claude Code, for a Floorplan map. For an empty folder, ask it for a blueprint, which it plans from what you tell it. The map appears on the project's page once it is written, and the session column, with **Enable Claude Code**, comes with it.
 
 ## What the page shows
 
@@ -60,16 +62,16 @@ Enabling it means you trust that folder: what Claude Code reads there goes to An
 
 ### The session column
 
-The column is a chat with the project's own Claude Code, which the hub runs without a terminal in its streaming mode. Replies appear as they are written. Each tool it uses is one short line, with any secret masked. Each permission question is a card that shows exactly what Allow approves, with Allow, Deny and Claude Code's own suggestions. Only the page is meant to answer a card or type into the session, not a terminal (a guard against mistakes, as above). Stop ends the turn in progress. **Continue in a terminal** opens the same conversation in a terminal window (`claude --resume`), and the column waits until you finish there.
+The column is a chat with the project's own Claude Code, which the hub runs without a terminal in its streaming mode. Replies appear as they are written. Each tool it uses is one short line, with secrets masked where the hub recognises them; masking goes by pattern, so some can still show. After a reload, a tool that was refused or failed reads "Tried" instead of "Used". Your messages and Claude Code's replies are shown as written. Each permission question is a card that shows exactly what Allow approves, with Allow, Deny and Claude Code's own suggestions. Only the page is meant to answer a card or type into the session, not a terminal (a guard against mistakes, as above). Stop ends the turn in progress. **Continue in a terminal** opens the same conversation in a terminal window (`claude --resume`), and the column waits until you finish there.
 
 ### Changing a plan from a terminal
 
-Inside a project folder, a Claude Code session or you can run these. The hub must be running, because they talk to it:
+Inside a project folder, a Claude Code session or you can run these, with the full path to this clone (`/path/to/clone` below). The hub must be running, because they talk to it:
 
 ```bash
-node hub/propose.mjs show
-node hub/propose.mjs ask --question "..." --recommendation "..." --changes-file changes.json
-node hub/propose.mjs status <step id> "in work" --note "..."
+node /path/to/clone/hub/propose.mjs show
+node /path/to/clone/hub/propose.mjs ask --question "..." --recommendation "..." --changes-file changes.json
+node /path/to/clone/hub/propose.mjs status <step id> "in work" --note "..."
 ```
 
 `show` prints the goals, steps and open approvals. `ask` puts a question in the Approvals column; it changes nothing until you approve it on the page. To clear a step's or goal's block, propose an update that sets `block` to `null`, for example `[{"op":"update","kind":"step","id":"s1","value":{"block":null}}]`. A question carries at most 200 changes. `status` logs a step's status (`not started`, `in work`, `in review`, `waiting on you` or `done`). The same requests go to `/hub/api/projects/<project>/questions` and `/hub/api/projects/<project>/status` with the hub's token. Approving, declining, undoing and enabling Claude Code (`approve`, `decline`, `undo`, `assistant`) also need the page's own key, which the hub never writes to disk (a guard against mistakes, not a lock). The page reads `/hub/api/projects/<project>`, its `events` stream, `strip`, `history` and `documents`.

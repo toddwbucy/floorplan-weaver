@@ -43,7 +43,7 @@
 <main>
   <section id="new" hidden aria-labelledby="new-title">
     <h2 id="new-title">New project</h2>
-    <p>Choose the project's folder. It can hold code already, or be empty: then the project starts as a blueprint, planned from a conversation.</p>
+    <p>Choose the project's folder. It can hold code already, or be empty. For an empty folder the map is a blueprint: to plan it, open a terminal in that folder and ask an agent session there, such as Claude Code, for a Floorplan blueprint. The map appears on the project's page once it is written.</p>
     <label for="new-folder">A folder in <span id="new-root">the projects folder</span></label>
     <select id="new-folder"><option value="">Choose a folder</option></select>
     <label for="new-path">Or type its path (inside the projects folder)</label>
@@ -54,7 +54,7 @@
       <span id="new-why" class="why">Choose a folder or type its path.</span>
     </div>
     <p id="new-problem" class="problem" hidden></p>
-    <p class="note">Claude Code stays off for a new project until you turn it on in the project's page. Turning it on lets Claude Code read and change the project's files, asking you first as its own settings say.</p>
+    <p class="note">The hub's own Claude Code session stays off for a new project until you turn it on in the session column of the project's page, which is there once the project has a map. Turning it on lets Claude Code read and change the project's files, asking you first as its own settings say.</p>
   </section>
   <p id="status">Loading the projects...</p>
   <ul id="projects" aria-label="Projects"></ul>

@@ -153,6 +153,9 @@ test('a project with no map gets a page that says so; unknown projects are not f
     assert.equal(r.status, 200);
     const html = await r.text();
     assert.match(html, /no map yet/i);
+    // it says how to begin: an agent session in the folder makes the map (a blueprint for an empty folder)
+    assert.match(html, /ask an agent session there, such as Claude Code, for a Floorplan map, or for a blueprint if the folder is still empty/);
+    assert.doesNotMatch(html, /<button|<form|<script/i, 'no controls on that page');
     assert.equal((await fetch(hub.url + '/p/nobody/')).status, 404);
     assert.equal((await fetch(hub.url + '/p/..%2f..%2fetc/')).status, 404);
     assert.equal((await hub.get('/hub/api/projects/nobody')).status, 404);
