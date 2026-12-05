@@ -4,8 +4,9 @@
 // started is read, never written; nothing here starts a program or sends anything anywhere.
 //
 // The file's format is Claude Code's own and not documented: one JSON record per line, most of them bookkeeping.
-// Shown are the person's messages, Claude Code's replies and one line per tool it used ("Used Bash: npm test"),
-// with any secret masked. Thinking, tool output, helper agents' work, the program's own notes, record kinds
+// Shown are the person's messages and Claude Code's replies, as written, and one line per tool it used
+// ("Used Bash: npm test", or "Tried Bash: ..." when its result was an error: refused, or it failed). Only the tool
+// lines are masked, by pattern, so a secret the patterns do not know can still show. Thinking, tool output, helper agents' work, the program's own notes, record kinds
 // not known here and lines that do not parse are skipped, so a format change leaves the history short, never broken.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -65,7 +66,10 @@ export function maskCommand(text) {
   // mysql and its kin take the password glued to -p
   out = out.replace(/(\b(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^;&|\n]*?\s-p)([^\s"'`;&|]+)/g, (m, a, pass) => (pass.includes(HIDDEN) ? m : `${a}${HIDDEN}`));
   // docker login (and podman's, helm's registry login) -p <password>
-  out = out.replace(/(\blogin\b[^;&|\n]*?\s-p(?:\s+|=))([^\s"'`;&|-][^\s"'`;&|]*)/g, (m, a, pass) => (pass.includes(HIDDEN) ? m : `${a}${HIDDEN}`));
+  out = out.replace(/(\blogin\b[^;&|\n]*?\s-p(?:\s+|=))(?:(["'])(.*?)\2|([^\s"'`;&|-][^\s"'`;&|]*))/g, (m, a, q, quoted, bare) => {
+    const pass = q ? quoted : bare;
+    return pass.includes(HIDDEN) ? m : q ? `${a}${q}${HIDDEN}${q}` : `${a}${HIDDEN}`;
+  });
   // a header that carries a key: x-api-key: ..., api_key: ...
   out = out.replace(/(\b[\w-]*api[-_]?key\s*:\s*)([^\s"'`;&|]+)/gi, (m, a, v) => (v.includes(HIDDEN) ? m : `${a}${HIDDEN}`));
   // an AWS secret access key: 40 characters of letters, digits, "/" and "+", mixing cases and digits
@@ -77,7 +81,10 @@ export function maskCommand(text) {
   out = out.replace(/(?<![\w-])([A-Za-z_][\w.-]*)(\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s"'`;&|]+)/g, (m, name, op, value) => (
     SECRETISH.test(name) && !value.includes(HIDDEN) ? `${name}${op}${/^["']/.test(value) ? value[0] + HIDDEN + value[0] : HIDDEN}` : m
   ));
-  out = out.replace(/(--?[\w-]*(?:password|passwd|token|secret|api-?key)[\w-]*)(\s+|=)([^\s"'`;&|-][^\s"'`;&|]*)/gi, (m, flag, sep, value) => (value.includes(HIDDEN) ? m : `${flag}${sep}${HIDDEN}`));
+  out = out.replace(/(--?[\w-]*(?:password|passwd|token|secret|api-?key)[\w-]*)(\s+|=)(?:(["'])(.*?)\3|([^\s"'`;&|-][^\s"'`;&|]*))/gi, (m, flag, sep, q, quoted, bare) => {
+    const value = q ? quoted : bare;
+    return value.includes(HIDDEN) ? m : q ? `${flag}${sep}${q}${HIDDEN}${q}` : `${flag}${sep}${HIDDEN}`;
+  });
   // long token-like strings: letters and digits mixed, upper and lower case
   out = out.replace(/(?<![A-Za-z0-9_+=-])[A-Za-z0-9_+=-]{24,}(?![A-Za-z0-9_+=-])/g, (v) => (/\d/.test(v) && /[a-z]/.test(v) && /[A-Z]/.test(v) ? HIDDEN : v));
   return out;
@@ -141,20 +148,37 @@ function userText(text) {
  * @param {string} line
  * @returns {Entry[]}
  */
-export function parseEntries(line) {
+export const parseEntries = (line) => readLine(line).entries.map(plainEntry);
+
+/** @typedef {Entry & { tool?: string }} ToolEntry an entry, and for a tool line the id of its tool use */
+/** @typedef {{ tool: string, error: boolean }} ToolResult the result of one tool use: an error when refused, or it failed */
+/** @param {ToolEntry} e @returns {Entry} */
+const plainEntry = ({ id, at, who, text }) => ({ id, at, who, text });
+// a tool line whose result was an error: the tool was refused, or it failed, so it is not said to have been used
+/** @param {ToolEntry} e @returns {ToolEntry} */
+const tried = (e) => ({ ...e, text: e.text.replace(/^Used /, 'Tried ') });
+
+/**
+ * What one line shows, each tool line with its tool use's id, and the tool results the line carries.
+ * @param {string} line
+ * @returns {{ entries: ToolEntry[], results: ToolResult[] }}
+ */
+function readLine(line) {
+  /** @type {{ entries: ToolEntry[], results: ToolResult[] }} */
+  const none = { entries: [], results: [] };
   /**
    * One record of Claude Code's conversation file: every field is checked before it is used.
    * @type {{ type?: unknown, isSidechain?: unknown, isMeta?: unknown, uuid?: unknown, timestamp?: unknown, message?: { content?: unknown } | null } | null}
    */
   let r;
-  try { r = JSON.parse(line); } catch { return []; }
-  if (!r || typeof r !== 'object' || Array.isArray(r)) return [];
-  if (r.type !== 'user' && r.type !== 'assistant') return [];
-  if (r.isSidechain === true || r.isMeta === true || typeof r.uuid !== 'string' || !r.uuid) return [];
+  try { r = JSON.parse(line); } catch { return none; }
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return none;
+  if (r.type !== 'user' && r.type !== 'assistant') return none;
+  if (r.isSidechain === true || r.isMeta === true || typeof r.uuid !== 'string' || !r.uuid) return none;
   const uuid = r.uuid;
   const content = r.message && typeof r.message === 'object' ? r.message.content : undefined;
   const at = typeof r.timestamp === 'string' ? r.timestamp : null;
-  /** @type {Array<{ block: number, who: Entry['who'], text: string }>} */
+  /** @type {Array<{ block: number, who: Entry['who'], text: string, tool?: string }>} */
   const out = [];
   /** @type {(b: unknown) => b is import('../types.js').ContentBlock} */
   const isBlock = (b) => !!b && typeof b === 'object';
@@ -162,8 +186,13 @@ export function parseEntries(line) {
     let text = '';
     if (typeof content === 'string') text = content;
     else if (Array.isArray(content)) {
-      // a record of tool output carries tool_result blocks: not a message
-      if (content.some((b) => isBlock(b) && b.type === 'tool_result')) return [];
+      // a record of tool output carries tool_result blocks: not a message, but it says how each tool use ended
+      if (content.some((b) => isBlock(b) && b.type === 'tool_result')) {
+        /** @type {ToolResult[]} */
+        const results = [];
+        for (const b of content) if (isBlock(b) && b.type === 'tool_result' && typeof b.tool_use_id === 'string') results.push({ tool: b.tool_use_id, error: b.is_error === true });
+        return { entries: [], results };
+      }
       text = content.filter((b) => isBlock(b) && b.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n\n');
     }
     text = userText(text);
@@ -172,10 +201,10 @@ export function parseEntries(line) {
     content.forEach((/** @type {unknown} */ b, i) => {
       if (!isBlock(b)) return;
       if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) out.push({ block: i, who: 'claude', text: b.text });
-      else if (b.type === 'tool_use') out.push({ block: i, who: 'tool', text: toolLine(b) });
+      else if (b.type === 'tool_use') out.push({ block: i, who: 'tool', text: toolLine(b), ...(typeof b.id === 'string' && b.id ? { tool: b.id } : {}) });
     });
   } else if (typeof content === 'string' && content.trim()) out.push({ block: 0, who: 'claude', text: content });
-  return out.map((e) => ({ id: out.length > 1 ? `${uuid}:${e.block}` : uuid, at, who: e.who, text: e.text }));
+  return { entries: out.map((e) => ({ id: out.length > 1 ? `${uuid}:${e.block}` : uuid, at, who: e.who, text: e.text, ...(e.tool ? { tool: e.tool } : {}) })), results: [] };
 }
 
 /**
@@ -187,8 +216,23 @@ export const parseEntry = (line) => parseEntries(line)[0] || null;
 
 // a cheap look before parsing: only user and assistant records can show anything
 const MAYBE = /"type"\s*:\s*"(user|assistant)"/;
-/** @param {Buffer} buf */
-const entriesOf = (buf) => { const s = buf.toString('utf8'); return MAYBE.test(s) ? parseEntries(s) : []; };
+/** @param {Buffer} buf @returns {{ entries: ToolEntry[], results: ToolResult[] }} */
+const lineOf = (buf) => { const s = buf.toString('utf8'); return MAYBE.test(s) ? readLine(s) : { entries: [], results: [] }; };
+
+/**
+ * Reading backward, each tool result is met before its tool line: entriesBackward() keeps the failed tool uses it
+ * has passed and gives each line's entries, a tool line whose result was an error as "Tried".
+ * @returns {(buf: Buffer) => Entry[]}
+ */
+function entriesBackward() {
+  /** @type {Set<string>} */
+  const failed = new Set();
+  return (buf) => {
+    const { entries, results } = lineOf(buf);
+    for (const r of results) if (r.error) failed.add(r.tool);
+    return entries.map((e) => plainEntry(e.tool && failed.has(e.tool) ? tried(e) : e));
+  };
+}
 
 // ---------- reading the file ----------
 
@@ -200,22 +244,26 @@ const entriesOf = (buf) => { const s = buf.toString('utf8'); return MAYBE.test(s
  */
 function* linesBackward(fd, end) {
   let pos = end;
-  let tail = Buffer.alloc(0);
+  // the end of the line being read, earliest first, kept as pieces until its start is found, then joined once
+  /** @type {Buffer[]} */
+  let parts = [];
   while (pos > 0) {
     const size = Math.min(CHUNK, pos);
     pos -= size;
     const chunk = Buffer.alloc(size);
     fs.readSync(fd, chunk, 0, size, pos);
-    let buf = Buffer.concat([chunk, tail]);
+    let stop = size;
     let nl;
-    while ((nl = buf.lastIndexOf(0x0a)) >= 0) {
-      const line = buf.subarray(nl + 1);
+    while (stop > 0 && (nl = chunk.lastIndexOf(0x0a, stop - 1)) >= 0) {
+      const piece = chunk.subarray(nl + 1, stop);
+      const line = parts.length ? Buffer.concat([piece, ...parts]) : piece;
+      parts = [];
       if (line.length) yield { buf: line, start: pos + nl + 1 };
-      buf = buf.subarray(0, nl);
+      stop = nl;
     }
-    tail = Buffer.from(buf);
+    if (stop > 0) parts.unshift(chunk.subarray(0, stop));
   }
-  if (tail.length) yield { buf: tail, start: 0 };
+  if (parts.length) yield { buf: Buffer.concat(parts), start: 0 };
 }
 
 /**
@@ -249,6 +297,7 @@ function lastEntries(fd, end, count) {
   /** @type {Entry[]} */
   const got = [];
   let more = false;
+  const entriesOf = entriesBackward();
   for (const { buf } of linesBackward(fd, end)) {
     const es = entriesOf(buf);
     if (!es.length) continue;
@@ -323,15 +372,22 @@ export function follow(file, onEntries, { last = PAGE, interval = 250 } = {}) {
       const nl = buf.lastIndexOf(0x0a);
       if (nl < 0) return;
       offset += nl + 1;
-      /** @type {Entry[]} */
+      /** @type {ToolEntry[]} */
       const entries = [];
+      /** @type {Set<string>} */
+      const failed = new Set();
       let from = 0;
       for (let i = 0; i <= nl; i++) {
         if (buf[i] !== 0x0a) continue;
-        if (i > from) entries.push(...entriesOf(buf.subarray(from, i)));
+        if (i > from) {
+          const got = lineOf(buf.subarray(from, i));
+          entries.push(...got.entries);
+          for (const r of got.results) if (r.error) failed.add(r.tool);
+        }
         from = i + 1;
       }
-      if (entries.length) call(entries, { reset: false, more: false });
+      // a tool whose error result came in the same read is "Tried" too
+      if (entries.length) call(entries.map((e) => plainEntry(e.tool && failed.has(e.tool) ? tried(e) : e)), { reset: false, more: false });
     } catch { /* not there yet, or gone: tried again on the next tick */ } finally {
       if (fd !== undefined) { try { fs.closeSync(fd); } catch { /* closed */ } }
     }
@@ -357,6 +413,7 @@ export function before(file, id, count = PAGE) {
     /** @type {Entry[]} */
     const got = [];
     let found = false;
+    const entriesOf = entriesBackward();
     for (const { buf } of linesBackward(fd, end)) {
       const es = entriesOf(buf);
       for (let i = es.length - 1; i >= 0; i--) {

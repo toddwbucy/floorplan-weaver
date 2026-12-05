@@ -91,6 +91,13 @@ test('a secret in a tool line is masked', () => {
     assert.ok(!e.text.includes(secret), `the secret is hidden: ${e.text}`);
     assert.ok(!e.text.includes(secret.slice(0, 12)), `no long part of it either: ${e.text}`);
   }
+  // a quoted password, after docker login's -p or a password flag, is hidden inside its quotes
+  for (const [command, shown] of [
+    ["docker login -u alex -p 'pw12345x' registry.example.com", "docker login -u alex -p '\u00abhidden\u00bb' registry.example.com"],
+    ['docker login -u alex -p "pw12345x" registry.example.com', 'docker login -u alex -p "\u00abhidden\u00bb" registry.example.com'],
+    ["docker login --password 'pw12345x' registry.example.com", "docker login --password '\u00abhidden\u00bb' registry.example.com"],
+    ['./deploy --token "pw 12345x"', './deploy --token "\u00abhidden\u00bb"'],
+  ]) assert.equal(parseEntries(tool({ command }))[0].text, 'Used Bash: ' + shown);
   // look-alikes stay as they are
   for (const command of ['mysql -u root -p shop', 'docker login -u alex registry.example.com', 'curl -u alex http://127.0.0.1:3000/',
     'ls packages/WebClient/src/features/Billing', 'git clone https://github.com/alex/app.git', 'curl -H "accept: application/json" http://127.0.0.1:3000/']) {
@@ -109,6 +116,29 @@ test('a secret in a tool line is masked', () => {
   // a plain command is left as it is
   assert.equal(parseEntries(tool({ command: 'npm test' }))[0].text, 'Used Bash: npm test');
   assert.equal(parseEntries(tool({ command: 'git log --oneline -5 94f81b4' }))[0].text, 'Used Bash: git log --oneline -5 94f81b4');
+});
+
+test('a tool whose result was an error (refused, or it failed) is "Tried", not "Used", once its result is read', async () => {
+  const dir = tempDir();
+  const file = path.join(dir, 'conv.jsonl');
+  const use = (uuid, id, command) => JSON.stringify({ type: 'assistant', uuid, timestamp: '2026-12-04T15:00:00.000Z', message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] } });
+  const result = (uuid, id, error) => JSON.stringify({ type: 'user', uuid, timestamp: '2026-12-04T15:00:01.000Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: error ? 'The person declined this in the hub.' : 'ok', ...(error ? { is_error: true } : {}) }] } });
+  fs.writeFileSync(file, [userLine('m1', 'go'), use('a1', 't1', 'rm -rf build'), result('r1', 't1', true), use('a2', 't2', 'npm test'), result('r2', 't2', false), userLine('m2', 'next')].join('\n') + '\n');
+  const got = [];
+  const stop = follow(file, (entries) => got.push(...entries));
+  try { await until(() => got.length >= 4); } finally { stop(); }
+  const texts = (list) => list.filter((e) => e.who === 'tool').map((e) => e.text);
+  assert.deepEqual(texts(got), ['Tried Bash: rm -rf build', 'Used Bash: npm test']);
+  assert.deepEqual(texts(before(file, 'm2')), ['Tried Bash: rm -rf build', 'Used Bash: npm test'], 'the same in an earlier page');
+  // appended while followed: a result read in the same read as its tool changes the line too
+  const later = [];
+  const stop2 = follow(file, (entries, info) => { if (!info.reset) later.push(...entries); }, { interval: 30 });
+  try {
+    await pause(100);
+    fs.appendFileSync(file, [use('a3', 't3', 'git push'), result('r3', 't3', true)].join('\n') + '\n');
+    await until(() => later.length >= 1);
+  } finally { stop2(); }
+  assert.deepEqual(texts(later), ['Tried Bash: git push']);
 });
 
 test('follow reads only what was appended', async () => {

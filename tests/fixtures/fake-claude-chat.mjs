@@ -107,7 +107,7 @@ async function ask(name, input, description, suggestions, { display = name, twic
   const said = r.behavior === 'allow' ? 'done' : r.message;
   const u = uuid();
   out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', content: said, is_error: r.behavior !== 'allow', tool_use_id: tid }] }, parent_tool_use_id: null, session_id: sessionId, uuid: u });
-  record({ type: 'user', uuid: u, message: { role: 'user', content: [{ type: 'tool_result', content: said, tool_use_id: tid }] } });
+  record({ type: 'user', uuid: u, message: { role: 'user', content: [{ type: 'tool_result', content: said, is_error: r.behavior !== 'allow', tool_use_id: tid }] } });
   return r;
 }
 

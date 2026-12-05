@@ -480,6 +480,7 @@ export interface ContentBlock {
   name?: unknown;
   input?: unknown;
   tool_use_id?: unknown;
+  is_error?: unknown;
 }
 export interface SystemLine { type: 'system'; subtype?: unknown; session_id?: unknown }
 export interface StreamEventLine {

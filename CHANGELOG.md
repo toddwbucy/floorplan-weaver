@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The chat's history says what happened to each tool:** after a reload, a tool Claude Code was refused, or that failed, reads "Tried Bash: ..." where it said "Used". A quoted password after `docker login -p` or a password or token flag is hidden too, and a very long line in the conversation file no longer holds the hub up while earlier messages load.
 - **Hand-edited files no longer stop the hub:** a `graph.json` whose modules are their own parents is treated as no map, where it ran the hub out of memory, and a ruling or block whose `at` is not a date is left off the strip instead of failing the project page. A stacked pull request names the open one of two pull requests that share its base branch.
 - **A step may not share a goal's id:** a plan or a question with a step named like a goal is refused with the reason, so a ruling, an approval or a conflict about one is never shown under the other. A question that sets a block and clears it again records in its ruling who decided it, not who proposed it.
 - **An open pull request stays on the hub however quiet it is:** the hub reads every open pull request, not only those updated in the last two weeks, so one nobody has touched for a while keeps its merge approval, its failing-checks blocker and its place in its stack. Closed and merged ones are still read from the dates the strip shows.
