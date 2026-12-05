@@ -63,6 +63,13 @@
     .hub-q .hub-mk.hub-hold::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
     .hub-q .hub-q-subject { margin: 0; font-family: var(--mono); font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; background: var(--surface); border: 1px solid var(--hair); border-radius: var(--r-ctl); padding: 8px 12px; }
     .hub-q .hub-what { margin: 0; font-size: 16px; color: var(--text-2); line-height: 1.5; }
+    .hub-q .hub-q-cap { margin: 0; font-size: 15px; color: var(--text-2); }
+    .hub-q [hidden], .hub-tool[hidden] { display: none; }
+    .hub-q .hub-q-block { margin: 0; font-family: var(--mono); font-size: 15px; line-height: 1.5; background: var(--surface); border: 1px solid var(--hair); border-radius: var(--r-ctl); padding: 8px 12px; max-height: 60vh; overflow: auto; }
+    .hub-q .hub-q-line { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.5em; }
+    .hub-q .hub-q-line.hub-del { color: var(--err-text); background: var(--fail-bg, transparent); }
+    .hub-q .hub-q-line.hub-add { color: var(--ok-text); background: var(--ok-bg); }
+    .hub-q .hub-q-line.hub-note { color: var(--text-2); font-family: var(--sans, inherit); }
     .hub-q label { display: flex; flex-direction: column; gap: 6px; font-size: 15px; color: var(--text-2); }
     .hub-q input { height: 40px; box-sizing: border-box; padding: 0 12px; border-radius: var(--r-ctl); border: 1px solid var(--hair-2); background: var(--surface); color: var(--text); font: inherit; font-size: 17px; }
     .hub-q .hub-acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
@@ -298,8 +305,22 @@
     try { time = new Intl.DateTimeFormat('en-GB', { timeZone: timeZone(), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d); } catch { time = d.toISOString().slice(11, 16); }
     return `${date}, ${time}`;
   }
+  // the conversation file has a tool's line as soon as Claude Code means to use it; one that asked is held back
+  // until Allow, and stays out after Deny
+  const heldTools = new Set();
+  const toolEls = new Map(); // entry id -> its line
+  function holdTool(id, on) {
+    if (on) heldTools.add(id); else heldTools.delete(id);
+    const el = toolEls.get(id);
+    if (el) el.hidden = !!on;
+  }
   function entryEl(e) {
-    if (e.who === 'tool') return make('div', 'hub-tool', String(e.text));
+    if (e.who === 'tool') {
+      const el = make('div', 'hub-tool', String(e.text));
+      toolEls.set(e.id, el);
+      el.hidden = heldTools.has(e.id);
+      return el;
+    }
     const el = make('div', 'hub-turn ' + (e.who === 'you' ? 'hub-you' : 'hub-claude'));
     const who = make('div', 'hub-who');
     who.append(make('b', '', e.who === 'you' ? 'You' : 'Claude Code'), make('span', 'hub-at', when(e.at)));
@@ -407,10 +428,11 @@
     if (!item) {
       const el = make('div', 'hub-turn hub-claude hub-streaming');
       const who = make('div', 'hub-who');
-      who.append(make('b', '', 'Claude Code'), make('span', '', 'writing'));
+      const name = make('b', '', 'Claude Code');
+      who.append(name, make('span', '', 'writing'));
       const said = make('div', 'hub-say');
       el.append(who, said);
-      item = { key: id, kind: 'stream', text: '', el, say: said };
+      item = { key: id, kind: 'stream', text: '', el, say: said, who, name };
       addLive(item);
     }
     item.text = whole ? delta : item.text + delta;
@@ -430,6 +452,7 @@
   // a permission question: a card in the chat, in the Approvals card's style
   function questionCard(q) {
     if (shown.some((x) => x.kind === 'question' && x.key === q.requestId)) return;
+    if (typeof q.toolEntry === 'string') holdTool(q.toolEntry, true);
     const card = make('article', 'hub-q');
     card.dataset.request = q.requestId;
     const top = make('div', 'hub-q-row');
@@ -437,6 +460,7 @@
     card.append(top, make('h3', '', `Claude Code asks to use ${String(q.tool || 'a tool')}`));
     if (q.subject) card.appendChild(make('p', 'hub-q-subject', String(q.subject)));
     if (q.description && q.description !== q.subject) card.appendChild(make('p', 'hub-what', String(q.description)));
+    if (q.detail && typeof q.detail.text === 'string') card.append(...detailBlock(q.detail));
     const label = make('label', '', 'Reason, if you deny it (Claude Code reads it)');
     const reason = make('input');
     reason.type = 'text';
@@ -463,19 +487,62 @@
     card.append(label, acts, error);
     addLive({ key: q.requestId, kind: 'question', el: card, question: q });
   }
-  const ANSWERED = { allow: 'Allowed', deny: 'Denied' };
+  // All that Allow approves, as the hub sent it: never cut. A long one starts folded, with its count and a button
+  // that says how many lines it holds.
+  const FOLD_OVER = 30;
+  const FOLD_TO = 20;
+  const DETAIL_CAP = { command: 'The command it runs', content: 'What it writes', diff: 'The change: lines with - are taken out, lines with + are put in', json: 'What it sends to the tool' };
+  function detailBlock(d) {
+    const lines = d.text.split('\n');
+    const block = make('div', 'hub-q-block');
+    const lineEl = (l) => {
+      if (d.kind !== 'diff') return make('div', 'hub-q-line', l);
+      if (l.startsWith('@ ')) return make('div', 'hub-q-line hub-note', l.slice(2));
+      return make('div', 'hub-q-line' + (l.startsWith('- ') ? ' hub-del' : l.startsWith('+ ') ? ' hub-add' : ''), l);
+    };
+    const fill = (n) => block.replaceChildren(...lines.slice(0, n).map(lineEl));
+    const out = [make('p', 'hub-q-cap', DETAIL_CAP[d.kind] || DETAIL_CAP.json), block];
+    if (lines.length > FOLD_OVER) {
+      fill(FOLD_TO);
+      const count = make('p', 'hub-q-cap', `Showing the first ${FOLD_TO} of ${lines.length} lines.`);
+      const more = button(`Show all ${lines.length} lines`, 'soft', () => {
+        fill(lines.length);
+        count.hidden = true;
+        more.hidden = true;
+      });
+      const row = make('div', 'hub-acts');
+      row.append(count, more);
+      out.push(row);
+    } else fill(lines.length);
+    return out;
+  }
+
+  // After Allow the "Used" line follows; after Deny a note says what was denied.
   function answered(e) {
     const item = shown.find((x) => x.kind === 'question' && x.key === e.requestId);
     if (!item) return;
     dropLive(item);
-    if (Object.hasOwn(ANSWERED, e.behavior)) {
+    if (e.behavior === 'allow' && typeof item.question.toolEntry === 'string') holdTool(item.question.toolEntry, false);
+    if (e.behavior === 'deny') {
       const q = item.question;
-      addLive({ key: 'a:' + e.requestId, kind: 'note', el: make('div', 'hub-tool', `${ANSWERED[e.behavior]}: ${q.tool}${q.subject ? ' ' + q.subject : ''}`) });
+      const lines = q.detail && typeof q.detail.text === 'string' ? q.detail.text.split('\n') : [''];
+      const what = q.subject || (lines[0] + (lines.length > 1 ? ` (and ${lines.length - 1} more lines)` : ''));
+      addLive({ key: 'a:' + e.requestId, kind: 'note', el: make('div', 'hub-tool', `Denied: ${q.tool}${what ? ' ' + what : ''}`) });
+    }
+  }
+  // a reply being written stops being written when the turn ends, or Claude Code stops: what it wrote stays
+  function endStreams() {
+    if (frame) { window.cancelAnimationFrame(frame); drawStreams(); }
+    for (const item of shown.filter((x) => x.kind === 'stream' && x.el.classList.contains('hub-streaming'))) {
+      item.el.classList.remove('hub-streaming');
+      item.who.replaceChildren(item.name);
+      item.say.innerHTML = SC.md(item.text);
     }
   }
   function setChat(state) {
     if (!['idle', 'working', 'asking', 'terminal', 'stopped'].includes(state)) return;
     chat = state;
+    if (state !== 'working' && state !== 'asking') endStreams();
     // no process, no questions: what was open is dropped
     if (state === 'stopped' || state === 'terminal') for (const item of shown.filter((x) => x.kind === 'question')) dropLive(item);
     draw();

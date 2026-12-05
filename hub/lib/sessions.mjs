@@ -6,11 +6,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { PROGRAMS } from './programs.mjs';
 import { ENGINES } from './engines.mjs';
 import { projectDir, readJson } from './state.mjs';
 import { isSessionId } from './record.mjs';
 
+const CLONE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 // each engine's program, named here so the programs the hub can start stay a fixed list
 const ENGINE_PROGRAM = { claude: PROGRAMS.claude };
 export const NOT_ENABLED = 'Claude Code is not enabled for this project';
@@ -52,7 +54,8 @@ export const noWindow = () => (PROGRAMS.alacritty ? null : NO_ALACRITTY);
 
 /**
  * openWindow(project, env, { onExit }) -> Promise<{ ok, error? }>: opens an Alacritty window running
- * `claude --resume <session id>` in the project's folder, to go on with the same conversation in a terminal.
+ * `claude --resume <session id>` (with the chat's settings and the hub's instructions, engines.mjs terminalArgs)
+ * in the project's folder, to go on with the same conversation in a terminal.
  * The answer waits only until Alacritty has started (or failed to); onExit() is called when the window closes.
  * The caller (chat.mjs) ends its own process first: only one side drives a conversation at a time.
  */
@@ -60,13 +63,13 @@ export async function openWindow(project, env = process.env, { onExit } = {}) {
   const ready = readyToRun(project, env);
   if (ready.error) return { ok: false, error: ready.error };
   if (!PROGRAMS.alacritty) return { ok: false, error: NO_ALACRITTY };
-  const { root, settings } = ready;
+  const { root, settings, engine } = ready;
   const sessionId = settings.sessionId;
   if (!isSessionId(sessionId)) return { ok: false, error: 'There is no conversation to continue yet. Send a first message here, then continue in a terminal.' };
   let failed;
   try {
     // the folder is one argument, never part of a format or a command line
-    const child = spawn(PROGRAMS.alacritty, ['--working-directory', root, '-e', PROGRAMS.claude, '--resume', sessionId], { detached: true, stdio: 'ignore', env: childEnv() });
+    const child = spawn(PROGRAMS.alacritty, ['--working-directory', root, '-e', PROGRAMS.claude, ...engine.terminalArgs({ sessionId, clone: CLONE })], { detached: true, stdio: 'ignore', env: childEnv() });
     failed = await new Promise((resolve) => {
       child.once('spawn', () => resolve(null));
       child.once('error', (e) => resolve(e));

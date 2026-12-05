@@ -85,7 +85,8 @@ function summary(name) {
     let waiting = 0;
     try { const q = fs.existsSync(qFile) ? readJson(qFile) : []; waiting = Array.isArray(q) ? q.length : 0; } catch { /* counted as none */ }
     const chat = chatFor(name);
-    const session = settings.assistant && settings.assistant.enabled === true ? (chat && chat.running ? 'running' : 'stopped') : 'off';
+    const session = settings.assistant && settings.assistant.enabled === true
+      ? (chat && chat.state === 'terminal' ? 'terminal' : chat && chat.running ? 'running' : 'stopped') : 'off';
     return { name, root: settings.root, waiting, session, map: hasMap(settings.root) };
   } catch (e) {
     return { name, root: null, waiting: 0, session: 'off', map: false, problem: e.message };

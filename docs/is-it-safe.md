@@ -38,7 +38,7 @@ The hub (`hub/server.mjs`, run from a clone, not part of the installed plugin) s
 | Program | When | Why |
 |---|---|---|
 | `claude` | a message sent from a project's session column, only for a project whose Claude Code you turned on | The project's chat: `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-prompt-tool stdio --settings <...>` with `--session-id` or `--resume`, in the project's folder (`hub/lib/chat.mjs`, arguments from `hub/lib/engines.mjs`). It uses your own Claude Code login, and its own permission settings decide what it asks; each question comes to the page as a card. |
-| `alacritty` | Continue in a terminal | A window running `claude --resume <id>` in the project's folder (`hub/lib/sessions.mjs`) |
+| `alacritty` | Continue in a terminal | A window running `claude --resume <id> --settings <...> --append-system-prompt <...>` in the project's folder, with the same settings and instructions as the chat (`hub/lib/sessions.mjs`, arguments from `hub/lib/engines.mjs`) |
 | `git` | making a project | Read-only: each repository's GitHub address (`git -C <repo> remote get-url origin`) |
 | `gh` | reading pull requests | Read-only |
 | `node`, `xdg-open` | throughout; opening the hub | Each project's map server; the hub's local address in your browser |

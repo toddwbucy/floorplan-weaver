@@ -21,10 +21,10 @@ Object.assign(process.env, fakes.env);
 const lib = (f) => import(path.join(REPO, 'hub', 'lib', f));
 let mods;
 try {
-  mods = await Promise.all(['programs.mjs', 'sessions.mjs', 'record.mjs', 'state.mjs'].map(lib));
+  mods = await Promise.all(['programs.mjs', 'sessions.mjs', 'record.mjs', 'state.mjs', 'engines.mjs'].map(lib));
   assertFakePrograms(mods[0].PROGRAMS, fakes.dir);
 } catch (e) { fakes.cleanup(); throw e; }
-const [{ PROGRAMS }, { openWindow, readyToRun, NOT_ENABLED }, { setAssistant }, { defaultSettings, writeJsonAtomic, projectDir, readJson }] = mods;
+const [{ PROGRAMS }, { openWindow, readyToRun, NOT_ENABLED }, { setAssistant }, { defaultSettings, writeJsonAtomic, projectDir, readJson }, { ENGINES }] = mods;
 
 const tempDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); temps.push(d); return d; };
 
@@ -70,7 +70,11 @@ test('Continue in a terminal: Alacritty gets the folder as one argument and runs
   try {
     assert.deepEqual(await openWindow('weird.one', env, { onExit: () => { closed = true; } }), { ok: true });
     const win = await until(() => fakes.calls('alacritty')[0]);
-    assert.deepEqual(win, ['--working-directory', root, '-e', PROGRAMS.claude, '--resume', ID]);
+    // the same conversation, with the chat's settings and the hub's instructions, each one argument
+    assert.deepEqual(win, ['--working-directory', root, '-e', PROGRAMS.claude, ...ENGINES['claude-code'].terminalArgs({ sessionId: ID, clone: REPO })]);
+    assert.deepEqual(win.slice(4, 8), ['--resume', ID, '--settings', '{"enabledPlugins":{"floorplan@floorplan":false}}']);
+    assert.equal(win[8], '--append-system-prompt');
+    assert.equal(win.length, 10);
     await new Promise((r) => setTimeout(r, 150));
     assert.equal(closed, false, 'the window is still open');
   } finally { fakes.hold(false); }
@@ -223,6 +227,7 @@ test('the front page: each project with its waiting count, session state and Ope
         { name: 'shop', root: '/r/shop', waiting: 2, session: 'running', map: true },
         { name: 'quiet', root: '/r/quiet', waiting: 0, session: 'off', map: false },
         { name: '<b>odd</b>', root: '/r/odd', waiting: 0, session: 'stopped', map: true },
+        { name: 'away', root: '/r/away', waiting: 0, session: 'terminal', map: true },
       ]);
       if (url === '/hub/api/folders') return reply(200, { root: '/r', folders: ['alpha', 'beta'] });
       return reply(404, {});
@@ -234,6 +239,7 @@ test('the front page: each project with its waiting count, session state and Ope
     assert.equal(rows[2].children[0].textContent, '<b>odd</b>', 'a name is text, never markup');
     assert.equal(rows[2].children[0].innerHTML, '');
     assert.equal(rows[2].children[3].textContent, 'Session stopped');
+    assert.equal(rows[3].children[3].textContent, 'Session in a terminal');
     assert.equal(rows[0].children[4].href, '/p/shop/');
 
     // New project: the folders, Make disabled with its reason until one is chosen

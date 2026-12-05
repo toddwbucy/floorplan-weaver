@@ -33,24 +33,75 @@ const KEEP_TURN = 200; // a turn's entries kept for a page that joins
 
 const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 const masked = (s, n) => oneLine(maskCommand(oneLine(s))).slice(0, n);
+const PATH_KEYS = ['file_path', 'notebook_path', 'path', 'url', 'pattern'];
 
-// Claude Code's suggestion of a standing permission, in words. Its own names are kept out of sight.
+// Masking for what a permission question shows. A secret-shaped value is hidden only when it holds none of "$(",
+// a backtick, "|", ";" or a line break: a value that runs a command, or spans lines, is shown as it is, so the
+// card never hides what Allow would run. Each stretch between those marks is masked on its own, and a hidden
+// value that runs into "$(", a backtick, "|" or ";" is put back (a line break ends a value; it is not part of it).
+const HIDDEN = '\u00abhidden\u00bb';
+const RISKY = /(\$\(|`|\||;|\r?\n)/;
+const LINE_BREAK = /^\r?\n$/;
+export function maskShown(text) {
+  const parts = String(text ?? '').split(RISKY);
+  return parts.map((part, i) => {
+    if (i % 2 === 1) return part; // one of the marks
+    const out = maskCommand(part);
+    if (out === part) return part;
+    const before = i > 0 && !LINE_BREAK.test(parts[i - 1]);
+    const after = i < parts.length - 1 && !LINE_BREAK.test(parts[i + 1]);
+    if ((before && out.startsWith(HIDDEN)) || (after && out.endsWith(HIDDEN))) return part;
+    return out;
+  }).join('');
+}
+
+// What Allow approves, in full: { kind: 'command' | 'content' | 'diff' | 'json', path?, text }. Never cut; the
+// page folds a long one behind "Show all <n> lines". A diff's lines start "- " (taken out), "+ " (put in) or
+// "@ " (a note).
+const str = (v) => (typeof v === 'string' ? v : '');
+const diffOf = (edit) => [
+  ...(edit && edit.replace_all === true ? ['@ every place it appears'] : []),
+  ...str(edit && edit.old_string).split('\n').map((l) => '- ' + l),
+  ...str(edit && edit.new_string).split('\n').map((l) => '+ ' + l),
+];
+function detailOf(tool, input) {
+  const path = (k) => (typeof input[k] === 'string' ? { path: maskShown(input[k]) } : {});
+  if (tool === 'Bash' && typeof input.command === 'string') return { kind: 'command', text: maskShown(input.command) };
+  if (tool === 'Write' && typeof input.content === 'string') return { kind: 'content', ...path('file_path'), text: maskShown(input.content) };
+  if (tool === 'Edit' && typeof input.old_string === 'string') return { kind: 'diff', ...path('file_path'), text: maskShown(diffOf(input).join('\n')) };
+  if (tool === 'MultiEdit' && Array.isArray(input.edits)) {
+    const n = input.edits.length;
+    return { kind: 'diff', ...path('file_path'), text: maskShown(input.edits.flatMap((e, i) => [`@ change ${i + 1} of ${n}`, ...diffOf(e)]).join('\n')) };
+  }
+  if (tool === 'NotebookEdit' && typeof input.new_source === 'string' && input.edit_mode !== 'delete') return { kind: 'content', ...path('notebook_path'), text: maskShown(input.new_source) };
+  let json;
+  try { json = JSON.stringify(input, null, 2); } catch { json = String(input); }
+  return { kind: 'json', text: maskShown(json) };
+}
+
+// Claude Code's suggestion of a standing permission, in words that never say less than what it saves, or null
+// for one the hub cannot put in words (an unknown kind, place, mode or behavior): that one gets no button.
 const WHERE = { session: 'for this session', cliArg: 'for this session', localSettings: 'in this project', projectSettings: 'in this project, for everyone who works on it', userSettings: 'in all your projects' };
+const MODES = { acceptEdits: 'Allow edits', bypassPermissions: 'Allow everything without asking', plan: 'Switch to planning only, changing nothing,', default: 'Go back to asking as usual' };
+const BEHAVIOR = { allow: 'always allow', deny: 'always deny', ask: 'always ask before' };
 function suggestionLabel(s) {
-  const where = (s && Object.hasOwn(WHERE, s.destination) && WHERE[s.destination]) || 'for this session';
-  if (s && s.type === 'setMode') {
-    if (s.mode === 'acceptEdits') return `Allow edits ${where}`;
-    if (s.mode === 'bypassPermissions') return `Allow everything without asking ${where}`;
-    return `Switch to the ${masked(s.mode, 40)} mode ${where}`;
+  if (!s || typeof s !== 'object' || !Object.hasOwn(WHERE, s.destination)) return null;
+  const where = WHERE[s.destination];
+  const capital = (t) => t[0].toUpperCase() + t.slice(1);
+  if (s.type === 'setMode') return Object.hasOwn(MODES, s.mode) ? `${MODES[s.mode]} ${where}` : null;
+  if (s.type === 'addRules' || s.type === 'replaceRules' || s.type === 'removeRules') {
+    if (!Array.isArray(s.rules) || !s.rules.length || !Object.hasOwn(BEHAVIOR, s.behavior)) return null;
+    if (s.rules.some((r) => !r || typeof r !== 'object' || typeof r.toolName !== 'string' || !r.toolName.trim())) return null;
+    const rules = s.rules.map((r) => (typeof r.ruleContent === 'string' && r.ruleContent ? `${r.toolName}(${maskShown(r.ruleContent)})` : r.toolName)).join(', ');
+    if (s.type === 'addRules') return `${capital(BEHAVIOR[s.behavior])} ${rules} ${where}`;
+    if (s.type === 'replaceRules') return `Replace the saved rules ${where}, with: ${BEHAVIOR[s.behavior]} ${rules}`;
+    return `Remove the saved rules ${where}: ${BEHAVIOR[s.behavior]} ${rules}`;
   }
-  if (s && (s.type === 'addRules' || s.type === 'replaceRules') && Array.isArray(s.rules)) {
-    const rules = s.rules.filter((r) => r && typeof r === 'object')
-      .map((r) => (typeof r.ruleContent === 'string' && r.ruleContent ? `${toolName(r.toolName)}(${masked(r.ruleContent, 120)})` : toolName(r.toolName)));
-    const verb = s.behavior === 'deny' ? 'Always deny' : s.behavior === 'ask' ? 'Always ask before' : 'Always allow';
-    return `${verb} ${rules.join(', ') || 'this'} ${where}`.slice(0, 240);
+  if (s.type === 'addDirectories' || s.type === 'removeDirectories') {
+    if (!Array.isArray(s.directories) || !s.directories.length || s.directories.some((d) => typeof d !== 'string')) return null;
+    return `${s.type === 'addDirectories' ? 'Allow the folders' : 'Take away the folders'} ${s.directories.map(maskShown).join(', ')} ${where}`;
   }
-  if (s && s.type === 'addDirectories' && Array.isArray(s.directories)) return `Allow the folders ${s.directories.map((d) => masked(d, 120)).join(', ')} ${where}`.slice(0, 240);
-  return `Claude Code's suggestion (${masked(s && s.type, 40) || 'unnamed'})`;
+  return null;
 }
 
 const chats = new Map(); // project -> Chat
@@ -74,6 +125,7 @@ class Chat extends EventEmitter {
     this.newId = null; // made the first time, until Claude Code has taken it and it is recorded
     this.questions = new Map(); // request id -> { event, input, suggestions }
     this.partial = new Map(); // streamed text id -> the text so far
+    this.tools = new Map(); // tool_use id -> its "Used" event, held until it ran (or its question was allowed)
     this.turn = []; // this turn's events, for a page that joins
     this.messageId = null;
     this.interrupting = false;
@@ -134,6 +186,12 @@ class Chat extends EventEmitter {
       child.once('error', (e) => resolve(e));
     });
     if (failed) return { ok: false, error: `Claude Code could not start: ${failed.message}` };
+    // turned off, or stopped, while it was starting: it does not stay running
+    const still = readyToRun(this.project, this.env);
+    if (still.error || this.stopping) {
+      try { child.kill('SIGKILL'); } catch { /* gone */ }
+      return { ok: false, error: still.error || 'Claude Code was stopped while it was starting.' };
+    }
     this.child = child;
     this.sessionId = sessionId;
     this.first = first;
@@ -157,8 +215,12 @@ class Chat extends EventEmitter {
     const wanted = this.ending;
     this.ending = false;
     this.interrupting = false;
+    this.handOff = false; // a hand-off waiting on a turn that ended in a crash does not happen
     this.questions.clear();
     this.partial.clear();
+    this.tools.clear();
+    // it ended before saying it had started: the id it was given may be half used, so the next start makes a new one
+    if (this.first) this.newId = null;
     if (!wanted) {
       const said = this.stderr.length ? `: ${masked(this.stderr.at(-1), 300)}` : '';
       this.problem(`Claude Code stopped (${signal ? `signal ${signal}` : `exit code ${code}`})${said}. The next message starts it again.`);
@@ -191,7 +253,8 @@ class Chat extends EventEmitter {
       case 'control_request': return this.onRequest(m);
       case 'control_cancel_request': return this.onCancel(m);
       case 'result': return this.onResult(m);
-      default: return undefined; // tool results, its answers to the hub's requests, rate limits, hooks: not shown
+      case 'user': return this.onToolResult(m);
+      default: return undefined; // its answers to the hub's requests, rate limits, hooks: not shown
     }
   }
 
@@ -226,7 +289,13 @@ class Chat extends EventEmitter {
     content.forEach((b, i) => {
       if (!shown.includes(b)) return;
       const id = shown.length > 1 ? `${uuid}:${i}` : uuid;
-      if (b.type === 'tool_use') { this.keep({ kind: 'tool', id, name: toolName(b.name), subject: toolSubject(b.input) }); return; }
+      if (b.type === 'tool_use') {
+        // "Used <tool>" says it was used: it waits for the tool's result, or for Allow when it asked first
+        const used = { kind: 'tool', id, name: toolName(b.name), subject: toolSubject(b.input) };
+        if (typeof b.id === 'string' && b.id) this.tools.set(b.id, { event: used, asked: false });
+        else this.keep(used);
+        return;
+      }
       // the streamed text this message finishes: the one of the same message with these words, else its oldest
       const mine = [...this.partial.keys()].filter((k) => typeof msg.id === 'string' && k.startsWith(msg.id + ':'));
       const replaces = mine.find((k) => this.partial.get(k).trim() === b.text.trim()) || mine[0];
@@ -247,21 +316,45 @@ class Chat extends EventEmitter {
     const input = req.input && typeof req.input === 'object' ? req.input : {};
     const suggestions = Array.isArray(req.permission_suggestions) ? req.permission_suggestions.filter((s) => s && typeof s === 'object') : [];
     const description = masked(req.description, 200);
+    const name = typeof req.tool_name === 'string' ? req.tool_name : '';
+    const firstPath = PATH_KEYS.find((k) => typeof input[k] === 'string' && input[k]);
+    const toolUseId = typeof req.tool_use_id === 'string' ? req.tool_use_id : null;
+    const held = toolUseId ? this.tools.get(toolUseId) : null;
+    if (held) held.asked = true;
     const event = {
       kind: 'question', requestId,
-      tool: toolName(req.display_name || req.tool_name),
-      subject: toolSubject(input) || description,
+      tool: toolName(req.display_name || name),
+      // the file or address it is about, on one line; the detail shows all that Allow approves
+      subject: firstPath ? maskShown(input[firstPath]) : '',
       description,
-      suggestions: suggestions.map((s, i) => ({ id: 's' + i, label: suggestionLabel(s) })),
+      detail: detailOf(name, input),
+      // the id of its tool line in the conversation file: the page holds that line back until Allow
+      ...(held ? { toolEntry: held.event.id } : {}),
+      // only the suggestions the hub can put in words; their ids stay those of Claude Code's list
+      suggestions: suggestions.map((s, i) => ({ id: 's' + i, label: suggestionLabel(s) })).filter((s) => s.label),
     };
-    this.questions.set(requestId, { event, input, suggestions });
+    this.questions.set(requestId, { event, input, suggestions, toolUseId });
     this.emitEvent(event);
     this.setState('asking');
+  }
+
+  onToolResult(m) {
+    if (m.parent_tool_use_id) return;
+    const content = m.message && Array.isArray(m.message.content) ? m.message.content : [];
+    for (const b of content) {
+      if (!b || b.type !== 'tool_result' || typeof b.tool_use_id !== 'string') continue;
+      const held = this.tools.get(b.tool_use_id);
+      if (!held) continue;
+      this.tools.delete(b.tool_use_id);
+      if (!held.asked) this.keep(held.event); // it ran without asking (the person's settings allow it)
+    }
   }
 
   onCancel(m) {
     const requestId = m.request_id;
     if (typeof requestId !== 'string' || !this.questions.has(requestId)) return;
+    const q = this.questions.get(requestId);
+    if (q.toolUseId) this.tools.delete(q.toolUseId);
     this.questions.delete(requestId);
     this.emitEvent({ kind: 'answered', requestId, behavior: 'cancelled' });
     if (!this.questions.size && this.state === 'asking') this.setState('working');
@@ -272,6 +365,7 @@ class Chat extends EventEmitter {
     for (const requestId of this.questions.keys()) this.emitEvent({ kind: 'answered', requestId, behavior: 'cancelled' });
     this.questions.clear();
     this.partial.clear();
+    this.tools.clear();
     if (m.is_error === true && !this.interrupting) {
       const why = typeof m.result === 'string' && m.result.trim() ? m.result : (Array.isArray(m.errors) && m.errors.length ? m.errors.join(' ') : m.subtype);
       this.problem(`Claude Code could not finish: ${masked(why, 300)}`);
@@ -324,7 +418,8 @@ class Chat extends EventEmitter {
     let chosen = null;
     if (suggestion !== undefined && suggestion !== null) {
       const i = typeof suggestion === 'string' && /^s\d+$/.test(suggestion) ? Number(suggestion.slice(1)) : -1;
-      if (behavior !== 'allow' || i < 0 || i >= q.suggestions.length) return { ok: false, status: 400, error: 'That is not one of the choices Claude Code offered.' };
+      // only one the card offered: a suggestion the hub could not put in words has no button and is refused here
+      if (behavior !== 'allow' || i < 0 || i >= q.suggestions.length || !q.event.suggestions.some((x) => x.id === suggestion)) return { ok: false, status: 400, error: 'That is not one of the choices Claude Code offered.' };
       chosen = q.suggestions[i];
     }
     const response = behavior === 'allow'
@@ -335,6 +430,11 @@ class Chat extends EventEmitter {
     }
     this.questions.delete(requestId);
     this.emitEvent({ kind: 'answered', requestId, behavior });
+    const held = q.toolUseId ? this.tools.get(q.toolUseId) : null;
+    if (held) {
+      this.tools.delete(q.toolUseId);
+      if (behavior === 'allow') this.keep(held.event);
+    }
     if (!this.questions.size && this.state === 'asking') this.setState('working');
     return { ok: true };
   }
@@ -354,6 +454,11 @@ class Chat extends EventEmitter {
 
   /** stop() -> Promise<{ ok }>: ends the process, dropping open questions (Claude Code turned off, the hub stopping). */
   async stop() {
+    this.handOff = false;
+    this.stopping = (this.stopping || 0) + 1;
+    try {
+      await this.queue; // a send that is starting Claude Code finishes first, so the process it starts is ended too
+    } finally { this.stopping -= 1; }
     this.handOff = false;
     await this.end();
     if (this.state !== 'terminal') this.setState('stopped');

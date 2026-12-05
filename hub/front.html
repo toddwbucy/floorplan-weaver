@@ -54,7 +54,7 @@
       <span id="new-why" class="why">Choose a folder or type its path.</span>
     </div>
     <p id="new-problem" class="problem" hidden></p>
-    <p class="note">Claude Code stays off for a new project until you turn it on in the project's page. The first time it starts in a folder, Claude Code asks whether you trust the folder; answer it in the session.</p>
+    <p class="note">Claude Code stays off for a new project until you turn it on in the project's page. Turning it on lets Claude Code read and change the project's files, asking you first as its own settings say.</p>
   </section>
   <p id="status">Loading the projects...</p>
   <ul id="projects" aria-label="Projects"></ul>
@@ -64,7 +64,7 @@
   const HUB = window.FLOORPLAN_HUB;
   const list = document.getElementById('projects');
   const status = document.getElementById('status');
-  const SESSION = { running: 'Session running', stopped: 'Session stopped', off: 'Claude Code off' };
+  const SESSION = { running: 'Session running', stopped: 'Session stopped', terminal: 'Session in a terminal', off: 'Claude Code off' };
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const $ = (id) => document.getElementById(id);
 

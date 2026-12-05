@@ -137,7 +137,8 @@ test('it runs a fixed list of programs, and never through a shell', () => {
   assert.deepEqual(uses('alacritty'), ['hub/lib/sessions.mjs'], `alacritty is named only in sessions.mjs. ${UPDATE}`);
   const chat = read(path.join(HUB, 'lib', 'chat.mjs'));
   assert.match(chat, /spawn\(PROGRAMS\.claude, engine\.args\(/, `the chat's claude takes the engine's arguments. ${UPDATE}`);
-  assert.match(read(path.join(HUB, 'lib', 'sessions.mjs')), /spawn\(PROGRAMS\.alacritty, \['--working-directory', root, '-e', PROGRAMS\.claude, '--resume', sessionId\],/, `Alacritty runs only claude --resume in the project's folder. ${UPDATE}`);
+  assert.match(read(path.join(HUB, 'lib', 'sessions.mjs')), /spawn\(PROGRAMS\.alacritty, \['--working-directory', root, '-e', PROGRAMS\.claude, \.\.\.engine\.terminalArgs\(\{ sessionId, clone: CLONE \}\)\],/, `Alacritty runs only claude with the engine's terminal arguments, in the project's folder. ${UPDATE}`);
+  assert.match(read(path.join(HUB, 'lib', 'engines.mjs')), /terminalArgs\(\{ sessionId, clone \}\) \{\n\s+return \['--resume', sessionId, '--settings', SETTINGS, '--append-system-prompt', instructions\(clone\)\];/, `the terminal's argv. ${UPDATE}`);
   // the chat's argv, pinned: stream-json both ways, questions on stdio, no permission mode of the hub's own
   const engines = read(path.join(HUB, 'lib', 'engines.mjs'));
   assert.match(engines, /'-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--settings', SETTINGS,/, `the chat's argv. ${UPDATE}`);

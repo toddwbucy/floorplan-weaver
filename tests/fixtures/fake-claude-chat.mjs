@@ -12,7 +12,10 @@
 //   ask: <command>   asks to use Bash for the command (a can_use_tool request suggesting a rule), then says what it was told
 //   write: <file>    asks to use Write on the file, suggesting "accept edits for this session", then says what it was told
 //   use: <command>   uses Bash without asking (as when the person's settings allow it), then replies
+//   tool: <json>     asks to use { name, input, suggestions } (suggestions: the permission_suggestions it sends)
 //   slow             streams a long reply slowly; an interrupt ends the turn
+//   slowdie          streams for a while, then exits with 3 in the middle of the turn
+//   dieearly         exits with 3 before it says it has started (no system:init)
 //   hang             starts a reply and never ends the turn, and ignores an interrupt
 //   stubborn         as hang, and ignores SIGINT and the end of its stdin too
 //   die              writes a line on stderr and exits with 3
@@ -107,6 +110,7 @@ async function ask(name, input, description, suggestions) {
 
 async function handle(text) {
   interrupted = false;
+  if (text === 'dieearly') { console.error('fake claude: could not start'); process.exit(3); }
   if (!started) {
     started = true;
     out({ type: 'system', subtype: 'hook_started', hook_id: uuid(), hook_name: 'SessionStart:startup', session_id: sessionId, uuid: uuid() });
@@ -121,6 +125,17 @@ async function handle(text) {
     out({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }, session_id: sessionId, parent_tool_use_id: null, uuid: uuid() });
     stream('msg_hang', 0, 'Thinking about it');
     await new Promise(() => {}); // never ends the turn
+  }
+  if (text === 'slowdie') {
+    setTimeout(() => { console.error('fake claude: crashed mid-turn'); process.exit(3); }, 600);
+    await reply('word '.repeat(60).trim(), { pieces: 60, gap: 100 });
+    return;
+  }
+  if ((m = /^tool: (.*)$/s.exec(text))) {
+    const t = JSON.parse(m[1]);
+    const r = await ask(t.name, t.input, t.description || t.name, t.suggestions || []);
+    result(await reply(r.behavior === 'allow' ? 'Done.' : `Not done: ${r.message}`));
+    return;
   }
   if (text === 'slow') {
     const said = await reply('word '.repeat(60).trim(), { pieces: 60, gap: 100, check: () => interrupted });

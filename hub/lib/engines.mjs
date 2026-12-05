@@ -31,5 +31,10 @@ export const ENGINES = Object.freeze({
         '--append-system-prompt', instructions(clone),
       ];
     },
+    // "Continue in a terminal": the same conversation in Claude Code's own terminal screen, with the same settings
+    // and the hub's instructions, so the session is the same one on both sides.
+    terminalArgs({ sessionId, clone }) {
+      return ['--resume', sessionId, '--settings', SETTINGS, '--append-system-prompt', instructions(clone)];
+    },
   }),
 });
