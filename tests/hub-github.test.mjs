@@ -34,6 +34,9 @@ const textOf = (el) => all(el).map((x) => x.textContent || '').join(' ');
 const tempDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); temps.push(d); return d; };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const ghCalls = () => fakes.calls('gh');
+// fetchPrs reads twice, at once: the open pull requests, and all of them from the window (--search updated:>=)
+const windowed = (calls) => calls.filter((c) => c.includes('--search'));
+const FIELDS_ARG = 'number,title,url,state,isDraft,createdAt,mergedAt,closedAt,headRefName,baseRefName,statusCheckRollup,reviewDecision,isCrossRepository';
 
 // gh pr list --json ... as GitHub answers it
 const check = (conclusion, status = 'COMPLETED') => ({ __typename: 'CheckRun', name: 'test', status, conclusion });
@@ -58,10 +61,10 @@ test('fetchPrs runs gh pr list read only and maps the fields', { skip: POSIX_ONL
   const before = ghCalls().length;
   const got = await fetchPrs('acme/shop', { since: '2026-11-20' });
   assert.equal(got.status, 'ok');
-  assert.deepEqual(ghCalls().slice(before), [[
-    'pr', 'list', '-R', 'acme/shop', '--state', 'all', '--limit', '200', '--search', 'updated:>=2026-11-20',
-    '--json', 'number,title,url,state,isDraft,createdAt,mergedAt,closedAt,headRefName,baseRefName,statusCheckRollup,reviewDecision,isCrossRepository',
-  ]]);
+  assert.deepEqual(ghCalls().slice(before).sort((a, b) => a.length - b.length), [
+    ['pr', 'list', '-R', 'acme/shop', '--state', 'open', '--limit', '200', '--json', FIELDS_ARG],
+    ['pr', 'list', '-R', 'acme/shop', '--state', 'all', '--limit', '200', '--search', 'updated:>=2026-11-20', '--json', FIELDS_ARG],
+  ]);
   const by = Object.fromEntries(got.items.map((p) => [p.number, p]));
   assert.deepEqual(plain(by[12]), {
     repo: 'acme/shop', number: 12, title: `Refund list ${HOSTILE}`, url: 'https://github.com/acme/shop/pull/12', state: 'open', draft: false,
@@ -79,7 +82,7 @@ test('fetchPrs asks for up to limit pull requests (200 unless told, never more t
   const all200 = await fetchPrs('acme/shop', { since: '2026-11-20' });
   assert.deepEqual([all200.limit, all200.limited], [200, false]);
   const three = await fetchPrs('acme/shop', { since: '2026-11-20', limit: 3 });
-  assert.equal(ghCalls().slice(before).at(-1)[7], '3');
+  assert.deepEqual(ghCalls().slice(before).slice(-2).map((c) => c[7]), ['3', '3']);
   assert.deepEqual([three.status, three.items.length, three.limit, three.limited], ['ok', 3, 3, true]);
   const calls = ghCalls().length;
   for (const bad of [0, 1001, 2.5, '50', -1]) assert.equal((await fetchPrs('acme/shop', { since: '2026-11-20', limit: bad })).status, 'error', String(bad));
@@ -250,6 +253,34 @@ test('the payload: pull requests per repository with their stacks, and merge app
   assert.deepEqual(payload.blockers.filter((b) => b.kind === 'checks').map((b) => b.step), ['s3']);
   // rulings are dated events for the strip, in the project's time zone
   assert.deepEqual(plain(payload.events), [{ kind: 'ruling', id: 'r1', on: '2026-12-02', label: `Add refunds? ${HOSTILE}` }]);
+});
+
+test('an open pull request nobody has touched for weeks is still read, with its approval and blocker; closed ones keep the date window', { skip: POSIX_ONLY }, async () => {
+  const quiet = [
+    raw(30, { title: 'Quiet but open', createdAt: '2026-09-20T15:00:00Z', updatedAt: '2026-10-01T15:00:00Z', statusCheckRollup: [check('FAILURE')] }),
+    raw(31, { title: 'Closed long ago', state: 'CLOSED', createdAt: '2026-09-20T15:00:00Z', closedAt: '2026-10-02T15:00:00Z', updatedAt: '2026-10-02T15:00:00Z' }),
+    raw(32, { title: 'Merged lately', state: 'MERGED', createdAt: '2026-11-21T15:00:00Z', mergedAt: '2026-11-25T15:00:00Z', closedAt: '2026-11-25T15:00:00Z', updatedAt: '2026-11-25T15:00:00Z' }),
+  ];
+  fakes.setPrs({ 'acme/quiet': quiet });
+  try {
+    const before = ghCalls().length;
+    const got = await fetchPrs('acme/quiet', { since: '2026-11-20' });
+    assert.equal(got.status, 'ok');
+    assert.deepEqual(got.items.map((p) => p.number).sort((a, b) => a - b), [30, 32], 'the quiet open one stays; the old closed one is outside the window');
+    const calls = ghCalls().slice(before);
+    assert.equal(calls.length, 2);
+    assert.ok(calls.some((c) => c.includes('--state') && c[c.indexOf('--state') + 1] === 'open' && !c.includes('--search')), 'open ones are read without a date');
+    assert.ok(calls.some((c) => c[c.indexOf('--state') + 1] === 'all' && c[c.indexOf('--search') + 1] === 'updated:>=2026-11-20'), 'the rest are read from the window');
+    const env = await record(['acme/quiet']);
+    writeJsonAtomic(path.join(projectDir('shop', env), 'plan.json'), {
+      goals: [{ id: 'g1', title: 'Quiet', touches: [] }],
+      steps: [{ id: 's1', goal: 'g1', title: 'Quiet step', history: {}, prs: [{ repo: 'acme/quiet', number: 30 }] }],
+      rulings: [],
+    });
+    const payload = await computeProject('shop', { prs: { 'acme/quiet': got } }, env);
+    assert.deepEqual(payload.approvals.filter((a) => a.kind === 'merge').map((a) => a.number), [30]);
+    assert.deepEqual(payload.blockers.filter((b) => b.kind === 'checks').map((b) => b.step), ['s1']);
+  } finally { fakes.setPrs({ 'acme/shop': SHOP }); }
 });
 
 test('a release pull request from main and one from a fork\'s main leave the others their own merge approvals', async () => {
@@ -716,7 +747,7 @@ test('the hub reads pull requests when it starts, refreshes on the page\'s word,
       assert.equal(p.prs['acme/shop'].status, 'ok', 'read when the hub started');
       assert.equal(p.prs['acme/shop'].items.length, SHOP.length);
       assert.deepEqual(p.approvals.filter((a) => a.kind === 'merge').map((a) => a.number), [12, 14]);
-      const sinceArg = programs.calls('gh').at(-1)[9];
+      const sinceArg = windowed(programs.calls('gh')).at(-1)[9];
       assert.match(sinceArg, /^updated:>=\d{4}-\d{2}-\d{2}$/);
       const since = sinceArg.slice('updated:>='.length);
       assert.equal(Math.round((Date.parse(p.today) - Date.parse(since)) / 86400000), 14, 'since is 14 days before today');
@@ -759,7 +790,9 @@ test('the hub reads pull requests when it starts, refreshes on the page\'s word,
 
 test('the strip route: a range\'s days, bars and rulings for the token, read only; a wider range reads GitHub further back once', { skip: POSIX_ONLY }, async () => {
   const programs = fakePrograms();
-  programs.setPrs({ 'acme/shop': SHOP });
+  // PR 9 closed 20 days before the real today, so it is outside the default two weeks and inside sixty days on any date
+  const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10) + 'T15:00:00Z';
+  programs.setPrs({ 'acme/shop': SHOP.map((x) => (x.number === 9 ? { ...x, createdAt: daysAgo(25), closedAt: daysAgo(20) } : x)) });
   const root = tempDir('hub-github-root-');
   try {
     await withHub(async (hub) => {
@@ -805,8 +838,9 @@ test('the strip route: a range\'s days, bars and rulings for the token, read onl
       await strip(back(59), today);
       await strip(back(40), today);
       for (let i = 0; i < 100 && (await (await strip(back(59), today)).json()).reading; i++) await new Promise((res) => setTimeout(res, 50));
-      const calls = programs.calls('gh').slice(ghBefore);
+      const calls = windowed(programs.calls('gh').slice(ghBefore));
       assert.equal(calls.length, 1, 'one read for the wider range, however often it was asked');
+      assert.equal(programs.calls('gh').slice(ghBefore).length, 2, 'and one of the open pull requests beside it');
       assert.equal(calls[0][9], `updated:>=${back(60)}`);
       assert.equal(calls[0][7], '400');
       assert.deepEqual(calls[0].slice(0, 2), ['pr', 'list']);
@@ -818,16 +852,16 @@ test('the strip route: a range\'s days, bars and rulings for the token, read onl
       assert.deepEqual([p.strip.from, p.strip.days.length], [back(13), 14]);
       // a range already read asks GitHub nothing more
       await strip(back(30), today);
-      assert.equal(programs.calls('gh').length, ghBefore + 1);
+      assert.equal(programs.calls('gh').length, ghBefore + 2);
       // a refresh within the hour still reads back as far as a page asked
       assert.equal((await hub.post('/hub/api/projects/shop/refresh', {}, { page: true })).status, 200);
-      assert.equal(programs.calls('gh').at(-1)[9], `updated:>=${back(60)}`);
+      assert.equal(windowed(programs.calls('gh')).at(-1)[9], `updated:>=${back(60)}`);
       // a range further back than the hub reads: read back 182 days at most, and the answer says so
       got = await (await strip(back(250), back(200))).json();
       assert.deepEqual([got.partial, got.days.length], [true, 51]);
       for (let i = 0; i < 100 && (await (await strip(back(250), back(200))).json()).reading; i++) await new Promise((res) => setTimeout(res, 50));
-      assert.equal(programs.calls('gh').at(-1)[9], `updated:>=${back(182)}`);
-      assert.equal(programs.calls('gh').at(-1)[7], '1000');
+      assert.equal(windowed(programs.calls('gh')).at(-1)[9], `updated:>=${back(182)}`);
+      assert.equal(windowed(programs.calls('gh')).at(-1)[7], '1000');
       assert.equal((await (await strip(back(59), today)).json()).partial, false);
     }, { programs, projects: [{ name: 'shop', root, settings: { repos: ['acme/shop'] } }] });
   } finally { programs.cleanup(); }

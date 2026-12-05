@@ -4,7 +4,9 @@
 // What it does comes from FAKE_GH_MODE, or else the file gh-mode in that folder, or else "ok":
 //   ok          prints the list for the -R repository from FAKE_GH_DATA, or else gh-prs.json in that folder
 //               ({ "owner/name": [ ...gh's JSON items ] }); a repository not there gets []. As gh does, it prints
-//               no more than --limit items
+//               no more than --limit items. With --state open it prints only the open ones, and with
+//               --search updated:>=DAY only those whose updatedAt is on or after DAY (an item without updatedAt
+//               always passes)
 //   signed-out  says to run gh auth login, as gh does when no one is signed in, and exits 4
 //   fail        prints a GitHub error on two lines and exits 1
 //   sleep       writes its pid to gh-sleep.pid and waits 60 seconds
@@ -37,7 +39,12 @@ if (mode === 'sleep') {
   try { data = JSON.parse(read(process.env.FAKE_GH_DATA || path.join(dir, 'gh-prs.json'), '{}')); } catch { data = {}; }
   const l = args.indexOf('--limit');
   const limit = l < 0 ? 30 : Number(args[l + 1]);
-  const items = Object.hasOwn(data, repo) && Array.isArray(data[repo]) ? data[repo] : [];
+  let items = Object.hasOwn(data, repo) && Array.isArray(data[repo]) ? data[repo] : [];
+  const st = args.indexOf('--state');
+  if (st >= 0 && args[st + 1] === 'open') items = items.filter((x) => x && x.state === 'OPEN');
+  const se = args.indexOf('--search');
+  const day = se < 0 ? null : /^updated:>=(\d{4}-\d{2}-\d{2})$/.exec(args[se + 1] || '')?.[1];
+  if (day) items = items.filter((x) => !x || typeof x.updatedAt !== 'string' || x.updatedAt.slice(0, 10) >= day);
   process.stdout.write(JSON.stringify(items.slice(0, limit)) + '\n');
   process.exit(0);
 }

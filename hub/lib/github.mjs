@@ -192,8 +192,9 @@ function toPr(repo, x) {
 
 /**
  * fetchPrs(repo, { since, limit, timeout }) -> Promise<{ status: 'ok'|'missing'|'signed-out'|'error', message?, items: Pr[], limit?, limited? }>
- * The repository's pull requests updated on or after since (YYYY-MM-DD), up to limit (200 unless told, at most
- * 1000). An answer that is ok carries the limit, and limited: true when GitHub gave that many (there may be more).
+ * The repository's open pull requests, however long ago they were last touched, and the others updated on or after
+ * since (YYYY-MM-DD): two reads of gh, each up to limit (200 unless told, at most 1000), joined by number. An answer
+ * that is ok carries the limit, and limited: true when either read gave that many (there may be more).
  * Pr = { repo, number, title, url, state: 'open'|'closed'|'merged', draft, opened, closed: string|null, merged,
  *        head, base, checks: 'passing'|'failing'|'pending'|'none', review: 'approved'|'changes requested'|'waiting'|'none',
  *        cross: whether its branch is in another repository (a fork) }
@@ -205,19 +206,41 @@ export async function fetchPrs(repo, { since, limit = DEFAULT_LIMIT, timeout = T
   if (!isRepoName(repo)) return { status: 'error', message: `"${String(repo)}" is not a GitHub repository name written as owner/name.`, items: [] };
   if (typeof since !== 'string' || !DATE_RE.test(since)) return { status: 'error', message: 'The first day to read from is not a date written YYYY-MM-DD.', items: [] };
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) return { status: 'error', message: `The hub reads 1 to ${MAX_LIMIT} pull requests at once.`, items: [] };
-  const r = await runGh(['pr', 'list', '-R', repo, '--state', 'all', '--limit', String(limit), '--search', `updated:>=${since}`, '--json', FIELDS], { timeout });
+  // an open pull request stays however quiet it is; closed and merged ones are read from the window only
+  const [open, windowed] = await Promise.all([
+    readList(repo, ['--state', 'open', '--limit', String(limit)], timeout),
+    readList(repo, ['--state', 'all', '--limit', String(limit), '--search', `updated:>=${since}`], timeout),
+  ]);
+  for (const r of [open, windowed]) if (!r.ok) return r.answer;
+  /** @type {Map<number, Pr>} */
+  const byNumber = new Map();
+  for (const r of [windowed, open]) for (const p of r.items) byNumber.set(p.number, p);
+  return { status: 'ok', items: [...byNumber.values()], limit, limited: open.count >= limit || windowed.count >= limit };
+}
+
+/**
+ * One gh pr list read of the repository, with the given state, limit and search arguments.
+ * @param {string} repo
+ * @param {string[]} args
+ * @param {number} timeout
+ * @returns {Promise<{ ok: true, items: Pr[], count: number } | { ok: false, answer: PrFetch }>}
+ */
+async function readList(repo, args, timeout) {
+  /** @param {PrFetch['status']} status @param {string} message */
+  const fail = (status, message) => ({ ok: /** @type {const} */ (false), answer: /** @type {PrFetch} */ ({ status, message, items: [] }) });
+  const r = await runGh(['pr', 'list', '-R', repo, ...args, '--json', FIELDS], { timeout });
   if (!r.ok) {
-    if (r.missing) return { status: 'missing', message: 'GitHub\'s command line tool (gh) is not installed on this computer.', items: [] };
-    if (signedOut(r.stderr)) return { status: 'signed-out', message: 'GitHub is not signed in on this computer: run gh auth login', items: [] };
-    if (r.timedOut) return { status: 'error', message: `GitHub ${r.error}, so the hub stopped asking.`, items: [] };
-    return { status: 'error', message: `gh said: ${r.error}`, items: [] };
+    if (r.missing) return fail('missing', 'GitHub\'s command line tool (gh) is not installed on this computer.');
+    if (signedOut(r.stderr)) return fail('signed-out', 'GitHub is not signed in on this computer: run gh auth login');
+    if (r.timedOut) return fail('error', `GitHub ${r.error}, so the hub stopped asking.`);
+    return fail('error', `gh said: ${r.error}`);
   }
   /** @type {unknown} */
   let list;
-  try { list = JSON.parse(r.stdout); } catch { return { status: 'error', message: 'GitHub\'s answer could not be read.', items: [] }; }
-  if (!Array.isArray(list)) return { status: 'error', message: 'GitHub\'s answer was not a list of pull requests.', items: [] };
+  try { list = JSON.parse(r.stdout); } catch { return fail('error', 'GitHub\'s answer could not be read.'); }
+  if (!Array.isArray(list)) return fail('error', 'GitHub\'s answer was not a list of pull requests.');
   const items = list.filter((x) => x && typeof x === 'object' && Number.isInteger(x.number) && x.number > 0).map((x) => toPr(repo, x));
-  return { status: 'ok', items, limit, limited: list.length >= limit };
+  return { ok: /** @type {const} */ (true), items, count: list.length };
 }
 
 /**
