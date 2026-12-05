@@ -583,7 +583,8 @@ async function openStream(req, res, name) {
   const now = chat ? chat.replay() : [{ kind: 'state', state: 'stopped' }];
   for (const e of now) send(res, 'chat', e);
   res.chatReady = true;
-  if (joining && s.entries) send(res, 'history', { entries: s.entries.slice(-HISTORY), reset: true, more: s.more || s.entries.length > HISTORY });
+  // what was read is sent only while Claude Code is still on (turning it off forgets it a moment later)
+  if (joining && s.entries && enabledOf(name)) send(res, 'history', { entries: s.entries.slice(-HISTORY), reset: true, more: s.more || s.entries.length > HISTORY });
   historyFor(s, name);
 }
 
@@ -645,7 +646,7 @@ function findHistory(s, name) {
  * @param {boolean} [on]
  */
 function historyFor(s, name, on) {
-  if (on === undefined) { try { on = settingsOf(name).assistant?.enabled === true; } catch { on = false; } }
+  if (on === undefined) on = enabledOf(name);
   if (!on) {
     clearTimeout(s.finder ?? undefined);
     s.finder = null;
@@ -658,7 +659,15 @@ function historyFor(s, name, on) {
   if (!s.stopFollow && !s.finder && streams.get(name) === s) findHistory(s, name);
 }
 
-// The entries before one the page has: { entries, more }.
+/**
+ * Whether Claude Code is on for the project, read from its hub.json now (false when it cannot be read).
+ * @param {string} name
+ */
+function enabledOf(name) {
+  try { return settingsOf(name).assistant?.enabled === true; } catch { return false; }
+}
+
+// The entries before one the page has: { entries, more }. With Claude Code off the conversation file is not read.
 /**
  * @param {ServerResponse} res
  * @param {string} name
@@ -667,6 +676,7 @@ function historyFor(s, name, on) {
 function historyRoute(res, name, url) {
   const id = url.searchParams.get('before');
   if (typeof id !== 'string' || !id || id.length > 200) return json(res, 400, { error: 'Say which entry the history should end before (?before=<entry id>).' });
+  if (!enabledOf(name)) return json(res, 200, /** @type {import('./types.js').HistoryAnswer} */ ({ entries: [], more: false }));
   const file = findTranscript(sessionIdOf(name), env);
   const entries = file ? before(file, id, HISTORY) : [];
   /** @type {import('./types.js').HistoryAnswer} */
@@ -917,7 +927,8 @@ const server = http.createServer((req, res) => {
 // ---------- one hub per state folder ----------
 // Two hubs on one record would each keep their own write queue, chats and page key. The first takes hub.lock (made
 // with O_EXCL, naming its pid and, once it listens, its address); a later one finds it and stops. A lock whose pid
-// is gone, or whose address does not answer, was left by a hub that stopped without removing it, and is taken over.
+// is gone, or where nothing listens at its address, was left by a hub that stopped without removing it, and is taken
+// over. A live hub that is only slow to answer keeps its lock.
 // the exit code of a second hub: the service unit treats it as done, not as a failure to restart
 const ALREADY_RUNNING = 3;
 const LOCK_FILE = path.join(STATE, 'hub.lock');
@@ -927,18 +938,19 @@ const alive = (pid) => {
   try { process.kill(pid, 0); return true; } catch (e) { return /** @type {NodeJS.ErrnoException} */ (e).code === 'EPERM'; }
 };
 /**
- * Whether anything answers at a hub's address (http://127.0.0.1:<port>) within 2 seconds.
+ * How a hub's address (http://127.0.0.1:<port>) answers: 'answers'; 'slow' when nothing came back within 2 seconds
+ * (a live hub that is busy); 'refused' when nothing listens there, or the address is not a hub's.
  * @param {string} url
- * @returns {Promise<boolean>}
+ * @returns {Promise<'answers' | 'slow' | 'refused'>}
  */
 const answers = (url) => new Promise((resolve) => {
   /** @type {URL} */
   let u;
-  try { u = new URL(url); } catch { resolve(false); return; }
-  if (u.protocol !== 'http:' || u.hostname !== '127.0.0.1' || !u.port) { resolve(false); return; }
-  const req = http.get({ host: '127.0.0.1', port: Number(u.port), path: '/hub/api/projects', headers: { host: u.host }, timeout: 2000 }, (r) => { r.resume(); resolve(true); });
-  req.on('timeout', () => { req.destroy(); resolve(false); });
-  req.on('error', () => resolve(false));
+  try { u = new URL(url); } catch { resolve('refused'); return; }
+  if (u.protocol !== 'http:' || u.hostname !== '127.0.0.1' || !u.port) { resolve('refused'); return; }
+  const req = http.get({ host: '127.0.0.1', port: Number(u.port), path: '/hub/api/projects', headers: { host: u.host }, timeout: 2000 }, (r) => { r.resume(); resolve('answers'); });
+  req.on('timeout', () => { req.destroy(); resolve('slow'); });
+  req.on('error', () => resolve('refused'));
 });
 /**
  * The address of the running hub that holds the lock, or null when the lock is stale. Waits a moment for a hub that
@@ -954,7 +966,8 @@ async function holder() {
     try { text = fs.readFileSync(LOCK_FILE, 'utf8'); lock = JSON.parse(text); } catch { lock = null; }
     const pid = lock && Number.isInteger(lock.pid) ? Number(lock.pid) : null;
     if (lock && (pid === null || pid === process.pid || !alive(pid))) return { url: null, text };
-    if (lock && typeof lock.url === 'string') return { url: (await answers(lock.url)) ? lock.url : null, text };
+    // the pid is alive: its hub holds the lock unless nothing listens at its address (a slow answer is a busy hub)
+    if (lock && typeof lock.url === 'string') return { url: (await answers(lock.url)) === 'refused' ? null : lock.url, text };
     // no address yet, or written half way: a hub starting up
     if (Date.now() >= end) return { url: null, text };
     await new Promise((r) => setTimeout(r, 100));

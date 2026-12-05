@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -324,6 +325,30 @@ test('a lock left by a hub that is gone, or whose address does not answer, is ta
       } finally { fs.rmSync(state, { recursive: true, force: true }); }
     }
   } finally { fakes.cleanup(); }
+});
+
+test('a lock held by a live hub whose address is slow to answer is not taken over', { skip: POSIX_ONLY }, async () => {
+  const fakes = fakePrograms();
+  // takes the connection and never answers: a live hub that is busy
+  const quiet = net.createServer(() => {});
+  await new Promise((r) => quiet.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${quiet.address().port}`;
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-lock-'));
+  try {
+    const lockFile = path.join(state, 'hub.lock');
+    const left = JSON.stringify({ pid: process.pid, url, startedAt: new Date().toISOString() });
+    fs.writeFileSync(lockFile, left);
+    const r = await runHub({ ...fakes.env, FLOORPLAN_HUB_STATE: state, CLAUDE_CONFIG_DIR: path.join(state, 'claude') });
+    if (r.child) await stopChild(r.child);
+    assert.ok(!r.child, `a second hub started beside a slow one: ${r.out}`);
+    assert.equal(r.code, 3);
+    assert.ok(r.out.includes(`The hub is already running at ${url}`), r.out);
+    assert.equal(fs.readFileSync(lockFile, 'utf8'), left, 'the lock untouched');
+  } finally {
+    quiet.close();
+    fs.rmSync(state, { recursive: true, force: true });
+    fakes.cleanup();
+  }
 });
 
 // ---------- the map servers (hub/lib/maps.mjs), called directly ----------

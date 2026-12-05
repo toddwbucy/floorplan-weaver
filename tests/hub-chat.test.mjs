@@ -862,6 +862,34 @@ test('through the hub: the reply streams as chat events, a later page gets the o
   } finally { programs.cleanup(); }
 });
 
+test('with Claude Code turned off, the conversation file is not read: no earlier history, and a page that joins gets none', { skip: POSIX }, async () => {
+  const root = tempDir('hub-chat-root-');
+  const programs = fakePrograms();
+  try {
+    await withHub(async (hub) => {
+      const s = openEvents(hub, 'x');
+      try {
+        await until(() => s.chat('state').length);
+        assert.equal((await hub.post('/hub/api/projects/x/chat/send', { text: 'hello' }, { page: true })).status, 200);
+        await until(() => s.chat('state').some((e) => e.state === 'idle'));
+        const reply = await until(() => s.of('history').flatMap((h) => h.entries).find((e) => e.who === 'claude'));
+        assert.ok(reply, 'the history caught up');
+        const earlier = async () => (await hub.get(`/hub/api/projects/x/history?before=${encodeURIComponent(reply.id)}`)).json();
+        assert.ok((await earlier()).entries.some((e) => e.who === 'you'), 'on: the entries before the reply');
+        assert.equal((await hub.post('/hub/api/projects/x/assistant', { enabled: false }, { page: true })).status, 200);
+        // a page that joins right away gets no history
+        const joined = openEvents(hub, 'x');
+        try {
+          await until(() => joined.chat('state').length);
+          await pause(300);
+          assert.deepEqual(joined.of('history'), [], 'no history for a page that joins after Claude Code was turned off');
+        } finally { joined.close(); }
+        assert.deepEqual(await earlier(), { entries: [], more: false }, 'off: nothing read');
+      } finally { s.close(); }
+    }, { projects: [{ name: 'x', root, settings: { assistant: { engine: 'claude-code', enabled: true } } }], programs });
+  } finally { programs.cleanup(); }
+});
+
 test('Continue in a terminal from the page; the hub stops every chat process when it stops', { skip: POSIX }, async () => {
   const root = tempDir('hub-chat-root-');
   const programs = fakePrograms();
