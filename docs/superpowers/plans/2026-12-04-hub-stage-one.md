@@ -627,6 +627,29 @@ Todd, 2026-12-04: "we should properly type what we have so we can extend it safe
 - [ ] **Step 4: Run them and see them pass.** Run: `node --test tests/hub-github.test.mjs tests/supply-chain.test.mjs`. Expected: PASS.
 - [ ] **Step 5: Commit.** `git commit -m "code: pull requests on the week strip and in Approvals"`
 
+### Task 14b: The strip's date range
+
+Todd, 2026-12-04, trying the strip: it is fixed at the last two weeks; "that should be a date range"; custom dates, with quick choices.
+
+**Files:**
+- Modify: `skills/floorplan/assets/ui/75-hub-strip.js` (the range control and drawing any range), `hub/server.mjs` (a strip route for a range; reading pull requests far enough back), `hub/lib/computed.mjs` and/or `hub/lib/github.mjs` (strip days and bars for a given range), `tests/hub-github.test.mjs`, `tests/hub-page.test.mjs` (or the strip's page tests)
+
+**Interfaces:**
+- Consumes: `stripDays`, `stripBars`, `dateIn(settings.timeZone)`, the pull request cache and its refresh (one in flight per project), `FloorplanHub` and the strip's slot.
+- Produces:
+  - The strip's header has a range control: buttons "1 week", "2 weeks", "4 weeks" and "Custom". Custom shows two date fields, From and To, and an Apply button. The default is 2 weeks ending today in `settings.timeZone`. The choice is remembered per project in the page's local storage; a remembered preset ("2 weeks") keeps ending today on later days, a remembered custom range keeps its dates.
+  - Rules: From is on or before To; To is at most today; a range is 1 to 182 days. A range that breaks a rule is not applied and the control says why in plain words.
+  - The title reads "Last two weeks" (and "Last week", "Last four weeks") for a preset and "<From> to <To>" for a custom range, dates absolute, as the header shows today.
+  - Days keep their width: a longer range scrolls sideways, starting scrolled to its end; the today line shows when today is in the range.
+  - `GET /hub/api/projects/<name>/strip?from=YYYY-MM-DD&to=YYYY-MM-DD` (token, read-only) returns `{ days, bars, rulings }` for that range in the same shapes the payload uses today; the pushed payload keeps the default two weeks. A page with another range asks the route again after each payload push.
+  - Pull requests are read back to the earliest From any page asked for in the last hour (never earlier than 182 days before today), through the same read-only `gh pr list --search updated:>=<since>`; a wider range triggers one refresh, and the strip shows "Reading..." until it arrives. The `--limit` rises with the range as needed (at most 1000) and the strip says so plainly if the limit was reached.
+
+- [ ] **Step 1: Write the failing tests:** strip days and bars for a 1-day, a 7-day and a 60-day range (bars cut at the range's ends, a bar that spans the edge drawn to it); the route validates dates (bad format, From after To, To after today, over 182 days: 400 with a plain reason) and is read-only; a request for a wider range causes one `gh` refresh with the earlier `since` and the stand-in gh sees it; the page: presets and Custom draw, Apply with a broken range shows the reason and keeps the old range, the choice survives a reload, a preset keeps ending today.
+- [ ] **Step 2: Run them and see them fail.** Run: `node --test tests/hub-github.test.mjs tests/hub-page.test.mjs`. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run the suite.** Run: `npm test`. Expected: PASS.
+- [ ] **Step 5: Commit.** `git commit -m "code: the strip shows any date range, with quick choices"`
+
 ### Task 15: The document column
 
 **Files:**

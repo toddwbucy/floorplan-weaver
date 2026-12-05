@@ -281,6 +281,8 @@ This repository gets its own project state (`projects/floorplan-weaver/`) early,
 
 ## Calls made in the conversation (Todd may overrule)
 
+- The week strip shows a chosen date range: 1, 2 or 4 weeks ending today, or custom From and To dates (Todd, 2026-12-04: custom dates, with the quick choices as my call); the default stays two weeks ending today.
+
 - On-screen words follow the design system (approval, Approve, Decline); the record keeps question and ruling.
 - The project's Markdown specs and plans under `docs/` are listed in the document column beside the reports.
 - Pull requests into main show in Approvals with Approve disabled, since `gh` stays read-only; merging from the hub waits for Todd's word on GitHub write access.
