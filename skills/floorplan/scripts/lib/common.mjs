@@ -155,7 +155,13 @@ export function keepOutOfGit(dir) {
   const gi = path.join(dir, '.gitignore');
   const want = '# Floorplan keeps its map out of git: this ignores everything in this folder, this file included.\n*\n';
   fs.mkdirSync(dir, { recursive: true });
-  try { if (!fs.existsSync(gi) || fs.readFileSync(gi, 'utf8') !== want) fs.writeFileSync(gi, want); } catch {}
+  // never through a link: one standing in its place is removed (the link only, not what it points at), and
+  // the file is written only where nothing stands ('wx')
+  try {
+    const st = lstat(gi);
+    if (st && (st.isSymbolicLink() || (st.isFile() && fs.readFileSync(gi, 'utf8') !== want))) fs.unlinkSync(gi);
+    if (!lstat(gi)) fs.writeFileSync(gi, want, { flag: 'wx' });
+  } catch {}
   const tracked = (git(dir, ['ls-files', '--', '.']) || '').split('\n').filter(Boolean);
   if (!tracked.length) return null;
   const rel = path.basename(dir);
@@ -178,6 +184,7 @@ export function excludeLocally(root, name, { comment = 'added by Floorplan', com
   const excl = git(root, ['rev-parse', '--git-path', 'info/exclude']);
   if (!excl) return 'could not find .git/info/exclude';
   const file = path.resolve(root, excl);
+  if (lstat(file)?.isSymbolicLink()) return '.git/info/exclude is a link, so it was left alone';
   const line = '/' + toPosix(prefix) + name;
   let cur = '';
   try { cur = fs.readFileSync(file, 'utf8'); } catch {}
@@ -200,28 +207,71 @@ export function excludeMapDir(root) {
   return said === 'not in a git repository' ? 'kept out of git by its own .gitignore (not in a git repository)' : said;
 }
 
-/** Copies a file, or a folder's files and subfolders, keeping anything already at the destination. Links are skipped. */
-function copyMissing(from, to) {
-  let st;
-  try { st = fs.lstatSync(from); } catch { return; }
-  if (st.isDirectory()) { for (const n of fs.readdirSync(from)) copyMissing(path.join(from, n), path.join(to, n)); return; }
-  if (!st.isFile() || fs.existsSync(to)) return;
-  fs.mkdirSync(path.dirname(to), { recursive: true });
-  fs.writeFileSync(to, fs.readFileSync(from));
+const lstat = (p) => { try { return fs.lstatSync(p); } catch { return null; } };
+/** True when `inner` is `outer` or lies inside it. */
+const within = (outer, inner) => { const r = path.relative(outer, inner); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); };
+
+/**
+ * Copies a file, or a folder's files and subfolders, from an old map into the map folder `base`, keeping
+ * anything already there. Never follows a link: links in the old map are skipped; a folder on the way that is
+ * a link (or not a folder) gets nothing written into it; the destination's real folder must lie inside the
+ * map folder's; and a file is written only where nothing stands, a dangling link included ('wx').
+ * Returns the paths it refused, relative to base.
+ */
+function copyMissing(from, to, base, refused = []) {
+  const st = lstat(from);
+  if (!st) return refused;
+  if (st.isDirectory()) { for (const n of fs.readdirSync(from)) copyMissing(path.join(from, n), path.join(to, n), base, refused); return refused; }
+  if (!st.isFile()) return refused;
+  const relTo = path.relative(base, to);
+  const segs = relTo.split(path.sep).slice(0, -1);
+  for (let i = 1; i <= segs.length; i++) {
+    const s = lstat(path.join(base, ...segs.slice(0, i)));
+    if (s && !s.isDirectory()) { refused.push(toPosix(relTo)); return refused; } // a link or a file where a folder goes
+  }
+  try {
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    if (!within(fs.realpathSync(base), fs.realpathSync(path.dirname(to)))) { refused.push(toPosix(relTo)); return refused; }
+    fs.writeFileSync(to, fs.readFileSync(from), { flag: 'wx' });
+  } catch (e) { if (e.code !== 'EEXIST') refused.push(toPosix(relTo)); }
+  return refused;
 }
+
+/**
+ * Why the map folder can't be used, in plain words, or null when it can (or doesn't exist yet). A link or a
+ * file standing where the folder goes is never written through.
+ */
+export function mapDirProblem(dir) {
+  const st = lstat(dir);
+  if (!st) return null;
+  if (st.isSymbolicLink()) return `${path.basename(dir)}/ is a link to somewhere else; Floorplan never writes through a link. Remove the link and run again.`;
+  if (!st.isDirectory()) return `${path.basename(dir)} is a file, not a folder; Floorplan needs that name for its map folder. Move the file and run again.`;
+  return null;
+}
+
+let copiedFrom = null;
+/** The old map folder (floorplan/ or show-code/) whose files this run copied into the map folder, or null. */
+export const copiedOldMap = () => copiedFrom;
 
 /**
  * The map folder for a codebase root. On the first run into it, an old map's inputs (floorplan/, or an
  * older show-code/) are copied over unless migrate is false; the old folder is left as it is. The copy
- * writes only inside the map folder, so unattended runs make it too.
+ * writes only inside the map folder, so unattended runs make it too. Stops with a plain problem line when
+ * the map folder is a link or a file (status.mjs, which writes nothing, passes migrate: false and reads on).
  */
 export function mapDir(root, { migrate = true } = {}) {
   const dir = path.join(root, MAP_DIR);
+  const problem = migrate ? mapDirProblem(dir) : null;
+  if (problem) { console.error(`✗ ${problem}`); process.exit(1); }
   const oldName = migrate && !isMapDir(dir) ? oldMapDir(root) : null;
-  if (oldName) {
+  if (oldName && lstat(path.join(root, oldName)).isDirectory()) {
     const old = path.join(root, oldName);
-    for (const f of OLD_MAP_INPUTS) copyMissing(path.join(old, f), path.join(dir, f));
+    fs.mkdirSync(dir, { recursive: true });
+    const refused = [];
+    for (const f of OLD_MAP_INPUTS) copyMissing(path.join(old, f), path.join(dir, f), dir, refused);
+    copiedFrom = oldName;
     console.error(`(copied the existing map's own files from ${oldName}/ to ${MAP_DIR}/; ${oldName}/ is left as it is)`);
+    if (refused.length) console.error(`! not copied, because a link or a file stands in the way inside ${MAP_DIR}/: ${refused.slice(0, 5).join(', ')}${refused.length > 5 ? ', ...' : ''}`);
   }
   if (fs.existsSync(dir) && !isMapDir(dir) && fs.readdirSync(dir).length) {
     console.error(`✗ ${MAP_DIR}/ already exists here and isn't a map. Pass --out <folder> to put the map somewhere else.`);

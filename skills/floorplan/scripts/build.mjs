@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compileGlob, globProblem, parseArgs, fmtNum, mapDir, MAP_DIR, oldMapDir, keepOutOfGit, excludeMapDir, toPosix, unattendedMode, printJson, readJsonFile, notMapped } from './lib/common.mjs';
+import { compileGlob, globProblem, parseArgs, fmtNum, mapDir, MAP_DIR, oldMapDir, copiedOldMap, keepOutOfGit, excludeMapDir, toPosix, unattendedMode, printJson, readJsonFile, notMapped } from './lib/common.mjs';
 import { fallbackFileName, fallbackRouteName, routeKey, jargonIn } from './lib/names.mjs';
 import { buildHealth, withDismissed, dismissalFor, maskSecrets } from './lib/health.mjs';
 import { scriptJson, scriptCode, withPolicy, editorTemplate } from '../assets/page-safety.mjs';
@@ -701,7 +701,9 @@ else if (agent === 'claude' && !args['no-claude-md']) report.push(`CLAUDE.LOCAL.
 report.push(trackedWarning ? `GIT  ! ${trackedWarning}` : `GIT  ${toPosix(path.relative(root, outDir)) || '.'}/ ${gitExclude || 'is kept out of git (it ignores itself)'}`);
 // an old map (the original plugin's floorplan/, or show-code/) was copied over and is no longer used
 const oldName = defaultOut ? oldMapDir(root) : null;
-if (oldName) report.push(`OLD MAP  ${oldName}/ is from before maps moved to ${MAP_DIR}/; its own files were copied here, so ${oldName}/ is no longer used and can be deleted`);
+if (oldName) report.push(copiedOldMap() === oldName
+  ? `OLD MAP  ${oldName}/ is from before maps moved to ${MAP_DIR}/; its own files were copied here, so ${oldName}/ is no longer used and can be deleted`
+  : `OLD MAP  an older ${oldName}/ map is still here; it can be deleted`);
 report.push('');
 report.push(`✓ wrote ${path.relative(root, path.join(outDir, 'index.html'))} (${fmtNum(Math.round(html.length / 1024))} KB) and graph.json`);
 if (pct > 10) report.push(`  Unassigned is ${pct.toFixed(0)}%: add nodes or globs for the directories above (or "ignore" them) and rebuild.`);

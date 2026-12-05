@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { SKILL, lib, makeProject, shopApp, run, readJson, writeJson, cleanup } from './helpers.mjs';
 
 const MAP = '.floorplan_weaver';
@@ -171,4 +171,98 @@ test('in a linked git worktree the line goes into the shared exclude file, once'
     assert.equal(countLine(readExclude(p)), 1, readExclude(p));
     assert.equal(git(wt, 'status', '--porcelain'), '');
   } finally { cleanup(wt); cleanup(p); }
+});
+
+// ---------- links: a repository that commits .floorplan_weaver/ holding links never gets a write outside it ----------
+const NO_LINKS = process.platform === 'win32' ? 'making symlinks needs extra rights on Windows' : false;
+/** A sample with an old floorplan/ map and an outside folder that must stay untouched. */
+function oldMapSample() {
+  const p = makeProject(TINY);
+  const outside = `${p}-outside`;
+  fs.mkdirSync(outside);
+  writeJson(path.join(p, 'floorplan', 'architecture.json'), ARCH);
+  writeJson(path.join(p, 'floorplan', 'descriptions', 'app.json'), { files: { 'app/index.js': { name: 'Start', description: 'Starts the app.' } } });
+  return { p, outside };
+}
+/** Runs a script; returns { code, out } with stdout and stderr, whether it fails or not. */
+function tryRun(script, root) {
+  const r = spawnSync(process.execPath, [path.join(SKILL, 'scripts', script), root], { encoding: 'utf8' });
+  return { code: r.status, out: r.stdout + r.stderr };
+}
+
+test('a dangling link at .floorplan_weaver/architecture.json pointing outside is never followed', { skip: NO_LINKS }, () => {
+  const { p, outside } = oldMapSample();
+  try {
+    fs.mkdirSync(path.join(p, MAP));
+    fs.symlinkSync(path.join(outside, 'planted.json'), path.join(p, MAP, 'architecture.json'));
+    tryRun('scan.mjs', p);
+    assert.ok(!fs.existsSync(path.join(outside, 'planted.json')), 'the outside target stays absent');
+    assert.ok(fs.lstatSync(path.join(p, MAP, 'architecture.json')).isSymbolicLink(), 'the link is left as it was, not written through');
+    assert.ok(fs.existsSync(path.join(p, MAP, 'descriptions', 'app.json')), 'the rest is still copied');
+  } finally { cleanup(p); cleanup(outside); }
+});
+
+test('a linked subfolder inside .floorplan_weaver gets nothing written into its target', { skip: NO_LINKS }, () => {
+  const { p, outside } = oldMapSample();
+  try {
+    fs.mkdirSync(path.join(p, MAP));
+    fs.symlinkSync(outside, path.join(p, MAP, 'descriptions'), 'dir');
+    const r = tryRun('scan.mjs', p);
+    assert.deepEqual(fs.readdirSync(outside), [], 'nothing written into the linked folder');
+    assert.match(r.out, /not copied, because a link or a file stands in the way inside \.floorplan_weaver\/: descriptions\/app\.json/);
+    assert.deepEqual(readJson(path.join(p, MAP, 'architecture.json')), ARCH, 'the rest is still copied');
+  } finally { cleanup(p); cleanup(outside); }
+});
+
+test('when .floorplan_weaver itself is a link, the scan and build stop with a plain line and write nothing through it', { skip: NO_LINKS }, () => {
+  const { p, outside } = oldMapSample();
+  try {
+    fs.symlinkSync(outside, path.join(p, MAP), 'dir');
+    for (const script of ['scan.mjs', 'build.mjs']) {
+      const r = tryRun(script, p);
+      assert.notEqual(r.code, 0, script);
+      assert.match(r.out, /\.floorplan_weaver\/ is a link to somewhere else; Floorplan never writes through a link/, script);
+    }
+    assert.deepEqual(fs.readdirSync(outside), []);
+  } finally { cleanup(p); cleanup(outside); }
+});
+
+test('when a file stands where .floorplan_weaver goes, the scan stops with a plain line and leaves the file alone', () => {
+  const p = makeProject(TINY);
+  try {
+    fs.writeFileSync(path.join(p, MAP), 'mine\n');
+    const r = tryRun('scan.mjs', p);
+    assert.notEqual(r.code, 0);
+    assert.match(r.out, /\.floorplan_weaver is a file, not a folder/);
+    assert.equal(fs.readFileSync(path.join(p, MAP), 'utf8'), 'mine\n');
+  } finally { cleanup(p); }
+});
+
+test('a link standing in place of the folder\'s .gitignore is replaced, never written through', { skip: NO_LINKS }, () => {
+  const p = makeProject(TINY);
+  const outside = `${p}-outside`;
+  try {
+    fs.mkdirSync(outside);
+    writeJson(path.join(p, MAP, 'architecture.json'), ARCH);
+    fs.symlinkSync(path.join(outside, 'planted'), path.join(p, MAP, '.gitignore'));
+    scanAndBuildEnv(p);
+    assert.ok(!fs.existsSync(path.join(outside, 'planted')), 'the outside target stays absent');
+    const gi = path.join(p, MAP, '.gitignore');
+    assert.ok(fs.lstatSync(gi).isFile());
+    assert.equal(fs.readFileSync(gi, 'utf8').trim().split('\n').pop(), '*');
+  } finally { cleanup(p); cleanup(outside); }
+});
+
+test('the OLD MAP line says "copied" only on the build that copied', () => {
+  const p = makeProject(TINY);
+  const scanFile = path.join(`${p}-scan`, '.cache', 'scan.json');
+  try {
+    writeJson(path.join(p, 'floorplan', 'architecture.json'), ARCH);
+    run('scan.mjs', p, '--out', scanFile); // a scan kept elsewhere, so the build is the run that copies
+    const first = run('build.mjs', p, '--no-claude-md', '--scan', scanFile);
+    assert.match(first, /OLD MAP {2}floorplan\/ is from before maps moved to \.floorplan_weaver\/; its own files were copied here/);
+    const second = run('build.mjs', p, '--no-claude-md', '--scan', scanFile);
+    assert.match(second, /OLD MAP {2}an older floorplan\/ map is still here; it can be deleted/);
+    assert.doesNotMatch(second, /copied/);
+  } finally { cleanup(p); cleanup(`${p}-scan`); }
 });
