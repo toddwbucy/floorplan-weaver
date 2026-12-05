@@ -62,7 +62,7 @@
     .hub-q .hub-mk.hub-hold { background: var(--warn-bg); color: var(--warn-text); border-color: transparent; }
     .hub-q .hub-mk.hub-hold::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
     .hub-q .hub-q-subject { margin: 0; font-family: var(--mono); font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; background: var(--surface); border: 1px solid var(--hair); border-radius: var(--r-ctl); padding: 8px 12px; }
-    .hub-q .hub-what { margin: 0; font-size: 16px; color: var(--text-2); line-height: 1.5; }
+    .hub-q .hub-what { margin: 0; font-size: 16px; color: var(--text-2); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
     .hub-q .hub-q-cap { margin: 0; font-size: 15px; color: var(--text-2); }
     .hub-q [hidden], .hub-tool[hidden] { display: none; }
     .hub-q .hub-q-block { margin: 0; font-family: var(--mono); font-size: 15px; line-height: 1.5; background: var(--surface); border: 1px solid var(--hair); border-radius: var(--r-ctl); padding: 8px 12px; max-height: 60vh; overflow: auto; }
@@ -458,9 +458,7 @@
     const top = make('div', 'hub-q-row');
     top.append(make('span', 'hub-mk', 'permission'), make('span', 'hub-mk hub-hold', 'waiting on you'));
     card.append(top, make('h3', '', `Claude Code asks to use ${String(q.tool || 'a tool')}`));
-    if (q.subject) card.appendChild(make('p', 'hub-q-subject', String(q.subject)));
-    if (q.description && q.description !== q.subject) card.appendChild(make('p', 'hub-what', String(q.description)));
-    if (q.detail && typeof q.detail.text === 'string') card.append(...detailBlock(q.detail));
+    card.append(...requestParts(q));
     const label = make('label', '', 'Reason, if you deny it (Claude Code reads it)');
     const reason = make('input');
     reason.type = 'text';
@@ -491,17 +489,26 @@
   // that says how many lines it holds.
   const FOLD_OVER = 30;
   const FOLD_TO = 20;
-  const DETAIL_CAP = { command: 'The command it runs', content: 'What it writes', diff: 'The change: lines with - are taken out, lines with + are put in', json: 'What it sends to the tool' };
-  function detailBlock(d) {
-    const lines = d.text.split('\n');
+  // Each caption names the input's own key, so every key Allow sends is on the card.
+  const DETAIL_CAP = {
+    command: 'The command it runs (command)',
+    content: 'What it writes (content)',
+    new_source: "The cell's new source (new_source)",
+    'old_string/new_string': 'The change: lines with - are old_string, taken out; lines with + are new_string, put in',
+    edits: 'The changes (edits): lines with - are old_string, taken out; lines with + are new_string, put in',
+  };
+  const SUBJECT_CAP = { file_path: 'The file (file_path)', notebook_path: 'The notebook (notebook_path)', path: 'The folder or file (path)', url: 'The address (url)', pattern: 'The pattern (pattern)' };
+  // a captioned block of lines; a long one folds, with its count and a button that says how many lines it holds
+  function textBlock(caption, text, kind) {
+    const lines = String(text).split('\n');
     const block = make('div', 'hub-q-block');
     const lineEl = (l) => {
-      if (d.kind !== 'diff') return make('div', 'hub-q-line', l);
+      if (kind !== 'diff') return make('div', 'hub-q-line', l);
       if (l.startsWith('@ ')) return make('div', 'hub-q-line hub-note', l.slice(2));
       return make('div', 'hub-q-line' + (l.startsWith('- ') ? ' hub-del' : l.startsWith('+ ') ? ' hub-add' : ''), l);
     };
     const fill = (n) => block.replaceChildren(...lines.slice(0, n).map(lineEl));
-    const out = [make('p', 'hub-q-cap', DETAIL_CAP[d.kind] || DETAIL_CAP.json), block];
+    const out = [make('p', 'hub-q-cap', caption), block];
     if (lines.length > FOLD_OVER) {
       fill(FOLD_TO);
       const count = make('p', 'hub-q-cap', `Showing the first ${FOLD_TO} of ${lines.length} lines.`);
@@ -514,6 +521,18 @@
       row.append(count, more);
       out.push(row);
     } else fill(lines.length);
+    return out;
+  }
+  // all of the request as Allow sends it: the subject, the input's description, the detail and every other key
+  function requestParts(q) {
+    const out = [];
+    if (typeof q.subject === 'string' && q.subject) {
+      out.push(make('p', 'hub-q-cap', SUBJECT_CAP[q.subjectKey] || `The subject (${String(q.subjectKey || '')})`), make('p', 'hub-q-subject', q.subject));
+    }
+    if (typeof q.description === 'string' && q.description && q.description !== q.said) out.push(make('p', 'hub-what', q.description));
+    if (typeof q.said === 'string') out.push(...textBlock('What it says it does (description)', q.said, 'text'));
+    if (q.detail && typeof q.detail.text === 'string') out.push(...textBlock(DETAIL_CAP[q.detail.field] || `What it sends (${String(q.detail.field || '')})`, q.detail.text, q.detail.kind));
+    if (typeof q.other === 'string') out.push(...textBlock('Other settings', q.other, 'json'));
     return out;
   }
 

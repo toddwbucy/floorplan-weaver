@@ -35,48 +35,44 @@ const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 const masked = (s, n) => oneLine(maskCommand(oneLine(s))).slice(0, n);
 const PATH_KEYS = ['file_path', 'notebook_path', 'path', 'url', 'pattern'];
 
-// Masking for what a permission question shows. A secret-shaped value is hidden only when it holds none of "$(",
-// a backtick, "|", ";" or a line break: a value that runs a command, or spans lines, is shown as it is, so the
-// card never hides what Allow would run. Each stretch between those marks is masked on its own, and a hidden
-// value that runs into "$(", a backtick, "|" or ";" is put back (a line break ends a value; it is not part of it).
-const HIDDEN = '\u00abhidden\u00bb';
-const RISKY = /(\$\(|`|\||;|\r?\n)/;
-const LINE_BREAK = /^\r?\n$/;
-export function maskShown(text) {
-  const parts = String(text ?? '').split(RISKY);
-  return parts.map((part, i) => {
-    if (i % 2 === 1) return part; // one of the marks
-    const out = maskCommand(part);
-    if (out === part) return part;
-    const before = i > 0 && !LINE_BREAK.test(parts[i - 1]);
-    const after = i < parts.length - 1 && !LINE_BREAK.test(parts[i + 1]);
-    if ((before && out.startsWith(HIDDEN)) || (after && out.endsWith(HIDDEN))) return part;
-    return out;
-  }).join('');
-}
-
-// What Allow approves, in full: { kind: 'command' | 'content' | 'diff' | 'json', path?, text }. Never cut; the
-// page folds a long one behind "Show all <n> lines". A diff's lines start "- " (taken out), "+ " (put in) or
-// "@ " (a note).
-const str = (v) => (typeof v === 'string' ? v : '');
-const diffOf = (edit) => [
-  ...(edit && edit.replace_all === true ? ['@ every place it appears'] : []),
-  ...str(edit && edit.old_string).split('\n').map((l) => '- ' + l),
-  ...str(edit && edit.new_string).split('\n').map((l) => '+ ' + l),
-];
-function detailOf(tool, input) {
-  const path = (k) => (typeof input[k] === 'string' ? { path: maskShown(input[k]) } : {});
-  if (tool === 'Bash' && typeof input.command === 'string') return { kind: 'command', text: maskShown(input.command) };
-  if (tool === 'Write' && typeof input.content === 'string') return { kind: 'content', ...path('file_path'), text: maskShown(input.content) };
-  if (tool === 'Edit' && typeof input.old_string === 'string') return { kind: 'diff', ...path('file_path'), text: maskShown(diffOf(input).join('\n')) };
-  if (tool === 'MultiEdit' && Array.isArray(input.edits)) {
+// What a permission question shows: exactly the input Allow sends, every key and value, masked nothing. The card
+// is a live view for the person approving, never stored, as Claude Code's own terminal prompt shows it; masking
+// stays on the history and the "Used" lines. A few fields are drawn their own way:
+//   subject    the file, folder or address (one of PATH_KEYS), with subjectKey naming it
+//   detail     { kind: 'command' | 'content' | 'diff', field, text }: Bash's command, Write's content, Edit's
+//              old_string and new_string (or MultiEdit's edits) as lines starting "- " and "+ " (and "@ " notes),
+//              NotebookEdit's new_source
+//   said       the input's own description, whole
+//   other      every other key, as formatted JSON ("Other settings")
+// Nothing is cut; the page folds a long block behind "Show all <n> lines".
+const lines = (prefix, text) => text.split('\n').map((l) => prefix + l);
+const EDIT_KEYS = new Set(['old_string', 'new_string', 'replace_all']);
+const plainEdit = (e) => e && typeof e === 'object' && !Array.isArray(e) && Object.keys(e).every((k) => EDIT_KEYS.has(k))
+  && typeof e.old_string === 'string' && typeof e.new_string === 'string' && (e.replace_all === undefined || typeof e.replace_all === 'boolean');
+function cardOf(tool, input) {
+  const drawn = new Set();
+  const take = (k) => { drawn.add(k); return input[k]; };
+  const str = (k) => typeof input[k] === 'string';
+  const card = {};
+  if (tool === 'Bash' && str('command')) card.detail = { kind: 'command', field: 'command', text: take('command') };
+  else if (tool === 'Write' && str('content')) card.detail = { kind: 'content', field: 'content', text: take('content') };
+  else if (tool === 'Edit' && str('old_string') && str('new_string')) {
+    card.detail = { kind: 'diff', field: 'old_string/new_string', text: [...lines('- ', take('old_string')), ...lines('+ ', take('new_string'))].join('\n') };
+  } else if (tool === 'MultiEdit' && Array.isArray(input.edits) && input.edits.length && input.edits.every(plainEdit)) {
     const n = input.edits.length;
-    return { kind: 'diff', ...path('file_path'), text: maskShown(input.edits.flatMap((e, i) => [`@ change ${i + 1} of ${n}`, ...diffOf(e)]).join('\n')) };
+    card.detail = { kind: 'diff', field: 'edits', text: take('edits').flatMap((e, i) => [
+      `@ change ${i + 1} of ${n}` + (e.replace_all !== undefined ? `, replace_all: ${e.replace_all}` : ''),
+      ...lines('- ', e.old_string), ...lines('+ ', e.new_string),
+    ]).join('\n') };
+  } else if (tool === 'NotebookEdit' && str('new_source')) card.detail = { kind: 'content', field: 'new_source', text: take('new_source') };
+  const where = PATH_KEYS.find((k) => str(k) && input[k]);
+  if (where) { card.subject = take(where); card.subjectKey = where; }
+  if (str('description')) card.said = take('description');
+  const rest = Object.fromEntries(Object.entries(input).filter(([k]) => !drawn.has(k)));
+  if (Object.keys(rest).length) {
+    try { card.other = JSON.stringify(rest, null, 2); } catch { card.other = String(rest); }
   }
-  if (tool === 'NotebookEdit' && typeof input.new_source === 'string' && input.edit_mode !== 'delete') return { kind: 'content', ...path('notebook_path'), text: maskShown(input.new_source) };
-  let json;
-  try { json = JSON.stringify(input, null, 2); } catch { json = String(input); }
-  return { kind: 'json', text: maskShown(json) };
+  return card;
 }
 
 // Claude Code's suggestion of a standing permission, in words that never say less than what it saves, or null
@@ -92,14 +88,14 @@ function suggestionLabel(s) {
   if (s.type === 'addRules' || s.type === 'replaceRules' || s.type === 'removeRules') {
     if (!Array.isArray(s.rules) || !s.rules.length || !Object.hasOwn(BEHAVIOR, s.behavior)) return null;
     if (s.rules.some((r) => !r || typeof r !== 'object' || typeof r.toolName !== 'string' || !r.toolName.trim())) return null;
-    const rules = s.rules.map((r) => (typeof r.ruleContent === 'string' && r.ruleContent ? `${r.toolName}(${maskShown(r.ruleContent)})` : r.toolName)).join(', ');
+    const rules = s.rules.map((r) => (typeof r.ruleContent === 'string' && r.ruleContent ? `${r.toolName}(${r.ruleContent})` : r.toolName)).join(', ');
     if (s.type === 'addRules') return `${capital(BEHAVIOR[s.behavior])} ${rules} ${where}`;
     if (s.type === 'replaceRules') return `Replace the saved rules ${where}, with: ${BEHAVIOR[s.behavior]} ${rules}`;
     return `Remove the saved rules ${where}: ${BEHAVIOR[s.behavior]} ${rules}`;
   }
   if (s.type === 'addDirectories' || s.type === 'removeDirectories') {
     if (!Array.isArray(s.directories) || !s.directories.length || s.directories.some((d) => typeof d !== 'string')) return null;
-    return `${s.type === 'addDirectories' ? 'Allow the folders' : 'Take away the folders'} ${s.directories.map(maskShown).join(', ')} ${where}`;
+    return `${s.type === 'addDirectories' ? 'Allow the folders' : 'Take away the folders'} ${s.directories.join(', ')} ${where}`;
   }
   return null;
 }
@@ -315,19 +311,21 @@ class Chat extends EventEmitter {
     }
     const input = req.input && typeof req.input === 'object' ? req.input : {};
     const suggestions = Array.isArray(req.permission_suggestions) ? req.permission_suggestions.filter((s) => s && typeof s === 'object') : [];
-    const description = masked(req.description, 200);
     const name = typeof req.tool_name === 'string' ? req.tool_name : '';
-    const firstPath = PATH_KEYS.find((k) => typeof input[k] === 'string' && input[k]);
+    const card = cardOf(name, input);
     const toolUseId = typeof req.tool_use_id === 'string' ? req.tool_use_id : null;
     const held = toolUseId ? this.tools.get(toolUseId) : null;
     if (held) held.asked = true;
     const event = {
       kind: 'question', requestId,
       tool: toolName(req.display_name || name),
-      // the file or address it is about, on one line; the detail shows all that Allow approves
-      subject: firstPath ? maskShown(input[firstPath]) : '',
-      description,
-      detail: detailOf(name, input),
+      // all of the input, as Allow sends it (cardOf); Claude Code's own words for the request, whole
+      subject: card.subject || '',
+      ...(card.subjectKey ? { subjectKey: card.subjectKey } : {}),
+      description: typeof req.description === 'string' ? req.description : '',
+      ...(card.detail ? { detail: card.detail } : {}),
+      ...(card.said !== undefined ? { said: card.said } : {}),
+      ...(card.other !== undefined ? { other: card.other } : {}),
       // the id of its tool line in the conversation file: the page holds that line back until Allow
       ...(held ? { toolEntry: held.event.id } : {}),
       // only the suggestions the hub can put in words; their ids stay those of Claude Code's list
