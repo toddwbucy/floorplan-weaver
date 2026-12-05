@@ -6,6 +6,7 @@
 //
 // usage: node hub/server.mjs [--port 4370] [--no-open]
 //
+// One hub runs per state folder (hub.lock); a second one says where the first is and stops.
 // It listens on 127.0.0.1 only and answers only requests addressed to its own name. The API wants the token
 // written to <state folder>/server.json; the page key is made fresh at each start, kept in memory and in the
 // pages it serves, and never written to disk.
@@ -44,6 +45,7 @@ import { indexDocuments, resolveDocument, openMarkdown, readDocument, metaOf } f
 /** @typedef {import('./types.js').DeclineBody} DeclineBody */
 /** @typedef {import('./types.js').AssistantBody} AssistantBody */
 /** @typedef {import('./types.js').ServerFile} ServerFile */
+/** @typedef {import('./types.js').HubLock} HubLock */
 /** @typedef {import('./types.js').DocumentsAnswer} DocumentsAnswer */
 /** @typedef {import('./types.js').MarkdownDocAnswer} MarkdownDocAnswer */
 /** @typedef {import('./types.js').DocListed} DocListed */
@@ -912,10 +914,79 @@ const server = http.createServer((req, res) => {
   });
 });
 
-// something else on the port: take the next free one
+// ---------- one hub per state folder ----------
+// Two hubs on one record would each keep their own write queue, chats and page key. The first takes hub.lock (made
+// with O_EXCL, naming its pid and, once it listens, its address); a later one finds it and stops. A lock whose pid
+// is gone, or whose address does not answer, was left by a hub that stopped without removing it, and is taken over.
+const LOCK_FILE = path.join(STATE, 'hub.lock');
+const LOCK_WAIT = 5000; // how long a lock with no address yet (a hub still starting) is waited on
+/** @param {number} pid */
+const alive = (pid) => {
+  try { process.kill(pid, 0); return true; } catch (e) { return /** @type {NodeJS.ErrnoException} */ (e).code === 'EPERM'; }
+};
+/**
+ * Whether anything answers at a hub's address (http://127.0.0.1:<port>) within 2 seconds.
+ * @param {string} url
+ * @returns {Promise<boolean>}
+ */
+const answers = (url) => new Promise((resolve) => {
+  /** @type {URL} */
+  let u;
+  try { u = new URL(url); } catch { resolve(false); return; }
+  if (u.protocol !== 'http:' || u.hostname !== '127.0.0.1' || !u.port) { resolve(false); return; }
+  const req = http.get({ host: '127.0.0.1', port: Number(u.port), path: '/hub/api/projects', headers: { host: u.host }, timeout: 2000 }, (r) => { r.resume(); resolve(true); });
+  req.on('timeout', () => { req.destroy(); resolve(false); });
+  req.on('error', () => resolve(false));
+});
+/**
+ * The address of the running hub that holds the lock, or null when the lock is stale. Waits a moment for a hub that
+ * is still starting to write its address.
+ * @returns {Promise<{ url: string | null, text: string }>}
+ */
+async function holder() {
+  const end = Date.now() + LOCK_WAIT;
+  let text = '';
+  for (;;) {
+    /** @type {Partial<Record<keyof HubLock, unknown>> | null} */
+    let lock = null;
+    try { text = fs.readFileSync(LOCK_FILE, 'utf8'); lock = JSON.parse(text); } catch { lock = null; }
+    const pid = lock && Number.isInteger(lock.pid) ? Number(lock.pid) : null;
+    if (lock && (pid === null || pid === process.pid || !alive(pid))) return { url: null, text };
+    if (lock && typeof lock.url === 'string') return { url: (await answers(lock.url)) ? lock.url : null, text };
+    // no address yet, or written half way: a hub starting up
+    if (Date.now() >= end) return { url: null, text };
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+/** @returns {Promise<void>} */
+async function takeLock() {
+  fs.mkdirSync(STATE, { recursive: true, mode: 0o700 });
+  for (let tries = 0; tries < 5; tries++) {
+    try {
+      const fd = fs.openSync(LOCK_FILE, 'wx', 0o600);
+      /** @type {HubLock} */
+      const mine = { pid: process.pid, url: null, startedAt: new Date().toISOString() };
+      try { fs.writeSync(fd, JSON.stringify(mine)); } finally { fs.closeSync(fd); }
+      return;
+    } catch (e) { if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'EEXIST') throw e; }
+    const held = await holder();
+    if (held.url) { console.error(`The hub is already running at ${held.url}.`); process.exit(1); }
+    // stale: removed only if it is still the lock that was judged, not one another hub has just taken
+    try { if (fs.readFileSync(LOCK_FILE, 'utf8') === held.text) fs.unlinkSync(LOCK_FILE); } catch { /* gone already */ }
+  }
+  console.error('The hub could not start: another hub keeps taking its lock.');
+  process.exit(1);
+}
+const releaseLock = () => {
+  try { if (/** @type {Partial<HubLock>} */ (readJson(LOCK_FILE)).pid === process.pid) fs.unlinkSync(LOCK_FILE); } catch { /* not ours, or gone */ }
+};
+await takeLock();
+process.on('exit', releaseLock);
+
+// something else on the port: take the next free one, up to 20 higher and never past 65535
 let port = wantPort;
 server.on('error', (e) => {
-  if (/** @type {NodeJS.ErrnoException} */ (e).code === 'EADDRINUSE' && port < wantPort + 20) { port++; server.listen(port, '127.0.0.1'); return; }
+  if (/** @type {NodeJS.ErrnoException} */ (e).code === 'EADDRINUSE' && port < Math.min(65535, wantPort + 20)) { port++; server.listen(port, '127.0.0.1'); return; }
   console.error(`The hub could not start: ${e.message}`);
   process.exit(1);
 });
@@ -929,6 +1000,7 @@ async function leave() {
   if (leaving) return;
   leaving = true;
   forget();
+  releaseLock();
   stopGh();
   setTimeout(() => process.exit(0), 4000).unref();
   await Promise.all([stopAll(), stopAllChats()]);
@@ -937,7 +1009,11 @@ async function leave() {
 
 server.on('listening', () => {
   const u = `http://127.0.0.1:${port}`;
-  writeJsonAtomic(SERVER_FILE, { pid: process.pid, port, url: u, token, startedAt: new Date().toISOString() });
+  const startedAt = new Date().toISOString();
+  /** @type {HubLock} */
+  const lock = { pid: process.pid, url: u, startedAt };
+  writeJsonAtomic(LOCK_FILE, lock);
+  writeJsonAtomic(SERVER_FILE, { pid: process.pid, port, url: u, token, startedAt });
   process.on('exit', () => { stopGh(); stopAllNow(); stopAllChatsNow(); forget(); });
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, leave);
   console.log(`Hub: ${u}`);

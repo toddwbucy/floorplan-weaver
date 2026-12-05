@@ -76,7 +76,7 @@ function hubFile() {
   let s;
   try { s = readJson(path.join(stateDir(env), 'server.json')); } catch { s = null; }
   if (!s || typeof s.url !== 'string' || typeof s.token !== 'string') {
-    fail(`The hub is not running. Start it with: node ${clone}/hub/server.mjs`);
+    fail('The hub is not running: it has not recorded its address. Ask the person to start it (docs/hub.md says how).');
   }
   return /** @type {ServerFile} */ (s);
 }
@@ -98,7 +98,8 @@ async function call(s, method, apiPath, body) {
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
-    return fail(`The hub is not answering. Start it with: node ${clone}/hub/server.mjs`);
+    // never a second hub: the one recorded may be restarting, and one hub runs per state folder
+    return fail(`The hub is not answering at ${s.url}. Ask the person to check it (docs/hub.md says how to start it).`);
   }
   /** @type {unknown} */
   let data = null;

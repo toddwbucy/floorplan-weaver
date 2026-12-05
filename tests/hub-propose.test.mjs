@@ -144,7 +144,7 @@ test('undo passes the ruling it names: an older one is refused, the newest is un
   }, { projects: projects() });
 });
 
-test('propose.mjs outside every project says no project was found; with no hub it says how to start one', async () => {
+test('propose.mjs outside every project says no project was found; with no hub it says so and never offers to start one', async () => {
   await withHub(async (hub) => {
     const r = propose(hub, outside, 'show');
     assert.notEqual(r.status, 0);
@@ -159,7 +159,13 @@ test('propose.mjs outside every project says no project was found; with no hub i
     const r = spawnSync(process.execPath, [PROPOSE, 'show'], { cwd: root, env: { ...process.env, ...env }, encoding: 'utf8', timeout: 20000 });
     assert.notEqual(r.status, 0);
     assert.match(r.stderr, /hub is not running/);
-    assert.match(r.stderr, /hub\/server\.mjs/);
+    assert.doesNotMatch(r.stderr, /server\.mjs|Start it/, 'a second hub is never suggested');
+    // a hub that recorded itself but does not answer: its address is named
+    writeJsonAtomic(path.join(state, 'server.json'), { pid: 1, port: 1, url: 'http://127.0.0.1:1', token: 'x', startedAt: '2026-12-04T00:00:00Z' });
+    const r2 = spawnSync(process.execPath, [PROPOSE, 'show'], { cwd: root, env: { ...process.env, ...env }, encoding: 'utf8', timeout: 20000 });
+    assert.notEqual(r2.status, 0);
+    assert.match(r2.stderr, /The hub is not answering at http:\/\/127\.0\.0\.1:1\b/);
+    assert.doesNotMatch(r2.stderr, /server\.mjs|Start it/);
   } finally { fs.rmSync(state, { recursive: true, force: true }); }
 });
 

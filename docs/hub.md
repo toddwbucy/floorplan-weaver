@@ -32,7 +32,7 @@ A user service runs only while you are logged in. To keep it running after you l
 loginctl enable-linger "$USER"
 ```
 
-Then open `http://127.0.0.1:4370/`. If that port is taken, the hub takes the next free one, up to 19 higher. It prints the address it chose (`Hub: http://127.0.0.1:<port>`, in the journal for the service) and writes it as `url` in `server.json` in the state folder. To see what it says, run `journalctl --user -u floorplan-weaver-hub`. To stop it, run `systemctl --user disable --now floorplan-weaver-hub`. Nothing in this repository installs or starts the unit for you.
+Then open `http://127.0.0.1:4370/`. If that port is taken, the hub takes the next free one, up to 20 higher. Only one hub runs for a state folder: a second one prints `The hub is already running at <address>` and stops. It prints the address it chose (`Hub: http://127.0.0.1:<port>`, in the journal for the service) and writes it as `url` in `server.json` in the state folder. To see what it says, run `journalctl --user -u floorplan-weaver-hub`. To stop it, run `systemctl --user disable --now floorplan-weaver-hub`. Nothing in this repository installs or starts the unit for you.
 
 ## Adding a project
 

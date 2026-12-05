@@ -6,9 +6,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { shopApp, scanAndBuild, cleanup, REPO } from './helpers.mjs';
-import { withHub, loadUi } from './hub-helpers.mjs';
+import { withHub, loadUi, fakePrograms } from './hub-helpers.mjs';
 
 const { askQuestion } = await import(path.join(REPO, 'hub', 'lib', 'record.mjs'));
 
@@ -255,6 +255,70 @@ test('stopping the hub stops its map servers and removes server.json', async () 
     assert.equal(alive, false, 'the map server stopped');
   }, { projects: projects() });
   assert.ok(!fs.existsSync(stateDir), 'the temp state folder is gone');
+});
+
+/**
+ * Starts hub/server.mjs on its own with env (stand-ins for its programs always). Resolves { url, child, out } once it
+ * says where it listens, or { code, out } when it exits first.
+ */
+function runHub(env, port = 20000 + Math.floor(Math.random() * 20000)) {
+  const child = spawn(process.execPath, [path.join(REPO, 'hub', 'server.mjs'), '--port', String(port), '--no-open'], {
+    env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let out = '';
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`the hub neither started nor stopped: ${out}`)); }, 20000);
+    const look = (d) => { out += d; const m = /Hub: (http:\/\/\S+)/.exec(out); if (m) { clearTimeout(timer); resolve({ url: m[1], child, out }); } };
+    child.stdout.on('data', look);
+    child.stderr.on('data', (d) => { out += d; });
+    child.once('exit', (code) => { clearTimeout(timer); resolve({ code, out }); });
+  });
+}
+const stopChild = (child) => new Promise((resolve) => {
+  if (child.exitCode !== null || child.signalCode !== null) return resolve();
+  child.once('exit', () => resolve());
+  child.kill('SIGTERM');
+});
+
+test('a second hub on the same state folder says where the first one is and stops; server.json still names the first', { skip: process.platform === 'win32' && 'the stand-ins need a POSIX system' }, async () => {
+  await withHub(async (hub) => {
+    const lockFile = path.join(hub.stateDir, 'hub.lock');
+    const lock = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+    assert.equal(lock.url, hub.url, 'the lock names the hub\'s address');
+    assert.equal(lock.pid, JSON.parse(fs.readFileSync(path.join(hub.stateDir, 'server.json'), 'utf8')).pid);
+    assert.equal(fs.statSync(lockFile).mode & 0o777, 0o600);
+    const server = fs.readFileSync(path.join(hub.stateDir, 'server.json'), 'utf8');
+    const second = await runHub({ ...hub.programs.env, ...hub.env });
+    if (second.child) await stopChild(second.child);
+    assert.ok(!second.child, `a second hub started: ${second.out}`);
+    assert.notEqual(second.code, 0);
+    assert.ok(second.out.includes(`The hub is already running at ${hub.url}`), second.out);
+    assert.equal(fs.readFileSync(path.join(hub.stateDir, 'server.json'), 'utf8'), server, 'server.json untouched');
+    assert.equal(fs.readFileSync(lockFile, 'utf8'), JSON.stringify(lock, null, 2) + '\n', 'the lock untouched');
+    assert.equal((await hub.get('/hub/api/projects')).status, 200, 'the first hub still answers');
+  }, { projects: projects() });
+});
+
+test('a lock left by a hub that is gone, or whose address does not answer, is taken over; a hub that stops removes its lock', { skip: process.platform === 'win32' && 'the stand-ins need a POSIX system' }, async () => {
+  const fakes = fakePrograms();
+  const gone = spawnSync(process.execPath, ['-e', '']).pid;
+  try {
+    for (const left of [{ pid: gone, url: 'http://127.0.0.1:1' }, { pid: process.pid, url: 'http://127.0.0.1:1' }, { pid: process.pid, url: null }]) {
+      const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-lock-'));
+      try {
+        const lockFile = path.join(state, 'hub.lock');
+        fs.writeFileSync(lockFile, JSON.stringify(left));
+        const r = await runHub({ ...fakes.env, FLOORPLAN_HUB_STATE: state, CLAUDE_CONFIG_DIR: path.join(state, 'claude') });
+        try {
+          assert.ok(r.child, `the hub did not start over ${JSON.stringify(left)}: ${r.out}`);
+          const lock = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+          assert.equal(lock.pid, r.child.pid);
+          assert.equal(lock.url, r.url);
+        } finally { if (r.child) await stopChild(r.child); }
+        assert.ok(!fs.existsSync(lockFile), 'the lock goes with the hub');
+      } finally { fs.rmSync(state, { recursive: true, force: true }); }
+    }
+  } finally { fakes.cleanup(); }
 });
 
 test('programs: each found once, and the FLOORPLAN_* settings override them', () => {
