@@ -1,31 +1,7 @@
 # Troubleshooting
 
-### The Ask bar says it needs the Claude Code CLI
-The map is open without a way to ask questions. Either:
-- install the [Claude Code CLI](https://code.claude.com/docs/en/overview), sign in, then ask Claude to update the floorplan or run `node floorplan/serve.mjs`;
-- or open the map in the Claude app: ask Claude to "publish my floorplan to the Claude app". Answers there come from the map only.
-
-### The CLI is installed but isn't found
-`serve.mjs` looks for `claude` on your PATH and in `~/.local/bin`. If it lives somewhere else:
-
-```bash
-node floorplan/serve.mjs --claude /path/to/claude
-```
-
-### Codex: the Ask bar says it needs Codex
-The map's server looks for `codex` on your PATH and, on Windows, for the CLI that comes with the Codex desktop app. Install the [Codex CLI](https://developers.openai.com/codex/cli), or point the server at yours:
-
-```bash
-node floorplan/serve.mjs --codex /path/to/codex
-```
-
-If it says Codex isn't signed in, open the Codex app (or run `codex login`) and sign in with ChatGPT. More in [Floorplan in Codex](codex.md).
-
-### Codex: the map didn't open, or Ask stopped working after Codex opened it
-Codex runs commands in a sandbox, and the map's server needs to keep running and reach the network. Allow the server to run outside the sandbox when Codex asks, or run `node floorplan/serve.mjs` yourself from the project folder.
-
-### A question fails with "Prompt is too long"
-With Claude Code, update the map (`claude plugin update floorplan@floorplan`, then rebuild): questions now run without your MCP servers, whose tool descriptions were filling the context. With Codex, the MCP servers you set up for Codex still load, so turn off the ones you don't need (`enabled = false` under that server in `~/.codex/config.toml`).
+### Codex: the map didn't open after Codex started it
+Codex runs commands in a sandbox, and the map's server needs to keep running. Allow the server to run outside the sandbox when Codex asks, or run `node floorplan/serve.mjs` yourself from the project folder.
 
 ### `node` isn't recognized
 Install [Node.js](https://nodejs.org) 18 or newer, then start a new session so Claude Code or Codex picks it up.
@@ -49,12 +25,6 @@ Ask Claude or Codex to "update the floorplan". If a tab was already open, it rel
 
 ### The map is blank, or stuck on "Laying out"
 Maps made before version 0.1.3 load their layout engine from the internet, so check your connection or any content blocker, or ask Claude to "update the floorplan". Newer maps have everything built in and work offline.
-
-### The Ask bar has no Change switch
-**Change** appears only on a [blueprint](getting-started.md#plan-something-you-havent-built-yet), opened through its server (`node floorplan/serve.mjs`) with the Claude Code CLI or Codex available. A map of real code doesn't have it: ask Claude Code or Codex to change the code, then update the floorplan.
-
-### A change to a blueprint failed, or I don't like it
-If the updated plan doesn't pass Floorplan's checks after a second try, nothing is saved and the map stays as it was; try asking more specifically. If a change went through but isn't what you wanted, press **Undo** in its summary, or ask for another change. The previous versions are kept in `floorplan/.cache/history/`.
 
 ### A connection is missing
 Floorplan finds most web requests and imports by reading the code, but not all of them, for example requests to an address that only exists in settings. Ask Claude to add the missing connection to the floorplan; it records it in `architecture.json` and it stays on every update.

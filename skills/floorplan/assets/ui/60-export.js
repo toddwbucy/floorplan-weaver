@@ -1,5 +1,5 @@
 // Export: a copy of the map to share as one HTML file, for people without Claude or Codex. The map's server
-// (serve.mjs) builds it: the same page without the Ask bar, requests for Claude or Codex, or links into this
+// (serve.mjs) builds it: the same page without requests for Claude or Codex, or links into this
 // computer, plus the extras ticked here. Talks to the viewer only through window.Floorplan.
 (() => {
   const SC = window.Floorplan;
@@ -19,10 +19,10 @@
 .xp-opt:hover { background: rgba(var(--ink), .05); }
 .xp-opt input { margin: 3px 0 0; width: 16px; height: 16px; accent-color: var(--accent); flex: none; cursor: pointer; }
 .xp-opt b { display: block; font-weight: 500; color: var(--text); }
-.xp-opt span { display: block; font-size: 12.5px; color: var(--text-3); line-height: 1.5; }
+.xp-opt span { display: block; font-size: 14px; color: var(--text-3); line-height: 1.5; }
 .xp-opt.warn span { color: var(--warn-text); }
-.xp-note { font-size: 12.5px; color: var(--text-3); line-height: 1.55; margin-top: 10px; }
-.xp-err { font-size: 12.5px; color: var(--warn-text); background: var(--warn-bg); border-radius: 10px; padding: 8px 12px; margin-top: 10px; }
+.xp-note { font-size: 14px; color: var(--text-3); line-height: 1.55; margin-top: 10px; }
+.xp-err { font-size: 14px; color: var(--warn-text); background: var(--warn-bg); border-radius: 10px; padding: 8px 12px; margin-top: 10px; }
 `;
   document.head.appendChild(style);
   SC.icons.export = '<path d="M12 15V4M7.5 8.5 12 4l4.5 4.5"/><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/>';
@@ -43,7 +43,7 @@
     // flows requested since the map was last built live only on this page so far
     const flows = G.flows.filter((f) => f.custom).map((f) => ({ id: f.id, title: f.title, description: f.description, steps: f.steps }));
     try {
-      const r = await fetch('/api/export', { method: 'POST', headers: { 'content-type': 'application/json', 'x-floorplan-token': S.token }, body: JSON.stringify({ include, flows }) });
+      const r = await fetch(SC.api + 'api/export', { method: 'POST', headers: { 'content-type': 'application/json', 'x-floorplan-token': S.token }, body: JSON.stringify({ include, flows }) });
       if (r.status === 403) throw new Error('The map’s server has restarted since this page opened. Reload the page and try again.');
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The map’s server couldn’t export it.');
       const name = /filename="([^"]+)"/.exec(r.headers.get('content-disposition') || '')?.[1] || 'floorplan-map.html';
@@ -71,7 +71,7 @@
     }
     const m = SC.modal({
       title: 'Export a copy',
-      html: `<p>One HTML file with the whole map, to send to anyone. It opens in any browser with nothing to install, and has no Ask bar.</p>
+      html: `<p>One HTML file with the whole map, to send to anyone. It opens in any browser with nothing to install.</p>
         ${PARTS.length ? `<div class="xp-opts">${PARTS.map((p) => `<label class="xp-opt${p.warn ? ' warn' : ''}"><input type="checkbox" data-xp="${p.id}"${p.on ? ' checked' : ''}><div><b>${h(p.label)}</b><span>${h(p.hint)}</span></div></label>`).join('')}</div>` : ''}
         <p class="xp-note">It shows how ${h(G.project.name)} is put together: every part, file and endpoint, and the names of the functions inside, but not the code itself.</p>
         <div class="xp-err" hidden></div>`,

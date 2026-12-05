@@ -21,14 +21,14 @@
     .rw-task:last-child { margin-bottom: 0; }
     .rw-tt { display: flex; gap: 9px; align-items: center; font-weight: 600; line-height: 1.4; }
     .rw-tt::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--recent); flex: none; }
-    .rw-q { color: var(--text-3); font-size: 12.5px; line-height: 1.5; margin: 6px 0 0 16px; }
+    .rw-q { color: var(--text-3); font-size: 14px; line-height: 1.5; margin: 6px 0 0 16px; }
     .rw-q b { color: var(--text-2); font-weight: 500; }
-    .rw-s { color: var(--text-2); font-size: 12.5px; line-height: 1.55; margin: 6px 0 0 16px; }
+    .rw-s { color: var(--text-2); font-size: 14px; line-height: 1.55; margin: 6px 0 0 16px; }
     .rw-a { display: flex; gap: 6px; margin: 10px 0 0 16px; }
-    .rw-a .btn { height: 30px; padding: 0 12px; font-size: 12.5px; gap: 6px; }
-    .rw-note { margin-top: 10px; padding: 10px 12px; border-radius: 14px; background: color-mix(in srgb, var(--recent) 9%, transparent); font-size: 13px; line-height: 1.55; }
-    .rw-note .rw-h { color: var(--recent); font-size: 11.5px; font-weight: 600; margin-bottom: 3px; }
-    .rw-when { color: var(--text-3); font-size: 12px; margin-top: 4px; }
+    .rw-a .btn { height: 30px; padding: 0 12px; font-size: 14px; gap: 6px; }
+    .rw-note { margin-top: 10px; padding: 10px 12px; border-radius: 14px; background: color-mix(in srgb, var(--recent) 9%, transparent); font-size: 16px; line-height: 1.55; }
+    .rw-note .rw-h { color: var(--recent); font-size: 14px; font-weight: 600; margin-bottom: 3px; }
+    .rw-when { color: var(--text-3); font-size: 14px; margin-top: 4px; }
   `;
   document.head.appendChild(style);
 

@@ -1,0 +1,488 @@
+// @ts-check
+// The Document column, for a map page opened through the hub: the project's reports and its own Markdown docs,
+// listed newest first with a search at the top, and one of them shown below. A Markdown document is drawn in the
+// column (headings and code as text, every other block through the viewer's md, which escapes first); an HTML
+// report is its own page in a frame with scripts but no same-origin, served by the hub under an exported map's
+// policy. Its links to the goals, steps and cards it is about are buttons; Details lists, for the selected goal,
+// step or card, the documents about it. Selected text in a Markdown document becomes a passage chip for the
+// session with "Add to message".
+//
+// The payload lists the documents without their text. The search reads titles and summaries at once, and the
+// text (at most 20,000 characters a document, from the hub's documents route) once it has loaded.
+(() => {
+  /** @typedef {import('../../../../hub/types.js').Payload} Payload */
+  /** @typedef {import('../../../../hub/types.js').DocMeta} DocMeta */
+  /** @typedef {import('../../../../hub/types.js').DocListed} DocListed */
+  /** @typedef {import('../../../../hub/types.js').DocumentsAnswer} DocumentsAnswer */
+  /** @typedef {import('../../../../hub/types.js').MarkdownDocAnswer} MarkdownDocAnswer */
+  /** @typedef {import('../../../../hub/types.js').PanelSection} PanelSection */
+  const hubIn = window.FloorplanHub;
+  const scIn = window.Floorplan;
+  const hubConfig = window.FLOORPLAN_HUB;
+  if (!hubIn || !scIn || !hubConfig || !hubIn.slots || !hubIn.lib.make) return;
+  // known to be there from here on, in the functions below too
+  const H = hubIn, SC = scIn, HUB = hubConfig;
+  const L = H.lib;
+  const { make } = L;
+  const API = HUB.base + 'api/projects/' + encodeURIComponent(HUB.project);
+  /**
+   * @template T
+   * @param {T[] | null | undefined} v
+   * @returns {T[]}
+   */
+  const list = (v) => (Array.isArray(v) ? v : []);
+
+  // ---------- search (no page needed) ----------
+  /**
+   * searchDocs(docs, query) -> the documents whose title, summary or text has every word of query, any case, in
+   * their order. No words: every document.
+   * @template {DocMeta & { text?: string }} D
+   * @param {D[]} docs
+   * @param {string} query
+   * @returns {D[]}
+   */
+  function searchDocs(docs, query) {
+    const words = String(query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return docs.slice();
+    return docs.filter((d) => {
+      const hay = [d.title, d.summary, d.text].map((x) => String(x ?? '')).join('\n').toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
+  }
+  L.searchDocs = searchDocs;
+  // a listed document as the session reads it in a passage chip: a project doc by its path in the project, a
+  // report by the words "hub report", its file name and its full path
+  L.docRef = (id) => {
+    const d = docs.find((x) => x.id === id);
+    if (!d) return null;
+    return d.source === 'report' ? `hub report ${d.file} ${d.path || d.file}` : String(d.path || d.file);
+  };
+  /**
+   * Newest first: by date (a document with none after those with one), reports before the project's own docs on
+   * the same day, then by title.
+   * @param {DocMeta} a
+   * @param {DocMeta} b
+   */
+  const newestFirst = (a, b) => {
+    if (a.date !== b.date) return !a.date ? 1 : !b.date ? -1 : a.date < b.date ? 1 : -1;
+    if (a.source !== b.source) return a.source === 'report' ? -1 : 1;
+    return String(a.title).localeCompare(String(b.title));
+  };
+
+  // ---------- the column ----------
+  const body = L.body ? L.body('document') : null;
+  if (!body) return;
+  const style = make('style');
+  style.textContent = `
+    .hub-pane[data-col="document"] .hub-pb { display: flex; flex-direction: column; overflow: hidden; }
+    .hub-docs { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+    .hub-docs .hub-find { flex: none; display: flex; align-items: center; height: 40px; padding: 0 16px; max-width: 728px; border-radius: 999px; background: var(--bg); border: 1px solid var(--hair-2); }
+    .hub-docs .hub-find input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 16px; outline: none; }
+    .hub-docs .hub-find:focus-within { outline: 2px solid var(--ring); outline-offset: 2px; }
+    .hub-docs .hub-dnote { margin: 0; font-size: 15px; line-height: 1.45; color: var(--text-2); }
+    .hub-docs .hub-dlist { flex: none; max-height: 34%; overflow: auto; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; max-width: 760px; }
+    .hub-docs.hub-reading .hub-dlist { max-height: 26%; }
+    .hub-ditem { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--r-ctl); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+    .hub-ditem:hover { background: var(--raise); }
+    .hub-ditem.hub-sel { background: var(--raise-2); }
+    .hub-ditem:focus-visible, .hub-view button:focus-visible, .hub-dlink:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+    .hub-ditem .hub-dh { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .hub-ditem .hub-dt { flex: 1; min-width: 0; font-size: 17px; font-weight: 500; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hub-ditem .hub-src { flex: none; font-size: 14px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--hair-2); color: var(--text-2); white-space: nowrap; }
+    .hub-ditem .hub-src.hub-report { border-color: var(--ring); color: var(--text); }
+    .hub-ditem .hub-dm { font-family: var(--mono); font-size: 14px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hub-ditem .hub-ds { font-size: 15px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hub-view { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--hair-2); }
+    .hub-view .hub-vt { margin: 0; font-size: 21px; font-weight: 600; line-height: 1.3; max-width: 728px; }
+    .hub-view .hub-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 728px; }
+    .hub-view .hub-why { font-size: 15px; color: var(--text-2); }
+    .hub-view .hub-scroll { flex: 1; min-height: 0; overflow: auto; }
+    .hub-view .hub-scroll.hub-framed { overflow: hidden; display: flex; }
+    .hub-view iframe { flex: 1; width: 100%; min-height: 360px; border: 1px solid var(--hair-2); border-radius: 10px; background: #fff; }
+    .hub-prose { max-width: 728px; font-size: 18px; line-height: 1.55; color: var(--text); }
+    .hub-prose h1, .hub-prose h2, .hub-prose h3, .hub-prose h4, .hub-prose h5, .hub-prose h6 { margin: 20px 0 8px; font-weight: 600; line-height: 1.3; }
+    .hub-prose h1 { font-size: 23px; } .hub-prose h2 { font-size: 21px; } .hub-prose h3 { font-size: 19px; }
+    .hub-prose h4, .hub-prose h5, .hub-prose h6 { font-size: 18px; }
+    .hub-prose p, .hub-prose ul, .hub-prose ol { margin: 0 0 12px; }
+    .hub-prose code { font-family: var(--mono); font-size: 16px; }
+    .hub-prose pre { margin: 0 0 12px; padding: 12px 14px; background: var(--raise); border: 1px solid var(--hair-2); border-radius: 10px; font-family: var(--mono); font-size: 15px; line-height: 1.5; white-space: pre; overflow: auto; }
+    .hub-dlink { padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 16px; text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }`;
+  document.head.appendChild(style);
+
+  const root = make('div', 'hub-docs');
+  const find = make('label', 'hub-find');
+  const input = make('input');
+  input.type = 'search';
+  input.placeholder = 'Search reports and documents';
+  input.setAttribute('aria-label', 'Search reports and documents');
+  find.appendChild(input);
+  const note = make('p', 'hub-dnote');
+  note.setAttribute('role', 'status');
+  const listEl = make('ul', 'hub-dlist');
+  const view = make('section', 'hub-view');
+  view.setAttribute('aria-label', 'The open document');
+  view.hidden = true;
+  const head = make('div');
+  const scroll = make('div', 'hub-scroll');
+  const sealed = make('p', 'hub-dnote', 'This report runs in a sealed frame: it cannot reach the hub, and a link it follows opens inside the frame.');
+  sealed.hidden = true;
+  view.append(head, scroll, sealed);
+  root.append(find, note, listEl, view);
+  body.replaceChildren(root);
+
+  /** @type {DocListed[]} */
+  let docs = [];
+  let docsKey = '';
+  /** @type {Map<string, string>} */
+  let texts = new Map();
+  let textsWanted = true, textsLoading = false, textsAt = 0;
+  // a load that failed is tried again once by itself after TEXTS_RETRY; after that, when the person types again at
+  // least TEXTS_RETRY after the last try, or the list changes. Never a loop of loads
+  const TEXTS_RETRY = 5000;
+  let textsFailed = false, textsTriedAt = 0;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let textsRetry = null;
+  /** Whether the full text should be read now for the search typed. */
+  const textsDue = () => !!query.trim() && (textsFailed ? Date.now() - textsTriedAt >= TEXTS_RETRY : textsWanted || Date.now() - textsAt > 60000);
+  let query = '';
+  /** @type {string | null} */
+  let openId = null;
+  let openSeq = 0;
+  /** @type {HTMLElement | null} */
+  let prose = null;
+  let picked = ''; // the last text selected in the open document, kept for the click on Add to message
+
+  const tz = () => (L.timeZoneOf ? L.timeZoneOf(H.payload) : 'America/Chicago');
+  /** @param {DocMeta} d */
+  const sourceWord = (d) => (d.source === 'report' ? 'Report' : 'Project document');
+  /** @param {DocMeta} d */
+  const dateOf = (d) => (d.date && L.dateWords ? L.dateWords(d.date, tz()) : 'No date');
+  /** @param {string} id */
+  const docUrl = (id) => API + '/documents/' + encodeURIComponent(id);
+  const current = () => (openId ? docs.find((d) => d.id === openId) || null : null);
+  /**
+   * @param {string} word
+   * @param {string} cls
+   * @param {() => void} onClick
+   */
+  const button = (word, cls, onClick) => {
+    const b = make('button', cls, word);
+    b.type = 'button';
+    b.addEventListener('click', onClick);
+    return b;
+  };
+
+  // ---------- the list ----------
+  function drawList() {
+    const withText = docs.map((d) => ({ ...d, text: texts.get(d.id) || '' }));
+    const shown = searchDocs(withText, query);
+    listEl.replaceChildren(...shown.map((d) => {
+      const li = make('li');
+      const b = make('button', 'hub-ditem' + (d.id === openId ? ' hub-sel' : ''));
+      b.type = 'button';
+      b.dataset.doc = d.id;
+      b.setAttribute('aria-pressed', String(d.id === openId));
+      const top = make('span', 'hub-dh');
+      top.append(make('span', 'hub-dt', d.title), make('span', 'hub-src' + (d.source === 'report' ? ' hub-report' : ''), sourceWord(d)));
+      b.append(top, make('span', 'hub-dm', `${dateOf(d)}  ${d.file}`));
+      if (d.summary) b.appendChild(make('span', 'hub-ds', d.summary));
+      b.addEventListener('click', () => { if (d.id === openId) closeDoc(); else openDoc(d.id); });
+      li.appendChild(b);
+      return li;
+    }));
+    const count = (/** @type {number} */ n) => `${n} ${n === 1 ? 'document' : 'documents'}`;
+    if (!docs.length) note.textContent = 'No reports or documents yet. Reports are kept in the project\'s state folder (reports/); the project\'s own documents are the Markdown files in its docs/ folder.';
+    else if (!query.trim()) note.textContent = count(docs.length) + ', newest first.';
+    else if (textsFailed && !textsLoading) note.textContent = (shown.length ? `${shown.length} of ${count(docs.length)} have every word in the title or summary. ` : 'No title or summary has every word. ') + 'Full-text search could not load; titles and summaries still match.';
+    else if (!shown.length) note.textContent = textsLoading ? 'No title or summary has every word yet; the full text is still loading.' : 'No document has every word you typed.';
+    else note.textContent = `${shown.length} of ${count(docs.length)} have every word` + (textsLoading ? ' in the title or summary (the full text is still loading).' : '.');
+  }
+
+  /** @param {boolean} [again] this is the retry a failed load set itself */
+  async function loadTexts(again = false) {
+    if (textsLoading) return;
+    textsLoading = true;
+    textsWanted = false;
+    textsTriedAt = Date.now();
+    drawList();
+    try {
+      const r = await fetch(API + '/documents', { headers: { 'x-hub-token': HUB.token } });
+      /** @type {unknown} */
+      const out = r.ok ? await r.json() : null;
+      const got = out && typeof out === 'object' ? /** @type {Partial<DocumentsAnswer>} */ (out).documents : null;
+      if (Array.isArray(got)) { texts = new Map(got.filter((d) => d && typeof d.id === 'string').map((d) => [d.id, String(d.text ?? '')])); textsAt = Date.now(); textsFailed = false; }
+      else { textsWanted = true; textsFailed = true; }
+    } catch { textsWanted = true; textsFailed = true; }
+    textsLoading = false;
+    if (textsFailed && !again && !textsRetry) textsRetry = setTimeout(() => { textsRetry = null; if (textsWanted && query.trim()) loadTexts(true); }, TEXTS_RETRY);
+    drawList();
+  }
+
+  input.addEventListener('input', () => {
+    query = String(input.value || '');
+    // the text is read when a search starts, and again when the list has changed or a minute has passed since
+    if (textsDue()) loadTexts();
+    drawList();
+  });
+
+  // ---------- one document ----------
+  const addBtn = button('Add to message', 'btn soft', () => {
+    const doc = current();
+    const t = selectedText() || picked;
+    if (!doc || doc.kind !== 'md' || !t) { updateAdd(); return; }
+    H.select({ kind: 'passage', id: doc.id, label: t.slice(0, 2000) });
+  });
+  // pressing the button must not clear the selection it adds
+  addBtn.addEventListener('mousedown', (ev) => ev.preventDefault());
+  const why = make('span', 'hub-why');
+
+  /** @returns {string} */
+  function selectedText() {
+    if (!prose || typeof window.getSelection !== 'function') return '';
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || !prose.contains(sel.anchorNode) || !prose.contains(sel.focusNode)) return '';
+    return String(sel.toString()).replace(/\s+/g, ' ').trim();
+  }
+  function updateAdd() {
+    const doc = current();
+    let reason = '';
+    if (doc && doc.kind === 'html') reason = 'Passages can be added from Markdown documents only';
+    // the chat takes one reference of at most 400 characters: a path that leaves no room for the passage cannot go
+    else if (doc && L.chipText && !L.chipText({ kind: 'passage', id: doc.id, label: 'x'.repeat(40) })) reason = 'This file\'s path is too long to send as a passage';
+    else if (!prose) reason = 'The document is still loading';
+    else {
+      const t = selectedText();
+      if (t) picked = t;
+      else if (!picked) reason = 'Select some text in the document first';
+    }
+    addBtn.disabled = !!reason;
+    addBtn.title = reason;
+    why.textContent = reason;
+    why.hidden = !reason;
+  }
+  document.addEventListener('selectionchange', () => { if (openId) { picked = ''; updateAdd(); } });
+
+  /**
+   * A reference the document is about, as a button: a goal or step selects it, a card shows it on the map.
+   * @param {string} ref
+   * @returns {HTMLElement}
+   */
+  function aboutLink(ref) {
+    const p = H.payload;
+    const plan = p ? p.plan : null;
+    const goal = L.itemOf(plan, 'goal', ref);
+    if (goal) { const label = String(goal.title || goal.id); return button(`Goal: ${label}`, 'btn soft', () => H.select({ kind: 'goal', id: goal.id, label })); }
+    const step = L.itemOf(plan, 'step', ref);
+    if (step) { const label = String(step.title || step.id); return button(`Step: ${label}`, 'btn soft', () => H.select({ kind: 'step', id: step.id, label })); }
+    const card = L.cardIdOf ? L.cardIdOf(p, ref) : null;
+    if (card) return button(`Card: ${ref}`, 'btn soft', () => { if (typeof SC.reveal === 'function') SC.reveal(card); });
+    return make('span', 'hub-why', `${ref}: nothing in the plan or on the map has this name`);
+  }
+
+  /** @param {DocMeta} doc */
+  function drawHead(doc) {
+    const rows = [make('h3', 'hub-vt', doc.title), make('p', 'hub-dnote', `${sourceWord(doc)}, ${dateOf(doc)}, ${doc.file}`)];
+    const about = list(doc.about);
+    if (about.length) {
+      const links = make('div', 'hub-row');
+      links.append(make('span', 'hub-why', 'About:'), ...about.map(aboutLink));
+      rows.push(links);
+    }
+    const acts = make('div', 'hub-row');
+    acts.append(addBtn, button('Close', 'btn', closeDoc), why);
+    rows.push(acts);
+    head.replaceChildren(...rows);
+    updateAdd();
+  }
+
+  /**
+   * Lines of one Markdown block as md reads them: a line that does not start a list item, a table row or a quote
+   * goes on the end of the line before it, so a paragraph wrapped over several lines stays one paragraph.
+   * @param {string[]} lines
+   */
+  function joinLines(lines) {
+    /** @type {string[]} */
+    const out = [];
+    for (const raw of lines) {
+      const t = raw.trim();
+      if (!t) { out.push(''); continue; }
+      const starts = /^([-*+]|\d+\.)\s+/.test(t) || t.startsWith('|') || t.startsWith('>');
+      const prev = out.length ? out[out.length - 1] : '';
+      if (!starts && prev && !prev.startsWith('|')) out[out.length - 1] = prev + ' ' + t;
+      else out.push(t);
+    }
+    return out.join('\n');
+  }
+  /** @type {Array<'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'>} */
+  const HEADINGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
+  /**
+   * renderMarkdown(text) -> the document as elements: headings and fenced code as text, every other block
+   * through the viewer's md (it escapes before it formats).
+   * @param {string} src
+   * @returns {HTMLElement}
+   */
+  function renderMarkdown(src) {
+    const out = make('div', 'hub-prose');
+    const lines = String(src).replace(/\r\n?/g, '\n').split('\n');
+    /** @type {string[]} */
+    let para = [];
+    const flush = () => {
+      if (!para.length) return;
+      const html = SC.md(joinLines(para));
+      para = [];
+      if (!html) return;
+      const block = make('div');
+      block.innerHTML = html;
+      out.appendChild(block);
+    };
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const fence = /^\s*(```|~~~)/.exec(line);
+      if (fence) {
+        flush();
+        /** @type {string[]} */
+        const code = [];
+        for (i++; i < lines.length && !lines[i].trim().startsWith(fence[1]); i++) code.push(lines[i]);
+        out.appendChild(make('pre', '', code.join('\n')));
+        continue;
+      }
+      // a heading: up to three spaces, one to six #, a space, the words (trailing spaces and # dropped by a loop)
+      const hd = /^[ \t]{0,3}(#{1,6})[ \t]/.exec(line);
+      if (hd) {
+        flush();
+        let words = line.slice(hd[0].length).trim(), end = words.length;
+        while (end > 0 && (words[end - 1] === '#' || words[end - 1] === ' ' || words[end - 1] === '\t')) end--;
+        words = words.slice(0, end);
+        out.appendChild(make(HEADINGS[hd[1].length - 1], '', words));
+        continue;
+      }
+      para.push(line);
+    }
+    flush();
+    out.addEventListener('mouseup', updateAdd);
+    out.addEventListener('keyup', updateAdd);
+    return out;
+  }
+
+  /** @param {string} id */
+  async function openDoc(id) {
+    const doc = docs.find((d) => d.id === id);
+    if (!doc) return;
+    openId = id;
+    const seq = ++openSeq;
+    prose = null;
+    picked = '';
+    view.hidden = false;
+    root.classList.add('hub-reading');
+    drawList();
+    drawHead(doc);
+    if (doc.kind === 'html') {
+      // its own page, from the hub, with its scripts but no same-origin: it cannot reach the hub or this page
+      // opened by its own key, which opens nothing else: never the hub's token in an address the report can read
+      const frame = make('iframe');
+      frame.setAttribute('sandbox', 'allow-scripts');
+      frame.setAttribute('title', doc.title);
+      frame.src = docUrl(id) + '?key=' + encodeURIComponent(String(doc.key || ''));
+      scroll.classList.add('hub-framed');
+      scroll.replaceChildren(frame);
+      sealed.hidden = false;
+      updateAdd();
+      return;
+    }
+    scroll.classList.remove('hub-framed');
+    sealed.hidden = true;
+    scroll.replaceChildren(make('p', 'hub-dnote', 'Reading the document...'));
+    let problem = '';
+    try {
+      const r = await fetch(API + '/documents/' + encodeURIComponent(id), { headers: { 'x-hub-token': HUB.token } });
+      /** @type {unknown} */
+      let out = null;
+      try { out = await r.json(); } catch { out = null; }
+      if (seq !== openSeq) return;
+      const got = out && typeof out === 'object' ? /** @type {Partial<MarkdownDocAnswer> & { error?: unknown }} */ (out) : null;
+      if (r.ok && got && typeof got.markdown === 'string') {
+        prose = renderMarkdown(got.markdown);
+        scroll.replaceChildren(prose);
+        scroll.scrollTop = 0;
+      } else problem = String((got && got.error) || `The hub answered ${r.status}.`);
+    } catch { problem = 'The hub could not be reached.'; }
+    if (seq !== openSeq) return;
+    if (problem) scroll.replaceChildren(make('p', 'hub-dnote', `This document could not be read: ${problem}`));
+    updateAdd();
+  }
+
+  function closeDoc() {
+    openId = null;
+    openSeq++;
+    prose = null;
+    picked = '';
+    view.hidden = true;
+    sealed.hidden = true;
+    root.classList.remove('hub-reading');
+    scroll.replaceChildren();
+    drawList();
+  }
+
+  /**
+   * showDoc(id): the document open in the column, the column opened if it was folded.
+   * @param {string} id
+   */
+  function showDoc(id) {
+    if (L.showColumn) L.showColumn('document');
+    if (openId !== id) openDoc(id);
+  }
+
+  H.on('payload', (p) => {
+    const next = list(p && p.documents).filter((d) => d && typeof d.id === 'string').sort(newestFirst);
+    const key = JSON.stringify(next);
+    const was = current();
+    if (key !== docsKey) {
+      docsKey = key;
+      docs = next;
+      textsWanted = true;
+      if (textsDue()) loadTexts();
+      drawList();
+      const now = current();
+      if (openId && !now) { closeDoc(); return; }
+      // the open document changed on disk: read it again
+      if (was && now && JSON.stringify(was) !== JSON.stringify(now)) { openDoc(now.id); return; }
+    }
+    // the plan's titles may have changed: the links follow
+    const doc = current();
+    if (doc) drawHead(doc);
+  });
+
+  // ---------- Details: the documents about the selected goal, step or card ----------
+  /**
+   * @param {unknown} itemId the map card the panel shows, when it shows one
+   * @returns {PanelSection | ''}
+   */
+  function panelSection(itemId) {
+    const sel = H.selection;
+    /** @type {DocMeta[]} */
+    let found;
+    let always = false;
+    if (sel && (sel.kind === 'goal' || sel.kind === 'step')) { found = docs.filter((d) => list(d.about).includes(sel.id)); always = true; }
+    else if (typeof itemId === 'string' && itemId) found = docs.filter((d) => list(d.about).some((ref) => ref === itemId || (L.cardIdOf && L.cardIdOf(H.payload, ref) === itemId)));
+    else return '';
+    if (!found.length && !always) return '';
+    const node = make('div', 'hub-details');
+    const sec = make('div', 'sec');
+    const h = make('h3', '', 'Documents');
+    h.appendChild(make('span', 'c', String(found.length)));
+    const ul = make('ul', 'hub-dl');
+    if (!found.length) ul.appendChild(make('li', 'hub-sub', 'No report or document is about this.'));
+    for (const d of found) {
+      const li = make('li');
+      li.append(button(d.title, 'hub-dlink', () => showDoc(d.id)), make('span', 'hub-sub', `${sourceWord(d)}, ${dateOf(d)}`));
+      ul.appendChild(li);
+    }
+    sec.append(h, ul);
+    node.appendChild(sec);
+    return { top: true, html: '', bind: (el) => { if (el && typeof el.appendChild === 'function') el.appendChild(node); } };
+  }
+  SC.addPanelSection('overview', () => panelSection(null));
+  SC.addPanelSection('item', panelSection);
+
+  drawList();
+})();

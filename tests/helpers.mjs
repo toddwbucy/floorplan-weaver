@@ -4,11 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const SKILL = path.join(REPO, 'skills', 'floorplan');
 export const lib = (name) => import(new URL(`../skills/floorplan/scripts/lib/${name}`, import.meta.url));
+/** import() of a module by its path on disk, as a file:// address: Windows refuses a path like C:\... in import(). */
+export const importFile = (file) => import(pathToFileURL(file).href);
 
 /**
  * Writes `files` ({ 'relative/path': 'contents' }) into a new temp folder. Each folder in `repos`

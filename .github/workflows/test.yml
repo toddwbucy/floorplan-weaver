@@ -26,3 +26,8 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: node --test
+      # The hub's types (hub/types.d.ts and the JSDoc in hub/ and ui/7*-hub*.js), checked by the TypeScript compiler.
+      # npx fetches TypeScript and Node's type definitions for this step only: package.json has no dependencies.
+      - name: Type check of the hub
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 22
+        run: npx --yes -p typescript@5.9.3 -p @types/node@18.19.130 -c 'tsc -p hub/jsconfig.json --typeRoots "$(dirname "$(command -v tsc)")/../@types"'

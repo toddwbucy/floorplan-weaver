@@ -109,7 +109,7 @@ test('Health is a design review of the plan', () => {
   assert.match(buildOut, /DESIGN REVIEW {2}0 important · 3 worth fixing · 2 minor/);
 });
 
-test('the map page marks it as a blueprint, and Ask knows there is no code to read', () => {
+test('the map page marks it as a blueprint', () => {
   const html = fs.readFileSync(path.join(root, 'floorplan', 'index.html'), 'utf8');
   assert.ok(html.includes('/* ui/06-blueprint.js */'));
   assert.ok(html.includes('"blueprint":{"source":"docs/prd.md"'));

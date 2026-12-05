@@ -33,15 +33,16 @@ skills/floorplan/
     lib/           extraction, import resolution, Nuxt auto-imports, route matching, Health, screens, which agent is running, helpers
   assets/
     viewer.html    the map (template the build fills in)
-    ui/            viewer extensions: Theme button, blueprints, glossary, Health, recent work, screens, tour, waitlist card
+    ui/            viewer extensions: Theme button, blueprints, glossary, Health, recent work, screens, tour
     graph-query.js shared map lookups (viewer, query.mjs, Ask instructions)
-    serve.mjs      copied into each project's floorplan/ folder; answers through Claude Code or Codex
+    serve.mjs      copied into each project's floorplan/ folder; serves the map, live reload, flows, Health dismissals and Export
     page-safety.mjs  the one way data and code go into a page's <script> blocks, and its Content-Security-Policy
                    (used by build.mjs, and copied next to serve.mjs)
     query-cli.mjs  becomes floorplan/query.mjs
     logo.png, favicon.png
     vendor/        bundled layout engine (elkjs) and fonts, with their licenses
-tests/                 regression tests and the sample projects they map
+hub/                   this fork's hub: server.mjs, propose.mjs, front.html, types.d.ts, lib/, and the systemd user unit (guide: hub.md)
+tests/                 regression tests and the sample projects they map (hub-*.test.mjs cover the hub; hub-docs.test.mjs checks docs/hub.md against the code)
 tools/checksums.mjs    writes CHECKSUMS.txt for a release, and checks an installed copy against it
 CHECKSUMS.txt          SHA-256 of every file the plugin runs from, as of the last release
 docs/                  these guides
@@ -113,7 +114,6 @@ The tests use Node's built-in test runner, so there's nothing to install (`npm t
 | `firebase.test.mjs` | Firebase Cloud Functions: callables and onRequest functions as endpoints, the website's calls to them, Screens, Health, background functions (React + Firebase sample in `fixtures/`) |
 | `serverless.test.mjs` | Serverless Framework: endpoints from `http` and `httpApi` events in `serverless.yml` and the files it includes with `${file(...)}`, short and long forms, each placed in its handler's file (through a re-export, or into the function a wrapper hands the request to), the website's requests reaching them, Health reading authorizers, API keys and checks handed to a wrapper (not a handler whose own name sounds like one), each address of a handler judged on its own, background functions in the summary, and YAML with CloudFormation tags, variables, anchors, junk, stray brackets and very long lines read quickly without failing, and sample configs in test folders and configs too big to read left out (sample in `fixtures/`) |
 | `blueprint.test.mjs` | a map planned from a PRD before any code exists: plan.json errors, endpoints and calls, Screens, the design review, refreshing and switching to the real code (sample PRD in `fixtures/`) |
-| `blueprint-change.test.mjs` | changing a blueprint from the map: the agent's updated plan is checked, saved and highlighted, retried once when it fails the checks, and undone (stand-in CLI in `fixtures/fake-cli/`) |
 | `byte-order-mark.test.mjs` | JSON files that start with a byte order mark (as Windows PowerShell writes them) build, refresh, describe, plan and export like any other, while one that isn't JSON after it is still a named error |
 | `not-mapped.test.mjs` | the scan and the build say which kinds of file aren't on the map and how to add them, following `include` and counting `ignore`, and say nothing when everything is mapped |
 | `large-files.test.mjs` | files over the scan's size limit stay on the map with their line count, and the scan, Health and the map say they weren't read |
@@ -124,19 +124,56 @@ The tests use Node's built-in test runner, so there's nothing to install (`npm t
 | `serve.test.mjs` | the map's server: 127.0.0.1 only, its own host names only, token and same-origin checks, nothing served from outside its folder |
 | `editor-links.test.mjs` | **Open in editor**: VS Code by default, an editor named or linked in `architecture.json` or on the map's server, paths encoded so they can't break the link, and every setting that isn't an editor's own scheme (scripts, data, web and `file:` links, quotes) refused by the build and the server and ignored by the page |
 | `export.test.mjs` | exporting a copy to share: what's left out by default, the extras when asked, the Export button's endpoint |
-| `phone.test.mjs` | phone and tablet layout: the top bar wraps instead of overflowing, icon-only buttons keep a name, 44 px touch targets, the details sheet that opens when a box is tapped, the zoom buttons in the top row, the folding description and the AI-tool note shown only while asking (checks on the built page, not a real screen) |
-| `ask.test.mjs` | asking through Claude Code or Codex: which one is used, read-only, follow-ups, sign-in errors (stand-in CLIs in `fixtures/fake-cli/`) |
-| `agents.test.mjs` | telling Claude Code from Codex, what a map built by each records and writes, and the name open.mjs gives the program that answers questions (another program answering to the `claude` command is named as itself) |
+| `phone.test.mjs` | phone and tablet layout: the top bar wraps instead of overflowing, icon-only buttons keep a name, 44 px touch targets, the details sheet that opens when a box is tapped, the zoom buttons in the top row, the folding description (checks on the built page, not a real screen) |
+| `agents.test.mjs` | telling Claude Code from Codex, and what a map built by each records and writes |
 | `unattended.test.mjs` | running without an agent session: a small driver follows `workflow.json` through a first map and a refresh with canned answers, using only `--json` and exit codes; the optional plain-language step (reworded, left alone, rejected for changing more than wording, or failed, with the map completing every time); nothing written outside `floorplan/`, a map that names no agent, git failures that fail loudly, the workflow file's names and schemas, `maskSecrets` as a stable export, and no change without unattended mode |
 | `read-only-install.test.mjs` | a skill whose files are read-only builds a map twice, and the files it puts next to the map stay writable, including over read-only ones an earlier version left (skips itself where read-only doesn't stop the user writing) |
 | `release.test.mjs` | the version agrees across both plugins' `plugin.json`, the README badge, the changelog and `CHECKSUMS.txt` |
-| `supply-chain.test.mjs` | what the plugin can do stays what [Is it safe to install?](is-it-safe.md) says: no hooks, MCP servers or dependencies, one outbound request, a fixed list of programs and pre-approved scripts, no code loaded at run time, the vendored layout engine unchanged |
+| `supply-chain.test.mjs` | what the plugin can do stays what [Is it safe to install?](is-it-safe.md) says: no hooks, MCP servers or dependencies, no outbound request, a fixed list of programs and pre-approved scripts, no code loaded at run time, the vendored layout engine unchanged |
 | `touch.test.mjs` | touch gestures: a drag follows one finger and ends on a cancelled touch, two-finger pinch and pan, nothing re-fits the map mid-gesture (checks on the built page, not a real screen) |
 | `sandboxed.test.mjs` | a map whose browser refuses storage, the clipboard or new windows (a sandboxed frame, strict settings): settings kept in memory for the visit, no tour on its own, `#tour=0`, "Copied" only when it was, the address shown when a window is blocked, and nothing changed where storage works (the page's own code run against a pretend browser, not a real frame) |
 
 Sample projects are written to a temp folder by `helpers.mjs` (`shopApp()`) or copied from `tests/fixtures/`. Anything secret-looking is assembled at runtime, so no real-looking key is ever committed.
 
 When you fix a bug in what Floorplan detects, add a sample that shows it, and check the test fails without your fix.
+
+### The hub's types
+
+Every shape the hub stores (`hub.json`, `plan.json`, `questions.json`) or sends (the payload, the event stream, the chat's lines, the answer to each request) has a type in `hub/types.d.ts`. The hub's files stay plain JavaScript. Each one starts with `// @ts-check`, and each exported function says in JSDoc what it takes and returns. `hub/jsconfig.json` asks for a strict check of every `.mjs` under `hub/` and of the page's `skills/floorplan/assets/ui/7*-hub*.js`.
+
+The TypeScript compiler does the check. It is not a dependency: npx fetches it, with Node's type definitions, each time the check runs.
+
+```bash
+npx --yes -p typescript@5.9.3 -p @types/node@18.19.130 -c 'tsc -p hub/jsconfig.json --typeRoots "$(dirname "$(command -v tsc)")/../@types"'
+```
+
+No output means no errors. The versions are pinned to the ones the check was last made with (TypeScript 5.9.3, Node's types 18.19.130), so a new release cannot fail CI on its own; change them on purpose, in the CI step, this command and the header of `hub/types.d.ts` together. `--typeRoots` points the compiler at the `@types/node` that npx fetched beside it, because nothing is installed in the repo. `checkJs` is off and each file asks for the check itself, so the skill's own files that the hub imports (`page-safety.mjs`, `scripts/lib/health.mjs`) are read for their shapes but not checked.
+
+`npm test` never runs the compiler and needs no network. `tests/types.test.mjs` checks what it can without it: every exported function has `@returns` or `@type`, every hub file asks to be checked, every shape is named in `hub/types.d.ts` and none is `any`, the decider is a principal, and `schemaVersion` is read and written as below. CI runs the compiler as its own step, on Linux with Node 22.
+
+A new shape follows the rules that let Weaver-Web's Rust structs (serde) take it over in stage two:
+
+- every union of objects is tagged by a `kind` string;
+- ids and dates are strings: a day is `YYYY-MM-DD`, a moment is ISO-8601;
+- no field is sometimes one type and sometimes another;
+- an optional field is marked `?` and left out when it has no value; a field that is always written but may have no value is `T | null`; never both;
+- no `any` (an `unknown` with a check is fine), and every `@ts-ignore` or `@ts-expect-error` says why on the same line.
+
+`plan.json` and `hub.json` carry `schemaVersion: 1`. A file without it reads as version 1, and every write adds it. Reading never rewrites a file. A file of another version is refused and never written over: a plan with a problem that names its version (`validatePlan`), a `hub.json` with the same kind of problem from `readSettings` and `settingsProblem` in `hub/lib/state.mjs`, which every reader of `hub.json` goes through and which each write checks again just before it writes.
+
+A ruling says who decided it twice: `by` is the name shown, and `byPrincipal` is `{ kind: 'person', personId: 'local:<name>', name }`. `decider(settings)` in `hub/lib/record.mjs` is the only place a principal is made. `{ kind: 'server' }` is for what the hub does by itself, which no ruling records yet. The shape mirrors Weaver-Web's `enum Principal { Server, Person { person_id } }`. Rulings written before 2026-12-04 have no `byPrincipal` and still read.
+
+#### Shapes to straighten in stage two
+
+These stay as they are because stored files depend on them, or the page and `propose.mjs` read them as they are. Stage two changes them with a migration, never on read.
+
+- `hub.json` `repos`: each entry is either `"owner/name"` or `{ path, github }`, with no tag (`RepoEntry`). Stage two: always `{ path, github }`.
+- A step's `history`: each day's value is one string with the status and an optional note in brackets, `"in work (waiting on CI)"` (`HistoryText`). Stage two: `{ status, note? }`.
+- `questions.json` is a bare list, with no `schemaVersion` and no object around it. A question written before 2026-12-04 can have `recommendation: null`, where a new one leaves the field out. Stage two: `{ schemaVersion, questions }`.
+- A ruling's `byPrincipal` is optional, for the rulings written before it existed. Stage two: required, once old files are migrated.
+- A plan change (`Change`) is tagged by `kind` (goal or step), but which of `value` and `fields` it carries depends on `op` (add, update or remove). Stage two: tagged by `op` as well.
+- A refused write (`WriteRefusal`) says why in `problems` (a list) or in `error` (one line). A refusal for the project's present state also carries `status: 409` in its body; a 400 does not. Stage two: one field, and the status only in the HTTP answer.
+- The payload's `documents` is always an empty list (`never[]`) until documents come.
 
 ## Extending the viewer
 
@@ -153,11 +190,7 @@ Files in `skills/floorplan/assets/ui/` are inlined into every map, in name order
 
 ## Adding an agent
 
-There are two lists, and an agent can be on one or both:
-- **The agent that built the map**, in `scripts/lib/agent.mjs`: an entry in `DETECT` that recognises it from the variables it sets for every command it runs. The map records it, so its prompts name the right agent.
-- **The agent that answers questions**, in `assets/serve.mjs`: an entry in `ENGINES` with its name, where to get it, `find` (where its CLI lives, plus a `--<name> <path>` override) and `run` (the arguments and how to read its output into progress and an answer).
-
-An engine must be read-only in a way its CLI enforces, not only because the prompt asks; if it can't be, say so plainly in the docs. Set `structured: true` only when the CLI holds answers to the schema, because changing a blueprint from the map relies on it; without it, the map doesn't offer Change. Never take the command to run from the page or from saved settings. Add a stand-in CLI to `tests/fixtures/fake-cli/` and tests like `ask.test.mjs`.
+An agent goes in `scripts/lib/agent.mjs`: an entry in `DETECT` that recognises it from the variables it sets for every command it runs. The map records it, so its prompts name the right agent. The map's server runs no agent, so nothing else needs an entry.
 
 ## Guidelines
 

@@ -35,7 +35,7 @@ before(async () => {
 
   const port = 20000 + Math.floor(Math.random() * 20000);
   server = spawn(process.execPath, [serveJs(), '--port', String(port), '--no-open'], {
-    cwd: root, env: { ...process.env, FLOORPLAN_CLAUDE: path.join(root, 'no-such-cli'), FLOORPLAN_CODEX: path.join(root, 'no-such-cli'), FLOORPLAN_NO_PROMPTS: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: root, env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   base = await new Promise((resolve, reject) => {
     let out = '';
@@ -76,7 +76,7 @@ test('by default the export keeps flows and notes, and leaves out health, recent
   const here = readJson(path.join(root, 'floorplan', 'graph.json')).meta.root;
   assert.ok(here && !html.includes(here), 'no folder path from this computer');
   assert.ok(!html.includes('FLOORPLAN_SERVER='), 'no server details');
-  assert.match(out, /no Ask bar/);
+  assert.match(out, /One file that opens in any browser/);
   assert.doesNotMatch(out, /Share it only with people you trust/);
 });
 

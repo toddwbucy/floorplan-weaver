@@ -13,7 +13,8 @@
   const PLAN = !!SC.graph.meta.blueprint;
   const FIX = PLAN ? 'Resolve' : 'Fix';
   const CHECK = PLAN ? 'design review' : 'health check';
-  const ISSUES_URL = 'https://github.com/haydenschmitty/floorplan/issues/new';
+  // no place to send a false-alarm report: the link and its checkbox stay hidden until there is one
+  const ISSUES_URL = null;
 
   // ---------- "not a problem" ----------
   // Saved by serve.mjs to floorplan/health-dismissed.json (build folds it into graph.health.dismissed);
@@ -37,7 +38,7 @@
   async function saveDismissal(issue, reason) {
     const rec = { id: issue.id, severity: issue.severity, locations: locsOf(issue), ...(reason ? { reason } : {}) };
     if (SERVER) {
-      const r = await fetch('/api/health/dismissed', { method: 'POST', headers: { 'content-type': 'application/json', 'x-floorplan-token': SERVER.token }, body: JSON.stringify(rec) }).then((x) => x.json()).catch(() => null);
+      const r = await fetch(SC.api + 'api/health/dismissed', { method: 'POST', headers: { 'content-type': 'application/json', 'x-floorplan-token': SERVER.token }, body: JSON.stringify(rec) }).then((x) => x.json()).catch(() => null);
       if (!r) { SC.toast('Couldn’t reach the map server, so this wasn’t saved.'); return false; }
       dismissed = r.dismissed;
     } else {
@@ -48,7 +49,7 @@
   }
   async function undoDismissal(issue) {
     if (SERVER) {
-      const r = await fetch('/api/health/dismissed', { method: 'DELETE', headers: { 'content-type': 'application/json', 'x-floorplan-token': SERVER.token }, body: JSON.stringify({ id: issue.id }) }).then((x) => x.json()).catch(() => null);
+      const r = await fetch(SC.api + 'api/health/dismissed', { method: 'DELETE', headers: { 'content-type': 'application/json', 'x-floorplan-token': SERVER.token }, body: JSON.stringify({ id: issue.id }) }).then((x) => x.json()).catch(() => null);
       if (!r) { SC.toast('Couldn’t reach the map server.'); return; }
       dismissed = r.dismissed;
     } else {
@@ -79,16 +80,16 @@
     .hc-issue.off .hc-t { color: var(--text-2); }
     .hc-t { display: flex; gap: 9px; align-items: flex-start; font-weight: 500; line-height: 1.4; }
     .hc-t .dot { margin-top: 6px; }
-    .hc-d { color: var(--text-2); font-size: 12.5px; line-height: 1.55; margin: 6px 0 0 17px; }
-    .hc-n { color: var(--text-3); font-size: 12.5px; line-height: 1.45; margin: 4px 0 0 17px; }
-    .hc-w { font-family: var(--mono); font-size: 11px; color: var(--text-3); margin: 6px 0 0 17px; word-break: break-all; line-height: 1.5; }
+    .hc-d { color: var(--text-2); font-size: 14px; line-height: 1.55; margin: 6px 0 0 17px; }
+    .hc-n { color: var(--text-3); font-size: 14px; line-height: 1.45; margin: 4px 0 0 17px; }
+    .hc-w { font-family: var(--mono); font-size: 14px; color: var(--text-3); margin: 6px 0 0 17px; word-break: break-all; line-height: 1.5; }
     .hc-a { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 0 17px; }
-    .hc-a .btn { height: 30px; padding: 0 12px; font-size: 12.5px; gap: 6px; }
+    .hc-a .btn { height: 30px; padding: 0 12px; font-size: 14px; gap: 6px; }
     .hc-a .btn svg.i { width: 14px; height: 14px; }
-    .hc-calm { margin-top: 14px; padding: 11px 13px; border-radius: 14px; background: var(--ok-bg); color: var(--ok-text); font-size: 13px; line-height: 1.55; }
-    .hc-sub { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 12px; font-size: 12px; color: var(--text-2); }
+    .hc-calm { margin-top: 14px; padding: 11px 13px; border-radius: 14px; background: var(--ok-bg); color: var(--ok-text); font-size: 16px; line-height: 1.55; }
+    .hc-sub { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 12px; font-size: 14px; color: var(--text-2); }
     .hc-sub span { display: inline-flex; align-items: center; gap: 6px; }
-    .hc-chk { display: grid; gap: 6px; font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
+    .hc-chk { display: grid; gap: 6px; font-size: 14px; line-height: 1.5; color: var(--text-2); }
     .hc-chk .k { display: flex; gap: 9px; align-items: flex-start; overflow-wrap: anywhere; }
     .hc-chk .k .dot { margin-top: 6px; flex: none; }
     .hc-chk .k b { color: var(--text); font-weight: 500; }
@@ -97,9 +98,9 @@
     #btn-health.calm svg.i { color: var(--ok); }
     #modal .hc-hint { margin: 0; }
     #modal .hc-hint b { color: var(--text); font-weight: 500; }
-    #modal .hc-why { width: 100%; min-height: 72px; resize: vertical; margin-top: 12px; background: rgba(var(--ink), .05); border: 0; border-radius: 14px; padding: 11px 13px; color: var(--text); outline: none; font: inherit; font-size: 13px; line-height: 1.5; box-sizing: border-box; }
+    #modal .hc-why { width: 100%; min-height: 72px; resize: vertical; margin-top: 12px; background: rgba(var(--ink), .05); border: 0; border-radius: 14px; padding: 11px 13px; color: var(--text); outline: none; font: inherit; font-size: 15px; line-height: 1.5; box-sizing: border-box; }
     #modal .hc-why:focus { background: rgba(var(--ink), .07); box-shadow: 0 0 0 1px rgba(var(--ink), .14); }
-    #modal .hc-rep { display: flex; gap: 8px; align-items: flex-start; margin-top: 12px; font-size: 13px; line-height: 1.5; color: var(--text-2); cursor: pointer; }
+    #modal .hc-rep { display: flex; gap: 8px; align-items: flex-start; margin-top: 12px; font-size: 16px; line-height: 1.5; color: var(--text-2); cursor: pointer; }
     #modal .hc-rep input { margin-top: 3px; }
     #modal .hc-prev { margin-top: 8px; display: none; }
     #modal .hc-prev.on { display: block; }
@@ -115,14 +116,6 @@
     if (!items.length) { SC.toast(`This one isn’t on the map. Use “${FIX} with ${A.name}” instead.`); return; }
     if (isOpen) closeList();
     SC.showBoard({ title: issue.title, question: issue.detail, items });
-  }
-  // a served blueprint settles review items on the map: the request goes into the Ask bar's Change mode,
-  // for the person to finish (an open question needs their answer) or edit, then send
-  const here = (issue) => PLAN && !!issue.change && !!SC.canChange?.();
-  function resolveHere(issue) {
-    if (isOpen) closeList();
-    if (!SC.draftChange(issue.change)) { fixWith(issue); return; }
-    SC.toast(issue.kind === 'question' ? 'Type your answer, then press Enter' : 'Edit the request if you like, then press Enter');
   }
   function fixWith(issue) {
     SC.modal({
@@ -146,12 +139,12 @@
       title: 'Not a problem?',
       html: `<p class="hc-hint">Mark “${h(issue.title)}” as a false alarm and it moves to the bottom of the ${CHECK}, out of the count. It comes back if this check finds something new there.</p>
         <textarea class="hc-why" placeholder="Why not? (optional) e.g. that value is a bcrypt hash, not the password" spellcheck="true"></textarea>
-        <label class="hc-rep"><input type="checkbox" class="hc-rep-on"><span>Also tell the Floorplan developer, so the check gets better. This opens a GitHub issue you can read and edit before sending. It includes only what’s shown below, never your code or any values.</span></label>
-        <pre class="hc-prev"></pre>`,
+        ${ISSUES_URL ? `<label class="hc-rep"><input type="checkbox" class="hc-rep-on"><span>Also tell the Floorplan developer, so the check gets better. This opens a GitHub issue you can read and edit before sending. It includes only what’s shown below, never your code or any values.</span></label>
+        <pre class="hc-prev"></pre>` : ''}`,
       actions: [{ label: 'Mark as not a problem', primary: true, icon: 'check', keepOpen: true, onClick: async (close) => {
         const reason = m.el.querySelector('.hc-why').value.trim();
-        const report = m.el.querySelector('.hc-rep-on').checked;
-        const url = `${ISSUES_URL}?title=${encodeURIComponent(`False positive: ${issue.kind}`)}&body=${encodeURIComponent(reportText(issue, reason))}`;
+        const report = !!ISSUES_URL && m.el.querySelector('.hc-rep-on').checked;
+        const url = ISSUES_URL && `${ISSUES_URL}?title=${encodeURIComponent(`False positive: ${issue.kind}`)}&body=${encodeURIComponent(reportText(issue, reason))}`;
         // opened before anything is awaited, while the browser still counts it as the click's; where storage is
         // refused (often a sandboxed frame, which may block new windows too) a blocked window is noticed, and the
         // report's address is shown once the dismissal is saved
@@ -165,8 +158,10 @@
       } }],
     });
     const why = m.el.querySelector('.hc-why'), on = m.el.querySelector('.hc-rep-on'), prev = m.el.querySelector('.hc-prev');
-    const sync = () => { prev.classList.toggle('on', on.checked); prev.textContent = reportText(issue, why.value.trim()); };
-    why.addEventListener('input', sync); on.addEventListener('change', sync);
+    if (on) {
+      const sync = () => { prev.classList.toggle('on', on.checked); prev.textContent = reportText(issue, why.value.trim()); };
+      why.addEventListener('input', sync); on.addEventListener('change', sync);
+    }
     why.focus();
   }
   const onMap = (issue) => (issue.items || []).some((id) => SC.exists(id));
@@ -191,14 +186,14 @@
       ${locText(issue)}
       <div class="hc-a">
         ${onMap(issue) ? `<button class="btn soft" data-hc-show="${idx}">${SC.iconI('search')}Show on map</button>` : ''}
-        ${SC.exported ? '' : here(issue) ? `<button class="btn soft" data-hc-here="${idx}">${SC.iconI('spark')}Resolve on the map</button>` : `<button class="btn soft" data-hc-fix="${idx}">${SC.iconI('spark')}${FIX} with ${A.name}</button>`}
+        ${SC.exported ? '' : `<button class="btn soft" data-hc-fix="${idx}">${SC.iconI('spark')}${FIX} with ${A.name}</button>`}
         ${canDismiss ? `<button class="btn soft" data-hc-dismiss="${idx}">${SC.iconI('check')}Not a problem</button>` : ''}
       </div>
     </div>`;
   };
   const bindIssues = (el) => {
     const on = (attr, fn) => el.querySelectorAll(`[data-hc-${attr}]`).forEach((b) => b.addEventListener('click', (ev) => { ev.stopPropagation(); fn(issues[+b.getAttribute(`data-hc-${attr}`)]); }));
-    on('show', showOnMap); on('fix', fixWith); on('here', resolveHere); on('dismiss', notAProblem); on('undo', undoDismissal);
+    on('show', showOnMap); on('fix', fixWith); on('dismiss', notAProblem); on('undo', undoDismissal);
   };
   const headline = () => urgent() ? `${SC.plural(urgent(), 'thing')} need${urgent() === 1 ? 's' : ''} attention` : active().length ? 'Nothing urgent' : 'No problems found';
   const breakdown = () => `<div class="hc-sub">${ORDER.filter(count).map((s) => `<span><i class="dot" style="background:${SEV[s].color}"></i>${count(s)} ${SEV[s].word}</span>`).join('')}</div>`;
@@ -230,9 +225,7 @@
       return list.length ? `<div class="sec"><h3>${h(SEV[sev].group)} <span class="c">${list.length}</span></h3>${list.map(([i, idx]) => issueHtml(i, idx)).join('')}</div>` : '';
     }).join('');
     const offHtml = off.length ? `<div class="sec"><h3>Marked as not a problem <span class="c">${off.length}</span></h3>${issues.map((i, idx) => [i, idx]).filter(([i]) => dismissalOf(i)).map(([i, idx]) => issueHtml(i, idx)).join('')}</div>` : '';
-    const foot = !live.length ? '' : SC.exported ? `<div class="sec" style="color:var(--text-3);font-size:12px;line-height:1.6">These are automatic hints from when this copy was exported.</div>` : `<div class="sec" style="color:var(--text-3);font-size:12px;line-height:1.6">These are automatic hints. ${live.some(here)
-      ? `“Resolve on the map” puts a request in the Ask bar’s Change mode: finish or edit it, press Enter, and ${A.name} updates the plan and redraws the map. Undo puts it back.`
-      : `“${FIX} with ${A.name}” gives you a request to paste into ${A.app}; ${PLAN ? 'it explains the choice and updates the plan once you decide' : 'it checks the code before changing anything'}.`} If one is wrong, “Not a problem” sets it aside.</div>`;
+    const foot = !live.length ? '' : SC.exported ? `<div class="sec" style="color:var(--text-3);font-size:14px;line-height:1.6">These are automatic hints from when this copy was exported.</div>` : `<div class="sec" style="color:var(--text-3);font-size:14px;line-height:1.6">These are automatic hints. ${`“${FIX} with ${A.name}” gives you a request to paste into ${A.app}; ${PLAN ? 'it explains the choice and updates the plan once you decide' : 'it checks the code before changing anything'}.`} If one is wrong, “Not a problem” sets it aside.</div>`;
     return top + groups + offHtml + foot;
   }
   function openList() {
@@ -270,7 +263,7 @@
   }
   updateButton();
   // the server's list is the saved one: it may have changed since this map was built
-  if (SERVER && canDismiss) fetch('/api/health/dismissed', { headers: { 'x-floorplan-token': SERVER.token } }).then((r) => r.json()).then((r) => { if (Array.isArray(r.dismissed)) { dismissed = r.dismissed; refresh(); } }).catch(() => {});
+  if (SERVER && canDismiss) fetch(SC.api + 'api/health/dismissed', { headers: { 'x-floorplan-token': SERVER.token } }).then((r) => r.json()).then((r) => { if (Array.isArray(r.dismissed)) { dismissed = r.dismissed; refresh(); } }).catch(() => {});
 
   // Selecting something else on the map while the list is open shows that item instead.
   SC.on('panel', () => { if (isOpen && openedAt && where() !== openedAt) { isOpen = false; SC.closePanel(); } });

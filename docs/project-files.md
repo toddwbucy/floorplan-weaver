@@ -12,9 +12,9 @@ Floorplan writes to exactly two places in your project: the `floorplan/` folder,
 | `descriptions/*.json` | The name and description of every file and endpoint, one file per part | **Yes** |
 | `plan.json` | Blueprints only: the planned files, endpoints and screens, who may use each endpoint, the stack, assumptions and open questions. Names and descriptions live here instead of `descriptions/` | **Yes** |
 | `recent-work.json` | What was just worked on, and why. Replaced on every update | Rarely. The AI writes it |
-| `custom-flows.json` | Flows requested from the map | Only to delete one |
+| `custom-flows.json` | Flows saved earlier; the map no longer makes new ones (ask your agent session) | Only to delete one |
 | `health-dismissed.json` | Health issues you marked **Not a problem**, with your reasons | Only to undo one. **Show again** on the map does it too |
-| `serve.mjs` | Serves the map locally and answers questions through the Claude Code CLI or Codex | No |
+| `serve.mjs` | Serves the map locally | No |
 | `query.mjs` | Looks things up in the map from the command line; Claude and Codex use it too | No |
 | `page-safety.mjs` | How `serve.mjs` puts data into the page it serves and exports, and those pages' Content-Security-Policy | No |
 | `artifact.html` | A copy for opening in the Claude app, only if you asked for one | No |
@@ -33,7 +33,7 @@ Your edits to `architecture.json` and `descriptions/` are kept on every update. 
 
 Or just ask Claude or Codex ("rename 'Main server' to 'Shop API' on the floorplan").
 
-A blueprint is edited the same way, through `plan.json` and `architecture.json`, or from the map with the Ask bar's **Change** switch. The plan's format is in [`blueprint.md`](../skills/floorplan/references/blueprint.md).
+A blueprint is edited the same way, through `plan.json` and `architecture.json`, or by asking your session to change them. The plan's format is in [`blueprint.md`](../skills/floorplan/references/blueprint.md).
 
 The full format is in [`skills/floorplan/references/schema.md`](../skills/floorplan/references/schema.md), and the style guide for names and descriptions is in [`writing-descriptions.md`](../skills/floorplan/references/writing-descriptions.md).
 
