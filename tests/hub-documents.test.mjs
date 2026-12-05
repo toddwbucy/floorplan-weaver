@@ -157,6 +157,26 @@ test('a report changed further down gets a new revision in the list, and opens w
   } finally { cleanup(dir); }
 });
 
+test('a long run of underscores inside a word is read in one pass (1 MB within 500 ms)', () => {
+  const md = '# Runs\n\n' + 'a' + '_'.repeat(59000) + 'b ' + 'more words '.repeat(86000);
+  assert.ok(md.length > 1000000);
+  const t = Date.now();
+  const text = parseDocument(md, 'md', 'runs.md').text;
+  assert.ok(Date.now() - t < 500, `took ${Date.now() - t} ms`);
+  assert.ok(text.startsWith('Runs a___'), 'the run inside the word is kept');
+});
+
+test('with more reports than are listed, the newest by their own dates are kept, header dates included', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-many-dated-'));
+  try {
+    for (let i = 0; i < 500; i++) fs.writeFileSync(path.join(dir, `z${String(i).padStart(3, '0')}.md`), `---\ntitle: Old ${i}\ndate: 2025-01-01\n---\n# Old\n`);
+    fs.writeFileSync(path.join(dir, 'a.md'), '---\ntitle: Recent\ndate: 2026-12-01\n---\n# Recent\n');
+    const docs = indexDocuments({ reportsDir: dir, root: null });
+    assert.equal(docs.length, 500);
+    assert.equal(docs[0].id, 'r:a.md', 'the report dated in its header is listed first');
+  } finally { cleanup(dir); }
+});
+
 test('resolveDocument refuses names outside the folders', () => {
   assert.equal(resolveDocument({ reportsDir, root }, 'r:../../etc/passwd'), null);
   assert.equal(resolveDocument({ reportsDir, root }, 'r:notes.txt'), null);

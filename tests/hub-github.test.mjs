@@ -36,7 +36,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
 const ghCalls = () => fakes.calls('gh');
 // fetchPrs reads twice, at once: the open pull requests, and all of them from the window (--search updated:>=)
 const windowed = (calls) => calls.filter((c) => c.includes('--search'));
-const FIELDS_ARG = 'number,title,url,state,isDraft,createdAt,mergedAt,closedAt,headRefName,baseRefName,statusCheckRollup,reviewDecision,isCrossRepository';
+const FIELDS_ARG = 'number,title,url,state,isDraft,createdAt,mergedAt,closedAt,headRefName,baseRefName,statusCheckRollup,reviewDecision,isCrossRepository,updatedAt';
 
 // gh pr list --json ... as GitHub answers it
 const check = (conclusion, status = 'COMPLETED') => ({ __typename: 'CheckRun', name: 'test', status, conclusion });
@@ -281,6 +281,32 @@ test('an open pull request nobody has touched for weeks is still read, with its 
     assert.deepEqual(payload.approvals.filter((a) => a.kind === 'merge').map((a) => a.number), [30]);
     assert.deepEqual(payload.blockers.filter((b) => b.kind === 'checks').map((b) => b.step), ['s1']);
   } finally { fakes.setPrs({ 'acme/shop': SHOP }); }
+});
+
+test('when the two reads see one pull request in two states, the later one wins; a merge is never undone by an older open', { skip: POSIX_ONLY }, async () => {
+  const at = (d) => `2026-12-0${d}T15:00:00Z`;
+  fakes.setPrs({ 'acme/race': [
+    raw(12, { title: 'Seen open', updatedAt: at(2) }),
+    raw(12, { title: 'Seen merged', state: 'MERGED', mergedAt: at(3), closedAt: at(3), updatedAt: at(3) }),
+    raw(13, { title: 'Closed, then reopened', state: 'CLOSED', closedAt: at(2), updatedAt: at(2) }),
+    raw(13, { title: 'Reopened', updatedAt: at(4) }),
+    raw(14, { title: 'Same time, merged', state: 'MERGED', mergedAt: at(3), closedAt: at(3) }),
+    raw(14, { title: 'Same time, open' }),
+  ] });
+  try {
+    const got = await fetchPrs('acme/race', { since: '2026-11-20' });
+    const by = Object.fromEntries(got.items.map((p) => [p.number, p]));
+    assert.deepEqual([by[12].state, by[13].state, by[14].state], ['merged', 'open', 'merged']);
+  } finally { fakes.setPrs({ 'acme/shop': SHOP }); }
+});
+
+test('a fork\'s pull request on the same branch name is never a stacked one\'s base', async () => {
+  const env = await record(['acme/shop']);
+  const pr = (number, head, base, state = 'open', cross = false) => ({ repo: 'acme/shop', number, title: `PR ${number}`, url: `https://github.com/acme/shop/pull/${number}`, state, draft: false, opened: '2026-12-01T15:00:00Z', closed: state === 'open' ? null : '2026-12-02T15:00:00Z', merged: false, head, base, checks: 'passing', review: 'none', cross });
+  const items = [pr(1, 'a', 'main'), pr(2, 'b', 'a', 'closed'), pr(3, 'b', 'a', 'open', true), pr(4, 'c', 'b')];
+  const payload = await computeProject('shop', { prs: { 'acme/shop': { status: 'ok', items } } }, env);
+  const m1 = payload.approvals.find((a) => a.kind === 'merge' && a.number === 1);
+  assert.equal(m1.stacked.find((c) => c.number === 4).stackedOn, 2);
 });
 
 test('a release pull request from main and one from a fork\'s main leave the others their own merge approvals', async () => {

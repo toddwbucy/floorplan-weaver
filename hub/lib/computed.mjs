@@ -131,9 +131,10 @@ function mergeApprovals(pulls) {
       if (!root || root.state !== 'open' || root.draft || root.base !== DEFAULT_BRANCH) continue;
       const children = st.members.slice(1).map((n) => byNumber.get(n)).filter(/** @returns {p is PrItem} */ (p) => !!p && p.state === 'open');
       /** @param {PrItem} p */
-      // among the members on its base branch, the open one, else the newest, as stacks() picks
+      // among the members on its base branch, the open one, else the newest, as stacks() picks; as there, a fork's
+      // branch, or main, is never a base
       const parentOf = (p) => {
-        const ups = st.members.map((n) => byNumber.get(n)).filter(/** @returns {x is PrItem} */ (x) => !!x && !!x.head && x.head === p.base && x.number !== p.number);
+        const ups = st.members.map((n) => byNumber.get(n)).filter(/** @returns {x is PrItem} */ (x) => !!x && !!x.head && x.head !== DEFAULT_BRANCH && !x.cross && x.head === p.base && x.number !== p.number);
         const up = ups.reduce(/** @param {PrItem | null} a @param {PrItem} b */ (a, b) => (!a || (b.state === 'open') > (a.state === 'open') || ((b.state === 'open') === (a.state === 'open') && b.number > a.number) ? b : a), null);
         return up ? up.number : null;
       };

@@ -14,7 +14,7 @@ import { PROGRAMS } from './programs.mjs';
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const FIELDS = 'number,title,url,state,isDraft,createdAt,mergedAt,closedAt,headRefName,baseRefName,statusCheckRollup,reviewDecision,isCrossRepository';
+const FIELDS = 'number,title,url,state,isDraft,createdAt,mergedAt,closedAt,headRefName,baseRefName,statusCheckRollup,reviewDecision,isCrossRepository,updatedAt';
 const TIMEOUT = 30000;
 /** How many pull requests one read asks for: 200 unless told, never more than 1000. */
 export const DEFAULT_LIMIT = 200;
@@ -213,18 +213,25 @@ export async function fetchPrs(repo, { since, limit = DEFAULT_LIMIT, timeout = T
   ]);
   if (!open.ok) return open.answer;
   if (!windowed.ok) return windowed.answer;
-  /** @type {Map<number, Pr>} */
+  // the two reads can see one pull request at different moments: the later sight wins, and at the same moment (or
+  // with no time) a closed or merged one wins over open, so a merge seen is never undone by an older open
+  /** @type {Map<number, Seen>} */
   const byNumber = new Map();
-  for (const p of [...windowed.items, ...open.items]) byNumber.set(p.number, p);
-  return { status: 'ok', items: [...byNumber.values()], limit, limited: open.count >= limit || windowed.count >= limit };
+  for (const s of [...windowed.items, ...open.items]) {
+    const have = byNumber.get(s.pr.number);
+    const later = !have || s.updated > have.updated || (s.updated === have.updated && have.pr.state === 'open' && s.pr.state !== 'open');
+    if (later) byNumber.set(s.pr.number, s);
+  }
+  return { status: 'ok', items: [...byNumber.values()].map((s) => s.pr), limit, limited: open.count >= limit || windowed.count >= limit };
 }
 
+/** @typedef {{ pr: Pr, updated: string }} Seen a pull request as one read saw it, and when it was last updated ('' unknown) */
 /**
  * One gh pr list read of the repository, with the given state, limit and search arguments.
  * @param {string} repo
  * @param {string[]} args
  * @param {number} timeout
- * @returns {Promise<{ ok: true, items: Pr[], count: number } | { ok: false, answer: PrFetch }>}
+ * @returns {Promise<{ ok: true, items: Seen[], count: number } | { ok: false, answer: PrFetch }>}
  */
 async function readList(repo, args, timeout) {
   /** @param {PrFetch['status']} status @param {string} message */
@@ -240,7 +247,7 @@ async function readList(repo, args, timeout) {
   let list;
   try { list = JSON.parse(r.stdout); } catch { return fail('error', 'GitHub\'s answer could not be read.'); }
   if (!Array.isArray(list)) return fail('error', 'GitHub\'s answer was not a list of pull requests.');
-  const items = list.filter((x) => x && typeof x === 'object' && Number.isInteger(x.number) && x.number > 0).map((x) => toPr(repo, x));
+  const items = list.filter((x) => x && typeof x === 'object' && Number.isInteger(x.number) && x.number > 0).map((x) => ({ pr: toPr(repo, x), updated: when(x.updatedAt) || '' }));
   return { ok: /** @type {const} */ (true), items, count: list.length };
 }
 

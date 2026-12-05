@@ -192,7 +192,9 @@ const mdPlain = (s) => oneLine(s
   .replace(/[*`|]+/g, ' ')
   // an underscore marks emphasis only at a word's edge: user_id keeps its own
   .replace(/(^|[^A-Za-z0-9_])_+/g, '$1 ')
-  .replace(/_+(?=[^A-Za-z0-9_]|$)/g, ' '));
+  // a run is matched only from its first underscore, so a long run inside a word is not tried again at each of its
+  // characters (that was quadratic)
+  .replace(/(?<!_)_+(?=[^A-Za-z0-9_]|$)/g, ' '));
 
 /** @type {Record<string, string>} */
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" };
@@ -434,16 +436,31 @@ export function indexDocuments({ reportsDir, root }) {
     /** @type {string[]} */
     let names = [];
     try { names = fs.readdirSync(reportsDir); } catch { names = []; }
-    // newest first, so with more than can be listed the oldest are the ones left out (dated names sort by date)
-    for (const name of names.sort().reverse()) if (REPORT_NAME.test(name)) add('r:' + name);
+    // every report is read (up to MAX_ENTRIES, cached), then the newest by its own date are kept: a date in a
+    // report's header counts as much as one in its file name, so file-name order cannot leave a newer one out
+    /** @type {Doc[]} */
+    const reports = [];
+    for (const name of names.sort().filter((n) => REPORT_NAME.test(n)).slice(0, MAX_ENTRIES)) {
+      const found = resolveDocument({ reportsDir, root }, 'r:' + name);
+      const doc = found ? docFor('r:' + name, found) : null;
+      if (doc) reports.push(doc);
+    }
+    docs.push(...reports.sort(newestFirst).slice(0, MAX_DOCS));
   }
   const dir = typeof root === 'string' && root ? docsDir(root) : null;
   if (dir) for (const rel of walkDocs(dir, '', 0, [], { n: 0 })) add('d:' + rel);
-  return docs.sort((a, b) => {
-    if (a.date !== b.date) return a.date === null ? 1 : b.date === null ? -1 : a.date < b.date ? 1 : -1;
-    if (a.source !== b.source) return a.source === 'report' ? -1 : 1;
-    return a.title.localeCompare(b.title) || (a.id < b.id ? -1 : 1);
-  });
+  return docs.sort(newestFirst);
+}
+
+/**
+ * Newest first: a document with no date after those with one, reports before docs, then by title.
+ * @param {Doc} a
+ * @param {Doc} b
+ */
+function newestFirst(a, b) {
+  if (a.date !== b.date) return a.date === null ? 1 : b.date === null ? -1 : a.date < b.date ? 1 : -1;
+  if (a.source !== b.source) return a.source === 'report' ? -1 : 1;
+  return a.title.localeCompare(b.title) || (a.id < b.id ? -1 : 1);
 }
 
 /**
