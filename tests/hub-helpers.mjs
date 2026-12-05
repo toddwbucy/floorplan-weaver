@@ -204,7 +204,7 @@ export function element(tag) {
  * Returns window: window.__fetches records every fetch, window.__events every EventSource,
  * window.Floorplan.__listeners every on(event, fn).
  */
-export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetch: answer, storage = {}, width = 5120 } = {}) {
+export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetch: answer, storage = {}, width = 5120, height = 1440 } = {}) {
   const store = new Map(Object.entries(storage).map(([k, v]) => ['ls:' + k, String(v)]));
   const fetches = [];
   const events = [];
@@ -250,7 +250,7 @@ export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetc
       removeItem: (k) => store.delete('ls:' + k),
     },
     fetch: async (url, opts = {}) => { fetches.push({ url: String(url), ...opts }); return respond(String(url), opts); },
-    EventSource, innerWidth: width, innerHeight: 1440, devicePixelRatio: 1,
+    EventSource, innerWidth: width, innerHeight: height, devicePixelRatio: 1,
     addEventListener: () => {}, removeEventListener: () => {},
     matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
     requestAnimationFrame: (fn) => setTimeout(fn, 0), cancelAnimationFrame: (t) => clearTimeout(t),

@@ -136,6 +136,14 @@
   /** @type {Map<string, string>} */
   let texts = new Map();
   let textsWanted = true, textsLoading = false, textsAt = 0;
+  // a load that failed is tried again once by itself after TEXTS_RETRY; after that, when the person types again at
+  // least TEXTS_RETRY after the last try, or the list changes. Never a loop of loads
+  const TEXTS_RETRY = 5000;
+  let textsFailed = false, textsTriedAt = 0;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let textsRetry = null;
+  /** Whether the full text should be read now for the search typed. */
+  const textsDue = () => !!query.trim() && (textsFailed ? Date.now() - textsTriedAt >= TEXTS_RETRY : textsWanted || Date.now() - textsAt > 60000);
   let query = '';
   /** @type {string | null} */
   let openId = null;
@@ -185,32 +193,35 @@
     const count = (/** @type {number} */ n) => `${n} ${n === 1 ? 'document' : 'documents'}`;
     if (!docs.length) note.textContent = 'No reports or documents yet. Reports are kept in the project\'s state folder (reports/); the project\'s own documents are the Markdown files in its docs/ folder.';
     else if (!query.trim()) note.textContent = count(docs.length) + ', newest first.';
+    else if (textsFailed && !textsLoading) note.textContent = (shown.length ? `${shown.length} of ${count(docs.length)} have every word in the title or summary. ` : 'No title or summary has every word. ') + 'Full-text search could not load; titles and summaries still match.';
     else if (!shown.length) note.textContent = textsLoading ? 'No title or summary has every word yet; the full text is still loading.' : 'No document has every word you typed.';
     else note.textContent = `${shown.length} of ${count(docs.length)} have every word` + (textsLoading ? ' in the title or summary (the full text is still loading).' : '.');
   }
 
-  async function loadTexts() {
+  /** @param {boolean} [again] this is the retry a failed load set itself */
+  async function loadTexts(again = false) {
     if (textsLoading) return;
     textsLoading = true;
     textsWanted = false;
+    textsTriedAt = Date.now();
     drawList();
     try {
       const r = await fetch(API + '/documents', { headers: { 'x-hub-token': HUB.token } });
       /** @type {unknown} */
       const out = r.ok ? await r.json() : null;
       const got = out && typeof out === 'object' ? /** @type {Partial<DocumentsAnswer>} */ (out).documents : null;
-      if (Array.isArray(got)) { texts = new Map(got.filter((d) => d && typeof d.id === 'string').map((d) => [d.id, String(d.text ?? '')])); textsAt = Date.now(); }
-      else textsWanted = true;
-    } catch { textsWanted = true; }
+      if (Array.isArray(got)) { texts = new Map(got.filter((d) => d && typeof d.id === 'string').map((d) => [d.id, String(d.text ?? '')])); textsAt = Date.now(); textsFailed = false; }
+      else { textsWanted = true; textsFailed = true; }
+    } catch { textsWanted = true; textsFailed = true; }
     textsLoading = false;
-    if (textsWanted && query.trim() && Date.now() - textsAt > 5000) { loadTexts(); return; }
+    if (textsFailed && !again && !textsRetry) textsRetry = setTimeout(() => { textsRetry = null; if (textsWanted && query.trim()) loadTexts(true); }, TEXTS_RETRY);
     drawList();
   }
 
   input.addEventListener('input', () => {
     query = String(input.value || '');
     // the text is read when a search starts, and again when the list has changed or a minute has passed since
-    if (query.trim() && (textsWanted || Date.now() - textsAt > 60000)) loadTexts();
+    if (textsDue()) loadTexts();
     drawList();
   });
 
@@ -429,7 +440,7 @@
       docsKey = key;
       docs = next;
       textsWanted = true;
-      if (query.trim()) loadTexts();
+      if (textsDue()) loadTexts();
       drawList();
       const now = current();
       if (openId && !now) { closeDoc(); return; }

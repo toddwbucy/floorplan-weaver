@@ -329,22 +329,25 @@ const PAYLOAD = {
   documents: DOCS, mapIds: { 'GET /api/orders': 'r:GET /api/orders' },
 };
 
-async function column({ docs = DOCS } = {}) {
+async function column({ docs = DOCS, failTexts = false } = {}) {
   const sections = { overview: [], item: [] };
   const revealed = [];
+  const asked = [];
   const payload = { ...PAYLOAD, documents: docs };
   const win = loadUi(FILES, {
     hub: HUB, payload,
     floorplan: { addPanelSection: (where, fn) => sections[where].push(fn), reveal: (id) => revealed.push(id) },
     fetch: (url) => {
+      asked.push(url);
       let out = payload;
+      if (/\/documents$/.test(url) && failTexts) return { ok: false, status: 500, json: async () => ({ error: 'no' }), text: async () => '' };
       if (/\/documents$/.test(url)) out = { documents: docs.map((d) => ({ ...d, text: TEXTS[d.id] || '' })) };
       else if (/\/documents\//.test(url)) out = { title: 'Refunds', markdown: `# Refunds\n\nThe list of refunds shipped.\n\n${HOSTILE}\n\n\`\`\`\n<b>code</b>\n\`\`\`` };
       return { ok: true, status: 200, json: async () => out, text: async () => JSON.stringify(out) };
     },
   });
   await pause();
-  return { win, H: win.FloorplanHub, col: win.FloorplanHub.slots.document, sections, revealed };
+  return { win, H: win.FloorplanHub, col: win.FloorplanHub.slots.document, sections, revealed, asked };
 }
 
 test('FloorplanHub.lib.searchDocs matches only documents with every word, in title, summary or text', async () => {
@@ -355,6 +358,22 @@ test('FloorplanHub.lib.searchDocs matches only documents with every word, in tit
   assert.deepEqual(H.lib.searchDocs(docs, 'customers asked').map((d) => d.id), ['r:2026-12-03-refunds.md'], 'the summary counts');
   assert.equal(H.lib.searchDocs(docs, '  ').length, 3, 'no words: every document');
   assert.equal(H.lib.searchDocs(docs, 'nothing-like-this').length, 0);
+});
+
+test('a full-text load that fails is tried again after a pause, not at once, and the column says titles still match', async () => {
+  const { col, asked } = await column({ failTexts: true });
+  const input = all(col).find((x) => x.tagName === 'INPUT');
+  input.value = 'morning';
+  input.dispatch('input');
+  await pause(1000);
+  const tries = asked.filter((u) => /\/documents$/.test(u)).length;
+  assert.ok(tries >= 1 && tries <= 2, `${tries} loads in a second`);
+  assert.match(textOf(col), /Full-text search could not load; titles and summaries still match/);
+  // typing more does not ask again at once
+  input.value = 'morning walk';
+  input.dispatch('input');
+  await pause(50);
+  assert.equal(asked.filter((u) => /\/documents$/.test(u)).length, tries);
 });
 
 test('the column lists documents newest first, reports and docs marked apart, every word as text', async () => {

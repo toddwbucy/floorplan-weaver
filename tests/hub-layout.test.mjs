@@ -382,3 +382,33 @@ test('on a laptop the Fold buttons that would do nothing are hidden; Details kee
   await tick();
   assert.deepEqual(folds(wide.win), { 'Fold Goals': false, 'Fold Approvals': false, 'Fold Details': false, 'Fold Document': false });
 });
+
+test('on a narrow laptop Details starts as its rail, so the map keeps its room; opened, it shows', async () => {
+  const narrow = page({ width: 768 });
+  await tick();
+  assert.ok(narrow.win.document.body.classList.contains('hub-laptop'));
+  const stage = narrow.calls.stage.at(-1);
+  assert.ok(stage.width >= 300, `the map is ${stage.width}px wide (37px before)`);
+  const rail = all(narrow.win.document.body).find((e) => e.classList && e.classList.contains('hub-rail') && /Details/.test(textOf(e)));
+  assert.ok(rail && !rail.hidden, 'the Details rail is shown');
+  rail.dispatch('click');
+  await tick();
+  const opened = all(narrow.win.document.body).find((e) => e.classList && e.classList.contains('hub-pane') && /Details/.test(textOf(e)));
+  assert.ok(opened && !opened.hidden, 'clicked, the rail opens Details');
+  // look-alike: a laptop wide enough keeps Details open beside the map
+  const roomy = page({ width: 2000 });
+  await tick();
+  const pane = all(roomy.win.document.body).find((e) => e.classList && e.classList.contains('hub-pane') && /Details/.test(textOf(e)));
+  assert.ok(pane && !pane.hidden, 'Details is open on a 2000px laptop');
+});
+
+test('a wide window too short for the wide layout uses the laptop layout, so the map has room', async () => {
+  const short = page({ width: 3000, height: 500 });
+  await tick();
+  assert.ok(short.win.document.body.classList.contains('hub-laptop'), 'laptop mode');
+  assert.ok(short.calls.stage.at(-1).height > 0, `the map is ${short.calls.stage.at(-1).height}px tall`);
+  // look-alike: the same width with room to spare is wide
+  const tall = page({ width: 3000, height: 1000 });
+  await tick();
+  assert.ok(tall.win.document.body.classList.contains('hub-wide'));
+});

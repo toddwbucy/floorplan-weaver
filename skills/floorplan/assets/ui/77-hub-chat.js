@@ -342,8 +342,9 @@
     sending = false;
     if (r.ok) { say(''); return; }
     say(r.error || 'The message was not sent.', true);
-    // nothing lost: the message and its chips come back (with any chosen since)
-    if (!input.value) { input.value = msg; grow(); }
+    // nothing lost: the message and its chips come back (with any typed or chosen since, after it)
+    input.value = input.value ? msg + '\n\n' + input.value : msg;
+    grow();
     chips = [...sentChips, ...chips.filter((c) => !sentChips.some((x) => x.kind === c.kind && x.id === c.id))];
     drawChips();
   }
@@ -490,11 +491,14 @@
     histNote.textContent = noteText();
     /** @type {import('../../../../hub/types.js').HistoryAnswer | null} */
     let out = null;
+    const cursor = entries[0].id;
     try {
-      const r = await fetch(API + '/history?before=' + encodeURIComponent(entries[0].id), { headers: { 'x-hub-token': HUB.token } });
+      const r = await fetch(API + '/history?before=' + encodeURIComponent(cursor), { headers: { 'x-hub-token': HUB.token } });
       out = r.ok ? await r.json() : null;
     } catch { out = null; }
     loading = false;
+    // the history was read afresh meanwhile: this page belongs to the old list
+    if (!entries.length || entries[0].id !== cursor) { histNote.textContent = noteText(); fillUp(); return; }
     if (!out || !Array.isArray(out.entries)) { histNote.textContent = 'Earlier messages could not be loaded. Scroll up to try again.'; return; }
     const ids = new Set(entries.map((e) => e.id));
     const older = out.entries.filter((e) => e && typeof e.id === 'string' && !ids.has(e.id));

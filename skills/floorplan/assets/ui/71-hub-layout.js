@@ -33,6 +33,8 @@
     { id: 'document', width: 760, floor: 360 },
   ];
   const GAP = 16, RAIL = 44, MARGIN = 16, LAPTOP_SESSION = 0.4, STEP = 16;
+  // a window shorter than this leaves the wide layout's map no height, and a laptop map under LAPTOP_MAP_MIN no width
+  const SHORT = 640, LAPTOP_MAP_MIN = 400;
   // heights of the bands inside the map column: the goal row above the map, the two-week strip under it
   const BANDS = { wide: { goalRow: 116, strip: 296 }, laptop: { goalRow: 96, strip: 120 } };
   // which side columns give way first when nobody has opened any: the first of these
@@ -492,7 +494,7 @@
   // a column opened from another part (a document chosen in Details): a folded one opens; on a laptop the
   // document column is the Documents view
   H.lib.showColumn = (id) => {
-    const lay = layoutColumns(window.innerWidth, state);
+    const lay = layoutNow();
     if (lay.mode === 'laptop') { if (id === 'document' && state.view !== 'documents') setState({ ...copy(state), view: 'documents' }, true); return; }
     const c = lay.columns.find((x) => x.id === id);
     if (c && c.folded) setState(openColumn(state, id), true);
@@ -537,10 +539,13 @@
   // the map column itself is a plain holder for its two bands and is never hidden
   const hideAll = () => { for (const el of [...COLUMNS.filter((c) => c.id !== 'map').map((c) => panes[c.id]), ...Object.values(rails), ...Object.values(gaps), slots.goalRow, slots.strip, sw]) el.hidden = true; };
 
+  /** The layout for the window as it is: a window too short for the wide bands gets the laptop layout. */
+  const layoutNow = () => (window.innerHeight < SHORT ? laptop(Math.max(0, Math.round(Number(window.innerWidth) || 0))) : layoutColumns(window.innerWidth, state));
+
   function apply() {
     const W = window.innerWidth, top = headerHeight() + 16;
     const height = Math.max(240, window.innerHeight - top - 16);
-    const lay = layoutColumns(W, state);
+    const lay = layoutNow();
     hideAll();
     document.body.classList.toggle('hub-wide', lay.mode === 'wide');
     document.body.classList.toggle('hub-laptop', lay.mode === 'laptop');
@@ -579,9 +584,12 @@
         place(panes.goals, m.left, at, half, h);
         place(panes.approvals, m.left + half + GAP, at, m.width - half - GAP, h);
       } else {
-        // the map, with the details beside it (or its rail)
-        const d = state.folded.details ? RAIL : known('details').width ?? RAIL;
-        if (state.folded.details) place(rails.details, m.left + m.width - RAIL, at, RAIL, h);
+        // the map, with the details beside it (or its rail). Where Details would leave the map under 400px, it starts
+        // as its rail; opened by hand, it shows
+        const roomy = m.width - (known('details').width ?? RAIL) - GAP >= LAPTOP_MAP_MIN;
+        const railed = state.folded.details === true || (!roomy && state.folded.details !== false);
+        const d = railed ? RAIL : known('details').width ?? RAIL;
+        if (railed) place(rails.details, m.left + m.width - RAIL, at, RAIL, h);
         else place(panes.details, m.left + m.width - d, at, d, h);
         const w = Math.max(0, m.width - d - GAP);
         place(slots.goalRow, m.left, at, w, band.goalRow);

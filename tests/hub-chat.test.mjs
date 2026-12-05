@@ -1274,6 +1274,37 @@ test('Enter sends the message and its chips, Shift+Enter makes a new line; a sen
   assert.ok(texts(c.col).includes('Claude Code is still working on the last message.'), 'and the page says why');
 });
 
+test('a refused send that the person typed past keeps both messages, the refused one first', async () => {
+  let release = null;
+  const c = await column({ answer: (url) => (/\/chat\/send$/.test(url) ? new Promise((r) => { release = () => r({ ok: false, error: 'Claude Code stopped before the message reached it.' }); }) : null) });
+  c.chat({ kind: 'state', state: 'idle' });
+  const input = all(c.col).find((e) => e.tagName === 'TEXTAREA');
+  input.value = 'First message';
+  input.dispatch('keydown', { key: 'Enter' });
+  await until(() => release);
+  assert.equal(input.value, '', 'cleared while it is sent');
+  input.value = 'Second message';
+  release();
+  await pause(20);
+  assert.equal(input.value, 'First message\n\nSecond message');
+});
+
+test('earlier messages that arrive after the history was read afresh are not added to it', async () => {
+  const waiting = [];
+  const c = await column({ answer: (url) => (/\/history\?before=/.test(url) ? new Promise((r) => waiting.push(r)) : null) });
+  const entry = (id, text) => ({ id, at: '2026-12-04T15:00:00.000Z', who: 'you', text });
+  c.history({ entries: [entry('e5', 'Message five'), entry('e6', 'Message six')], reset: true, more: true });
+  await until(() => waiting.length);
+  assert.equal(waiting.length, 1, 'the earlier page is asked for');
+  c.history({ entries: [entry('n1', 'A new start')], reset: true, more: false });
+  waiting[0]({ entries: [entry('e1', 'Message one'), entry('e2', 'Message two')], more: false });
+  await pause(30);
+  c.relink();
+  const shown = texts(c.col);
+  assert.ok(shown.includes('A new start'));
+  assert.ok(!shown.includes('Message one') && !shown.includes('Message two'), 'the stale page is dropped');
+});
+
 test('Stop shows only while working, and sends Stop to the hub', async () => {
   const c = await column();
   const stop = () => buttons(c.col, 'Stop')[0];
