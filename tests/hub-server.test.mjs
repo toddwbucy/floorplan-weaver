@@ -11,6 +11,8 @@ import { shopApp, scanAndBuild, cleanup, REPO } from './helpers.mjs';
 import { withHub, loadUi, fakePrograms } from './hub-helpers.mjs';
 
 const { askQuestion } = await import(path.join(REPO, 'hub', 'lib', 'record.mjs'));
+const maps = await import(path.join(REPO, 'hub', 'lib', 'maps.mjs'));
+const stateLib = await import(path.join(REPO, 'hub', 'lib', 'state.mjs'));
 
 let root, empty;
 before(() => {
@@ -319,6 +321,80 @@ test('a lock left by a hub that is gone, or whose address does not answer, is ta
       } finally { fs.rmSync(state, { recursive: true, force: true }); }
     }
   } finally { fakes.cleanup(); }
+});
+
+// ---------- the map servers (hub/lib/maps.mjs), called directly ----------
+/** A state folder holding the shop project; fn(env); the folder and any map server it started are removed. */
+async function withMapState(fn) {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-maps-'));
+  const env = { FLOORPLAN_HUB_STATE: state };
+  stateLib.writeJsonAtomic(path.join(stateLib.projectDir('shop', env), 'hub.json'), stateLib.defaultSettings('shop', root));
+  maps.configureMaps({ token: 't'.repeat(32), pageKey: 'k'.repeat(32) });
+  try { await fn(env, state); } finally {
+    await maps.stopAll();
+    const f = path.join(state, 'maps', 'shop.json');
+    try { const { pid } = JSON.parse(fs.readFileSync(f, 'utf8')); process.kill(pid); } catch {}
+    fs.rmSync(state, { recursive: true, force: true });
+  }
+}
+
+test('a map server stopped while it is still starting never runs on untracked', async () => {
+  await withMapState(async (env, state) => {
+    const ready = maps.startMap('shop', env);
+    const stopped = maps.stopMap('shop');
+    await assert.rejects(ready, /stopped before it started/);
+    await stopped;
+    await new Promise((r) => setTimeout(r, 800));
+    assert.ok(!fs.existsSync(path.join(state, 'maps', 'shop.json')), 'no map server started after the stop');
+    assert.deepEqual(maps.heldPorts(), [], 'its port is not held');
+  });
+});
+
+test('a map server that fails before it is started does not keep its port', async () => {
+  await withMapState(async (env, state) => {
+    fs.writeFileSync(path.join(state, 'maps'), 'not a folder');
+    await assert.rejects(maps.startMap('shop', env));
+    assert.deepEqual(maps.heldPorts(), []);
+  });
+});
+
+test('the map server\'s address is read only from a whole line', () => {
+  assert.equal(maps.bannerPort('Floorplan: http://127.0.0.1:44'), null, 'half a line');
+  assert.equal(maps.bannerPort('Floorplan: http://127.0.0.1:4400\n'), 4400);
+  assert.equal(maps.bannerPort('starting\r\nFloorplan: http://127.0.0.1:4401\r\n'), 4401);
+});
+
+test('a map page cut off mid-body is cut off for the browser too, not left hanging', async () => {
+  // the map server: headers and half a page, then its connection drops
+  const upstream = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html', 'content-length': '100000' });
+    res.write('x'.repeat(1000));
+    setTimeout(() => res.socket.destroy(), 50);
+  });
+  const front = http.createServer((req, res) => {
+    http.get({ host: '127.0.0.1', port: upstream.address().port, path: '/' }, (answer) => {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      maps.relay(answer, res);
+    });
+  });
+  await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
+  await new Promise((r) => front.listen(0, '127.0.0.1', r));
+  try {
+    const outcome = await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve('hung'), 3000);
+      http.get({ host: '127.0.0.1', port: front.address().port, path: '/' }, (r) => {
+        r.on('data', () => {});
+        r.on('end', () => { clearTimeout(timer); resolve(r.complete ? 'ended' : 'cut'); });
+        r.on('error', () => { clearTimeout(timer); resolve('cut'); });
+        r.on('aborted', () => { clearTimeout(timer); resolve('cut'); });
+      }).on('error', () => { clearTimeout(timer); resolve('cut'); });
+    });
+    assert.equal(outcome, 'cut');
+  } finally {
+    front.closeAllConnections?.(); upstream.closeAllConnections?.();
+    await new Promise((r) => front.close(r));
+    await new Promise((r) => upstream.close(r));
+  }
 });
 
 test('programs: each found once, and the FLOORPLAN_* settings override them', () => {

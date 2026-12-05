@@ -31,6 +31,36 @@ const running = new Map();
 const handedOut = new Set();
 
 /**
+ * heldPorts() -> the ports handed to a map server that is starting or running (for the tests).
+ * @returns {number[]}
+ */
+export const heldPorts = () => [...handedOut];
+
+/**
+ * bannerPort(out) -> the port in the map server's "Floorplan: http://127.0.0.1:<port>" line, read only once the
+ * line is whole (a banner that arrives in two pieces would otherwise give a port cut short), or null.
+ * @param {string} out
+ * @returns {number | null}
+ */
+export function bannerPort(out) {
+  const m = /Floorplan: http:\/\/127\.0\.0\.1:(\d+)\r?\n/.exec(out);
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * relay(answer, res): the map server's answer streamed on to the browser. An answer cut off before its end (the
+ * map server stopped) cuts the browser's response off too, so it never waits for the rest.
+ * @param {IncomingMessage} answer
+ * @param {ServerResponse} res
+ * @returns {void}
+ */
+export function relay(answer, res) {
+  answer.on('error', () => res.destroy());
+  answer.on('close', () => { if (!answer.complete) res.destroy(); });
+  answer.pipe(res);
+}
+
+/**
  * The hub's settings for the map page; set once by the server before any map starts.
  * @type {{ token: string, pageKey: string } | null}
  */
@@ -94,17 +124,25 @@ export function startMap(name, env = process.env) {
     const root = rootOf(name, env);
     if (!hasMap(root)) throw new Error('This project has no map yet.');
     const port = await freePort();
-    handedOut.add(port);
+    // stopped while the port was being found: nothing is started, so nothing is left running untracked
+    if (running.get(name) !== entry) throw new Error('the map server was stopped before it started');
     const mapsDir = path.join(stateDir(env), 'maps');
     fs.mkdirSync(mapsDir, { recursive: true, mode: 0o700 });
     const state = path.join(mapsDir, `${name}.json`);
     /** @type {import('../types.js').HubPageConfig} */
     const hub = { base: '/hub/', token: settings.token, project: name, pageKey: settings.pageKey, mapBase: `/p/${name}/` };
-    const child = spawn(process.execPath, [SERVE, '--map', path.join(root, 'floorplan'), '--state', state, '--no-open', '--port', String(port)], {
-      cwd: root, env: { ...process.env, FLOORPLAN_HUB: JSON.stringify(hub) }, stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    // the port is held from here until the child is gone (no await in between, so no other start can take it)
+    handedOut.add(port);
+    /** @type {import('node:child_process').ChildProcessByStdio<null, import('node:stream').Readable, import('node:stream').Readable>} */
+    let child;
+    try {
+      child = spawn(process.execPath, [SERVE, '--map', path.join(root, 'floorplan'), '--state', state, '--no-open', '--port', String(port)], {
+        cwd: root, env: { ...process.env, FLOORPLAN_HUB: JSON.stringify(hub) }, stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (e) { handedOut.delete(port); throw e; }
     entry.child = child;
     child.on('exit', () => { if (running.get(name) === entry) running.delete(name); handedOut.delete(port); });
+    child.on('error', () => { if (child.exitCode === null && child.pid === undefined) handedOut.delete(port); });
     /** @type {number} */
     const started = await new Promise((resolve, reject) => {
       let out = '';
@@ -113,8 +151,8 @@ export function startMap(name, env = process.env) {
       child.stderr.setEncoding('utf8');
       child.stdout.on('data', (d) => {
         if (out.length < 20000) out += d;
-        const m = /Floorplan: http:\/\/127\.0\.0\.1:(\d+)/.exec(out);
-        if (m) { clearTimeout(timer); resolve(Number(m[1])); }
+        const found = bannerPort(out);
+        if (found !== null) { clearTimeout(timer); resolve(found); }
       });
       child.stderr.on('data', (d) => { if (out.length < 20000) out += d; });
       child.once('exit', (code) => { clearTimeout(timer); reject(new Error(`the map server stopped (${code}). ${out.trim()}`)); });
@@ -207,7 +245,7 @@ export async function forward(req, res, name, subpath, env = process.env) {
       if (!/frame-ancestors/i.test(have)) out['content-security-policy'] = have ? `${have}; ${FRAME_POLICY}` : FRAME_POLICY;
     }
     res.writeHead(answer.statusCode || 502, out);
-    answer.pipe(res);
+    relay(answer, res);
   });
   up.on('error', () => plain(res, 502, `The map for ${name} did not answer.`));
   res.on('close', () => up.destroy());
