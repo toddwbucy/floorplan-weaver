@@ -80,6 +80,8 @@ By default everything is written for the app's owner, not an engineer: what each
 
 The map lays itself out in your browser with [ELK](https://eclipse.dev/elk/), so the build itself is fast.
 
+Everything the scripts write goes into one folder, `.floorplan_weaver/`, in the folder you mapped. It holds its own `.gitignore`, which ignores everything in it. When the folder you mapped is in a git repository, the build also adds `/.floorplan_weaver/` to the clone's private ignore list, `.git/info/exclude`, unless git already ignores it. Your `.gitignore` is never changed. A folder that only holds repositories, and is not one, gets no line in any of them. If an older Floorplan left a map in a `floorplan/` or `show-code/` folder, the first scan or build copies that old folder's own files (architecture.json, a blueprint's plan.json, the descriptions and worksheets, flows, recent work, dismissed Health issues and graph.json) into `.floorplan_weaver/` without replacing anything, and leaves the old folder as it is. See [What's in your project](project-files.md).
+
 ## 5. Recent work
 
 After every make or update, the AI records what was just worked on in `recent-work.json`. `recent.mjs` lists the facts: what changed since the last map, uncommitted changes, and recent commits, each matched to its card. The AI adds the *why*: what you asked for, and how each change serves it. The previous highlights are replaced every time.
@@ -104,7 +106,7 @@ Then it rebuilds. The AI only has to describe what's new or flagged, and check t
 
 ## Blueprints
 
-Everything above is how Floorplan maps existing code, its main job. A blueprint is the other way in: a map of something that isn't built yet. The AI reads a PRD or a description and writes `floorplan/plan.json`: every file and endpoint the system would need, which screen calls which endpoint, which parts use outside services and the database, and who may use each endpoint. It also lists the stack it chose, its assumptions and the questions the PRD leaves open.
+Everything above is how Floorplan maps existing code, its main job. A blueprint is the other way in: a map of something that isn't built yet. The AI reads a PRD or a description and writes `.floorplan_weaver/plan.json`: every file and endpoint the system would need, which screen calls which endpoint, which parts use outside services and the database, and who may use each endpoint. It also lists the stack it chose, its assumptions and the questions the PRD leaves open.
 
 `plan.mjs` turns the plan into the same scan `scan.mjs` makes from code, so the build, Screens, flows and the tour all work the same way. The differences:
 
@@ -121,6 +123,6 @@ The same pipeline runs without Claude Code or Codex: in CI, in a script, or from
 
 ## Asking questions
 
-The map does not answer questions. Questions about the code go to the agent session you are already in, which can read the source and use `floorplan/query.mjs`, which looks things up in the map.
+The map does not answer questions. Questions about the code go to the agent session you are already in, which can read the source and use `.floorplan_weaver/query.mjs`, which looks things up in the map.
 
 The same lookups help ordinary Claude Code sessions. If you say yes after your first map, the short section Floorplan adds to `CLAUDE.local.md` tells them to check the map (`query.mjs find`, `show`, `path`, `overview`) before searching the code from scratch.

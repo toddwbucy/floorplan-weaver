@@ -35,14 +35,14 @@ skills/floorplan/
     viewer.html    the map (template the build fills in)
     ui/            viewer extensions: Theme button, blueprints, glossary, Health, recent work, screens, tour
     graph-query.js shared map lookups (viewer, query.mjs, Ask instructions)
-    serve.mjs      copied into each project's floorplan/ folder; serves the map, live reload, flows, Health dismissals and Export
+    serve.mjs      copied into each project's .floorplan_weaver/ folder; serves the map, live reload, flows, Health dismissals and Export
     page-safety.mjs  the one way data and code go into a page's <script> blocks, and its Content-Security-Policy
                    (used by build.mjs, and copied next to serve.mjs)
-    query-cli.mjs  becomes floorplan/query.mjs
+    query-cli.mjs  becomes .floorplan_weaver/query.mjs
     logo.png, favicon.png
     vendor/        bundled layout engine (elkjs) and fonts, with their licenses
 hub/                   this fork's hub: server.mjs, propose.mjs, front.html, types.d.ts, lib/, and the systemd user unit (guide: hub.md)
-tests/                 regression tests and the sample projects they map (hub-*.test.mjs cover the hub; hub-docs.test.mjs checks docs/hub.md against the code)
+tests/                 regression tests and the sample projects they map (hub-*.test.mjs cover the hub; hub-docs.test.mjs checks docs/hub.md against the code, and that it and docs/project-files.md name .floorplan_weaver/ as the map folder)
 tools/checksums.mjs    writes CHECKSUMS.txt for a release, and checks an installed copy against it
 CHECKSUMS.txt          SHA-256 of every file the plugin runs from, as of the last release
 docs/                  these guides
@@ -69,7 +69,7 @@ node skills/floorplan/scripts/build.mjs /path/to/project
 node skills/floorplan/scripts/open.mjs /path/to/project
 ```
 
-`build.mjs` needs a `floorplan/architecture.json` in the project, so run the skill once first, or write a small one by hand ([schema](../skills/floorplan/references/schema.md)).
+`build.mjs` needs a `.floorplan_weaver/architecture.json` in the project, so run the skill once first, or write a small one by hand ([schema](../skills/floorplan/references/schema.md)).
 
 ## Tests
 
@@ -126,7 +126,8 @@ The tests use Node's built-in test runner, so there's nothing to install (`npm t
 | `export.test.mjs` | exporting a copy to share: what's left out by default, the extras when asked, the Export button's endpoint |
 | `phone.test.mjs` | phone and tablet layout: the top bar wraps instead of overflowing, icon-only buttons keep a name, 44 px touch targets, the details sheet that opens when a box is tapped, the zoom buttons in the top row, the folding description (checks on the built page, not a real screen) |
 | `agents.test.mjs` | telling Claude Code from Codex, and what a map built by each records and writes |
-| `unattended.test.mjs` | running without an agent session: a small driver follows `workflow.json` through a first map and a refresh with canned answers, using only `--json` and exit codes; the optional plain-language step (reworded, left alone, rejected for changing more than wording, or failed, with the map completing every time); nothing written outside `floorplan/`, a map that names no agent, git failures that fail loudly, the workflow file's names and schemas, `maskSecrets` as a stable export, and no change without unattended mode |
+| `unattended.test.mjs` | running without an agent session: a small driver follows `workflow.json` through a first map and a refresh with canned answers, using only `--json` and exit codes; the optional plain-language step (reworded, left alone, rejected for changing more than wording, or failed, with the map completing every time); nothing written outside `.floorplan_weaver/`, a map that names no agent, git failures that fail loudly, the workflow file's names and schemas, `maskSecrets` as a stable export, and no change without unattended mode |
+| `map-folder.test.mjs` | the map folder `.floorplan_weaver/`: its own `.gitignore`, the `/.floorplan_weaver/` line in `.git/info/exclude` (added once, in a subfolder and a linked worktree, never when git already ignores it, never outside a repository or in unattended mode), the one-time copy of an old `floorplan/` map's own files, which never follows a link or replaces a file, and the scripts stopping when a link or a file stands where the folder goes |
 | `read-only-install.test.mjs` | a skill whose files are read-only builds a map twice, and the files it puts next to the map stay writable, including over read-only ones an earlier version left (skips itself where read-only doesn't stop the user writing) |
 | `release.test.mjs` | the version agrees across both plugins' `plugin.json`, the README badge, the changelog and `CHECKSUMS.txt` |
 | `supply-chain.test.mjs` | what the plugin can do stays what [Is it safe to install?](is-it-safe.md) says: no hooks, MCP servers or dependencies, no outbound request, a fixed list of programs and pre-approved scripts, no code loaded at run time, the vendored layout engine unchanged |

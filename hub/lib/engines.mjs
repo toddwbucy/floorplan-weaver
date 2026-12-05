@@ -3,6 +3,8 @@
 // person from the page. An engine names its program (one of hub/lib/programs.mjs) and the arguments the hub
 // gives it; nothing here comes from the page or from saved settings except the session id.
 
+import { MAP_DIR } from '../../skills/floorplan/scripts/lib/common.mjs';
+
 // Claude Code's installed Floorplan plugin is turned off for the hub's sessions, which use this clone's scripts.
 const SETTINGS = JSON.stringify({ enabledPlugins: { 'floorplan@floorplan': false } });
 
@@ -19,6 +21,7 @@ function instructions(clone) {
   return [
     'This project is in the hub: its plan (goals, steps and rulings) is kept by the hub and shown on its map in the hub\'s page, where the person reads it and approves changes.',
     `To draw or update the map, use the Floorplan scripts in ${quoted(`${clone}/skills/floorplan/scripts/`)} (for example node ${quoted(`${clone}/skills/floorplan/scripts/scan.mjs`)} <folder>), not an installed Floorplan plugin.`,
+    `The map is in this folder's ${MAP_DIR}/ folder. To look things up in it before searching the code, run node ${MAP_DIR}/query.mjs find "<words>", show <file path | module id | "GET /path">, path <from> <to> or overview.`,
     `To change the plan, propose it and let the person decide: ${propose} ask --question <text> --recommendation <text> --changes <json>. Never write the plan file yourself. To clear a block, propose an update that sets "block" to null, for example [{"op":"update","kind":"step","id":"s1","value":{"block":null}}].`,
     `To record what happened to a step today, write its status: ${propose} status <step id> "<status>" [--note <text>]. To read the plan: ${propose} show.`,
     'A reference in a message such as [goal g2 "Plan on the map"], [step s3 "..."], [card <id> "..."] or [pr <repo>#<n>] names one of the hub\'s goals, steps, map cards or pull requests.',

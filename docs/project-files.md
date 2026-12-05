@@ -1,8 +1,8 @@
 # What's in your project
 
-Floorplan writes to exactly two places in your project: the `floorplan/` folder, and (in Claude Code, only if you say yes) a short section in `CLAUDE.local.md`. Neither is committed to git, and nothing else in your project is touched. Run in [unattended mode](unattended.md) (from CI or your own scripts), it writes only the `floorplan/` folder.
+Floorplan writes to two places in your project: the `.floorplan_weaver/` folder, and (in Claude Code, only if you say yes) a short section in `CLAUDE.local.md`. When the folder you mapped is in a git repository, it also lists them in your clone's private ignore list, `.git/info/exclude`. None of this is committed to git, and nothing else in your project is touched. Run in [unattended mode](unattended.md) (from CI or your own scripts), it writes only the `.floorplan_weaver/` folder.
 
-## The `floorplan/` folder
+## The `.floorplan_weaver/` folder
 
 | File | What it is | Edit it? |
 |---|---|---|
@@ -21,6 +21,10 @@ Floorplan writes to exactly two places in your project: the `floorplan/` folder,
 | `<project>-map.html` | An exported copy to share, only if you exported one from Claude or Codex (the map's Export button downloads it instead) | No |
 | `.cache/` | The scan, the description worksheets, the last update's changes, the running server's address, and, for a blueprint, the last 20 versions of the plan that **Undo** goes back to | No. Safe to delete, though Undo then has nothing to go back to |
 | `.gitignore` | Keeps this whole folder out of git | No |
+
+### A map from an older Floorplan
+
+Older versions of Floorplan, and the original plugin, keep the map in a `floorplan/` folder, and the oldest ones in `show-code/`. The first time a map is built into `.floorplan_weaver/`, Floorplan copies the old folder's own files into it: `architecture.json`, `plan.json`, `descriptions/`, the description worksheets, `custom-flows.json`, `recent-work.json`, `health-dismissed.json` and `graph.json`. So no names or descriptions are lost, and the next update compares against the old map. A file already in `.floorplan_weaver/` is never replaced, and links are not followed. The old folder is never moved or deleted: the build says it is no longer used and can be deleted. Once `.floorplan_weaver/` holds a map, nothing is copied again.
 
 ### Editing names and structure
 
@@ -52,13 +56,16 @@ In Codex this file isn't touched. Codex has no personal, uncommitted notes file 
 
 ## Staying out of git
 
-- **`floorplan/`** contains its own `.gitignore` that ignores everything in the folder, including itself. Your `.gitignore` isn't changed, and the folder never appears in `git status`.
+- **`.floorplan_weaver/`** contains its own `.gitignore` that ignores everything in the folder, including itself. Your `.gitignore` isn't changed, and the folder never appears in `git status`.
+- **`.floorplan_weaver/`** is also listed in `.git/info/exclude`, as a second guard, when the folder you mapped is in a git repository and git does not already ignore it. The line is `/.floorplan_weaver/`, with the mapped folder's path from the top of the repository in front when it is a subfolder. In a linked worktree, git names the shared exclude file. A folder that is not a repository itself, but holds several, gets no line in any of them. [Unattended mode](unattended.md) leaves `.git/info/exclude` alone.
 - **`CLAUDE.local.md`** is listed in `.git/info/exclude`, the per-clone ignore list that is never committed. If your project already ignores it, nothing is added.
 
 The map is personal to each clone. Teammates who install Floorplan make their own.
 
-If you committed a `floorplan/` folder before, ignoring it doesn't untrack those files. The build tells you the command that does, which keeps the files on disk:
+If files in `.floorplan_weaver/` were committed to git, ignoring them doesn't untrack them. The build tells you the command that does, which keeps the files on disk:
 
 ```bash
-git rm -r --cached floorplan
+git rm -r --cached .floorplan_weaver
 ```
+
+An old map folder that was committed stays as it is: Floorplan never changes it.

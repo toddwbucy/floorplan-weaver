@@ -74,3 +74,26 @@ test('the New project form and the guide say a blueprint is planned by an agent 
   assert.doesNotMatch(front, /planned from a conversation/, 'the form promises no conversation the page cannot hold');
   assert.match(DOC, /ask an agent session there, such as Claude Code, for a Floorplan map\. For an empty folder, ask it for a blueprint/);
 });
+
+// A bare floorplan/ folder: not skills/floorplan/ or another path that ends in it, and not a schema id such as
+// floorplan/build-result@1.
+const OLD_FOLDER = /(?<![\w/.-])floorplan\/(?![\w-]+@\d)/;
+
+test('a bare floorplan/ folder is told apart from skills/floorplan/ and schema ids', () => {
+  assert.ok(OLD_FOLDER.test('the `floorplan/` folder'));
+  assert.ok(OLD_FOLDER.test('node floorplan/serve.mjs'));
+  assert.ok(!OLD_FOLDER.test('node /clone/skills/floorplan/scripts/build.mjs'));
+  assert.ok(!OLD_FOLDER.test('"floorplan/build-result@1"'));
+  assert.ok(!OLD_FOLDER.test('.floorplan_weaver/graph.json'));
+});
+
+test('docs/hub.md and docs/project-files.md name .floorplan_weaver/ as the map folder, and floorplan/ only as the old one', () => {
+  for (const [name, text] of [['docs/hub.md', DOC], ['docs/project-files.md', read('docs', 'project-files.md')]]) {
+    assert.match(text, /`\.floorplan_weaver\/[^`]*`/, `${name} names the map folder`);
+    for (const line of text.split('\n')) {
+      if (OLD_FOLDER.test(line)) assert.match(line, /\bold(er)?\b/i, `${name} names floorplan/ as the map folder: ${line}`);
+    }
+  }
+  // the hub guide never needs the old folder's name at all, except to say an old map is not shown
+  for (const line of DOC.split('\n')) if (OLD_FOLDER.test(line)) assert.match(line, /build[^.]*again/i, line);
+});

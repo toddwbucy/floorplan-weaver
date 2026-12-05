@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repository is
 
-Floorplan is a Claude Code and Codex plugin. It has one skill (`skills/floorplan/`) that maps a codebase into a self-contained interactive `floorplan/index.html`. This checkout is a fork (`origin` is `toddwbucy/floorplan-weaver`) of `haydenschmitty/floorplan`. No `upstream` remote is configured. It began at the upstream 0.11.0 release commit (`94f81b4`). The fork's own work is the hub (below), built on `feat/hub-*` branches that the owner merges to `main`.
+Floorplan is a Claude Code and Codex plugin. It has one skill (`skills/floorplan/`) that maps a codebase into a self-contained interactive `.floorplan_weaver/index.html`. This checkout is a fork (`origin` is `toddwbucy/floorplan-weaver`) of `haydenschmitty/floorplan`. No `upstream` remote is configured. It began at the upstream 0.11.0 release commit (`94f81b4`). The fork's own work is the hub (below), built on `feat/hub-*` branches that the owner merges to `main`.
 
 `docs/development.md` is the maintainer guide: the repo layout, a table of what each test file covers, how to extend the viewer, how to add an agent, and the release steps. Read it before you make a change that is more than local.
 
@@ -16,7 +16,7 @@ Floorplan is a Claude Code and Codex plugin. It has one skill (`skills/floorplan
 - `hub/lib/` holds the record (`record.mjs`, `plan.mjs`, `state.mjs`), the computed strip and blockers, GitHub reads, documents, the map servers, and the chat and terminal (`chat.mjs`, `sessions.mjs`). `hub/lib/programs.mjs` fixes the programs it may start.
 - The page's hub code is `skills/floorplan/assets/ui/7*-hub*.js`.
 - Commands: `npm test`; `node hub/server.mjs [--port 4370] [--no-open]`; `node hub/propose.mjs show|ask|status`. `hub/floorplan-weaver-hub.service` is the systemd user unit.
-- Rules: listen on `127.0.0.1` only. Outside traffic is only Claude Code's own and read-only `gh`. The record lives outside every repository (`~/.local/state/floorplan-weaver/`), and rulings are never edited or removed. Only the page approves and types into the session. Claude Code is optional and enabled per project. Programs start with an argument array, never a shell. The design system governs the look. `docs/hub.md` is checked against the code by `tests/hub-docs.test.mjs`.
+- Rules: listen on `127.0.0.1` only. Outside traffic is only Claude Code's own and read-only `gh`. The record lives outside every repository (`~/.local/state/floorplan-weaver/`), and rulings are never edited or removed. Only the page approves and types into the session. Claude Code is optional and enabled per project. Programs start with an argument array, never a shell. The design system governs the look. The hub reads a project's map only from its `.floorplan_weaver/` folder; a map only in an old `floorplan/` gets the no-map page, which says to build it again. `docs/hub.md` is checked against the code by `tests/hub-docs.test.mjs`.
 
 ## Commands
 
@@ -34,12 +34,12 @@ CI (`.github/workflows/test.yml`) runs `node --test` on Linux and Windows with N
 You can run the pipeline scripts directly against any project:
 
 ```bash
-node skills/floorplan/scripts/scan.mjs /path/to/project    # writes floorplan/.cache/scan.json
-node skills/floorplan/scripts/build.mjs /path/to/project   # needs floorplan/architecture.json to exist
+node skills/floorplan/scripts/scan.mjs /path/to/project    # writes .floorplan_weaver/.cache/scan.json
+node skills/floorplan/scripts/build.mjs /path/to/project   # needs .floorplan_weaver/architecture.json to exist
 node skills/floorplan/scripts/open.mjs /path/to/project
 ```
 
-Every script takes the codebase root as its first argument. With `--json`, a script writes one JSON object to stdout and its notes to stderr. `FLOORPLAN_UNATTENDED=1` keeps every write inside `floorplan/`. To test either agent's map from anywhere, use `--agent claude|codex|none` on build.mjs (or `FLOORPLAN_AGENT`).
+Every script takes the codebase root as its first argument. With `--json`, a script writes one JSON object to stdout and its notes to stderr. `FLOORPLAN_UNATTENDED=1` keeps every write inside `.floorplan_weaver/`. To test either agent's map from anywhere, use `--agent claude|codex|none` on build.mjs (or `FLOORPLAN_AGENT`).
 
 ## Architecture
 
@@ -51,7 +51,8 @@ The pieces that need several files read together to understand:
 - **Extraction** lives in `scripts/lib/`. `extract.mjs` reads imports, definitions, endpoints and requests per language. `resolve.mjs` resolves imports to files (tsconfig paths and `extends`, package.json `"imports"`, language package systems). `routes.mjs` handles mount and prefix resolution and matches requests to endpoints, including the per-client base-path learning. Frameworks with their own shape have their own module: `route-tables.mjs`, `serverless.mjs`, `supabase-functions.mjs`, `nuxt.mjs`. `screens.mjs` detects screens. `health.mjs` and `health-csharp.mjs` run the Health check. All of it is regex and pattern matching, not a parser. That is why most fixes add a test with a look-alike that must stay unmatched.
 - **Blueprints** come from `plan.mjs` and `lib/blueprint.mjs`. They turn a PRD-derived `plan.json` into the same `scan.json` shape that `scan.mjs` makes from code, so build, screens and the viewer need no separate path.
 - **The viewer** is `assets/viewer.html`, a template. `build.mjs` fills its placeholders (`/*__FLOORPLAN_DATA__*/`, `<!--__UI_EXTENSIONS__-->`, the inlined ELK layout engine from `assets/vendor/`, fonts, `assets/graph-query.js`). Files in `assets/ui/` are inlined in name order and reach the viewer only through `window.Floorplan`. Every inline script and data block goes through `assets/page-safety.mjs`, which also computes the page's Content-Security-Policy hashes. Do not inject into the page any other way. `tests/hostile-content.test.mjs` checks this.
-- **Per-project runtime.** The build copies `assets/serve.mjs` (with `page-safety.mjs`) and `assets/query-cli.mjs` (as `query.mjs`) into each project's `floorplan/` folder. `serve.mjs` is a 127.0.0.1-only server that starts no program except the browser opener: it serves the page, live reload, flows, Health dismissals and Export. `scripts/lib/agent.mjs` (`DETECT`) records which agent built the map. `scripts/lib/claudemd.mjs` writes the optional `CLAUDE.local.md` section.
+- **The map folder.** Every map goes into `<chosen folder>/.floorplan_weaver/`. The name is one constant, `MAP_DIR` in `scripts/lib/common.mjs`, with `mapDir(root)`; the scripts, the hub and the tests (`MAP_DIR` and `mapPath` in `tests/helpers.mjs`) all use it. The folder ignores itself with its own `.gitignore`, and `excludeMapDir` also lists it in the clone's `.git/info/exclude` (never `.gitignore`; skipped in unattended mode and outside a git repository). An old `floorplan/` or `show-code/` map's own files are copied in once, and the old folder is never moved or deleted.
+- **Per-project runtime.** The build copies `assets/serve.mjs` (with `page-safety.mjs`) and `assets/query-cli.mjs` (as `query.mjs`) into each project's `.floorplan_weaver/` folder. `serve.mjs` is a 127.0.0.1-only server that starts no program except the browser opener: it serves the page, live reload, flows, Health dismissals and Export. `scripts/lib/agent.mjs` (`DETECT`) records which agent built the map. `scripts/lib/claudemd.mjs` writes the optional `CLAUDE.local.md` section.
 
 ## Constraints that tests enforce
 

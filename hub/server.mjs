@@ -17,6 +17,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/page-safety.mjs';
+import { MAP_DIR, oldMapDir } from '../skills/floorplan/scripts/lib/common.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
 import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setAssistant } from './lib/record.mjs';
 import { statusOf, STATUS_WORDS, today as dateIn } from './lib/plan.mjs';
@@ -124,8 +125,13 @@ async function noMapPage(name) {
         .map((s) => `<li>${esc(s.title || s.id)}: ${esc(words[statusOf(s).status] || statusOf(s).status)}</li>`).join('');
       return `<div class="goal"><strong>${esc(g.title || g.id)}</strong>${steps ? `<ul>${steps}</ul>` : '<p class="dim">No steps yet.</p>'}</div>`;
     }).join('');
+    // a map an older Floorplan wrote (floorplan/ or show-code/) is not shown: the hub reads only MAP_DIR
+    const old = typeof settings.root === 'string' ? oldMapDir(settings.root) : null;
+    const how = old
+      ? `This project has no map yet in ${MAP_DIR}/. It has an older map in its ${old}/ folder, which the hub does not show. Build the map again: open a terminal in the project's folder and ask an agent session there, such as Claude Code, for a Floorplan map, built with the scripts in the hub's own clone. The old folder's descriptions carry over on that build, and the old folder is left as it is. This page shows the map once it is written.`
+      : 'This project has no map yet. To make one, open a terminal in the project\'s folder and ask an agent session there, such as Claude Code, for a Floorplan map, or for a blueprint if the folder is still empty. Build it with the scripts in the hub\'s own clone, so the map carries the hub\'s columns. This page shows the map once it is written.';
     body = `<p class="dim">${esc(settings.root)}</p>
-<p>This project has no map yet. To make one, open a terminal in the project's folder and ask an agent session there, such as Claude Code, for a Floorplan map, or for a blueprint if the folder is still empty. Build it with the scripts in the hub's own clone, so the map carries the hub's columns. This page shows the map once it is written.</p>
+<p>${esc(how)}</p>
 ${problems.length ? `<p>${problems.map(esc).join('<br>')}</p>` : ''}
 <h2>The plan</h2>${goals || '<p class="dim">No goals yet.</p>'}`;
   } catch (e) {
@@ -519,7 +525,7 @@ function armGraph(s, name) {
   if (typeof root !== 'string') return;
   const file = graphFile(root);
   /** @type {Array<[string, string | null]>} */
-  const chain = [[file, null], [path.dirname(file), 'graph.json'], [root, 'floorplan']];
+  const chain = [[file, null], [path.dirname(file), 'graph.json'], [root, MAP_DIR]];
   for (const [target, child] of chain) {
     if (!fs.existsSync(target)) continue;
     s.graph = watch(target, (_ev, f) => { if (!child || !f || String(f) === child) changed(s, name); });

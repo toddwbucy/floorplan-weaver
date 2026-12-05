@@ -1,11 +1,12 @@
 // @ts-check
-// Resolves a plan's card references against the project's built map (floorplan/graph.json).
+// Resolves a plan's card references against the project's built map (.floorplan_weaver/graph.json).
 // The plan stores routes as "METHOD /path", modules by node id and files by path, never by the map's
 // own numbered ids, so a reference keeps its meaning when the map is rebuilt. A reference that no
 // longer resolves is reported by the caller as "nothing on the map"; nothing here throws for it.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MAP_DIR } from '../../skills/floorplan/scripts/lib/common.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 // The map's own lookup code, read from this clone, as the map's server once did: the plain script has no exports.
@@ -54,7 +55,7 @@ export function loadMap(root) {
   // out, and a map the lookup cannot read at all is no map
   try {
     /** @type {unknown} */
-    const read = JSON.parse(fs.readFileSync(path.join(root, 'floorplan', 'graph.json'), 'utf8'));
+    const read = JSON.parse(fs.readFileSync(path.join(root, MAP_DIR, 'graph.json'), 'utf8'));
     const g = /** @type {Partial<Record<keyof Graph, unknown>> | null} */ (read);
     if (!g || typeof g !== 'object' || !Array.isArray(g.nodes) || !Array.isArray(g.files)) return null;
     /** @param {unknown} x @returns {x is Record<string, unknown>} */
