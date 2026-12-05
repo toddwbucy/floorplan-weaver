@@ -41,7 +41,8 @@ skills/floorplan/
     query-cli.mjs  becomes floorplan/query.mjs
     logo.png, favicon.png
     vendor/        bundled layout engine (elkjs) and fonts, with their licenses
-tests/                 regression tests and the sample projects they map
+hub/                   this fork's hub: server.mjs, propose.mjs, front.html, types.d.ts, lib/, and the systemd user unit (guide: hub.md)
+tests/                 regression tests and the sample projects they map (hub-*.test.mjs cover the hub; hub-docs.test.mjs checks docs/hub.md against the code)
 tools/checksums.mjs    writes CHECKSUMS.txt for a release, and checks an installed copy against it
 CHECKSUMS.txt          SHA-256 of every file the plugin runs from, as of the last release
 docs/                  these guides

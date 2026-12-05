@@ -1,0 +1,14 @@
+# A systemd user unit that keeps the hub running. docs/hub.md says how to install it.
+# Before you install it, edit the two paths below: the full path to node (run `command -v node`)
+# and the folder of your clone. %h is your home folder.
+[Unit]
+Description=Floorplan hub
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/node %h/path/to/floorplan-weaver/hub/server.mjs --no-open
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

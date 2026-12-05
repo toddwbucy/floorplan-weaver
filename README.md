@@ -25,6 +25,10 @@ Claude or Codex reads your codebase and draws an interactive map of it. Every pa
 </div>
 
 
+## This fork
+
+This is a public fork of haydenschmitty/floorplan. It adds the hub, one local page for every project's map, plan, pull requests, documents and Claude Code chat. See [docs/hub.md](docs/hub.md). The rest of this page is the upstream project's, unchanged.
+
 ## Why Floorplan?
 
 You built an app, probably with a lot of help from AI, and it works. But ask "what happens when someone checks out?" or "what breaks if I change this?" and the honest answer is *no idea*.
