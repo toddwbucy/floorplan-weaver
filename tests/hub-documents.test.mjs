@@ -9,7 +9,7 @@ import path from 'node:path';
 import { cleanup, REPO } from './helpers.mjs';
 import { withHub, loadUi } from './hub-helpers.mjs';
 
-const { indexDocuments, resolveDocument, TEXT_CAP } = await import(path.join(REPO, 'hub', 'lib', 'documents.mjs'));
+const { indexDocuments, resolveDocument, parseDocument, TEXT_CAP } = await import(path.join(REPO, 'hub', 'lib', 'documents.mjs'));
 
 // text that would be markup if anything put it in as HTML
 const HOSTILE = '<img src=x onerror=alert(1)>';
@@ -123,6 +123,53 @@ test('resolveDocument refuses names outside the folders', () => {
   assert.equal(resolveDocument({ reportsDir, root }, 'd:guide.md')?.kind, 'md');
 });
 
+test('a docs/ folder whose real path lies outside the project counts as no docs', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-docs-away-'));
+  try {
+    const proj = path.join(base, 'proj'), away = path.join(base, 'away');
+    fs.mkdirSync(proj, { recursive: true });
+    fs.mkdirSync(away, { recursive: true });
+    fs.writeFileSync(path.join(away, 'a.md'), '# Somewhere else\n');
+    fs.symlinkSync(away, path.join(proj, 'docs'));
+    assert.deepEqual(indexDocuments({ reportsDir: null, root: proj }), []);
+    assert.equal(resolveDocument({ reportsDir: null, root: proj }, 'd:a.md'), null);
+  } finally { cleanup(base); }
+});
+
+test('the docs walk looks at no more than 5000 entries a pass', () => {
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-docs-many-'));
+  try {
+    fs.mkdirSync(path.join(proj, 'docs'));
+    for (let i = 0; i < 5100; i++) fs.writeFileSync(path.join(proj, 'docs', `a${String(i).padStart(5, '0')}.txt`), '');
+    fs.writeFileSync(path.join(proj, 'docs', 'early.md'), '# Early\n');
+    fs.writeFileSync(path.join(proj, 'docs', 'zz-late.md'), '# Late\n');
+    const ids = indexDocuments({ reportsDir: null, root: proj }).map((d) => d.id);
+    assert.ok(!ids.includes('d:zz-late.md'), 'an entry past the first 5000 is not reached');
+  } finally { cleanup(proj); }
+});
+
+test('no pattern stalls on a hostile 1 MB document (each parses within 500 ms)', () => {
+  const MB = 1024 * 1024;
+  const fill = (unit) => unit.repeat(Math.ceil(MB / unit.length)).slice(0, MB);
+  const cases = [
+    ['md', 'a heading with a long run of spaces', '# a' + ' '.repeat(MB) + 'b'],
+    ['md', 'unclosed links', fill('[')],
+    ['md', 'unclosed images', fill('![')],
+    ['html', 'unclosed meta tags', fill('<meta')],
+    ['html', 'unclosed script tags', fill('<script')],
+    ['html', 'unclosed comments', fill('<!--')],
+    ['html', 'unclosed tags', fill('<')],
+    ['html', 'unclosed titles', fill('<title')],
+  ];
+  for (const [kind, what, text] of cases) {
+    const t = process.hrtime.bigint();
+    const doc = parseDocument(text, kind, 'x.' + kind);
+    const ms = Number(process.hrtime.bigint() - t) / 1e6;
+    assert.ok(ms < 500, `${what}: ${ms.toFixed(0)} ms`);
+    assert.ok(doc.text.length <= TEXT_CAP && doc.title.length > 0, what);
+  }
+});
+
 // ---------- the hub's routes ----------
 
 /** A hub with project "shop" rooted at the temp project, its reports copied into the project's state folder. */
@@ -155,21 +202,47 @@ test('the hub serves a Markdown document as { title, markdown } and refuses path
   });
 });
 
-test('an HTML report is served as its own page with connect-src \'none\', the token in its address', async () => {
+/** The listed documents of project "shop", by id, as the payload has them (each with its key). */
+const listed = async (hub) => Object.fromEntries((await (await hub.get('/hub/api/projects/shop')).json()).documents.map((d) => [d.id, d]));
+
+test('an HTML report is served as its own page with connect-src \'none\', opened by its own key, never the token', async () => {
   await hubWithDocs(async (hub) => {
-    const r = await fetch(hub.url + docUrl('r:2026-12-02-morning-review.html') + '?token=' + hub.token);
+    const docs = await listed(hub);
+    const html = 'r:2026-12-02-morning-review.html', md = 'r:2026-12-03-refunds.md';
+    assert.match(docs[html].key, /^[0-9a-f]{32,}$/, 'each listed document has a key');
+    assert.notEqual(docs[html].key, docs[md].key);
+    const r = await fetch(hub.url + docUrl(html) + '?key=' + docs[html].key);
     assert.equal(r.status, 200);
     assert.match(r.headers.get('content-type'), /^text\/html/);
     const header = r.headers.get('content-security-policy');
     assert.match(header, /connect-src 'none'/, 'the policy as a header covers the whole page');
     assert.match(header, /frame-ancestors 'self'/);
-    const html = await r.text();
-    const meta = /<meta http-equiv="Content-Security-Policy" [^>]*content="([^"]*)">/.exec(html);
+    assert.match(header, /sandbox allow-scripts/, 'the page is sealed even when opened outside the frame');
+    assert.equal(r.headers.get('referrer-policy'), 'no-referrer');
+    const page = await r.text();
+    const meta = /<meta http-equiv="Content-Security-Policy" [^>]*content="([^"]*)">/.exec(page);
     assert.ok(meta, 'the page carries its policy');
     assert.match(meta[1], /connect-src 'none'/);
     assert.match(meta[1], /script-src 'sha256-/, 'its own inline scripts may run');
-    assert.match(html, /Two pull requests landed overnight/);
-    assert.equal((await fetch(hub.url + docUrl('r:2026-12-02-morning-review.html') + '?token=wrong')).status, 403);
+    assert.match(page, /Two pull requests landed overnight/);
+    assert.equal((await fetch(hub.url + docUrl(html) + '?token=wrong')).status, 403);
+    assert.equal((await fetch(hub.url + docUrl(html) + '?token=' + hub.token)).status, 403, 'the token in the address does not open a document');
+    assert.equal((await fetch(hub.url + docUrl(html) + '?key=' + docs[html].key + '&token=' + hub.token)).status, 403, 'nor with a key beside it');
+    assert.equal((await fetch(hub.url + docUrl(html) + '?key=' + docs[md].key)).status, 403, 'a key for one document does not open another');
+    assert.equal((await fetch(hub.url + docUrl(html) + '?key=' + '0'.repeat(docs[html].key.length))).status, 403, 'a wrong key');
+    assert.equal((await fetch(hub.url + docUrl(html))).status, 403, 'no key, no token');
+    assert.equal((await hub.get(docUrl(md))).status, 200, 'the page reads a Markdown document with the token in its header');
+  });
+});
+
+test('a document key opens nothing else: every other route refuses ?key=', async () => {
+  await hubWithDocs(async (hub) => {
+    const { key } = (await listed(hub))['r:2026-12-02-morning-review.html'];
+    assert.equal((await hub.get('/hub/api/projects/shop?key=' + key)).status, 403);
+    assert.equal((await hub.get('/hub/api/projects/shop/documents?key=' + key)).status, 403);
+    assert.equal((await hub.get('/hub/api/projects?key=' + key)).status, 403);
+    assert.equal((await fetch(hub.url + '/hub/api/projects/shop/events?token=' + hub.token + '&key=' + key)).status, 403, 'the events stream');
+    assert.equal((await fetch(hub.url + '/hub/api/projects/shop/history?before=x&key=' + key)).status, 403);
   });
 });
 
@@ -178,7 +251,10 @@ test('the payload lists the documents without their text; the documents route ha
     const p = await (await hub.get('/hub/api/projects/shop')).json();
     const ids = p.documents.map((d) => d.id);
     assert.deepEqual(ids, ['r:2026-12-03-refunds.md', 'r:2026-12-02-morning-review.html', 'd:plans/2026-11-30-the-plan.md', 'd:guide.md']);
-    for (const d of p.documents) assert.deepEqual(Object.keys(d).sort(), ['about', 'date', 'file', 'id', 'kind', 'source', 'summary', 'title']);
+    for (const d of p.documents) assert.deepEqual(Object.keys(d).sort(), ['about', 'date', 'file', 'id', 'key', 'kind', 'path', 'source', 'summary', 'title']);
+    const byIdP = Object.fromEntries(p.documents.map((d) => [d.id, d]));
+    assert.equal(byIdP['d:guide.md'].path, 'docs/guide.md', 'a project doc names its path in the project');
+    assert.equal(byIdP['r:2026-12-03-refunds.md'].path, path.join(hub.stateDir, 'projects', 'shop', 'reports', '2026-12-03-refunds.md'), 'a report names its full path');
     assert.ok(p.events.some((e) => e.kind === 'report' && e.id === 'r:2026-12-03-refunds.md' && e.on === '2026-12-03'), 'a dated report is a dot on the strip');
     assert.ok(!p.events.some((e) => e.id === 'd:guide.md'), 'the project\'s own docs are not');
     const all = await (await hub.get('/hub/api/projects/shop/documents')).json();
@@ -198,9 +274,9 @@ const textOf = (el) => all(el).map((x) => x.textContent || '').join(' ');
 const buttons = (el, word) => all(el).filter((x) => x.tagName === 'BUTTON' && x.textContent === word);
 
 const DOCS = [
-  { id: 'd:guide.md', source: 'docs', file: 'docs/guide.md', title: 'The guide', date: null, about: [], summary: 'How to use it.', kind: 'md' },
-  { id: 'r:2026-12-02-morning-review.html', source: 'report', file: '2026-12-02-morning-review.html', title: 'Morning review, 2 December', date: '2026-12-02', about: [], summary: 'Two pull requests landed.', kind: 'html' },
-  { id: 'r:2026-12-03-refunds.md', source: 'report', file: '2026-12-03-refunds.md', title: `Refunds ${HOSTILE}`, date: '2026-12-03', about: ['g1', 's1', 'GET /api/orders'], summary: 'Customers asked.', kind: 'md' },
+  { id: 'd:guide.md', source: 'docs', file: 'docs/guide.md', path: 'docs/guide.md', key: 'k1', title: 'The guide', date: null, about: [], summary: 'How to use it.', kind: 'md' },
+  { id: 'r:2026-12-02-morning-review.html', source: 'report', file: '2026-12-02-morning-review.html', path: '/state/projects/shop/reports/2026-12-02-morning-review.html', key: 'abc123', title: 'Morning review, 2 December', date: '2026-12-02', about: [], summary: 'Two pull requests landed.', kind: 'html' },
+  { id: 'r:2026-12-03-refunds.md', source: 'report', file: '2026-12-03-refunds.md', path: '/state/projects/shop/reports/2026-12-03-refunds.md', key: 'k3', title: `Refunds ${HOSTILE}`, date: '2026-12-03', about: ['g1', 's1', 'GET /api/orders'], summary: 'Customers asked.', kind: 'md' },
 ];
 const TEXTS = { 'd:guide.md': 'How to use it. A morning walk.', 'r:2026-12-02-morning-review.html': 'Morning. Two pull requests landed overnight.', 'r:2026-12-03-refunds.md': 'Customers asked for a review of refunds.' };
 const PAYLOAD = {
@@ -278,7 +354,11 @@ test('a Markdown document opens in the column at 18px through the viewer\'s md; 
   assert.equal(add.disabled, false, 'a selection in the document enables it');
   add.dispatch('click');
   assert.deepEqual({ ...H.selection }, { kind: 'passage', id: 'r:2026-12-03-refunds.md', label: 'The list of refunds shipped.' });
-  assert.equal(H.lib.chipText(H.selection), '[passage r:2026-12-03-refunds.md "The list of refunds shipped."]', 'the chat can send it');
+  assert.equal(H.lib.chipText(H.selection), '[passage hub report 2026-12-03-refunds.md /state/projects/shop/reports/2026-12-03-refunds.md "The list of refunds shipped."]', 'a report passage names the report and its full path');
+  const long = 'word '.repeat(100);
+  assert.equal(H.lib.chipText({ kind: 'passage', id: 'd:guide.md', label: long }), `[passage docs/guide.md "${long.trim().slice(0, 300)}"]`, 'a doc passage names its path in the project and carries up to 300 characters');
+  const ref = H.lib.chipText({ kind: 'passage', id: 'r:2026-12-03-refunds.md', label: long });
+  assert.ok(ref.length <= 400, 'within what the chat accepts for one reference');
 });
 
 test('an HTML report opens in a sandboxed frame without same-origin; Add to message says why it is off', async () => {
@@ -288,7 +368,8 @@ test('an HTML report opens in a sandboxed frame without same-origin; Add to mess
   const frame = all(col).find((x) => x.tagName === 'IFRAME');
   assert.ok(frame, 'the report is in a frame');
   assert.equal(frame.getAttribute('sandbox'), 'allow-scripts');
-  assert.equal(frame.src, '/hub/api/projects/shop/documents/r%3A2026-12-02-morning-review.html?token=tok');
+  assert.equal(frame.src, '/hub/api/projects/shop/documents/r%3A2026-12-02-morning-review.html?key=abc123', 'opened by its own key, never the token');
+  assert.match(textOf(col), /This report runs in a sealed frame: it cannot reach the hub, and a link it follows opens inside the frame\./);
   const add = buttons(col, 'Add to message')[0];
   assert.equal(add.disabled, true);
   assert.match(textOf(col), /Passages can be added from Markdown documents only/);
@@ -308,4 +389,12 @@ test('Details lists the documents about the selected goal, step or card', async 
   const card = sections.item.map((fn) => fn('r:GET /api/orders')).filter(Boolean);
   assert.equal(card.length, 1, 'a card a document is about lists it');
   assert.deepEqual(sections.item.map((fn) => fn('n:something-else')).filter(Boolean), []);
+});
+
+test('the session is told both passage forms: a project doc by its path, a hub report by its full path', async () => {
+  const { ENGINES } = await import(path.join(REPO, 'hub', 'lib', 'engines.mjs'));
+  const args = ENGINES['claude-code'].args({ sessionId: 'x', first: true, clone: '/clone' });
+  const words = args[args.indexOf('--append-system-prompt') + 1];
+  assert.match(words, /\[passage docs\/<path> "\.\.\."\]/);
+  assert.match(words, /\[passage hub report <file> <full path> "\.\.\."\]/);
 });

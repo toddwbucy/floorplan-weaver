@@ -29,6 +29,10 @@ const SERVE_CAP = 5 * 1024 * 1024; // a document larger than this is not served
 const MAX_DEPTH = 8; // folders under docs/
 const SUMMARY_CAP = 240;
 const ABOUT_MAX = 50;
+const MAX_ENTRIES = 5000; // files and folders the docs walk looks at in one pass
+const LINE_CAP = 2000; // a Markdown line is looked at this far for a heading or a summary
+const HEAD_CAP = 64 * 1024; // a Markdown header and an HTML page's meta tags and title are looked for this far in
+const MD_SCAN = 3 * TEXT_CAP; // Markdown read for its plain text
 
 /**
  * inside(dir, file) -> whether file is dir itself or below it (both real paths).
@@ -61,12 +65,21 @@ export function resolveDocument({ reportsDir, root }, id) {
     if (typeof root !== 'string' || !root || !rest.endsWith('.md') || rest.includes('\\')) return null;
     const parts = rest.split('/');
     if (parts.some((s) => !s || s === '.' || s === '..')) return null;
-    const dir = realOrNull(path.join(root, 'docs'));
-    const file = realOrNull(path.join(root, 'docs', ...parts));
+    const dir = docsDir(root);
+    const file = dir ? realOrNull(path.join(root, 'docs', ...parts)) : null;
     if (!dir || !file || !inside(dir, file) || !isFile(file)) return null;
     return { file, kind: 'md', source: 'docs', name: 'docs/' + rest };
   }
   return null;
+}
+/**
+ * The real path of <root>/docs/, or null when there is none or it lies outside the project's own real path.
+ * @param {string} root
+ * @returns {string | null}
+ */
+function docsDir(root) {
+  const real = realOrNull(root), dir = realOrNull(path.join(root, 'docs'));
+  return real && dir && inside(real, dir) ? dir : null;
 }
 /** @param {string} file */
 const isFile = (file) => { try { return fs.statSync(file).isFile(); } catch { return false; } };
@@ -99,19 +112,32 @@ function readHead(file) {
 }
 
 // ---------- reading a header ----------
+// Every pattern here is bounded or anchored to a short line, and HTML is read by a scan that moves only forward,
+// so a hostile file (a megabyte of "[" or "<script") is read in about the time it takes to read it once.
 /**
  * A date as YYYY-MM-DD when it is a real one (a moment keeps its day), else null.
  * @param {unknown} v
  * @returns {string | null}
  */
 function dayOf(v) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v ?? '').trim());
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v ?? '').trim().slice(0, 40));
   if (!m) return null;
   const t = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
   return t.toISOString().slice(0, 10) === `${m[1]}-${m[2]}-${m[3]}` ? `${m[1]}-${m[2]}-${m[3]}` : null;
 }
 /** @param {string} v */
-const unquote = (v) => v.trim().replace(/^(["'])(.*)\1$/, '$2').trim();
+const unquote = (v) => {
+  const t = v.trim();
+  return t.length >= 2 && (t[0] === '"' || t[0] === "'") && t[t.length - 1] === t[0] ? t.slice(1, -1).trim() : t;
+};
+/**
+ * s without the characters of chars at its end (a loop, so a long run costs one pass).
+ * @param {string} s
+ * @param {string} chars
+ */
+const trimEndOf = (s, chars) => { let e = s.length; while (e > 0 && chars.includes(s[e - 1])) e--; return s.slice(0, e); };
+/** @param {string} s */
+const capLine = (s) => (s.length > LINE_CAP ? s.slice(0, LINE_CAP) : s);
 /**
  * about: "g1, s1, GET /api/orders" (or "[g1, s1]") -> ['g1', 's1', 'GET /api/orders'].
  * @param {unknown} v
@@ -119,7 +145,8 @@ const unquote = (v) => v.trim().replace(/^(["'])(.*)\1$/, '$2').trim();
  */
 function aboutOf(v) {
   if (typeof v !== 'string') return [];
-  const inner = v.trim().replace(/^\[(.*)\]$/, '$1');
+  let inner = v.trim().slice(0, 20000);
+  if (inner.startsWith('[') && inner.endsWith(']')) inner = inner.slice(1, -1);
   /** @type {string[]} */
   const out = [];
   for (const part of inner.split(',')) {
@@ -132,59 +159,114 @@ function aboutOf(v) {
 /** @param {string} s */
 const oneLine = (s) => s.replace(/\s+/g, ' ').trim();
 /** @param {string} s */
-const short = (s) => { const t = oneLine(s); return t.length > SUMMARY_CAP ? t.slice(0, SUMMARY_CAP - 3).trimEnd() + '...' : t; };
+const short = (s) => { const t = oneLine(s.slice(0, 4 * SUMMARY_CAP)); return t.length > SUMMARY_CAP ? t.slice(0, SUMMARY_CAP - 3).trimEnd() + '...' : t; };
 
 /**
- * splitHeader(markdown) -> { fields, body }: a leading --- block's key: value lines, and the rest.
+ * splitHeader(markdown) -> { fields, body }: a leading --- block's key: value lines (looked for in the first 64 KB),
+ * and the rest.
  * @param {string} text
  * @returns {{ fields: Record<string, string>, body: string }}
  */
 export function splitHeader(text) {
   /** @type {Record<string, string>} */
   const fields = Object.create(null);
-  const m = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+  const m = /^---[ \t]{0,40}\r?\n([\s\S]*?)\r?\n---[ \t]{0,40}(?:\r?\n|$)/.exec(text.slice(0, HEAD_CAP));
   if (!m) return { fields, body: text };
   for (const line of m[1].split(/\r?\n/)) {
-    const kv = /^([A-Za-z][\w-]*)\s*:\s*(.*)$/.exec(line);
+    const kv = /^([A-Za-z][\w-]{0,60})[ \t]{0,40}:[ \t]*(.*)$/.exec(line);
     if (kv) fields[kv[1].toLowerCase()] = kv[2];
   }
   return { fields, body: text.slice(m[0].length) };
 }
 
 /**
- * Markdown as plain words: no markers, links as their words, code kept as written.
+ * Markdown as plain words: no markers, links as their words, code kept as written. Bounded patterns only.
  * @param {string} s
  */
 const mdPlain = (s) => oneLine(s
-  .replace(/^```.*$/gm, ' ')
-  .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-  .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-  .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, '')
+  .replace(/^[ \t]{0,3}(?:```|~~~)[^\n]*$/gm, ' ')
+  .replace(/!\[([^\]\n]{0,500})\]\([^)\n]{0,2000}\)/g, '$1')
+  .replace(/\[([^\]\n]{1,500})\]\([^)\n]{0,2000}\)/g, '$1')
+  .replace(/^[ \t]{0,3}(?:#{1,6}|>|[-*+]|\d{1,9}\.)[ \t]+/gm, '')
   .replace(/[*_`|]+/g, ' '));
 
 /** @type {Record<string, string>} */
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" };
 /** @param {string} s */
-const decode = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z0-9]+);/gi, (all, e) => {
+const decode = (s) => s.replace(/&(#x[0-9a-f]{1,8}|#\d{1,9}|[a-z0-9]{1,32});/gi, (all, e) => {
   const lower = e.toLowerCase();
   if (lower.startsWith('#x')) { const n = parseInt(lower.slice(2), 16); return n > 0 && n < 0x110000 ? String.fromCodePoint(n) : all; }
   if (lower.startsWith('#')) { const n = parseInt(lower.slice(1), 10); return n > 0 && n < 0x110000 ? String.fromCodePoint(n) : all; }
   return ENTITIES[lower] ?? all;
 });
-/** HTML as plain words: no scripts, styles or tags. @param {string} s */
-const htmlPlain = (s) => oneLine(decode(s
-  .replace(/<!--[\s\S]*?-->/g, ' ')
-  .replace(/<(script|style|template|noscript)\b[\s\S]*?<\/\1\s*>/gi, ' ')
-  .replace(/<[^>]*>/g, ' ')));
+/** A-Z lowered and nothing else, so every index in the copy is the same as in the text. @param {string} s */
+const asciiLower = (s) => s.replace(/[A-Z]+/g, (c) => c.toLowerCase());
+const SKIP_TAGS = ['script', 'style', 'template', 'noscript', 'head'];
 /**
- * An HTML tag's attributes, names in lower case.
+ * HTML as plain words: no comments, scripts, styles, head or tags. One forward scan: a tag, comment or block left
+ * open ends the text there.
+ * @param {string} s
+ */
+function htmlPlain(s) {
+  const lower = asciiLower(s);
+  /** @type {string[]} */
+  const out = [];
+  let i = 0;
+  while (i < s.length) {
+    const lt = s.indexOf('<', i);
+    if (lt < 0) { out.push(s.slice(i)); break; }
+    out.push(s.slice(i, lt), ' ');
+    if (lower.startsWith('<!--', lt)) { const end = lower.indexOf('-->', lt + 4); if (end < 0) break; i = end + 3; continue; }
+    const gt = s.indexOf('>', lt + 1);
+    if (gt < 0) break;
+    const name = /^<([a-z][a-z0-9-]{0,30})/.exec(lower.slice(lt, lt + 33));
+    if (name && SKIP_TAGS.includes(name[1])) {
+      const close = lower.indexOf('</' + name[1], gt + 1);
+      const closeEnd = close < 0 ? -1 : s.indexOf('>', close);
+      if (closeEnd < 0) break;
+      i = closeEnd + 1;
+      continue;
+    }
+    i = gt + 1;
+  }
+  return oneLine(decode(out.join('')));
+}
+/**
+ * The first <tag ...> at or after from, as { open, start }: where it begins and where its content starts; or null.
+ * @param {string} lower
+ * @param {string} tag
+ * @param {number} [from]
+ * @returns {{ open: number, start: number } | null}
+ */
+function findTag(lower, tag, from = 0) {
+  let at = lower.indexOf('<' + tag, from);
+  while (at >= 0 && /[a-z0-9:-]/.test(lower[at + tag.length + 1] || '')) at = lower.indexOf('<' + tag, at + 1);
+  if (at < 0) return null;
+  const gt = lower.indexOf('>', at);
+  return gt < 0 ? null : { open: at, start: gt + 1 };
+}
+/**
+ * The content of the first <tag>...</tag> at or after from, or null.
+ * @param {string} s
+ * @param {string} lower
+ * @param {string} tag
+ * @param {number} [from]
+ */
+function contentOf(s, lower, tag, from = 0) {
+  const found = findTag(lower, tag, from);
+  if (!found) return null;
+  const close = lower.indexOf('</' + tag, found.start);
+  return close < 0 ? null : s.slice(found.start, close);
+}
+/**
+ * An HTML tag's attributes, names in lower case (the tag is at most 2000 characters).
  * @param {string} tag
  * @returns {Record<string, string>}
  */
 function attrsOf(tag) {
   /** @type {Record<string, string>} */
   const out = Object.create(null);
-  for (const m of tag.matchAll(/([A-Za-z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g)) out[m[1].toLowerCase()] = decode(m[2] ?? m[3] ?? m[4] ?? '');
+  for (const m of tag.matchAll(/([A-Za-z_:][\w:.-]{0,60})[ \t\r\n]{0,20}=[ \t\r\n]{0,20}(?:"([^"]{0,2000})"|'([^']{0,2000})'|([^\s"'>]{1,2000}))/g)) out[m[1].toLowerCase()] = decode(m[2] ?? m[3] ?? m[4] ?? '');
   return out;
 }
 /** @param {string} name */
@@ -203,33 +285,41 @@ export function parseDocument(text, kind, name) {
   const nameDate = dayOf(base);
   if (kind === 'md') {
     const { fields, body } = splitHeader(text);
-    const heading = /^#[ \t]+(.+?)[ \t#]*$/m.exec(body);
-    const title = oneLine(unquote(fields.title || '')) || (heading ? mdPlain(heading[1]) : '') || bare(base);
-    let summary = unquote(fields.summary || '');
-    if (!summary) {
-      let fenced = false;
-      for (const line of body.split(/\r?\n/)) {
-        if (/^\s*```/.test(line)) { fenced = !fenced; continue; }
-        if (fenced || !line.trim() || /^\s*(#|<!--|\||---)/.test(line)) continue;
-        summary = mdPlain(line);
-        if (summary) break;
-      }
+    let heading = '', summary = unquote(fields.summary || '');
+    let fenced = false;
+    for (const raw of body.split('\n')) {
+      if (heading && summary) break;
+      const line = capLine(raw);
+      if (/^[ \t]{0,3}(?:```|~~~)/.test(line)) { fenced = !fenced; continue; }
+      if (fenced || !line.trim()) continue;
+      if (!heading && (line.startsWith('# ') || line.startsWith('#\t'))) { heading = mdPlain(trimEndOf(line.slice(2).trim(), ' \t#')); continue; }
+      if (!summary && !/^[ \t]{0,40}(?:#|<!--|\||---)/.test(line)) summary = mdPlain(line);
     }
-    return { title: short(title), date: dayOf(fields.date) || nameDate, about: aboutOf(fields.about), summary: short(summary), text: mdPlain(body).slice(0, TEXT_CAP) };
+    const title = oneLine(unquote(fields.title || '')) || heading || bare(base);
+    return { title: short(title), date: dayOf(fields.date) || nameDate, about: aboutOf(fields.about), summary: short(summary), text: mdPlain(body.slice(0, MD_SCAN)).slice(0, TEXT_CAP) };
   }
+  const head = text.slice(0, HEAD_CAP);
+  const headLower = asciiLower(head);
   /** @type {Record<string, string>} */
   const meta = Object.create(null);
-  for (const m of text.matchAll(/<meta\b[^>]*>/gi)) {
-    const a = attrsOf(m[0]);
-    if (a.name && a.content !== undefined) meta[a.name.toLowerCase()] = a.content;
+  for (let at = 0; ;) {
+    const found = findTag(headLower, 'meta', at);
+    if (!found) break;
+    if (found.start - found.open <= 2000) {
+      const a = attrsOf(head.slice(found.open, found.start));
+      if (a.name && a.content !== undefined) meta[a.name.toLowerCase()] = a.content;
+    }
+    at = found.start;
   }
-  const t = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(text);
-  const h1 = /<h1\b[^>]*>([\s\S]*?)<\/h1\s*>/i.exec(text);
-  const title = (t ? htmlPlain(t[1]) : '') || (h1 ? htmlPlain(h1[1]) : '') || bare(base);
-  const bodyMatch = /<body\b[^>]*>([\s\S]*)$/i.exec(text);
-  const plain = htmlPlain(bodyMatch ? bodyMatch[1] : text.replace(/<head\b[\s\S]*?<\/head\s*>/i, ' '));
-  const p = /<p\b[^>]*>([\s\S]*?)<\/p\s*>/i.exec(bodyMatch ? bodyMatch[1] : text);
-  const summary = meta['hub:summary'] || meta.description || (p ? htmlPlain(p[1]) : '') || plain;
+  const lower = asciiLower(text);
+  const t = contentOf(head, headLower, 'title');
+  const bodyTag = findTag(lower, 'body');
+  const from = bodyTag ? bodyTag.start : 0;
+  const h1 = contentOf(text, lower, 'h1', from);
+  const title = (t !== null ? htmlPlain(t) : '') || (h1 !== null ? htmlPlain(h1) : '') || bare(base);
+  const plain = htmlPlain(bodyTag ? text.slice(from) : text);
+  const p = contentOf(text, lower, 'p', from);
+  const summary = meta['hub:summary'] || meta.description || (p !== null ? htmlPlain(p.slice(0, 20000)) : '') || plain;
   return { title: short(title), date: dayOf(meta['hub:date']) || nameDate, about: aboutOf(meta['hub:about']), summary: short(summary), text: plain.slice(0, TEXT_CAP) };
 }
 
@@ -262,22 +352,25 @@ function docFor(id, found) {
 
 /**
  * The paths of the Markdown files under docs/, relative to it with forward slashes. Hidden folders and
- * node_modules are skipped; folders reached through a link are not followed.
+ * node_modules are skipped; folders reached through a link are not followed; at most MAX_ENTRIES files and
+ * folders are looked at (seen.n counts them).
  * @param {string} dir
  * @param {string} rel
  * @param {number} depth
  * @param {string[]} out
+ * @param {{ n: number }} seen
  * @returns {string[]}
  */
-function walkDocs(dir, rel, depth, out) {
+function walkDocs(dir, rel, depth, out, seen) {
   let entries;
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
   entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   for (const e of entries) {
-    if (out.length >= MAX_DOCS) break;
+    if (out.length >= MAX_DOCS || seen.n >= MAX_ENTRIES) break;
+    seen.n++;
     if (e.name.startsWith('.') || e.name === 'node_modules') continue;
     const r = rel ? `${rel}/${e.name}` : e.name;
-    if (e.isDirectory()) { if (depth < MAX_DEPTH) walkDocs(path.join(dir, e.name), r, depth + 1, out); continue; }
+    if (e.isDirectory()) { if (depth < MAX_DEPTH) walkDocs(path.join(dir, e.name), r, depth + 1, out, seen); continue; }
     if ((e.isFile() || e.isSymbolicLink()) && e.name.endsWith('.md')) out.push(r);
   }
   return out;
@@ -306,14 +399,24 @@ export function indexDocuments({ reportsDir, root }) {
     try { names = fs.readdirSync(reportsDir); } catch { names = []; }
     for (const name of names.sort()) if (REPORT_NAME.test(name)) add('r:' + name);
   }
-  if (typeof root === 'string' && root) {
-    for (const rel of walkDocs(path.join(root, 'docs'), '', 0, [])) add('d:' + rel);
-  }
+  const dir = typeof root === 'string' && root ? docsDir(root) : null;
+  if (dir) for (const rel of walkDocs(dir, '', 0, [], { n: 0 })) add('d:' + rel);
   return docs.sort((a, b) => {
     if (a.date !== b.date) return a.date === null ? 1 : b.date === null ? -1 : a.date < b.date ? 1 : -1;
     if (a.source !== b.source) return a.source === 'report' ? -1 : 1;
     return a.title.localeCompare(b.title) || (a.id < b.id ? -1 : 1);
   });
+}
+
+/**
+ * documentFor(where, id) -> the document as indexed (from the cache when the file has not changed), or null.
+ * @param {{ reportsDir: string | null, root: string | null }} where
+ * @param {unknown} id
+ * @returns {Doc | null}
+ */
+export function documentFor(where, id) {
+  const found = resolveDocument(where, id);
+  return found && typeof id === 'string' ? docFor(id, found) : null;
 }
 
 /**

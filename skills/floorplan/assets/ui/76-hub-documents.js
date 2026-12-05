@@ -12,6 +12,7 @@
 (() => {
   /** @typedef {import('../../../../hub/types.js').Payload} Payload */
   /** @typedef {import('../../../../hub/types.js').DocMeta} DocMeta */
+  /** @typedef {import('../../../../hub/types.js').DocListed} DocListed */
   /** @typedef {import('../../../../hub/types.js').DocumentsAnswer} DocumentsAnswer */
   /** @typedef {import('../../../../hub/types.js').MarkdownDocAnswer} MarkdownDocAnswer */
   /** @typedef {import('../../../../hub/types.js').PanelSection} PanelSection */
@@ -49,6 +50,13 @@
     });
   }
   L.searchDocs = searchDocs;
+  // a listed document as the session reads it in a passage chip: a project doc by its path in the project, a
+  // report by the words "hub report", its file name and its full path
+  L.docRef = (id) => {
+    const d = docs.find((x) => x.id === id);
+    if (!d) return null;
+    return d.source === 'report' ? `hub report ${d.file} ${d.path || d.file}` : String(d.path || d.file);
+  };
   /**
    * Newest first: by date (a document with none after those with one), reports before the project's own docs on
    * the same day, then by title.
@@ -116,11 +124,13 @@
   view.hidden = true;
   const head = make('div');
   const scroll = make('div', 'hub-scroll');
-  view.append(head, scroll);
+  const sealed = make('p', 'hub-dnote', 'This report runs in a sealed frame: it cannot reach the hub, and a link it follows opens inside the frame.');
+  sealed.hidden = true;
+  view.append(head, scroll, sealed);
   root.append(find, note, listEl, view);
   body.replaceChildren(root);
 
-  /** @type {DocMeta[]} */
+  /** @type {DocListed[]} */
   let docs = [];
   let docsKey = '';
   /** @type {Map<string, string>} */
@@ -323,8 +333,16 @@
         out.appendChild(make('pre', '', code.join('\n')));
         continue;
       }
-      const hd = /^\s{0,3}(#{1,6})\s+(.*?)[\s#]*$/.exec(line);
-      if (hd) { flush(); out.appendChild(make(HEADINGS[hd[1].length - 1], '', hd[2])); continue; }
+      // a heading: up to three spaces, one to six #, a space, the words (trailing spaces and # dropped by a loop)
+      const hd = /^[ \t]{0,3}(#{1,6})[ \t]/.exec(line);
+      if (hd) {
+        flush();
+        let words = line.slice(hd[0].length).trim(), end = words.length;
+        while (end > 0 && (words[end - 1] === '#' || words[end - 1] === ' ' || words[end - 1] === '\t')) end--;
+        words = words.slice(0, end);
+        out.appendChild(make(HEADINGS[hd[1].length - 1], '', words));
+        continue;
+      }
       para.push(line);
     }
     flush();
@@ -347,16 +365,19 @@
     drawHead(doc);
     if (doc.kind === 'html') {
       // its own page, from the hub, with its scripts but no same-origin: it cannot reach the hub or this page
+      // opened by its own key, which opens nothing else: never the hub's token in an address the report can read
       const frame = make('iframe');
       frame.setAttribute('sandbox', 'allow-scripts');
       frame.setAttribute('title', doc.title);
-      frame.src = docUrl(id) + '?token=' + encodeURIComponent(HUB.token);
+      frame.src = docUrl(id) + '?key=' + encodeURIComponent(String(doc.key || ''));
       scroll.classList.add('hub-framed');
       scroll.replaceChildren(frame);
+      sealed.hidden = false;
       updateAdd();
       return;
     }
     scroll.classList.remove('hub-framed');
+    sealed.hidden = true;
     scroll.replaceChildren(make('p', 'hub-dnote', 'Reading the document...'));
     let problem = '';
     try {
@@ -383,6 +404,7 @@
     prose = null;
     picked = '';
     view.hidden = true;
+    sealed.hidden = true;
     root.classList.remove('hub-reading');
     scroll.replaceChildren();
     drawList();

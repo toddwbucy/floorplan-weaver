@@ -352,7 +352,7 @@ export interface Payload {
   /** The default range, the 14 days ending today; other ranges come from the strip route. */
   strip: Strip;
   /** The project's reports and its own docs, newest first, without their text (the documents route has it). */
-  documents: DocMeta[];
+  documents: DocListed[];
   /** Each map reference the plan and its drafts name, as the map's card id, or null when nothing on the map has it. */
   mapIds: Record<string, string | null>;
 }
@@ -375,6 +375,13 @@ export interface DocMeta {
   about: string[];
   summary: string;
   kind: 'md' | 'html';
+}
+/** A document as the payload lists it: also the key that opens it in the page's frame and the path the session opens. */
+export interface DocListed extends DocMeta {
+  /** HMAC-SHA256 of the project and the id under a key the hub makes at each start, as hex. Opens only this document. */
+  key: string;
+  /** docs/<path> in the project for one of its own docs; a report's full path. */
+  path: string;
 }
 /** A document as indexed: also its plain text, at most 20,000 characters, for search. */
 export interface Doc extends DocMeta { text: string }
@@ -678,6 +685,8 @@ export interface HubLib {
   showColumn?: (id: ColumnId) => void;
   // ui/76-hub-documents.js
   searchDocs?: <D extends DocMeta & { text?: string }>(docs: D[], query: string) => D[];
+  /** A listed document as the session reads it in a passage chip: docs/<path>, or "hub report <file> <full path>". */
+  docRef?: (id: string) => string | null;
   // ui/77-hub-chat.js
   chipText?: (sel: Partial<Selection> | null) => string | null;
 }

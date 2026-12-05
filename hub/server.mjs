@@ -26,7 +26,7 @@ import { configureMaps, forward, hasMap, graphFile, stopAll, stopAllNow } from '
 import { newProject, listFolders } from './lib/projects.mjs';
 import { openChat, chatFor, stopAllChats, stopAllChatsNow } from './lib/chat.mjs';
 import { findTranscript, follow, before } from './lib/transcript.mjs';
-import { indexDocuments, resolveDocument, readDocument, splitHeader, parseDocument, metaOf } from './lib/documents.mjs';
+import { indexDocuments, resolveDocument, documentFor, readDocument, splitHeader, metaOf } from './lib/documents.mjs';
 /** @typedef {import('node:http').IncomingMessage} IncomingMessage */
 /** @typedef {import('node:http').ServerResponse} ServerResponse */
 /** A page's event stream: chatReady once it has had the chat as it is. @typedef {ServerResponse & { chatReady?: boolean }} SseResponse */
@@ -46,6 +46,7 @@ import { indexDocuments, resolveDocument, readDocument, splitHeader, parseDocume
 /** @typedef {import('./types.js').ServerFile} ServerFile */
 /** @typedef {import('./types.js').DocumentsAnswer} DocumentsAnswer */
 /** @typedef {import('./types.js').MarkdownDocAnswer} MarkdownDocAnswer */
+/** @typedef {import('./types.js').DocListed} DocListed */
 /**
  * A project's pull requests as last read, and the read under way.
  * @typedef {{ repos: PrsHeld, running: Promise<WriteResult> | null, at: number, since: string | null, runningSince: string | null,
@@ -84,6 +85,9 @@ const PR_WISH = 60 * 60 * 1000; // pull requests are read back to the earliest d
 
 const token = crypto.randomBytes(16).toString('hex');
 const pageKey = crypto.randomBytes(16).toString('hex');
+// opens one HTML report in the page's frame, and nothing else: each listed document's key is made from it
+// (docKeyOf), so a report that sends its own address somewhere gives away only the way back to itself
+const docKey = crypto.randomBytes(32);
 configureMaps({ token, pageKey });
 
 // ---------- pages ----------
@@ -346,7 +350,7 @@ function refreshAll() {
  */
 const payloadFor = (name) => {
   const settings = settingsOf(name);
-  return computeProject(name, { map: mapFor(settings.root), prs: prsOf(name), documents: indexDocuments(docPlaces(name, settings)).map(metaOf) }, env);
+  return computeProject(name, { map: mapFor(settings.root), prs: prsOf(name), documents: listDocuments(name, settings) }, env);
 };
 
 // ---------- documents: the project's reports (in its state folder) and its own docs (<root>/docs/**/*.md) ----------
@@ -357,6 +361,36 @@ const payloadFor = (name) => {
  * @returns {{ reportsDir: string, root: string | null }}
  */
 const docPlaces = (name, settings) => ({ reportsDir: path.join(projectDir(name, env), 'reports'), root: typeof settings.root === 'string' ? settings.root : null });
+
+/**
+ * A document's key: HMAC-SHA256 of the project and the id under docKey, as hex.
+ * @param {string} name
+ * @param {string} id
+ * @returns {string}
+ */
+const docKeyOf = (name, id) => crypto.createHmac('sha256', docKey).update(name + '\n' + id).digest('hex');
+/**
+ * Whether a key given in an address is the document's own, compared in constant time.
+ * @param {string} name
+ * @param {string} id
+ * @param {string} given
+ * @returns {boolean}
+ */
+const keyFits = (name, id, given) => {
+  const want = Buffer.from(docKeyOf(name, id)), got = Buffer.from(given);
+  return got.length === want.length && crypto.timingSafeEqual(got, want);
+};
+/**
+ * The project's documents as the payload lists them: no text, and each with its key and the path the session
+ * opens (docs/<path> in the project, or a report's full path).
+ * @param {string} name
+ * @param {Settings} settings
+ * @returns {DocListed[]}
+ */
+function listDocuments(name, settings) {
+  const where = docPlaces(name, settings);
+  return indexDocuments(where).map((d) => ({ ...metaOf(d), key: docKeyOf(name, d.id), path: d.source === 'report' ? path.join(where.reportsDir, d.file) : d.file }));
+}
 
 /**
  * An HTML report as its own page, under the policy of an exported map: its own inline scripts run, it talks to
@@ -377,9 +411,10 @@ function reportPage(html) {
  * @param {ServerResponse} res
  * @param {string} name
  * @param {string | undefined} rawId
+ * @param {string | null} key the document's key from the address, when the request had no token in its header
  * @returns {void}
  */
-function documentsRoute(res, name, rawId) {
+function documentsRoute(res, name, rawId, key) {
   /** @type {Settings} */
   let settings;
   try { settings = settingsOf(name); } catch (e) { return json(res, 500, { error: messageOf(e) }); }
@@ -391,19 +426,24 @@ function documentsRoute(res, name, rawId) {
   }
   let id = null;
   try { id = decodeURIComponent(rawId); } catch { id = null; }
+  if (key !== null && (id === null || !keyFits(name, id, key))) return json(res, 403, { error: 'That key does not open this document.' });
   const found = id === null ? null : resolveDocument(where, id);
   const content = found ? readDocument(found.file) : null;
   if (!found || content === null) return json(res, 404, { error: 'There is no document by that name here, or it is too large to show.' });
   if (found.kind === 'md') {
+    // the title as indexed (read from at most the file's first megabyte, and cached), not parsed again here
+    const doc = documentFor(where, id);
     /** @type {MarkdownDocAnswer} */
-    const answer = { title: parseDocument(content, 'md', found.name).title, markdown: splitHeader(content).body };
+    const answer = { title: doc ? doc.title : found.name, markdown: splitHeader(content).body };
     return json(res, 200, answer);
   }
   const html = reportPage(content);
-  // the policy as a header too, so it covers anything the report put before the place the page's own policy goes
+  // the policy as a header too, so it covers anything the report put before the place the page's own policy goes,
+  // and seals the page (scripts, but no same-origin) even when it is opened outside the frame
   res.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
-    'Content-Security-Policy': `${policyFor(html, 'export')}; frame-ancestors 'self'`,
+    'Content-Security-Policy': `${policyFor(html, 'export')}; frame-ancestors 'self'; sandbox allow-scripts`,
+    'Referrer-Policy': 'no-referrer',
   });
   res.end(html);
 }
@@ -800,15 +840,25 @@ async function handle(req, res) {
   if (p.startsWith('/hub/api/')) {
     const m = /^\/hub\/api\/projects(?:\/([^/]+)(?:\/([a-z]+(?:\/[a-z]+)?))?)?$/.exec(p);
     const dm = /^\/hub\/api\/projects\/([^/]+)\/documents(?:\/([^/]+))?$/.exec(p);
-    // the page's event stream (EventSource sends no headers) and an HTML report in the page's frame carry the token in the address
+    // the page's event stream (EventSource sends no headers) carries the token in the address. One document
+    // (an HTML report in the page's frame) is opened by its own key in the address instead, and never by the token
+    // there; a key opens nothing else.
     const events = !!(m && m[2] === 'events');
-    const inAddress = events || !!(dm && dm[2] !== undefined);
-    const given = req.headers['x-hub-token'] || (inAddress ? url.searchParams.get('token') : null);
-    if (given !== token) return json(res, 403, { error: 'This needs the hub\'s token.' });
+    const oneDoc = !!(dm && dm[2] !== undefined);
+    const inKey = url.searchParams.get('key'), inToken = url.searchParams.get('token');
+    const header = req.headers['x-hub-token'];
+    if (oneDoc) {
+      if (inToken !== null) return json(res, 403, { error: 'A document opens with its own key, never the hub\'s token in the address.' });
+      if (header !== token && inKey === null) return json(res, 403, { error: 'This needs the hub\'s token.' });
+    } else {
+      if (inKey !== null) return json(res, 403, { error: 'A document\'s key opens only that document.' });
+      const given = header || (events ? inToken : null);
+      if (given !== token) return json(res, 403, { error: 'This needs the hub\'s token.' });
+    }
     if (dm) {
       if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });
       if (!projectExists(dm[1])) return json(res, 404, { error: noProject(dm[1]) });
-      return documentsRoute(res, dm[1], dm[2]);
+      return documentsRoute(res, dm[1], dm[2], oneDoc && header !== token ? inKey : null);
     }
     if (p === '/hub/api/folders') {
       if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });

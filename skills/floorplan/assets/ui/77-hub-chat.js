@@ -37,8 +37,11 @@
    * @param {number} n
    */
   const words = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().replace(/"/g, "'").slice(0, n);
+  const MAX_REF = 400; // the longest reference the hub's chat takes (hub/lib/chat.mjs)
+  const PASSAGE = 300; // the most of a passage a chip carries
   /**
-   * chipText(sel) -> '[goal g2 "Plan on the map"]', '[pr <repo>#<n>]', ..., or null for a kind the session does not know.
+   * chipText(sel) -> '[goal g2 "Plan on the map"]', '[pr <repo>#<n>]', '[passage docs/spec.md "..."]', ..., or null for a
+   * kind the session does not know.
    * @param {Partial<Selection> | null} sel
    * @returns {string | null}
    */
@@ -49,7 +52,13 @@
     switch (sel.kind) {
       case 'goal': case 'step': case 'card': return `[${sel.kind} ${id} "${words(sel.label ?? id, 200)}"]`;
       case 'pr': return `[pr ${id}]`;
-      case 'passage': return `[passage ${id} "${words(sel.label, 80)}"]`;
+      case 'passage': {
+        // a path the session can open (ui/76's docRef), and as much of the passage as fits in one reference
+        const ref = String((L.docRef && L.docRef(id)) || id).replace(/\s+/g, ' ').trim();
+        let head = `[passage ${ref} "`;
+        if (head.length + 2 + 40 > MAX_REF) head = `[passage ${id} "`;
+        return `${head}${words(sel.label, Math.max(0, Math.min(PASSAGE, MAX_REF - head.length - 2)))}"]`;
+      }
       default: return null;
     }
   }

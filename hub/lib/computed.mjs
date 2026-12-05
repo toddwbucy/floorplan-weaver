@@ -23,7 +23,7 @@ import { repoNames, stacks as stacksOf, sameRepo, DEFAULT_BRANCH } from './githu
 /** @typedef {import('../types.js').StripEvent} StripEvent */
 /** @typedef {import('../types.js').Question} Question */
 /** @typedef {import('../types.js').MapLookup} MapLookup */
-/** @typedef {import('../types.js').DocMeta} DocMeta */
+/** @typedef {import('../types.js').DocListed} DocListed */
 /** What the strip is drawn from: a payload's pull requests, blockers, events and today. @typedef {Partial<Pick<Payload, 'today' | 'prs' | 'blockers' | 'events'>>} StripSource */
 
 const DEFAULT_ZONE = 'America/Chicago';
@@ -335,7 +335,7 @@ function mapIdsOf(plans, map, more = []) {
  * The rulings are plan.rulings. mapIds: { "<reference as the plan writes it>": "<map card id>" | null }.
  * prs (out): pullRequests() above. events: [{ kind: 'ruling'|'report', id, on: 'YYYY-MM-DD', label }], for the strip:
  * each ruling on its local day, and each report (not the project's own docs) on its date.
- * documents (in and out): the project's documents as listed (documents.mjs metaOf), newest first; what they are
+ * documents (in and out): the project's documents as listed (documents.mjs metaOf, with each one's key and path), newest first; what they are
  * about is looked up on the map too, in mapIds.
  * strip: stripRange() for the default range, the 14 days ending today (other ranges come from the hub's strip route).
  * Approvals are first { kind: 'decision', ...question, draft, diff, conflicts, problems } (problems are the changes
@@ -343,7 +343,7 @@ function mapIdsOf(plans, map, more = []) {
  * repo, number, title, url, checks, review, stackedOn: null, opened, steps, stacked: [{ number, title, url, checks,
  * review, draft, stackedOn, steps }] }.
  * @param {string} name
- * @param {{ map?: MapLookup | null, prs?: PrsHeld, documents?: DocMeta[] }} [inputs]
+ * @param {{ map?: MapLookup | null, prs?: PrsHeld, documents?: DocListed[] }} [inputs]
  * @param {Env} [env]
  * @returns {Promise<Payload>}
  */

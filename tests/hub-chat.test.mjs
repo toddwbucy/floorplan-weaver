@@ -827,8 +827,8 @@ test('chips are short plain references', async () => {
   assert.equal(chipText({ kind: 'step', id: 's3', label: 'Save a note' }), '[step s3 "Save a note"]');
   assert.equal(chipText({ kind: 'card', id: 'GET /api/orders', label: 'Orders' }), '[card GET /api/orders "Orders"]');
   assert.equal(chipText({ kind: 'pr', id: 'WeaverWeb#318', label: 'Loop page' }), '[pr WeaverWeb#318]');
-  const long = 'x'.repeat(100);
-  assert.equal(chipText({ kind: 'passage', id: 'spec.md', label: `say "hi"\n${long}` }), `[passage spec.md "${`say 'hi' ${long}`.slice(0, 80)}"]`);
+  const long = 'x'.repeat(400);
+  assert.equal(chipText({ kind: 'passage', id: 'spec.md', label: `say "hi"\n${long}` }), `[passage spec.md "${`say 'hi' ${long}`.slice(0, 300)}"]`, 'a passage of no listed document keeps its id');
   assert.equal(chipText({ kind: 'approval', id: 'q1', label: 'x' }), null, 'only the kinds the session knows');
 });
 
