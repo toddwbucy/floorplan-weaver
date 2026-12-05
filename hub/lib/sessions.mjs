@@ -69,11 +69,12 @@ export const noWindow = () => (PROGRAMS.alacritty ? null : NO_ALACRITTY);
  * openWindow(project, env, { onExit }) -> Promise<{ ok, error? }>: opens an Alacritty window running
  * `claude --resume <session id>` (with the chat's settings and the hub's instructions, engines.mjs terminalArgs)
  * in the project's folder, to go on with the same conversation in a terminal.
- * The answer waits only until Alacritty has started (or failed to); onExit() is called when the window closes.
+ * The answer waits only until Alacritty has started (or failed to); onExit(code) is called when the window closes,
+ * with Alacritty's exit code (0, or null after a signal, for a window closed as usual).
  * The caller (chat.mjs) ends its own process first: only one side drives a conversation at a time.
  * @param {string} project
  * @param {Env} [env]
- * @param {{ onExit?: () => void }} [opts]
+ * @param {{ onExit?: (code: number | null) => void }} [opts]
  * @returns {Promise<import('../types.js').WriteResult>}
  */
 export async function openWindow(project, env = process.env, { onExit } = {}) {
@@ -95,7 +96,7 @@ export async function openWindow(project, env = process.env, { onExit } = {}) {
       child.once('error', (e) => resolve(e));
     }));
     if (!failed) {
-      child.once('exit', () => { if (onExit) onExit(); });
+      child.once('exit', (code) => { if (onExit) onExit(code); });
       child.unref();
     }
   } catch (e) { failed = e instanceof Error ? e : new Error(String(e)); }

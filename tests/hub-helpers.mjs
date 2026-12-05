@@ -115,6 +115,7 @@ const shellQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
  * fake-claude-chat.mjs and fake-gh.mjs run by Node), each recording what it was given there. Returns { dir, env (the FLOORPLAN_
  * settings that point the hub at them), calls(program) -> [argv], cwds() -> [claude's working directory per start],
  * stdin() -> [each line written to claude, as written], pids() -> [claude's process id per start], hold(on) (keeps the stand-in Alacritty's window open while on),
+ * failWindow(on) (the stand-in Alacritty exits with 1 at once while on),
  * setPrs({ "owner/name": [gh's JSON items] }), setGhMode('ok'|'signed-out'|'fail'|'sleep'), cleanup() }.
  */
 export function fakePrograms() {
@@ -135,6 +136,7 @@ export function fakePrograms() {
     stdin: () => lines(path.join(dir, 'claude-stdin.log')),
     pids: () => lines(path.join(dir, 'claude-pid.log')),
     hold: (on) => { const f = path.join(dir, 'alacritty-hold'); if (on) fs.writeFileSync(f, ''); else fs.rmSync(f, { force: true }); },
+    failWindow: (on) => { const f = path.join(dir, 'alacritty-fail'); if (on) fs.writeFileSync(f, ''); else fs.rmSync(f, { force: true }); },
     setPrs: (byRepo) => fs.writeFileSync(path.join(dir, 'gh-prs.json'), JSON.stringify(byRepo)),
     setGhMode: (mode) => fs.writeFileSync(path.join(dir, 'gh-mode'), String(mode)),
     cleanup,

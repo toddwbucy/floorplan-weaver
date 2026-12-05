@@ -247,6 +247,20 @@ class Chat extends EventEmitter {
     try { this.child.stdin.write(JSON.stringify(obj) + '\n'); return true; } catch { return false; }
   }
 
+  /**
+   * writeConfirmed(obj) -> Promise<boolean>: as write, and true only once the line is in the pipe, so a process that
+   * closed its input (the write fails a moment later) is told apart from one that took the line.
+   * @param {HubLine} obj
+   * @returns {Promise<boolean>}
+   */
+  writeConfirmed(obj) {
+    const child = this.child;
+    if (!child || child.exited || !child.stdin.writable) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      try { child.stdin.write(JSON.stringify(obj) + '\n', (e) => resolve(!e)); } catch { resolve(false); }
+    });
+  }
+
   clearTimers() { for (const t of this.timers) clearTimeout(t); this.timers = []; }
 
   // ---------- the process ----------
@@ -534,13 +548,22 @@ class Chat extends EventEmitter {
     if (this.state === 'terminal') return { ok: false, error: 'The conversation is open in a terminal window. It comes back here when Claude Code ends there.' };
     if (this.handOff) return { ok: false, error: 'The conversation is moving to a terminal window when this turn ends.' };
     if (this.state === 'working' || this.state === 'asking') return { ok: false, error: 'Claude Code is still working on the last message. Wait for it, or press Stop.' };
-    if (this.child && this.child.exited) await this.child.done; // it just ended: its end is taken first
+    if (this.child && this.child.exited) {
+      await this.child.done; // it just ended: its end is taken first
+      // Continue in a terminal may have taken the conversation while the end was taken: it is not started here too
+      if (this.state === 'terminal') return { ok: false, error: 'The conversation is open in a terminal window. It comes back here when Claude Code ends there.' };
+      if (this.handOff) return { ok: false, error: 'The conversation is moving to a terminal window when this turn ends.' };
+    }
     if (!this.child) {
       const started = await this.start();
       if (!started.ok) return started;
     }
-    const sent = this.write({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, session_id: this.sessionId });
-    if (!sent) return { ok: false, error: 'Claude Code stopped before the message reached it. Send it again to start it.' };
+    const sent = await this.writeConfirmed({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, session_id: this.sessionId });
+    if (!sent) {
+      // a process that cannot hear is ended, so the next message starts Claude Code again
+      await this.end();
+      return { ok: false, error: 'Claude Code stopped before the message reached it. Send it again to start it.' };
+    }
     this.turn = [];
     this.setState('working');
     this.keep({ kind: 'message', entry: { id: `you-${++this.count}`, at: new Date().toISOString(), who: 'you', text: content } });
@@ -641,7 +664,14 @@ class Chat extends EventEmitter {
     // terminal first: from now on a message is refused, and the process's end is not a stop
     this.setState('terminal');
     await this.end();
-    const opened = await openWindow(this.project, this.env, { onExit: () => { if (this.state === 'terminal') this.setState('idle'); } });
+    const opened = await openWindow(this.project, this.env, {
+      onExit: (code) => {
+        // a window that closes at once with an error never showed the conversation: most often the hub's service
+        // has no display to open a window on
+        if (code) this.problem(`The terminal window closed at once (exit code ${code}). Check that the hub's service can open windows (DISPLAY or WAYLAND_DISPLAY).`);
+        if (this.state === 'terminal') this.setState('idle');
+      },
+    });
     if (!opened.ok) this.setState('stopped');
     return opened;
   }

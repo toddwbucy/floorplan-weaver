@@ -516,14 +516,86 @@ test('a hand-off waiting on a turn that ends in a crash leaves the chat usable',
   const c = chatOf('crashoff', p);
   await c.chat.send('hi');
   await c.idle();
+  // counted before the crashing turn: its own text is waited for, and no window may open from here on
+  const t0 = c.of('text').length;
+  const n0 = fakes.calls('alacritty').length;
   await c.chat.send('slowdie');
-  await until(() => c.of('text').length >= 2);
+  await until(() => c.of('text').length > t0);
+  assert.ok(c.of('text').length > t0, 'the crashing turn has begun');
   assert.equal((await c.chat.continueInTerminal()).waiting, true);
   await until(() => c.chat.state === 'stopped');
-  const n0 = fakes.calls('alacritty').length;
   assert.deepEqual(await c.chat.send('hello again'), { ok: true }, 'sends are not refused');
   await c.idle();
   assert.equal(fakes.calls('alacritty').length, n0, 'no window opened for the crashed turn');
+  await c.chat.stop();
+});
+
+test('a message that cannot reach Claude Code (it closed its input) is refused, not kept as sent', { skip: POSIX }, async () => {
+  const p = project('deaf');
+  const c = chatOf('deaf', p);
+  await c.chat.send('deaf');
+  await c.idle();
+  await pause(200); // it has closed its input by now
+  const said = c.of('message').filter((e) => e.entry.who === 'you').length;
+  const r = await c.chat.send('are you there?');
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.match(r.error, /stopped before the message reached it/);
+  assert.equal(c.of('message').filter((e) => e.entry.who === 'you').length, said, 'no "you" message is kept');
+  // the deaf process is ended, so the next message starts Claude Code again
+  await until(() => c.chat.state === 'stopped' || !c.chat.running);
+  const n0 = claudeStarts().length;
+  assert.deepEqual(await c.chat.send('hi'), { ok: true });
+  await c.idle();
+  assert.equal(claudeStarts().length, n0 + 1);
+  await c.chat.stop();
+});
+
+test('a send waiting on an exit that Continue in a terminal overtakes is refused, and Claude Code is not started again', { skip: POSIX }, async () => {
+  const p = project('overtake');
+  const c = chatOf('overtake', p);
+  await c.chat.send('hi');
+  await c.idle();
+  const n0 = claudeStarts().length;
+  const a0 = fakes.calls('alacritty').length;
+  process.kill(fakes.pids().at(-1), 'SIGTERM');
+  // the exit is seen at once and taken 50 ms later: the send waits on it, and the hand-off comes in meanwhile
+  for (let i = 0; i < 2000 && !(c.chat.child && c.chat.child.exited); i++) await new Promise((r) => setImmediate(r));
+  assert.ok(c.chat.child && c.chat.child.exited, 'the exit was seen');
+  const sending = c.chat.send('more');
+  await pause(5);
+  const moving = await c.chat.continueInTerminal();
+  assert.equal(moving.ok, true, JSON.stringify(moving));
+  const sent = await sending;
+  assert.equal(sent.ok, false, JSON.stringify(sent));
+  assert.match(sent.error, /terminal/);
+  await pause(300);
+  assert.equal(claudeStarts().length, n0, 'claude was not started again');
+  assert.equal(fakes.calls('alacritty').length, a0 + 1, 'one window');
+  await until(() => c.chat.state === 'idle');
+  await c.chat.stop();
+});
+
+test('a terminal window that closes at once with an error says so, and the chat is usable again', { skip: POSIX }, async () => {
+  const p = project('nowindow');
+  const c = chatOf('nowindow', p);
+  await c.chat.send('hi');
+  await c.idle();
+  fakes.failWindow(true);
+  try {
+    assert.equal((await c.chat.continueInTerminal()).ok, true);
+    await until(() => c.chat.state === 'idle' && c.of('problem').length);
+    assert.equal(c.chat.state, 'idle');
+    const problem = c.of('problem').at(-1);
+    assert.ok(problem, 'it says so');
+    assert.match(problem.text, /terminal window closed at once \(exit code 1\)/);
+    assert.match(problem.text, /DISPLAY or WAYLAND_DISPLAY/);
+  } finally { fakes.failWindow(false); }
+  // a window closed normally says nothing
+  const before = c.of('problem').length;
+  assert.equal((await c.chat.continueInTerminal()).ok, true);
+  await until(() => c.chat.state === 'idle');
+  await pause(100);
+  assert.equal(c.of('problem').length, before);
   await c.chat.stop();
 });
 

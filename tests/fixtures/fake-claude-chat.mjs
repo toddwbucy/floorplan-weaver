@@ -22,6 +22,7 @@
 //   stubborn         as hang, and ignores SIGINT and the end of its stdin too
 //   die              writes a line on stderr and exits with 3
 //   agent            a helper agent's line (parent_tool_use_id set), then a reply
+//   deaf             replies and ends the turn, then closes its stdin and stays running, hearing nothing more
 //   anything else    replies "You said: <text>" in three pieces
 import fs from 'node:fs';
 import path from 'node:path';
@@ -56,6 +57,7 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let started = false;
 let stubborn = false; // ignores SIGINT and the end of its stdin
+let deaf = false; // closed its stdin on purpose and stays running
 let interrupted = false;
 let turn = Promise.resolve();
 const waiting = new Map(); // request id -> resolve(response)
@@ -145,6 +147,14 @@ async function handle(text) {
     result(said, interrupted ? 'error_during_execution' : 'success');
     return;
   }
+  if (text === 'deaf') {
+    result(await reply('I will hear nothing more.'));
+    deaf = true;
+    setInterval(() => {}, 1000);
+    process.stdin.destroy();
+    fs.closeSync(0); // Node keeps fd 0 open after destroy; closing it is what a process that stops reading does
+    return;
+  }
   if (text === 'agent') {
     assistant('msg_agent', { type: 'text', text: 'A helper agent at work' }, 'toolu_parent');
     const said = await reply('The helper is done.');
@@ -193,4 +203,4 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     record({ type: 'user', uuid: uuid(), message: { role: 'user', content: text } });
     turn = turn.then(() => handle(text));
   }
-}).on('close', () => { if (!stubborn) process.exit(0); });
+}).on('close', () => { if (!stubborn && !deaf) process.exit(0); });
