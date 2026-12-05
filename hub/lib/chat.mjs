@@ -551,7 +551,8 @@ class Chat extends EventEmitter {
     if (this.child && this.child.exited) {
       await this.child.done; // it just ended: its end is taken first
       // Continue in a terminal may have taken the conversation while the end was taken: it is not started here too
-      if (this.state === 'terminal') return { ok: false, error: 'The conversation is open in a terminal window. It comes back here when Claude Code ends there.' };
+      // (the state is read again: the await let other calls change it)
+      if (/** @type {ChatState} */ (this.state) === 'terminal') return { ok: false, error: 'The conversation is open in a terminal window. It comes back here when Claude Code ends there.' };
       if (this.handOff) return { ok: false, error: 'The conversation is moving to a terminal window when this turn ends.' };
     }
     if (!this.child) {

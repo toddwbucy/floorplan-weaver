@@ -211,10 +211,11 @@ export async function fetchPrs(repo, { since, limit = DEFAULT_LIMIT, timeout = T
     readList(repo, ['--state', 'open', '--limit', String(limit)], timeout),
     readList(repo, ['--state', 'all', '--limit', String(limit), '--search', `updated:>=${since}`], timeout),
   ]);
-  for (const r of [open, windowed]) if (!r.ok) return r.answer;
+  if (!open.ok) return open.answer;
+  if (!windowed.ok) return windowed.answer;
   /** @type {Map<number, Pr>} */
   const byNumber = new Map();
-  for (const r of [windowed, open]) for (const p of r.items) byNumber.set(p.number, p);
+  for (const p of [...windowed.items, ...open.items]) byNumber.set(p.number, p);
   return { status: 'ok', items: [...byNumber.values()], limit, limited: open.count >= limit || windowed.count >= limit };
 }
 

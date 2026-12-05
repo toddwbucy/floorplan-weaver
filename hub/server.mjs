@@ -676,7 +676,9 @@ function enabledOf(name) {
 function historyRoute(res, name, url) {
   const id = url.searchParams.get('before');
   if (typeof id !== 'string' || !id || id.length > 200) return json(res, 400, { error: 'Say which entry the history should end before (?before=<entry id>).' });
-  if (!enabledOf(name)) return json(res, 200, /** @type {import('./types.js').HistoryAnswer} */ ({ entries: [], more: false }));
+  /** @type {import('./types.js').HistoryAnswer} */
+  const none = { entries: [], more: false };
+  if (!enabledOf(name)) return json(res, 200, none);
   const file = findTranscript(sessionIdOf(name), env);
   const entries = file ? before(file, id, HISTORY) : [];
   /** @type {import('./types.js').HistoryAnswer} */
