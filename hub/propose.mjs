@@ -39,9 +39,13 @@ const command = args.shift();
 const flags = {};
 /** @type {string[]} */
 const rest = [];
+// the flags each command takes: any other is refused, so a mistyped one never drops what it carried
+/** @type {Record<string, string[]>} */
+const FLAGS = { ask: ['question', 'recommendation', 'changes', 'changes-file', 'by'], status: ['note'], show: [] };
 for (let i = 0; i < args.length; i++) {
   if (args[i].startsWith('--')) {
     const k = args[i].slice(2);
+    if (command && Object.hasOwn(FLAGS, command) && !FLAGS[command].includes(k)) fail(`--${k} is not a flag of ${command}.\n${USAGE}`);
     if (i + 1 >= args.length) fail(`--${k} needs a value.\n${USAGE}`);
     flags[k] = args[++i];
   } else rest.push(args[i]);
@@ -62,7 +66,8 @@ function findProject() {
     if (typeof root !== 'string' || !root) continue;
     const r = real(root);
     const rel = path.relative(r, here);
-    if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) {
+    // inside: not the parent (..) or a path through it; a folder named ..draft is inside
+    if (rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel))) {
       if (!best || r.length > best.len) best = { name, len: r.length };
     }
   }

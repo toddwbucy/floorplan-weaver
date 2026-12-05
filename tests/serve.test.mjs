@@ -8,7 +8,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { shopApp, scanAndBuild, cleanup } from './helpers.mjs';
+import { shopApp, scanAndBuild, cleanup, REPO } from './helpers.mjs';
 
 let root, server, base, token;
 before(async () => {
@@ -168,4 +168,21 @@ test('the viewer and its add-ons reach the server only through API, never a bare
   const dir = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'skills', 'floorplan', 'assets');
   const files = [path.join(dir, 'viewer.html'), ...fs.readdirSync(path.join(dir, 'ui')).filter((n) => n.endsWith('.js')).map((n) => path.join(dir, 'ui', n))];
   for (const f of files) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /['"`]\/api\/|fetch\(\s*['"`]\/['"`]/, f);
+});
+
+test('a served map with no flows says so in the Flows menu, as an exported copy does', () => {
+  const html = fs.readFileSync(path.join(REPO, 'skills', 'floorplan', 'assets', 'viewer.html'), 'utf8');
+  const src = /^function renderFlowMenu\(\) \{[\s\S]*?^\}$/m.exec(html)?.[0];
+  assert.ok(src, 'viewer.html has renderFlowMenu');
+  const menu = (exported, flows) => {
+    const fm = { innerHTML: '', querySelectorAll: () => [] };
+    const esc = (s) => String(s);
+    new Function('fm', 'G', 'EXPORTED', 'h', 'hk', 'iconI', `${src}; renderFlowMenu();`)(fm, { flows }, exported, esc, esc, () => '');
+    return fm.innerHTML;
+  };
+  assert.match(menu(false, []), /No flows yet\./);
+  assert.match(menu(true, []), /No flows in this copy\./);
+  const one = [{ id: 'f1', title: 'Refund', steps: [{}, {}], description: '' }];
+  assert.doesNotMatch(menu(false, one), /No flows/);
+  assert.match(menu(false, one), /Refund/);
 });

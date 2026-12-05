@@ -139,12 +139,15 @@
   typed.addEventListener('input', refreshMake);
   make.addEventListener('click', makeProject);
 
+  // the rows are drawn again only when the list changed, so a poll never takes the keyboard's place away
+  let shown = null;
   async function load() {
     try {
       const r = await fetch('/hub/api/projects', { headers: { 'x-hub-token': HUB.token } });
       if (!r.ok) throw new Error(String(r.status));
       const projects = await r.json();
-      list.replaceChildren(...projects.map(row));
+      const key = JSON.stringify(projects);
+      if (key !== shown) { shown = key; list.replaceChildren(...projects.map(row)); }
       status.textContent = projects.length ? '' : 'No projects yet.';
       status.hidden = !!projects.length;
     } catch {

@@ -371,3 +371,14 @@ test('when the events stream closes, the page says so in plain words', async () 
   es.emit('plan', PAYLOAD);
   assert.ok(line.hidden);
 });
+
+test('on a laptop the Fold buttons that would do nothing are hidden; Details keeps its own', async () => {
+  const folds = (win) => Object.fromEntries(all(win.document.body).filter((e) => e.tagName === 'BUTTON' && e.textContent === 'Fold').map((b) => [b.getAttribute('aria-label'), b.hidden]));
+  const laptop = page({ width: 2000 });
+  await tick();
+  assert.ok(laptop.win.document.body.classList.contains('hub-laptop'));
+  assert.deepEqual(folds(laptop.win), { 'Fold Goals': true, 'Fold Approvals': true, 'Fold Details': false, 'Fold Document': true });
+  const wide = page();
+  await tick();
+  assert.deepEqual(folds(wide.win), { 'Fold Goals': false, 'Fold Approvals': false, 'Fold Details': false, 'Fold Document': false });
+});

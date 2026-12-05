@@ -183,11 +183,11 @@ export function element(tag) {
  * Runs files from skills/floorplan/assets/ui/ in a node:vm context with a minimal window and document, and
  * window.Floorplan stubbed with the hooks the hub's add-ons use. `hub` becomes window.FLOORPLAN_HUB (null
  * leaves it out); `payload` is what a fetch of the project's payload answers; `floorplan` adds or replaces hooks;
- * `storage` ({ key: string }) is what localStorage holds when the page opens.
+ * `storage` ({ key: string }) is what localStorage holds when the page opens; `width` is the window's (5120 unless given).
  * Returns window: window.__fetches records every fetch, window.__events every EventSource,
  * window.Floorplan.__listeners every on(event, fn).
  */
-export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetch: answer, storage = {} } = {}) {
+export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetch: answer, storage = {}, width = 5120 } = {}) {
   const store = new Map(Object.entries(storage).map(([k, v]) => ['ls:' + k, String(v)]));
   const fetches = [];
   const events = [];
@@ -233,7 +233,7 @@ export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetc
       removeItem: (k) => store.delete('ls:' + k),
     },
     fetch: async (url, opts = {}) => { fetches.push({ url: String(url), ...opts }); return respond(String(url), opts); },
-    EventSource, innerWidth: 5120, innerHeight: 1440, devicePixelRatio: 1,
+    EventSource, innerWidth: width, innerHeight: 1440, devicePixelRatio: 1,
     addEventListener: () => {}, removeEventListener: () => {},
     matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
     requestAnimationFrame: (fn) => setTimeout(fn, 0), cancelAnimationFrame: (t) => clearTimeout(t),

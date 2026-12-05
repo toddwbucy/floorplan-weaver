@@ -176,3 +176,32 @@ test('the deepest project root wins', async () => {
     assert.match(r.stdout, /Project: inner/);
   }, { projects: [{ name: 'outer', root }, { name: 'inner', root: path.join(root, 'shop-api') }] });
 });
+
+test('a flag the command does not take is refused with the usage, and nothing is proposed', async () => {
+  await withHub(async (hub) => {
+    for (const args of [
+      ['ask', '--question', 'Q', '--recommendation', 'R', '--changesfile', 'x.json'],
+      ['status', 's1', 'in work', '--question', 'Q'],
+      ['show', '--note', 'x'],
+    ]) {
+      const r = propose(hub, root, ...args);
+      assert.notEqual(r.status, 0, args.join(' '));
+      assert.match(r.stderr, /is not a flag/, args.join(' '));
+      assert.match(r.stderr, /Usage:/);
+    }
+    const payload = await (await hub.get('/hub/api/projects/shop')).json();
+    assert.equal(payload.approvals.length, 0, 'nothing was proposed');
+  }, { projects: projects() });
+});
+
+test('a folder whose name starts with two dots is inside the project', async () => {
+  const inner = path.join(root, '..draft');
+  fs.mkdirSync(inner, { recursive: true });
+  try {
+    await withHub(async (hub) => {
+      const r = propose(hub, inner, 'show');
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /Project: shop/);
+    }, { projects: projects() });
+  } finally { fs.rmSync(inner, { recursive: true, force: true }); }
+});

@@ -196,7 +196,7 @@ test('a new project: only a folder inside the projects folder, from the page; Cl
 
 // ---------- the front page ----------
 
-/** Runs the front page's own script in a stub page whose fetch is answer(url, opts). Returns { byId, fetches, location }. */
+/** Runs the front page's own script in a stub page whose fetch is answer(url, opts). Returns { byId, fetches, location, poll() }. */
 async function frontPage(html, answer) {
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
   const byId = {};
@@ -207,13 +207,15 @@ async function frontPage(html, answer) {
   const window = {
     document: { createElement: element, getElementById: (id) => byId[id] || null, hidden: false },
     fetch: async (url, opts = {}) => { fetches.push({ url, ...opts }); return answer(url, opts); },
-    location, setInterval: () => 0, setTimeout, console, JSON, encodeURIComponent, String, Error,
+    location, setInterval: (fn) => { polls.push(fn); return 0; }, setTimeout, console, JSON, encodeURIComponent, String, Error,
   };
+  const polls = [];
   window.window = window;
   const context = vm.createContext(window);
   for (const s of scripts) vm.runInContext(s, context);
   await new Promise((r) => setTimeout(r, 20));
-  return { byId, fetches, location };
+  const poll = async () => { for (const fn of polls) fn(); await new Promise((r) => setTimeout(r, 20)); };
+  return { byId, fetches, location, poll };
 }
 const reply = (status, value) => ({ ok: status < 300, status, json: async () => value });
 
@@ -285,5 +287,20 @@ test('the front page says why a new project was refused', async () => {
     assert.equal(page.byId['new-problem'].textContent, 'Only a folder inside /r can become a project.');
     assert.equal(page.location.href, '/');
     assert.equal(page.byId['new-make'].disabled, false);
+  });
+});
+
+test('the front page\'s poll leaves the rows (and the keyboard\'s place in them) alone while nothing changed', async () => {
+  await withHub(async (hub) => {
+    const html = await (await fetch(hub.url + '/')).text();
+    let waiting = 0;
+    const page = await frontPage(html, (url) => (url === '/hub/api/projects' ? reply(200, [{ name: 'shop', root: '/r/shop', waiting, session: 'off', map: true }]) : reply(404, {})));
+    const first = page.byId.projects.children[0];
+    await page.poll();
+    assert.equal(page.byId.projects.children[0], first, 'the same row, so a focused link keeps its focus');
+    waiting = 1;
+    await page.poll();
+    assert.notEqual(page.byId.projects.children[0], first);
+    assert.equal(page.byId.projects.children[0].children[2].textContent, '1 waiting');
   });
 });

@@ -378,7 +378,8 @@
     const items = all.filter((a) => a && typeof a === 'object' && Object.prototype.hasOwnProperty.call(BUILDERS, a.kind) && !approved.has(a.id));
     // a fresh payload that changes nothing here keeps the column as it is (and a note being typed)
     const key = JSON.stringify([items, p && p.project, p && p.today, H.selection, !!offer]);
-    if (!force && key === drawn) return;
+    // the banners follow every payload: the plan file's outside edit and problems are not in the key
+    if (!force && key === drawn) { drawBanners(); return; }
     drawn = key;
     for (const id of [...ui.keys()]) if (!items.some((a) => a.id === id)) ui.delete(id);
     // items come from p's approvals, so there are none without a payload
@@ -428,7 +429,7 @@
     const problems = list(p && p.problems).filter(Boolean);
     if (problems.length) {
       const b = make('section', 'hub-banner hub-warn');
-      b.appendChild(make('p', '', 'The plan file has a problem, so the page shows the last good plan:'));
+      b.appendChild(make('p', '', 'The project\'s files have a problem. The page shows the last good plan and the questions it can read:'));
       const ul = make('ul');
       for (const x of problems) ul.appendChild(make('li', '', String(x)));
       b.appendChild(ul);

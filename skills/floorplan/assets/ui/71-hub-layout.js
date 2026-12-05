@@ -375,6 +375,8 @@
   const empties = {};
   /** @type {Record<string, HTMLElement[]>} */
   const badges = {};
+  /** Each foldable column's Fold button. @type {Record<string, HTMLButtonElement>} */
+  const foldButtons = {};
   // every slot is set below, before H.slots is
   const slots = /** @type {Slots & Record<string, HTMLElement>} */ ({});
 
@@ -408,6 +410,7 @@
       fold.setAttribute('aria-label', 'Fold ' + name);
       fold.addEventListener('click', () => setState({ ...copy(state), folded: { ...state.folded, [c.id]: true } }, true));
       head.appendChild(fold);
+      foldButtons[c.id] = fold;
     }
     pane.appendChild(head);
     if (c.id !== 'details') {
@@ -541,6 +544,8 @@
     hideAll();
     document.body.classList.toggle('hub-wide', lay.mode === 'wide');
     document.body.classList.toggle('hub-laptop', lay.mode === 'laptop');
+    // on a laptop only Details folds (beside the map); the other columns are views of the switch, so their Fold would do nothing
+    for (const [id, b] of Object.entries(foldButtons)) b.hidden = lay.mode === 'laptop' && id !== 'details';
     const by = Object.fromEntries(lay.columns.map((c) => [c.id, c]));
     /** @type {Box} */
     let stage;

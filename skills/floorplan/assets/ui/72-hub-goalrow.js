@@ -241,7 +241,8 @@
       }
     };
     const goals = blockedGoalIds(payload), steps = blockedStepIds(payload);
-    for (const g of list(plan.goals)) if (g && goals.has(g.id)) mark(list(g.touches), 'hub-blocked');
+    // a blocked goal marks what it and its steps touch, so one with no touches of its own still shows
+    for (const g of list(plan.goals)) if (g && goals.has(g.id)) mark(goalTouches(plan, g.id), 'hub-blocked');
     for (const s of list(plan.steps)) if (s && steps.has(s.id)) mark(list(s.touches), 'hub-blocked');
     if (approval && typeof approval === 'object') {
       const draft = asPlan(approval) || plan;
@@ -493,8 +494,10 @@
       svg.style.width = box.width + 'px'; svg.style.height = box.height + 'px';
       svg.setAttribute('viewBox', `0 0 ${box.width} ${box.height}`);
     }
+    // while a proposal is reviewed its goals' lines come from its draft, so a goal only it adds has its lines too
+    const review = reviewed(p, H.selection);
     /** @type {Partial<Plan>} */
-    const plan = (p && p.plan) || {};
+    const plan = (review && asPlan(review)) || (p && p.plan) || {};
     const picked = selectedGoal();
     /** @type {SVGPathElement[]} */
     const paths = [];

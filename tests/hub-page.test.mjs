@@ -67,7 +67,7 @@ before(async () => {
 after(() => { cleanup(root); fs.rmSync(stateDir, { recursive: true, force: true }); });
 
 /** The page with the payload; answers maps an action (approve, decline, undo) to the hub's JSON answer. */
-async function page({ answers = {}, data = payload } = {}) {
+async function page({ answers = {}, data = payload, floorplan = {} } = {}) {
   const sections = [];
   const marks = [];
   const win = loadUi(FILES, {
@@ -75,6 +75,7 @@ async function page({ answers = {}, data = payload } = {}) {
     floorplan: {
       addPanelSection: (where, fn) => sections.push({ where, fn }),
       markCards: (m) => marks.push(m),
+      ...floorplan,
     },
     fetch: (url) => {
       const action = /\/(approve|decline|undo)$/.exec(url)?.[1];
@@ -120,6 +121,45 @@ test('card marks and step chips: a stuck step is Blocked, on its goal\'s cards t
   assert.deepEqual(plain(lib.stepChips(s3, payload.blockers)), ['Done']);
   // with the approval selected, what it adds is marked too
   assert.deepEqual(plain(lib.cardMarks(payload, payload.approvals[0])[ordersId]).sort(), ['hub-added', 'hub-blocked']);
+});
+
+test('a blocked goal with no touches of its own marks the cards its steps touch', async () => {
+  const { lib } = await page();
+  const data = {
+    ...plain(payload), blockers: [],
+    plan: { goals: [{ id: 'gx', title: 'Held', block: { by: 'Todd', at: '2026-12-03T00:00:00.000Z' } }], steps: [{ id: 'sx', goal: 'gx', title: 'S', touches: ['GET /api/orders'], history: {} }], rulings: [] },
+  };
+  assert.deepEqual(plain(lib.cardMarks(data)[ordersId] || []), ['hub-blocked']);
+});
+
+test('a goal only the reviewed proposal adds draws its lines from the proposal, not the current plan', async () => {
+  const draftPlan = { ...plain(payload.plan), goals: [...plain(payload.plan.goals), { id: 'g7', title: 'New goal', touches: ['GET /api/orders'] }] };
+  const data = {
+    ...plain(payload),
+    approvals: [{
+      ...plain(payload.approvals[0]), id: 'q7', changes: [{ op: 'add', kind: 'goal', id: 'g7', value: { title: 'New goal', touches: ['GET /api/orders'] } }],
+      draft: draftPlan, diff: { added: [{ kind: 'goal', id: 'g7', title: 'New goal' }], changed: [], removed: [] }, conflicts: [], problems: [],
+    }],
+  };
+  const { H } = await page({ data, floorplan: { cardRect: () => ({ left: 0, top: 0, width: 100, height: 50, right: 100, bottom: 50 }) } });
+  H.select({ kind: 'approval', id: 'q7' });
+  await tick();
+  const card = all(H.slots.goalRow).find((e) => e.dataset && e.dataset.goal === 'g7');
+  assert.ok(card, 'the proposal\'s goal has a card');
+  assert.equal(card.classList.contains('hub-dim'), false, 'its card on the map is found through the proposal');
+});
+
+test('the banners follow a fresh payload that changes only the outside edit or the problems', async () => {
+  const { win } = await page();
+  assert.doesNotMatch(textOf(win.document.body), /changed outside a ruling|cannot be read/i);
+  win.__events[0].emit('plan', { ...payload, outside: { summary: 'added goal g9', since: '2026-12-04T10:00:00.000Z' } });
+  await tick();
+  assert.match(textOf(win.document.body), /added goal g9/);
+  win.__events[0].emit('plan', { ...payload, outside: null, problems: ['questions.json is not a list, so no question is shown.'] });
+  await tick();
+  const text = textOf(win.document.body);
+  assert.doesNotMatch(text, /added goal g9/);
+  assert.match(text, /questions\.json is not a list/);
 });
 
 test('the goal row: a card per goal, Blocked on the blocked one, before and after while an approval is reviewed', async () => {
