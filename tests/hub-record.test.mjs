@@ -417,6 +417,17 @@ test('a question that sets a block and then clears it records the person in the 
   });
 });
 
+test('a ruling whose at is not words gives no dot on the strip and no error', async () => {
+  await withProject(async (env, name, dir) => {
+    await rec.approve(name, { id: (await ask(env, name, [addGoal('g1')])).id }, undefined, env);
+    const plan = planOf(dir);
+    plan.rulings[0].at = { toString: 1 };
+    writeJsonAtomic(path.join(dir, 'plan.json'), plan);
+    const payload = await computeProject(name, {}, env);
+    assert.deepEqual(payload.events.filter((e) => e.kind === 'ruling'), []);
+  });
+});
+
 test('a question carries at most 200 changes', async () => {
   await withProject(async (env, name, dir) => {
     const many = Array.from({ length: 201 }, (_, i) => addGoal('g' + i));

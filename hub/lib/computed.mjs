@@ -66,7 +66,7 @@ const byRepo = (obj, repo) => {
  */
 export function pullRequests(settings, prs, plan, timeZone) {
   /** @param {unknown} iso */
-  const localDate = (iso) => { const t = new Date(/** @type {string} */ (iso)); return typeof iso === 'string' && !Number.isNaN(t.getTime()) ? dateIn(timeZone, t) : null; };
+  const localDate = (iso) => { if (typeof iso !== 'string') return null; const t = new Date(iso); return Number.isNaN(t.getTime()) ? null : dateIn(timeZone, t); };
   /** @type {Map<string, string[]>} */
   const linked = new Map(); // "repo#n" -> [step ids]
   for (const s of (plan && plan.steps) || []) {
@@ -131,7 +131,12 @@ function mergeApprovals(pulls) {
       if (!root || root.state !== 'open' || root.draft || root.base !== DEFAULT_BRANCH) continue;
       const children = st.members.slice(1).map((n) => byNumber.get(n)).filter(/** @returns {p is PrItem} */ (p) => !!p && p.state === 'open');
       /** @param {PrItem} p */
-      const parentOf = (p) => { const up = st.members.map((n) => byNumber.get(n)).find((x) => x && x.head && x.head === p.base && x.number !== p.number); return up ? up.number : null; };
+      // among the members on its base branch, the open one, else the newest, as stacks() picks
+      const parentOf = (p) => {
+        const ups = st.members.map((n) => byNumber.get(n)).filter(/** @returns {x is PrItem} */ (x) => !!x && !!x.head && x.head === p.base && x.number !== p.number);
+        const up = ups.reduce(/** @param {PrItem | null} a @param {PrItem} b */ (a, b) => (!a || (b.state === 'open') > (a.state === 'open') || ((b.state === 'open') === (a.state === 'open') && b.number > a.number) ? b : a), null);
+        return up ? up.number : null;
+      };
       out.push({
         kind: 'merge', id: prKey(repo, root.number), repo, number: root.number, title: root.title, url: root.url,
         checks: root.checks, review: root.review, stackedOn: null, opened: root.opened, steps: st.steps,
@@ -357,7 +362,7 @@ export async function computeProject(name, { map = null, prs = {}, documents = [
   const pulls = pullRequests(settings, prs, plan, timeZone);
   const linked = prsByStep(plan, pulls);
   /** @param {unknown} iso */
-  const localDate = (iso) => { const t = new Date(/** @type {string} */ (iso)); return typeof iso === 'string' && !Number.isNaN(t.getTime()) ? dateIn(timeZone, t) : null; };
+  const localDate = (iso) => { if (typeof iso !== 'string') return null; const t = new Date(iso); return Number.isNaN(t.getTime()) ? null : dateIn(timeZone, t); };
 
   /** @type {DecisionApproval[]} */
   const decisions = questions.map((q) => {

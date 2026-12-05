@@ -30,7 +30,7 @@ export function findBlockers({ plan, prs, openQuestions, today, stuckDays, timeZ
   const out = [];
   // a moment in time becomes a local date in the project's time zone
   /** @param {unknown} iso */
-  const localDate = (iso) => { const t = new Date(/** @type {string} */ (iso)); return typeof iso === 'string' && !Number.isNaN(t.getTime()) ? dateIn(timeZone, t) : null; };
+  const localDate = (iso) => { if (typeof iso !== 'string') return null; const t = new Date(iso); return Number.isNaN(t.getTime()) ? null : dateIn(timeZone, t); };
   const byId = new Map((plan.steps || []).map((s) => [s.id, s]));
   for (const s of plan.steps || []) {
     const { status, note, since } = statusOf(s);

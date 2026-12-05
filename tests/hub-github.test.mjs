@@ -296,6 +296,15 @@ test('a release pull request from main and one from a fork\'s main leave the oth
   assert.deepEqual(merges.map((a) => [a.number, a.stacked.length]), [[6, 0], [7, 0], [8, 0]]);
 });
 
+test('a stacked pull request is shown on the open one of two that share its base branch', async () => {
+  const env = await record(['acme/shop']);
+  const pr = (number, head, base, state = 'open') => ({ repo: 'acme/shop', number, title: `PR ${number}`, url: `https://github.com/acme/shop/pull/${number}`, state, draft: false, opened: '2026-12-01T15:00:00Z', closed: state === 'open' ? null : '2026-12-02T15:00:00Z', merged: false, head, base, checks: 'passing', review: 'none', cross: false });
+  const items = [pr(1, 'base1', 'main'), pr(2, 'feature', 'base1', 'closed'), pr(3, 'feature', 'base1'), pr(4, 'more', 'feature')];
+  const payload = await computeProject('shop', { prs: { 'acme/shop': { status: 'ok', items } } }, env);
+  const m1 = payload.approvals.find((a) => a.kind === 'merge' && a.number === 1);
+  assert.deepEqual(m1.stacked.map((c) => [c.number, c.stackedOn]), [[3, 1], [4, 3]]);
+});
+
 test('repository names match whatever their capitals', { skip: POSIX_ONLY }, async () => {
   const env = await record(['Acme/Shop', 'acme/shop']);
   const dir = projectDir('shop', env);

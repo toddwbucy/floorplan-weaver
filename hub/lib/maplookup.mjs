@@ -66,6 +66,18 @@ export function loadMap(root) {
     };
     q = createGraphQuery(/** @type {Graph} */ ({ ...(/** @type {object} */ (read)), ...graph }));
     nodes = new Map(graph.nodes.map((n) => [n.id, n]));
+    // modules whose parents run in a circle (a hand-edited graph.json; the build refuses one) would loop the lookup
+    /** @type {Set<string>} */
+    const ends = new Set();
+    for (const start of nodes.keys()) {
+      /** @type {Set<string>} */
+      const chain = new Set();
+      for (let id = start; id && !ends.has(id); id = /** @type {string} */ (nodes.get(id)?.parent)) {
+        if (chain.has(id)) return null;
+        chain.add(id);
+      }
+      for (const id of chain) ends.add(id);
+    }
     files = new Map(graph.files.map((f) => [f.p, f]));
     routes = graph.routes || [];
   } catch { return null; }

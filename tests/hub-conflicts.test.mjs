@@ -109,6 +109,20 @@ test('loadMap is null with no map, or a map that cannot be read', () => {
   } finally { cleanup(root); }
 });
 
+test('loadMap is null for a map whose modules are their own parents, so a lookup cannot loop', () => {
+  const root = makeProject({ 'a.txt': 'x' });
+  try {
+    fs.mkdirSync(path.join(root, 'floorplan'));
+    const graph = { nodes: [{ id: 'a', parent: 'b' }, { id: 'b', parent: 'a' }, { id: 'c' }], files: [{ p: 'x.js', n: 'a' }], routes: [] };
+    fs.writeFileSync(path.join(root, 'floorplan', 'graph.json'), JSON.stringify(graph));
+    assert.equal(loadMap(root), null);
+    // look-alike: a chain that ends is a map
+    graph.nodes = [{ id: 'a', parent: 'b' }, { id: 'b' }, { id: 'c', parent: 'c2' }];
+    fs.writeFileSync(path.join(root, 'floorplan', 'graph.json'), JSON.stringify(graph));
+    assert.notEqual(loadMap(root), null);
+  } finally { cleanup(root); }
+});
+
 test('an unresolvable touch is off-map only when a map exists', () => {
   const root = shopApp();
   try {
@@ -180,6 +194,12 @@ test('blocker: an open question names the step', () => {
   const p = plan([step('a'), step('b')]);
   const q = [{ id: 'q1', asked: '2026-12-03T10:00:00Z', changes: [{ op: 'update', kind: 'step', id: 'a', value: {} }, { op: 'update', kind: 'goal', id: 'b', value: {} }] }];
   assert.deepEqual(findBlockers({ plan: p, prs: {}, openQuestions: q, today: TODAY, stuckDays: 3 }).map((b) => [b.step, b.kind, b.since]), [['a', 'question', '2026-12-03']]);
+});
+
+test('blocker: a hand-marked block whose at is not words is undated, never an error', () => {
+  const p = plan([step('a', { block: { reason: 'Key', by: 'Todd', at: { toString: 1 } } })]);
+  const found = findBlockers({ plan: p, prs: {}, openQuestions: [], today: TODAY, stuckDays: 3 });
+  assert.deepEqual(found.map((b) => [b.step, b.kind, b.since]), [['a', 'hand', null]]);
 });
 
 test('blocker: failing checks on a linked pull request', () => {
