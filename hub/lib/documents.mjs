@@ -438,9 +438,10 @@ export function indexDocuments({ reportsDir, root }) {
     try { names = fs.readdirSync(reportsDir); } catch { names = []; }
     // every report is read (up to MAX_ENTRIES, cached), then the newest by its own date are kept: a date in a
     // report's header counts as much as one in its file name, so file-name order cannot leave a newer one out
+    // past MAX_ENTRIES files the names sorting last (newest, for date-named reports) are the ones read
     /** @type {Doc[]} */
     const reports = [];
-    for (const name of names.sort().filter((n) => REPORT_NAME.test(n)).slice(0, MAX_ENTRIES)) {
+    for (const name of names.sort().reverse().filter((n) => REPORT_NAME.test(n)).slice(0, MAX_ENTRIES)) {
       const found = resolveDocument({ reportsDir, root }, 'r:' + name);
       const doc = found ? docFor('r:' + name, found) : null;
       if (doc) reports.push(doc);
