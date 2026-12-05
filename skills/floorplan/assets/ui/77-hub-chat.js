@@ -280,7 +280,8 @@
   function addChip(sel, fromMap) {
     if (!chipText(sel)) return;
     if (fromMap) chips = chips.filter((c) => !c.fromMap);
-    if (chips.some((c) => c.kind === sel.kind && c.id === sel.id)) { drawChips(); return; }
+    // two passages of one document are two chips; anything else is one chip per id
+    if (chips.some((c) => c.kind === sel.kind && c.id === sel.id && (sel.kind !== 'passage' || c.label === String(sel.label ?? sel.id)))) { drawChips(); return; }
     chips.push({ kind: sel.kind, id: String(sel.id), label: String(sel.label ?? sel.id), fromMap: !!fromMap });
     drawChips();
   }

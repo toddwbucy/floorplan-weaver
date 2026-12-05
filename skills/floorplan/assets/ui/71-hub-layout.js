@@ -486,6 +486,14 @@
 
   H.slots = slots;
   H.lib.body = (id) => bodies[id] || slots[id] || null;
+  // a column opened from another part (a document chosen in Details): a folded one opens; on a laptop the
+  // document column is the Documents view
+  H.lib.showColumn = (id) => {
+    const lay = layoutColumns(window.innerWidth, state);
+    if (lay.mode === 'laptop') { if (id === 'document' && state.view !== 'documents') setState({ ...copy(state), view: 'documents' }, true); return; }
+    const c = lay.columns.find((x) => x.id === id);
+    if (c && c.folded) setState(openColumn(state, id), true);
+  };
   SC.movePanel(slots.details);
 
   // ---------- counts on headers, rails and the switch ----------

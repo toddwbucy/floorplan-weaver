@@ -15,7 +15,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { scriptJson, withPolicy } from '../skills/floorplan/assets/page-safety.mjs';
+import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/page-safety.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
 import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setAssistant } from './lib/record.mjs';
 import { statusOf, STATUS_WORDS, today as dateIn } from './lib/plan.mjs';
@@ -26,6 +26,7 @@ import { configureMaps, forward, hasMap, graphFile, stopAll, stopAllNow } from '
 import { newProject, listFolders } from './lib/projects.mjs';
 import { openChat, chatFor, stopAllChats, stopAllChatsNow } from './lib/chat.mjs';
 import { findTranscript, follow, before } from './lib/transcript.mjs';
+import { indexDocuments, resolveDocument, readDocument, splitHeader, parseDocument, metaOf } from './lib/documents.mjs';
 /** @typedef {import('node:http').IncomingMessage} IncomingMessage */
 /** @typedef {import('node:http').ServerResponse} ServerResponse */
 /** A page's event stream: chatReady once it has had the chat as it is. @typedef {ServerResponse & { chatReady?: boolean }} SseResponse */
@@ -43,6 +44,8 @@ import { findTranscript, follow, before } from './lib/transcript.mjs';
 /** @typedef {import('./types.js').DeclineBody} DeclineBody */
 /** @typedef {import('./types.js').AssistantBody} AssistantBody */
 /** @typedef {import('./types.js').ServerFile} ServerFile */
+/** @typedef {import('./types.js').DocumentsAnswer} DocumentsAnswer */
+/** @typedef {import('./types.js').MarkdownDocAnswer} MarkdownDocAnswer */
 /**
  * A project's pull requests as last read, and the read under way.
  * @typedef {{ repos: PrsHeld, running: Promise<WriteResult> | null, at: number, since: string | null, runningSince: string | null,
@@ -50,7 +53,7 @@ import { findTranscript, follow, before } from './lib/transcript.mjs';
  */
 /**
  * The watches and history of a project with a page open.
- * @typedef {{ clients: Set<SseResponse>, dir: fs.FSWatcher | null, graph: fs.FSWatcher | null, timer: ReturnType<typeof setTimeout> | null,
+ * @typedef {{ clients: Set<SseResponse>, dir: fs.FSWatcher | null, reports: fs.FSWatcher | null, graph: fs.FSWatcher | null, timer: ReturnType<typeof setTimeout> | null,
  *   stopFollow: (() => void) | null, finder: ReturnType<typeof setTimeout> | null, entries: Entry[] | null, more: boolean }} Stream
  */
 /**
@@ -341,7 +344,69 @@ function refreshAll() {
  * @param {string} name
  * @returns {Promise<Payload>}
  */
-const payloadFor = (name) => computeProject(name, { map: mapFor(settingsOf(name).root), prs: prsOf(name), documents: [] }, env);
+const payloadFor = (name) => {
+  const settings = settingsOf(name);
+  return computeProject(name, { map: mapFor(settings.root), prs: prsOf(name), documents: indexDocuments(docPlaces(name, settings)).map(metaOf) }, env);
+};
+
+// ---------- documents: the project's reports (in its state folder) and its own docs (<root>/docs/**/*.md) ----------
+/**
+ * Where a project's documents are: its reports folder, <project state>/reports/ (hub.json names no other), and its root.
+ * @param {string} name
+ * @param {Settings} settings
+ * @returns {{ reportsDir: string, root: string | null }}
+ */
+const docPlaces = (name, settings) => ({ reportsDir: path.join(projectDir(name, env), 'reports'), root: typeof settings.root === 'string' ? settings.root : null });
+
+/**
+ * An HTML report as its own page, under the policy of an exported map: its own inline scripts run, it talks to
+ * nothing. A page with no <head> to put the policy in is put inside one.
+ * @param {string} html
+ * @returns {string}
+ */
+function reportPage(html) {
+  try { return withPolicy(html, 'export'); } catch {
+    return withPolicy(`<!doctype html>\n<html><head><meta charset="utf-8"></head><body>\n${html}\n</body></html>\n`, 'export');
+  }
+}
+
+// GET .../documents: every document with its text, for the page's search. GET .../documents/<id>: one document,
+// Markdown as { title, markdown } (its header left out), an HTML report as its own page. An id that names nothing
+// inside the reports folder or <root>/docs/ is a 404.
+/**
+ * @param {ServerResponse} res
+ * @param {string} name
+ * @param {string | undefined} rawId
+ * @returns {void}
+ */
+function documentsRoute(res, name, rawId) {
+  /** @type {Settings} */
+  let settings;
+  try { settings = settingsOf(name); } catch (e) { return json(res, 500, { error: messageOf(e) }); }
+  const where = docPlaces(name, settings);
+  if (rawId === undefined) {
+    /** @type {DocumentsAnswer} */
+    const answer = { documents: indexDocuments(where) };
+    return json(res, 200, answer);
+  }
+  let id = null;
+  try { id = decodeURIComponent(rawId); } catch { id = null; }
+  const found = id === null ? null : resolveDocument(where, id);
+  const content = found ? readDocument(found.file) : null;
+  if (!found || content === null) return json(res, 404, { error: 'There is no document by that name here, or it is too large to show.' });
+  if (found.kind === 'md') {
+    /** @type {MarkdownDocAnswer} */
+    const answer = { title: parseDocument(content, 'md', found.name).title, markdown: splitHeader(content).body };
+    return json(res, 200, answer);
+  }
+  const html = reportPage(content);
+  // the policy as a header too, so it covers anything the report put before the place the page's own policy goes
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': `${policyFor(html, 'export')}; frame-ancestors 'self'`,
+  });
+  res.end(html);
+}
 
 // ---------- live events: one set of watches per project with an open stream ----------
 // The same stream carries the plan, the session's chat (chat.mjs) and the conversation's history (read from
@@ -389,7 +454,11 @@ function watch(target, onEvent) {
  */
 function armDir(s, name) {
   closeQuiet(s.dir);
+  closeQuiet(s.reports);
   s.dir = watch(projectDir(name, env), () => changed(s, name));
+  // the reports folder too, once it is there (its making is a change in the project's folder)
+  const reports = path.join(projectDir(name, env), 'reports');
+  s.reports = fs.existsSync(reports) ? watch(reports, () => changed(s, name)) : null;
 }
 
 // graph.json itself, or (while it does not exist) the nearest folder it will appear in. The build may replace
@@ -447,7 +516,7 @@ async function openStream(req, res, name) {
   const have = streams.get(name);
   const joining = !!have;
   /** @type {Stream} */
-  const s = have || { clients: new Set(), dir: null, graph: null, timer: null, stopFollow: null, finder: null, entries: null, more: false };
+  const s = have || { clients: new Set(), dir: null, reports: null, graph: null, timer: null, stopFollow: null, finder: null, entries: null, more: false };
   if (!have) {
     streams.set(name, s);
     armDir(s, name);
@@ -461,7 +530,7 @@ async function openStream(req, res, name) {
   req.on('close', () => {
     s.clients.delete(res);
     if (!s.clients.size && streams.get(name) === s) {
-      clearTimeout(s.timer ?? undefined); closeQuiet(s.dir); closeQuiet(s.graph); historyFor(s, name, false); streams.delete(name);
+      clearTimeout(s.timer ?? undefined); closeQuiet(s.dir); closeQuiet(s.reports); closeQuiet(s.graph); historyFor(s, name, false); streams.delete(name);
     }
   });
   try { send(res, 'plan', await payloadFor(name)); } catch (e) { send(res, 'problem', { error: messageOf(e) }); }
@@ -730,10 +799,17 @@ async function handle(req, res) {
 
   if (p.startsWith('/hub/api/')) {
     const m = /^\/hub\/api\/projects(?:\/([^/]+)(?:\/([a-z]+(?:\/[a-z]+)?))?)?$/.exec(p);
-    // the page's event stream (EventSource sends no headers) carries the token in the address
+    const dm = /^\/hub\/api\/projects\/([^/]+)\/documents(?:\/([^/]+))?$/.exec(p);
+    // the page's event stream (EventSource sends no headers) and an HTML report in the page's frame carry the token in the address
     const events = !!(m && m[2] === 'events');
-    const given = req.headers['x-hub-token'] || (events ? url.searchParams.get('token') : null);
+    const inAddress = events || !!(dm && dm[2] !== undefined);
+    const given = req.headers['x-hub-token'] || (inAddress ? url.searchParams.get('token') : null);
     if (given !== token) return json(res, 403, { error: 'This needs the hub\'s token.' });
+    if (dm) {
+      if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });
+      if (!projectExists(dm[1])) return json(res, 404, { error: noProject(dm[1]) });
+      return documentsRoute(res, dm[1], dm[2]);
+    }
     if (p === '/hub/api/folders') {
       if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });
       return json(res, 200, listFolders(env));

@@ -311,7 +311,7 @@ export interface MergeApproval {
 }
 export type Approval = DecisionApproval | MergeApproval;
 
-/** A dot on the strip. Reports come with the documents (stage one has rulings only). */
+/** A dot on the strip: a ruling on the day it was made, or a report on the date its header or file name gives. */
 export interface StripEvent { kind: 'ruling' | 'report'; id: string; on: Day; label: string }
 
 /** One bar on the strip: a stack of pull requests. Days count from 0, the range's first day. */
@@ -351,11 +351,37 @@ export interface Payload {
   events: StripEvent[];
   /** The default range, the 14 days ending today; other ranges come from the strip route. */
   strip: Strip;
-  /** Stage one sends none; the shape comes with the documents. */
-  documents: never[];
+  /** The project's reports and its own docs, newest first, without their text (the documents route has it). */
+  documents: DocMeta[];
   /** Each map reference the plan and its drafts name, as the map's card id, or null when nothing on the map has it. */
   mapIds: Record<string, string | null>;
 }
+
+// ---------- documents: the project's reports and its own Markdown docs ----------
+
+/** Where a document comes from: the project's reports (<project state>/reports/) or its own docs/ folder. */
+export type DocSource = 'report' | 'docs';
+/** A document as the payload lists it: everything but its text. */
+export interface DocMeta {
+  /** r:<file> for a report, d:<path under docs/> for one of the project's own docs. */
+  id: string;
+  source: DocSource;
+  /** A report's file name, or docs/<path> for one of the project's own docs. */
+  file: string;
+  title: string;
+  /** From the header, else a leading YYYY-MM-DD in the file name; null when neither gives one. */
+  date: Day | null;
+  /** The goal ids, step ids or card references its header names. */
+  about: string[];
+  summary: string;
+  kind: 'md' | 'html';
+}
+/** A document as indexed: also its plain text, at most 20,000 characters, for search. */
+export interface Doc extends DocMeta { text: string }
+/** GET /hub/api/projects/<name>/documents: every document with its text, for the page's search. */
+export interface DocumentsAnswer { documents: Doc[] }
+/** GET /hub/api/projects/<name>/documents/<id> for a Markdown document (an HTML report is served as its own page). */
+export interface MarkdownDocAnswer { title: string; markdown: string }
 
 /** GET /hub/api/projects: one line per project on the front page. */
 export interface ProjectSummary {
@@ -648,6 +674,10 @@ export interface HubLib {
   stageRect: () => DOMRect | null;
   // ui/73-hub-approvals.js
   approvalBuilders?: { decision: (a: DecisionApproval, payload: Payload) => HTMLElement; merge: (a: MergeApproval, payload: Payload) => HTMLElement };
+  // ui/71-hub-layout.js: opens a folded column (on a laptop, the Documents view for the document column)
+  showColumn?: (id: ColumnId) => void;
+  // ui/76-hub-documents.js
+  searchDocs?: <D extends DocMeta & { text?: string }>(docs: D[], query: string) => D[];
   // ui/77-hub-chat.js
   chipText?: (sel: Partial<Selection> | null) => string | null;
 }
@@ -689,7 +719,8 @@ export interface FloorplanEvents { render: unknown; transform: unknown; panel: {
 /** window.Floorplan: the map page's own surface (assets/viewer.html), only the parts the hub's page uses. */
 export interface FloorplanPage {
   on<K extends keyof FloorplanEvents>(event: K, fn: (data: FloorplanEvents[K]) => void): void;
-  addPanelSection(where: 'overview' | 'item', section: () => PanelSection | ''): void;
+  /** The item panel's sections are given the id of the card it shows. */
+  addPanelSection(where: 'overview' | 'item', section: (id?: string) => PanelSection | ''): void;
   cardRect?: (id: string) => DOMRect | null;
   info?: (id: string) => CardInfo | null;
   markCards?: (marks: Record<string, string[]>) => void;
@@ -697,6 +728,7 @@ export interface FloorplanPage {
   movePanel(el: HTMLElement): void;
   parentOf?: (id: string) => string | undefined;
   refreshPanel?: () => void;
+  reveal?: (id: string) => void;
   setStageBox(box: Box): void;
 }
 

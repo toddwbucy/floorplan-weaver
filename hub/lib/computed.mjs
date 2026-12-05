@@ -23,6 +23,7 @@ import { repoNames, stacks as stacksOf, sameRepo, DEFAULT_BRANCH } from './githu
 /** @typedef {import('../types.js').StripEvent} StripEvent */
 /** @typedef {import('../types.js').Question} Question */
 /** @typedef {import('../types.js').MapLookup} MapLookup */
+/** @typedef {import('../types.js').DocMeta} DocMeta */
 /** What the strip is drawn from: a payload's pull requests, blockers, events and today. @typedef {Partial<Pick<Payload, 'today' | 'prs' | 'blockers' | 'events'>>} StripSource */
 
 const DEFAULT_ZONE = 'America/Chicago';
@@ -300,22 +301,29 @@ const touchedBy = (q) => [...new Set((q.changes || []).filter((c) => c && (c.kin
 /**
  * @param {Plan[]} plans
  * @param {MapLookup | null} map
+ * @param {string[]} [more] other references to look up (what documents are about), goal and step ids left out
  * @returns {Record<string, string | null>}
  */
-function mapIdsOf(plans, map) {
+function mapIdsOf(plans, map, more = []) {
   /** @type {Record<string, string | null>} */
   const out = Object.create(null); // a reference named "__proto__" is a key like any other
+  /** @param {unknown} ref */
+  const look = (ref) => {
+    if (typeof ref !== 'string' || Object.hasOwn(out, ref)) return;
+    let id = null;
+    try { id = map ? map.resolve(ref) : null; } catch { id = null; }
+    out[ref] = typeof id === 'string' ? id : null;
+  };
+  /** @type {Set<string>} */
+  const itemIds = new Set();
   for (const plan of plans) {
     for (const item of [...((plan && plan.goals) || []), ...((plan && plan.steps) || [])]) {
+      if (item && typeof item.id === 'string') itemIds.add(item.id);
       const touches = item && item.touches;
-      for (const ref of Array.isArray(touches) ? touches : []) {
-        if (typeof ref !== 'string' || Object.hasOwn(out, ref)) continue;
-        let id = null;
-        try { id = map ? map.resolve(ref) : null; } catch { id = null; }
-        out[ref] = typeof id === 'string' ? id : null;
-      }
+      for (const ref of Array.isArray(touches) ? touches : []) look(ref);
     }
   }
+  for (const ref of more) if (!itemIds.has(ref)) look(ref);
   return out;
 }
 
@@ -325,14 +333,17 @@ function mapIdsOf(plans, map) {
  * Payload = { project: { name, root, person, timeZone, assistant }, today, plan, progress, approvals, blockers,
  *             outside, problems, prs, events, strip, documents, mapIds }
  * The rulings are plan.rulings. mapIds: { "<reference as the plan writes it>": "<map card id>" | null }.
- * prs (out): pullRequests() above. events: [{ kind: 'ruling', id, on: 'YYYY-MM-DD', label }], for the strip.
+ * prs (out): pullRequests() above. events: [{ kind: 'ruling'|'report', id, on: 'YYYY-MM-DD', label }], for the strip:
+ * each ruling on its local day, and each report (not the project's own docs) on its date.
+ * documents (in and out): the project's documents as listed (documents.mjs metaOf), newest first; what they are
+ * about is looked up on the map too, in mapIds.
  * strip: stripRange() for the default range, the 14 days ending today (other ranges come from the hub's strip route).
  * Approvals are first { kind: 'decision', ...question, draft, diff, conflicts, problems } (problems are the changes
  * that no longer apply to the current plan; Approve would refuse them), then { kind: 'merge', id: 'owner/name#12',
  * repo, number, title, url, checks, review, stackedOn: null, opened, steps, stacked: [{ number, title, url, checks,
  * review, draft, stackedOn, steps }] }.
  * @param {string} name
- * @param {{ map?: MapLookup | null, prs?: PrsHeld, documents?: never[] }} [inputs]
+ * @param {{ map?: MapLookup | null, prs?: PrsHeld, documents?: DocMeta[] }} [inputs]
  * @param {Env} [env]
  * @returns {Promise<Payload>}
  */
@@ -364,6 +375,7 @@ export async function computeProject(name, { map = null, prs = {}, documents = [
     const on = r ? localDate(r.at) : null;
     if (on) events.push({ kind: 'ruling', id: r.id, on, label: String(r.question || '') });
   }
+  for (const d of documents) if (d && d.source === 'report' && d.date) events.push({ kind: 'report', id: d.id, on: d.date, label: d.title });
 
   const base = {
     project: { name, root: settings.root, person: settings.person, timeZone, assistant: settings.assistant },
@@ -379,5 +391,5 @@ export async function computeProject(name, { map = null, prs = {}, documents = [
   };
   const { from, to } = defaultRange(today);
   // the strip is the default range's, drawn from the payload's own pull requests, blockers and events
-  return { ...base, strip: stripRange(base, from, to), documents, mapIds: mapIdsOf([plan, ...decisions.map((a) => a.draft)], map) };
+  return { ...base, strip: stripRange(base, from, to), documents, mapIds: mapIdsOf([plan, ...decisions.map((a) => a.draft)], map, documents.flatMap((d) => (d && Array.isArray(d.about) ? d.about : []))) };
 }
