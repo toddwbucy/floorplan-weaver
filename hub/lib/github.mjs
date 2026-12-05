@@ -193,7 +193,8 @@ function toPr(repo, x) {
 /**
  * fetchPrs(repo, { since, limit, timeout }) -> Promise<{ status: 'ok'|'missing'|'signed-out'|'error', message?, items: Pr[], limit?, limited? }>
  * The repository's open pull requests, however long ago they were last touched, and the others updated on or after
- * since (YYYY-MM-DD): two reads of gh, each up to limit (200 unless told, at most 1000), joined by number. An answer
+ * since (YYYY-MM-DD): two reads of gh, each up to limit (200 unless told, at most 1000), joined by number (the later
+ * sight of a pull request both read wins; at the same moment, closed or merged wins over open). An answer
  * that is ok carries the limit, and limited: true when either read gave that many (there may be more).
  * Pr = { repo, number, title, url, state: 'open'|'closed'|'merged', draft, opened, closed: string|null, merged,
  *        head, base, checks: 'passing'|'failing'|'pending'|'none', review: 'approved'|'changes requested'|'waiting'|'none',

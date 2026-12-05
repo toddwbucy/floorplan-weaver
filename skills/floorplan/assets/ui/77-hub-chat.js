@@ -462,10 +462,12 @@
     if (changed) live.replaceChildren(...shown.map((x) => x.el));
   }
 
+  let resets = 0; // how many times the history was read afresh, so a page asked before one is dropped
   /** @param {HistoryEvent} data */
   function takeHistory(data) {
     const list = Array.isArray(data && data.entries) ? data.entries.filter((e) => e && typeof e.id === 'string') : [];
     if (data && data.reset) {
+      resets += 1;
       entries = list;
       more = !!data.more;
       histNote.textContent = noteText();
@@ -492,13 +494,15 @@
     /** @type {import('../../../../hub/types.js').HistoryAnswer | null} */
     let out = null;
     const cursor = entries[0].id;
+    const asked = resets;
     try {
       const r = await fetch(API + '/history?before=' + encodeURIComponent(cursor), { headers: { 'x-hub-token': HUB.token } });
       out = r.ok ? await r.json() : null;
     } catch { out = null; }
     loading = false;
-    // the history was read afresh meanwhile: this page belongs to the old list
-    if (!entries.length || entries[0].id !== cursor) { histNote.textContent = noteText(); fillUp(); return; }
+    // the history was read afresh meanwhile (even one that kept the same first entry): this page belongs to the
+    // old list
+    if (resets !== asked || !entries.length || entries[0].id !== cursor) { histNote.textContent = noteText(); fillUp(); return; }
     if (!out || !Array.isArray(out.entries)) { histNote.textContent = 'Earlier messages could not be loaded. Scroll up to try again.'; return; }
     const ids = new Set(entries.map((e) => e.id));
     const older = out.entries.filter((e) => e && typeof e.id === 'string' && !ids.has(e.id));

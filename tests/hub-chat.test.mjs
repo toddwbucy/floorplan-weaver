@@ -23,7 +23,7 @@ try {
   mods = await Promise.all(['programs.mjs', 'chat.mjs', 'engines.mjs', 'record.mjs', 'state.mjs', 'sessions.mjs', 'transcript.mjs'].map(lib));
   assertFakePrograms(mods[0].PROGRAMS, fakes.dir);
 } catch (e) { fakes.cleanup(); fs.rmSync(claudeDir, { recursive: true, force: true }); throw e; }
-const [{ PROGRAMS }, { openChat, chatFor, stopAllChats }, { ENGINES }, { setAssistant }, { defaultSettings, writeJsonAtomic, projectDir, readJson }, { NOT_ENABLED }, { parseEntries }] = mods;
+const [{ PROGRAMS }, { openChat, chatFor, stopAllChats, windowEndNote, WRITE_WAIT }, { ENGINES }, { setAssistant }, { defaultSettings, writeJsonAtomic, projectDir, readJson }, { NOT_ENABLED }, { parseEntries }] = mods;
 after(async () => {
   await stopAllChats();
   for (const d of temps) fs.rmSync(d, { recursive: true, force: true });
@@ -597,6 +597,71 @@ test('a terminal window that closes at once with an error says so, and the chat 
   await pause(100);
   assert.equal(c.of('problem').length, before);
   await c.chat.stop();
+});
+
+test('a message Claude Code does not take within the bounded wait is refused with a plain line, and the process is ended', { skip: POSIX }, async () => {
+  const p = project('stall');
+  const c = chatOf('stall', p);
+  await c.chat.send('stall');
+  await c.idle();
+  const pid = fakes.pids().at(-1);
+  await pause(100);
+  const t = Date.now();
+  const r = await c.chat.send('x'.repeat(4 * 1024 * 1024));
+  assert.equal(r.ok, false, JSON.stringify(r).slice(0, 200));
+  assert.ok(Date.now() - t < WRITE_WAIT + 4000, `answered after ${Date.now() - t} ms`);
+  assert.match(c.of('problem').at(-1).text, /did not take the message within 5 seconds/);
+  await until(() => !alive(pid));
+  assert.equal(alive(pid), false, 'the process that stopped reading was ended');
+  assert.equal(c.of('message').filter((e) => e.entry.who === 'you').length, 1, 'only the first message is kept');
+  await c.chat.stop();
+});
+
+test('Stop ends a process that stopped reading while a message waits to reach it', { skip: POSIX }, async () => {
+  const p = project('stallstop');
+  const c = chatOf('stallstop', p);
+  await c.chat.send('stall');
+  await c.idle();
+  const pid = fakes.pids().at(-1);
+  await pause(100);
+  const sending = c.chat.send('x'.repeat(4 * 1024 * 1024));
+  await until(() => c.chat.sending);
+  assert.ok(c.chat.sending, 'the write is waiting');
+  const t = Date.now();
+  await c.chat.stop();
+  assert.ok(Date.now() - t < 3000, `Stop took ${Date.now() - t} ms`);
+  assert.equal((await sending).ok, false);
+  await until(() => !alive(pid));
+  assert.equal(alive(pid), false);
+  assert.equal(c.chat.state, 'stopped');
+});
+
+test('Continue in a terminal while a message is on its way waits for that turn, then opens the window once', { skip: POSIX }, async () => {
+  const p = project('handsend');
+  const c = chatOf('handsend', p);
+  await c.chat.send('hi');
+  await c.idle();
+  const a0 = fakes.calls('alacritty').length;
+  const sending = c.chat.send('y'.repeat(300 * 1024));
+  for (let i = 0; i < 100000 && !c.chat.sending; i++) await new Promise((r) => setImmediate(r));
+  assert.ok(c.chat.sending, 'caught while the write is under way');
+  const moving = await c.chat.continueInTerminal();
+  assert.deepEqual(moving, { ok: true, waiting: true });
+  assert.equal(fakes.calls('alacritty').length, a0, 'not while the message is on its way');
+  assert.deepEqual(await sending, { ok: true }, 'the message was delivered and its turn runs here');
+  await until(() => fakes.calls('alacritty').length > a0, 10000);
+  assert.equal(fakes.calls('alacritty').length, a0 + 1, 'one window, after the turn');
+  await until(() => c.chat.state === 'idle');
+  await c.chat.stop();
+});
+
+test('a terminal window\'s error exit is "closed at once" only within its first seconds', () => {
+  assert.equal(windowEndNote(0, 100), null);
+  assert.equal(windowEndNote(null, 100), null, 'closed by a signal');
+  assert.match(windowEndNote(1, 300), /closed at once \(exit code 1\).*DISPLAY or WAYLAND_DISPLAY/);
+  const late = windowEndNote(1, 3600000);
+  assert.match(late, /exit code 1/);
+  assert.doesNotMatch(late, /at once|DISPLAY/);
 });
 
 test('a restart before Claude Code said it started uses a fresh session id', { skip: POSIX }, async () => {
@@ -1303,6 +1368,22 @@ test('earlier messages that arrive after the history was read afresh are not add
   const shown = texts(c.col);
   assert.ok(shown.includes('A new start'));
   assert.ok(!shown.includes('Message one') && !shown.includes('Message two'), 'the stale page is dropped');
+});
+
+test('an earlier page asked before a reset is dropped even when the reset keeps the same first entry', async () => {
+  const waiting = [];
+  const c = await column({ answer: (url) => (/\/history\?before=/.test(url) ? new Promise((r) => waiting.push(r)) : null) });
+  const entry = (id, text) => ({ id, at: '2026-12-04T15:00:00.000Z', who: 'you', text });
+  c.history({ entries: [entry('e5', 'Message five'), entry('e6', 'Message six')], reset: true, more: true });
+  await until(() => waiting.length);
+  c.history({ entries: [entry('e5', 'Message five'), entry('e7', 'Message seven')], reset: true, more: false });
+  waiting[0]({ entries: [entry('e1', 'Old message one')], more: true });
+  await pause(30);
+  c.relink();
+  const shown = texts(c.col);
+  assert.ok(shown.includes('Message seven'));
+  assert.ok(!shown.includes('Old message one'), 'the page from before the reset is dropped');
+  assert.ok(shown.includes('The start of the conversation.'), 'the reset\'s "no more" stands');
 });
 
 test('Stop shows only while working, and sends Stop to the hub', async () => {

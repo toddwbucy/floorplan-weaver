@@ -23,6 +23,8 @@
 //   die              writes a line on stderr and exits with 3
 //   agent            a helper agent's line (parent_tool_use_id set), then a reply
 //   deaf             replies and ends the turn, then closes its stdin and stays running, hearing nothing more
+//   stall            replies and ends the turn, then stops reading its stdin and stays running, so a long
+//                    enough write from the hub never completes
 //   anything else    replies "You said: <text>" in three pieces
 import fs from 'node:fs';
 import path from 'node:path';
@@ -147,6 +149,12 @@ async function handle(text) {
     result(said, interrupted ? 'error_during_execution' : 'success');
     return;
   }
+  if (text === 'stall') {
+    result(await reply('I will stop reading.'));
+    setInterval(() => {}, 1000);
+    rl.pause();
+    return;
+  }
   if (text === 'deaf') {
     result(await reply('I will hear nothing more.'));
     deaf = true;
@@ -183,7 +191,8 @@ async function handle(text) {
   result(await reply(`You said: ${text}`));
 }
 
-createInterface({ input: process.stdin }).on('line', (line) => {
+const rl = createInterface({ input: process.stdin });
+rl.on('line', (line) => {
   fs.appendFileSync(path.join(dir, 'claude-stdin.log'), JSON.stringify(line) + '\n');
   let msg;
   try { msg = JSON.parse(line); } catch { return; }
