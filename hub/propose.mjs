@@ -163,6 +163,8 @@ function show(p) {
 }
 
 if (command !== 'ask' && command !== 'status' && command !== 'show') fail(USAGE);
+// a word outside the flags (a changes file named without --changes-file, say) would be dropped without a word
+if (command !== 'status' && rest.length) fail(`${command} takes no words outside its flags: ${rest.join(' ')}\n${USAGE}`);
 
 const name = findProject();
 if (!name) fail(`No project found: ${process.cwd()} is not inside any project the hub knows. Run this from inside a project's folder.`);

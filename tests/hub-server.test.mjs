@@ -386,6 +386,25 @@ test('a map server that fails before it is started does not keep its port', asyn
   });
 });
 
+test('a map server that had to take another port holds the port it bound, and frees it when it stops', async () => {
+  await withMapState(async (env) => {
+    const ready = maps.startMap('shop', env);
+    // the port is handed out just before the map server starts: taken here first, the map server moves up one
+    let want;
+    for (let i = 0; i < 100000 && !(want = maps.heldPorts()[0]); i++) await new Promise((r) => setImmediate(r));
+    assert.ok(want, 'a port was handed out');
+    const squatter = http.createServer();
+    await new Promise((r) => squatter.listen(want, '127.0.0.1', r));
+    try {
+      const { port } = await ready;
+      assert.notEqual(port, want, 'the map server bound another port');
+      assert.deepEqual(maps.heldPorts(), [port], 'the port held is the one bound');
+      await maps.stopMap('shop');
+      assert.deepEqual(maps.heldPorts(), []);
+    } finally { squatter.close(); }
+  });
+});
+
 test('the map server\'s address is read only from a whole line', () => {
   assert.equal(maps.bannerPort('Floorplan: http://127.0.0.1:44'), null, 'half a line');
   assert.equal(maps.bannerPort('Floorplan: http://127.0.0.1:4400\n'), 4400);

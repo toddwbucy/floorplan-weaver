@@ -131,18 +131,20 @@ export function startMap(name, env = process.env) {
     const state = path.join(mapsDir, `${name}.json`);
     /** @type {import('../types.js').HubPageConfig} */
     const hub = { base: '/hub/', token: settings.token, project: name, pageKey: settings.pageKey, mapBase: `/p/${name}/` };
-    // the port is held from here until the child is gone (no await in between, so no other start can take it)
-    handedOut.add(port);
+    // the port is held from here until the child is gone (no await in between, so no other start can take it); if
+    // the map server has to take another, that one is held instead
+    let held = port;
+    handedOut.add(held);
     /** @type {import('node:child_process').ChildProcessByStdio<null, import('node:stream').Readable, import('node:stream').Readable>} */
     let child;
     try {
       child = spawn(process.execPath, [SERVE, '--map', path.join(root, 'floorplan'), '--state', state, '--no-open', '--port', String(port)], {
         cwd: root, env: { ...process.env, FLOORPLAN_HUB: JSON.stringify(hub) }, stdio: ['ignore', 'pipe', 'pipe'],
       });
-    } catch (e) { handedOut.delete(port); throw e; }
+    } catch (e) { handedOut.delete(held); throw e; }
     entry.child = child;
-    child.on('exit', () => { if (running.get(name) === entry) running.delete(name); handedOut.delete(port); });
-    child.on('error', () => { if (child.exitCode === null && child.pid === undefined) handedOut.delete(port); });
+    child.on('exit', () => { if (running.get(name) === entry) running.delete(name); handedOut.delete(held); });
+    child.on('error', () => { if (child.exitCode === null && child.pid === undefined) handedOut.delete(held); });
     /** @type {number} */
     const started = await new Promise((resolve, reject) => {
       let out = '';
@@ -159,6 +161,7 @@ export function startMap(name, env = process.env) {
       child.once('error', (e) => { clearTimeout(timer); reject(e); });
     });
     entry.port = started;
+    if (started !== held && child.exitCode === null) { handedOut.delete(held); handedOut.add(started); held = started; }
     let token = null;
     try {
       /** @type {{ pid?: number, token?: string }} */

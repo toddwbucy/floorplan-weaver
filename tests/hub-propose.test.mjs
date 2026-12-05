@@ -194,6 +194,19 @@ test('a flag the command does not take is refused with the usage, and nothing is
   }, { projects: projects() });
 });
 
+test('ask and show refuse words outside their flags, such as a changes file named without --changes-file', async () => {
+  await withHub(async (hub) => {
+    for (const args of [['ask', '--question', 'Q', '--recommendation', 'R', 'changes.json'], ['show', 'extra']]) {
+      const r = propose(hub, root, ...args);
+      assert.equal(r.status, 1, args.join(' '));
+      assert.match(r.stderr, /takes no words outside its flags: (changes\.json|extra)/, r.stderr);
+      assert.match(r.stderr, /Usage:/);
+    }
+    const payload = await (await hub.get('/hub/api/projects/shop')).json();
+    assert.equal(payload.approvals.length, 0, 'nothing was proposed');
+  }, { projects: projects() });
+});
+
 test('a folder whose name starts with two dots is inside the project', async () => {
   const inner = path.join(root, '..draft');
   fs.mkdirSync(inner, { recursive: true });

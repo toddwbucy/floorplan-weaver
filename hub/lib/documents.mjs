@@ -189,7 +189,10 @@ const mdPlain = (s) => oneLine(s
   .replace(/!\[([^\]\n]{0,500})\]\([^)\n]{0,2000}\)/g, '$1')
   .replace(/\[([^\]\n]{1,500})\]\([^)\n]{0,2000}\)/g, '$1')
   .replace(/^[ \t]{0,3}(?:#{1,6}|>|[-*+]|\d{1,9}\.)[ \t]+/gm, '')
-  .replace(/[*_`|]+/g, ' '));
+  .replace(/[*`|]+/g, ' ')
+  // an underscore marks emphasis only at a word's edge: user_id keeps its own
+  .replace(/(^|[^A-Za-z0-9_])_+/g, '$1 ')
+  .replace(/_+(?=[^A-Za-z0-9_]|$)/g, ' '));
 
 /** @type {Record<string, string>} */
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" };
@@ -243,8 +246,11 @@ function findTag(lower, tag, from = 0) {
   let at = lower.indexOf('<' + tag, from);
   while (at >= 0 && /[a-z0-9:-]/.test(lower[at + tag.length + 1] || '')) at = lower.indexOf('<' + tag, at + 1);
   if (at < 0) return null;
-  const gt = lower.indexOf('>', at);
-  return gt < 0 ? null : { open: at, start: gt + 1 };
+  // the tag ends at the first > outside a quoted attribute value
+  const end = new RegExp(`<${tag}(?:"[^"]*"|'[^']*'|[^'">])*>`, 'y');
+  end.lastIndex = at;
+  const m = end.exec(lower);
+  return m ? { open: at, start: at + m[0].length } : null;
 }
 /**
  * The content of the first <tag>...</tag> at or after from, or null.
@@ -356,7 +362,7 @@ function entryFor(id, found) {
   try { text = readHead(found.file); } catch { return null; }
   const parsed = parseDocument(text, found.kind, found.name);
   /** @type {Doc} */
-  const doc = { id, source: found.source, file: found.name, title: parsed.title, date: parsed.date, about: parsed.about, summary: parsed.summary, kind: found.kind, text: parsed.text };
+  const doc = { id, source: found.source, file: found.name, title: parsed.title, date: parsed.date, about: parsed.about, summary: parsed.summary, kind: found.kind, rev: stamp, text: parsed.text };
   const bodyAt = found.kind === 'md' ? text.length - splitHeader(text).body.length : 0;
   const entry = { stamp, doc, bodyAt };
   cache.set(key, entry);
@@ -428,7 +434,8 @@ export function indexDocuments({ reportsDir, root }) {
     /** @type {string[]} */
     let names = [];
     try { names = fs.readdirSync(reportsDir); } catch { names = []; }
-    for (const name of names.sort()) if (REPORT_NAME.test(name)) add('r:' + name);
+    // newest first, so with more than can be listed the oldest are the ones left out (dated names sort by date)
+    for (const name of names.sort().reverse()) if (REPORT_NAME.test(name)) add('r:' + name);
   }
   const dir = typeof root === 'string' && root ? docsDir(root) : null;
   if (dir) for (const rel of walkDocs(dir, '', 0, [], { n: 0 })) add('d:' + rel);
@@ -444,4 +451,4 @@ export function indexDocuments({ reportsDir, root }) {
  * @param {Doc} doc
  * @returns {DocMeta}
  */
-export const metaOf = ({ id, source, file, title, date, about, summary, kind }) => ({ id, source, file, title, date, about, summary, kind });
+export const metaOf = ({ id, source, file, title, date, about, summary, kind, rev }) => ({ id, source, file, title, date, about, summary, kind, rev });

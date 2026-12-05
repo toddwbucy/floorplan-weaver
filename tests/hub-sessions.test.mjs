@@ -194,6 +194,25 @@ test('a new project: only a folder inside the projects folder, from the page; Cl
   }, { settings: { projectsRoot: root } });
 });
 
+test('an ssh:// GitHub address names its repository', async () => {
+  const { githubName } = await lib('projects.mjs');
+  assert.equal(githubName('ssh://git@github.com/acme/widgets.git'), 'acme/widgets');
+  assert.equal(githubName('ssh://git@github.com:22/acme/widgets'), 'acme/widgets');
+  assert.equal(githubName('ssh://git@example.com/acme/widgets.git'), null, 'not GitHub');
+});
+
+test('a folder whose name ends in a space becomes that folder\'s project, not its look-alike\'s', { skip: process.platform === 'win32' && 'Windows has no folder names ending in a space' }, async () => {
+  const root = projectsFolder();
+  fs.mkdirSync(path.join(root, 'app'));
+  fs.mkdirSync(path.join(root, 'app '));
+  await withHub(async (hub) => {
+    const made = await hub.post('/hub/api/projects', { dir: path.join(root, 'app ') }, { page: true });
+    assert.equal(made.status, 200, JSON.stringify(await made.clone().json()));
+    const { name } = await made.json();
+    assert.equal(readJson(path.join(hub.stateDir, 'projects', name, 'hub.json')).root, fs.realpathSync(path.join(root, 'app ')));
+  }, { settings: { projectsRoot: root } });
+});
+
 // ---------- the front page ----------
 
 /** Runs the front page's own script in a stub page whose fetch is answer(url, opts). Returns { byId, fetches, location, poll() }. */

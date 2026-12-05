@@ -9,7 +9,7 @@ import path from 'node:path';
 import { cleanup, REPO, importFile } from './helpers.mjs';
 import { withHub, loadUi } from './hub-helpers.mjs';
 
-const { indexDocuments, resolveDocument, parseDocument, splitHeader, TEXT_CAP } = await importFile(path.join(REPO, 'hub', 'lib', 'documents.mjs'));
+const { indexDocuments, resolveDocument, parseDocument, splitHeader, openMarkdown, metaOf, TEXT_CAP } = await importFile(path.join(REPO, 'hub', 'lib', 'documents.mjs'));
 
 // text that would be markup if anything put it in as HTML
 const HOSTILE = '<img src=x onerror=alert(1)>';
@@ -112,6 +112,49 @@ test('the list is newest first, text is capped, and only reports and Markdown do
   assert.equal(TEXT_CAP, 20000);
   assert.equal(byId(docs)['d:guide.md'].date, null, 'a doc with no date in its header or name has none');
   assert.ok(!ids.includes('d:escape.md') && !ids.includes('r:escape.md'), 'a link to a file outside is not listed');
+});
+
+test('a > inside a quoted attribute does not end an HTML report\'s tag', () => {
+  const html = '<!doctype html><html><head><title>Retries</title><meta name="hub:about" content="GET /orders > retry, s1"></head><body><p>x</p></body></html>';
+  assert.deepEqual(parseDocument(html, 'html', '2026-12-01-retries.html').about, ['GET /orders > retry', 's1']);
+});
+
+test('an underscore inside a word, as in user_id, stays in the searchable text', () => {
+  const md = '# Ids\n\nThe `user_id` column and __bold__ and _lean_ words.\n';
+  const text = parseDocument(md, 'md', 'ids.md').text;
+  assert.match(text, /user_id/);
+  assert.doesNotMatch(text, /__bold__|_lean_/, 'markers at a word\'s edge still go');
+});
+
+test('with more reports than are listed, the newest are kept', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-many-'));
+  try {
+    const day = (i) => new Date(Date.UTC(2025, 0, 1) + i * 86400000).toISOString().slice(0, 10);
+    for (let i = 0; i < 501; i++) fs.writeFileSync(path.join(dir, `${day(i)}-r.md`), `# Report ${i}\n`);
+    const docs = indexDocuments({ reportsDir: dir, root: null });
+    assert.equal(docs.length, 500);
+    assert.equal(docs[0].id, `r:${day(500)}-r.md`, 'the newest is listed');
+    assert.ok(!docs.some((d) => d.id === `r:${day(0)}-r.md`), 'the oldest is the one left out');
+  } finally { cleanup(dir); }
+});
+
+test('a report changed further down gets a new revision in the list, and opens with the new text', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-rev-'));
+  try {
+    const f = path.join(dir, '2026-12-01-notes.md');
+    const head = '---\ntitle: Notes\n---\n# Notes\n\nFirst paragraph.\n\n';
+    fs.writeFileSync(f, head + 'Old ending.\n');
+    const where = { reportsDir: dir, root: null };
+    const before = metaOf(indexDocuments(where)[0]);
+    fs.writeFileSync(f, head + 'A new and longer ending.\n');
+    const t = new Date(Date.now() + 5000);
+    fs.utimesSync(f, t, t);
+    const after = metaOf(indexDocuments(where)[0]);
+    assert.equal(after.title, before.title);
+    assert.equal(after.summary, before.summary);
+    assert.notEqual(after.rev, before.rev, 'the listed entry changes');
+    assert.match(openMarkdown(where, after.id).markdown, /A new and longer ending/);
+  } finally { cleanup(dir); }
 });
 
 test('resolveDocument refuses names outside the folders', () => {
@@ -293,7 +336,7 @@ test('the payload lists the documents without their text; the documents route ha
     const p = await (await hub.get('/hub/api/projects/shop')).json();
     const ids = p.documents.map((d) => d.id);
     assert.deepEqual(ids, ['r:2026-12-03-refunds.md', 'r:2026-12-02-morning-review.html', 'd:plans/2026-11-30-the-plan.md', 'd:guide.md']);
-    for (const d of p.documents) assert.deepEqual(Object.keys(d).sort(), ['about', 'date', 'file', 'id', 'key', 'kind', 'path', 'source', 'summary', 'title']);
+    for (const d of p.documents) assert.deepEqual(Object.keys(d).sort(), ['about', 'date', 'file', 'id', 'key', 'kind', 'path', 'rev', 'source', 'summary', 'title']);
     const byIdP = Object.fromEntries(p.documents.map((d) => [d.id, d]));
     assert.equal(byIdP['d:guide.md'].path, 'docs/guide.md', 'a project doc names its path in the project');
     assert.equal(byIdP['r:2026-12-03-refunds.md'].path, path.join(hub.stateDir, 'projects', 'shop', 'reports', '2026-12-03-refunds.md'), 'a report names its full path');

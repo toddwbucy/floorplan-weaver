@@ -61,6 +61,7 @@ export function listFolders(env = process.env) {
 const GITHUB = [
   /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/,
   /^git@github\.com:([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?$/,
+  /^ssh:\/\/git@github\.com(?::\d+)?\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/,
 ];
 /**
  * githubName(url) -> "owner/name" for a GitHub remote address, or null.
@@ -138,7 +139,8 @@ export async function newProject(dir, env = process.env) {
   if (root === undefined) return { ok: false, error };
   const rootReal = real(root);
   if (!rootReal) return { ok: false, error: `The projects folder is not there: ${root}` };
-  const typed = home(dir.trim());
+  // as given: the page trims what is typed, and a folder's name may end in a space
+  const typed = home(dir);
   const full = path.resolve(rootReal, typed);
   const where = real(full);
   if (!where) return { ok: false, error: `There is no folder at ${full}` };

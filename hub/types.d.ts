@@ -379,6 +379,8 @@ export interface DocMeta {
   about: string[];
   summary: string;
   kind: 'md' | 'html';
+  /** The file's revision (its time and size as the hub last read it): it changes when any of the file changes. */
+  rev: string;
 }
 /** A document as the payload lists it: also the key that opens it in the page's frame and the path the session opens. */
 export interface DocListed extends DocMeta {
