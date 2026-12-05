@@ -217,19 +217,25 @@ test('a rebuilt map sends the plan again, also after graph.json is replaced', as
     const events = openEvents(`${hub.url}/hub/api/projects/shop/events?token=${hub.token}`);
     const graph = path.join(root, 'floorplan', 'graph.json');
     const text = fs.readFileSync(graph, 'utf8');
+    // each rebuild adds a module the plan touches, so the plan sent after it is told apart from any other update
+    const withNodes = (...ids) => { const g = JSON.parse(text); const top = g.nodes.find((n) => !n.parent); for (const id of ids) g.nodes.push({ ...top, id, label: id }); return JSON.stringify(g); };
+    const onMap = (id) => (e, d) => e === 'plan' && d.mapIds && d.mapIds[id] === `n:${id}`;
     try {
       await events.first(3000);
+      let got = events.next((e, d) => e === 'plan' && d.mapIds && 'extra-b' in d.mapIds, 3000);
+      stateLib.writeJsonAtomic(path.join(hub.stateDir, 'projects', 'shop', 'plan.json'), { schemaVersion: 1, goals: [{ id: 'g1', title: 'G', touches: ['extra-a', 'extra-b'] }], steps: [], rulings: [] });
+      await got;
       // replaced, as a build that writes a new file and renames it over the old one
-      let got = events.next((e) => e === 'plan', 3000);
-      fs.writeFileSync(graph + '.tmp', text);
+      got = events.next(onMap('extra-a'), 3000);
+      fs.writeFileSync(graph + '.tmp', withNodes('extra-a'));
       fs.renameSync(graph + '.tmp', graph);
       await got;
       // written in place: the watch was set again on the new file
       await new Promise((r) => setTimeout(r, 400));
-      got = events.next((e) => e === 'plan', 3000);
-      fs.writeFileSync(graph, text);
+      got = events.next(onMap('extra-b'), 3000);
+      fs.writeFileSync(graph, withNodes('extra-a', 'extra-b'));
       await got;
-    } finally { events.close(); }
+    } finally { events.close(); fs.writeFileSync(graph, text); }
   }, { projects: projects() });
 });
 
@@ -430,11 +436,14 @@ test('a map page cut off mid-body is cut off for the browser too, not left hangi
     const outcome = await new Promise((resolve) => {
       const timer = setTimeout(() => resolve('hung'), 3000);
       http.get({ host: '127.0.0.1', port: front.address().port, path: '/' }, (r) => {
-        r.on('data', () => {});
-        r.on('end', () => { clearTimeout(timer); resolve(r.complete ? 'ended' : 'cut'); });
-        r.on('error', () => { clearTimeout(timer); resolve('cut'); });
-        r.on('aborted', () => { clearTimeout(timer); resolve('cut'); });
-      }).on('error', () => { clearTimeout(timer); resolve('cut'); });
+        // cut: headers and part of the page came, then the connection ended before the rest
+        let bytes = 0;
+        const cut = () => { clearTimeout(timer); resolve(bytes > 0 ? 'cut' : 'no-body'); };
+        r.on('data', (d) => { bytes += d.length; });
+        r.on('end', () => { if (r.complete) { clearTimeout(timer); resolve('ended'); } else cut(); });
+        r.on('error', cut);
+        r.on('aborted', cut);
+      }).on('error', () => { clearTimeout(timer); resolve('no-answer'); });
     });
     assert.equal(outcome, 'cut');
   } finally {
