@@ -5,7 +5,7 @@
 // blueprint | map, plus the text as "text".
 import fs from 'node:fs';
 import path from 'node:path';
-import { git, mapDir, MAP_DIR, oldMapDir, isMapDir, parseArgs, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
+import { git, mapDir, MAP_DIR, mapDirProblem, oldMapDir, isMapDir, parseArgs, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 unattendedMode(args);
@@ -14,6 +14,9 @@ const data = { schema: SCHEMA, ok: true, state: 'none', legacy: false };
 const lines = [];
 try {
   const root = path.resolve(args._[0] || '.');
+  // a link or a file where the map folder goes: every other script stops on it, so status says so too
+  const problem = mapDirProblem(path.join(root, MAP_DIR));
+  if (problem) throw Object.assign(new Error(problem), { plain: true });
   const oldName = isMapDir(path.join(root, MAP_DIR)) ? null : oldMapDir(root);
   const legacy = !!oldName;
   data.legacy = legacy;
@@ -52,7 +55,7 @@ try {
 } catch (e) {
   data.state = 'unknown';
   data.error = e.message;
-  lines.push(`status unavailable (${e.message})`);
+  lines.push(e.plain ? e.message : `status unavailable (${e.message})`);
 }
 if (args.json) await printJson({ ...data, text: lines.join('\n') });
 else console.log(lines.join('\n'));

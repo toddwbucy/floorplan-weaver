@@ -88,11 +88,12 @@ const rootOf = (name, env) => readSettings(path.join(projectDir(name, env), 'hub
  */
 export const graphFile = (root) => path.join(root, MAP_DIR, 'graph.json');
 /**
- * hasMap(root): whether the project's map has been drawn.
+ * hasMap(root): whether the project's map has been drawn: its graph.json and its page. An old map's graph.json
+ * is copied in before the first build writes index.html, and the map's server cannot start without the page.
  * @param {unknown} root
  * @returns {boolean}
  */
-export const hasMap = (root) => typeof root === 'string' && fs.existsSync(graphFile(root));
+export const hasMap = (root) => typeof root === 'string' && fs.existsSync(graphFile(root)) && fs.existsSync(path.join(root, MAP_DIR, 'index.html'));
 
 /**
  * A port nothing on 127.0.0.1 is listening on, from FIRST_PORT up.

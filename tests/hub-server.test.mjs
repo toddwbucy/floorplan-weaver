@@ -210,6 +210,25 @@ test('a project whose map is only in an old floorplan/ folder gets the no-map pa
   } finally { cleanup(old); }
 });
 
+test('a project with graph.json but no page yet gets the no-map page, not a map server that cannot start', async () => {
+  const half = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-halfmap-'));
+  try {
+    // an old map's graph.json, copied in before the first build wrote index.html
+    fs.mkdirSync(mapPath(half), { recursive: true });
+    fs.writeFileSync(mapPath(half, 'graph.json'), JSON.stringify({ nodes: [{ id: 'm' }], files: [] }));
+    assert.equal(maps.hasMap(half), false);
+    await withHub(async (hub) => {
+      const list = await (await hub.get('/hub/api/projects')).json();
+      assert.equal(list.find((p) => p.name === 'half').map, false);
+      const r = await fetch(hub.url + '/p/half/');
+      assert.equal(r.status, 200);
+      const html = await r.text();
+      assert.match(html, /no map yet/i);
+      assert.doesNotMatch(html, /could not be started/);
+    }, { projects: [...projects(), { name: 'half', root: half }] });
+  } finally { cleanup(half); }
+});
+
 test('no page the hub sends can be framed by another site (frame-ancestors as a header)', async () => {
   await withHub(async (hub) => {
     for (const p of ['/', '/p/shop/', '/p/blank/']) {

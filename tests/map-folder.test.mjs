@@ -266,3 +266,88 @@ test('the OLD MAP line says "copied" only on the build that copied', () => {
     assert.doesNotMatch(second, /copied/);
   } finally { cleanup(p); cleanup(`${p}-scan`); }
 });
+
+// ---------- final review ----------
+/** status.mjs --json as an object. */
+const statusOf = (root) => JSON.parse(run('status.mjs', root, '--json'));
+
+test('status says what is wrong when .floorplan_weaver is a link, and reports unknown', { skip: NO_LINKS }, () => {
+  const p = makeProject(TINY);
+  const elsewhere = `${p}-elsewhere`;
+  try {
+    writeJson(path.join(p, MAP, 'architecture.json'), ARCH);
+    scanAndBuildEnv(p);
+    fs.renameSync(path.join(p, MAP), elsewhere);
+    fs.symlinkSync(elsewhere, path.join(p, MAP), 'dir');
+    const s = statusOf(p);
+    assert.equal(s.state, 'unknown');
+    assert.match(s.text, /\.floorplan_weaver\/ is a link to somewhere else/);
+    assert.doesNotMatch(s.text, /update it with refresh/);
+  } finally { cleanup(p); cleanup(elsewhere); }
+});
+
+test('status says what is wrong when a file stands where .floorplan_weaver goes, and reports unknown', () => {
+  const p = makeProject(TINY);
+  try {
+    fs.writeFileSync(path.join(p, MAP), 'not a folder\n');
+    const s = statusOf(p);
+    assert.equal(s.state, 'unknown');
+    assert.match(s.text, /\.floorplan_weaver is a file, not a folder/);
+    assert.doesNotMatch(s.text, /ENOTDIR|status unavailable/);
+  } finally { cleanup(p); }
+});
+
+test('a refresh of a map that is only in an old floorplan/ passes on the OLD MAP and GIT lines', () => {
+  const p = makeProject(TINY);
+  try {
+    writeJson(path.join(p, MAP, 'architecture.json'), ARCH);
+    scanAndBuildEnv(p);
+    fs.renameSync(path.join(p, MAP), path.join(p, 'floorplan'));
+    const out = run('refresh.mjs', p, '--no-claude-md');
+    assert.match(out, /^OLD MAP {2}.*floorplan\/.*can be deleted/m, out);
+    assert.match(out, /^GIT {2}\.floorplan_weaver\//m, out);
+    assert.ok(fs.existsSync(path.join(p, MAP, 'index.html')));
+  } finally { cleanup(p); }
+});
+
+test('an old map known only by its .cache/ leaves a .floorplan_weaver/ that later runs still use', () => {
+  const p = makeProject(TINY);
+  try {
+    const old = path.join(p, 'floorplan');
+    fs.mkdirSync(path.join(old, '.cache'), { recursive: true });
+    writeJson(path.join(old, 'custom-flows.json'), { flows: [] });
+    run('scan.mjs', p);
+    assert.ok(fs.existsSync(path.join(p, MAP, 'custom-flows.json')), 'the flows were copied');
+    // a second scan runs too, with no "already exists here and isn't a map"
+    assert.doesNotThrow(() => run('scan.mjs', p));
+    assert.ok(fs.existsSync(path.join(p, MAP, '.cache', 'scan.json')));
+  } finally { cleanup(p); }
+});
+
+test('a folder holding something else under .floorplan_weaver/ is still refused', () => {
+  const p = makeProject(TINY);
+  try {
+    fs.mkdirSync(path.join(p, MAP));
+    fs.writeFileSync(path.join(p, MAP, 'notes.txt'), 'mine\n');
+    const r = spawnSync(process.execPath, [path.join(SKILL, 'scripts', 'scan.mjs'), p], { encoding: 'utf8' });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /already exists here and isn't a map/);
+  } finally { cleanup(p); }
+});
+
+test('the exclude line is appended, keeping the file\'s own bytes and newline style', () => {
+  const p = gitSample();
+  try {
+    const before = '# mine\r\n*.log\r\n\r\n';
+    fs.writeFileSync(excludeFile(p), before);
+    scanAndBuildEnv(p);
+    const after = fs.readFileSync(excludeFile(p), 'utf8');
+    assert.ok(after.startsWith(before), JSON.stringify(after));
+    assert.ok(after.slice(before.length).endsWith(`${LINE}\r\n`), JSON.stringify(after));
+    assert.doesNotMatch(after.slice(before.length), /[^\r]\n/, 'new lines in the file\'s own style');
+    // a file with no newline at its end gets one before the comment
+    fs.writeFileSync(excludeFile(p), '*.tmp');
+    scanAndBuildEnv(p);
+    assert.match(fs.readFileSync(excludeFile(p), 'utf8'), /^\*\.tmp\n# .*\n\/\.floorplan_weaver\/\n$/);
+  } finally { cleanup(p); }
+});

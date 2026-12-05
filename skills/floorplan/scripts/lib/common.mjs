@@ -146,6 +146,8 @@ export const oldMapDir = (root) => OLD_MAP_DIRS.find((n) => isMapDir(path.join(r
  * graph.json comes too, so an update (refresh.mjs) can compare against the last build.
  */
 const OLD_MAP_INPUTS = ['architecture.json', 'plan.json', 'descriptions', path.join('.cache', 'worksheets'), 'custom-flows.json', 'recent-work.json', 'health-dismissed.json', 'graph.json'];
+/** Names a map folder may hold before it counts as a map: what the copy brings over, and the folder's own .gitignore. */
+const MAP_OWN = new Set([...OLD_MAP_INPUTS.map((f) => f.split(path.sep)[0]), '.gitignore']);
 /**
  * Keeps the map folder out of git: its own .gitignore ignores everything in it, itself included, so
  * nothing in the project's tracked files changes. Returns a warning when git already tracks files
@@ -189,8 +191,11 @@ export function excludeLocally(root, name, { comment = 'added by Floorplan', com
   let cur = '';
   try { cur = fs.readFileSync(file, 'utf8'); } catch {}
   if (!cur.split(/\r?\n/).includes(line)) {
+    // appended only: the file's own bytes stay as they are, and the new lines use its newline style
+    const nl = cur.includes('\r\n') ? '\r\n' : '\n';
+    const sep = cur && !cur.endsWith('\n') ? nl : '';
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, cur.replace(/\s*$/, cur.trim() ? '\n' : '') + `# ${comment}\n${line}\n`);
+    fs.appendFileSync(file, `${sep}# ${comment}${nl}${line}${nl}`);
   }
   return 'ignored locally via .git/info/exclude';
 }
@@ -273,7 +278,7 @@ export function mapDir(root, { migrate = true } = {}) {
     console.error(`(copied the existing map's own files from ${oldName}/ to ${MAP_DIR}/; ${oldName}/ is left as it is)`);
     if (refused.length) console.error(`! not copied, because a link or a file stands in the way inside ${MAP_DIR}/: ${refused.slice(0, 5).join(', ')}${refused.length > 5 ? ', ...' : ''}`);
   }
-  if (fs.existsSync(dir) && !isMapDir(dir) && fs.readdirSync(dir).length) {
+  if (fs.existsSync(dir) && !isMapDir(dir) && !fs.readdirSync(dir).every((n) => MAP_OWN.has(n))) {
     console.error(`✗ ${MAP_DIR}/ already exists here and isn't a map. Pass --out <folder> to put the map somewhere else.`);
     process.exit(1);
   }

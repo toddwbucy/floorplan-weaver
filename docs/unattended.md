@@ -172,7 +172,7 @@ S=/path/to/floorplan/skills/floorplan
 
 node $S/scripts/status.mjs /work/shop --json      # "state": "none", so first_map
 node $S/scripts/scan.mjs /work/shop --json        # hand "summary" to the architecture job
-# ... write the model's answer to /work/shop/floorplan/architecture.json ...
+# ... write the model's answer to /work/shop/.floorplan_weaver/architecture.json ...
 node $S/scripts/build.mjs /work/shop --json
 ```
 
