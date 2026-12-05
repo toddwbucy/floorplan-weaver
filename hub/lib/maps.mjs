@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { stateDir, projectDir, readJson } from './state.mjs';
+import { stateDir, projectDir, readJson, readSettings } from './state.mjs';
 /** @typedef {import('./state.mjs').Env} Env */
 /** @typedef {import('../types.js').Settings} Settings */
 /** @typedef {import('node:http').IncomingMessage} IncomingMessage */
@@ -46,7 +46,7 @@ export function configureMaps({ token, pageKey }) {
  * @param {Env} env
  * @returns {string}
  */
-const rootOf = (name, env) => /** @type {Settings} */ (readJson(path.join(projectDir(name, env), 'hub.json'))).root;
+const rootOf = (name, env) => readSettings(path.join(projectDir(name, env), 'hub.json')).root;
 /**
  * graphFile(root) -> the map's graph.json in the project's folder.
  * @param {string} root

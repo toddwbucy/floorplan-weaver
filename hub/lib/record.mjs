@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { projectDir, readJson, writeJsonAtomic, snapshot } from './state.mjs';
+import { projectDir, readJson, readSettings, settingsProblem, writeJsonAtomic, snapshot, messageOf } from './state.mjs';
 import { emptyPlan, validatePlan, applyChanges, diffPlans, today, STATUSES, SCHEMA_VERSION } from './plan.mjs';
 import { findConflicts } from './conflicts.mjs';
 
@@ -97,7 +97,11 @@ const versioned = (value) => Object.assign({ schemaVersion: SCHEMA_VERSION }, va
  * @param {Files} f
  * @param {Settings} settings
  */
-const writeSettings = (f, settings) => writeJsonAtomic(f.hub, versioned(settings));
+const writeSettings = (f, settings) => {
+  // checked again just before the write: a hub.json of another version is never written over
+  if (fs.existsSync(f.hub)) readSettings(f.hub);
+  writeJsonAtomic(f.hub, versioned(settings));
+};
 
 /**
  * Write plan.json, keep an exact copy as the baseline (.written.json), and note the hash of the text written.
@@ -213,8 +217,7 @@ export function decider(settings) {
  */
 export async function readRecord(name, env = process.env) {
   const f = files(name, env);
-  /** @type {Settings} */
-  const settings = readJson(f.hub);
+  const settings = readSettings(f.hub);
   const { plan, problems, bad } = loadPlan(f);
   const questions = readQuestions(f);
   let outside = null;
@@ -231,9 +234,10 @@ export async function readRecord(name, env = process.env) {
  * @returns {{ settings: Settings, problem: string | null }}
  */
 function settingsFor(f) {
-  /** @type {Settings} */
-  const settings = readJson(f.hub);
-  return { settings, problem: personProblem(settings) };
+  /** @type {unknown} */
+  const read = readJson(f.hub);
+  const settings = /** @type {Settings} */ (read);
+  return { settings, problem: settingsProblem(read) || personProblem(settings) };
 }
 
 /**
@@ -321,7 +325,7 @@ export function approve(name, { id, note } = {}, ctx, env = process.env) {
     /** @type {Ruling} */
     const ruling = {
       id: uniqueId('r', new Set(current.rulings.map((r) => r.id))), at, by: person, byPrincipal: decider(settings),
-      question: q.question, recommendation: q.recommendation,
+      question: q.question, ...(typeof q.recommendation === 'string' ? { recommendation: q.recommendation } : {}),
       answer: (typeof note === 'string' && note.trim()) || 'Approved', changes: stampedChanges(q.changes, applied.plan), warnings, outside,
     };
     const next = { ...applied.plan, rulings: [...applied.plan.rulings, ruling] };
@@ -532,7 +536,8 @@ export function setSessionId(name, id, env = process.env) {
     if (!isSessionId(id)) return { ok: false, error: `"${id}" is not a session id` };
     const f = files(name, env);
     /** @type {Settings} */
-    const settings = readJson(f.hub);
+    let settings;
+    try { settings = readSettings(f.hub); } catch (e) { return { ok: false, error: messageOf(e) }; }
     writeSettings(f, { ...settings, sessionId: id });
     return { ok: true };
   });

@@ -143,10 +143,10 @@ Every shape the hub stores (`hub.json`, `plan.json`, `questions.json`) or sends 
 The TypeScript compiler does the check. It is not a dependency: npx fetches it, with Node's type definitions, each time the check runs.
 
 ```bash
-npx --yes -p typescript@5 -p @types/node@18 -c 'tsc -p hub/jsconfig.json --typeRoots "$(dirname "$(command -v tsc)")/../@types"'
+npx --yes -p typescript@5.9.3 -p @types/node@18.19.130 -c 'tsc -p hub/jsconfig.json --typeRoots "$(dirname "$(command -v tsc)")/../@types"'
 ```
 
-No output means no errors. `--typeRoots` points the compiler at the `@types/node` that npx fetched beside it, because nothing is installed in the repo. `checkJs` is off and each file asks for the check itself, so the skill's own files that the hub imports (`page-safety.mjs`, `scripts/lib/health.mjs`) are read for their shapes but not checked.
+No output means no errors. The versions are pinned to the ones the check was last made with (TypeScript 5.9.3, Node's types 18.19.130), so a new release cannot fail CI on its own; change them on purpose, in the CI step, this command and the header of `hub/types.d.ts` together. `--typeRoots` points the compiler at the `@types/node` that npx fetched beside it, because nothing is installed in the repo. `checkJs` is off and each file asks for the check itself, so the skill's own files that the hub imports (`page-safety.mjs`, `scripts/lib/health.mjs`) are read for their shapes but not checked.
 
 `npm test` never runs the compiler and needs no network. `tests/types.test.mjs` checks what it can without it: every exported function has `@returns` or `@type`, every hub file asks to be checked, every shape is named in `hub/types.d.ts` and none is `any`, the decider is a principal, and `schemaVersion` is read and written as below. CI runs the compiler as its own step, on Linux with Node 22.
 
@@ -158,7 +158,7 @@ A new shape follows the rules that let Weaver-Web's Rust structs (serde) take it
 - an optional field is marked `?` and left out when it has no value; a field that is always written but may have no value is `T | null`; never both;
 - no `any` (an `unknown` with a check is fine), and every `@ts-ignore` or `@ts-expect-error` says why on the same line.
 
-`plan.json` and `hub.json` carry `schemaVersion: 1`. A file without it reads as version 1, and every write adds it. Reading never rewrites a file. A file of another version is refused and never written over.
+`plan.json` and `hub.json` carry `schemaVersion: 1`. A file without it reads as version 1, and every write adds it. Reading never rewrites a file. A file of another version is refused and never written over: a plan with a problem that names its version (`validatePlan`), a `hub.json` with the same kind of problem from `readSettings` and `settingsProblem` in `hub/lib/state.mjs`, which every reader of `hub.json` goes through and which each write checks again just before it writes.
 
 A ruling says who decided it twice: `by` is the name shown, and `byPrincipal` is `{ kind: 'person', personId: 'local:<name>', name }`. `decider(settings)` in `hub/lib/record.mjs` is the only place a principal is made. `{ kind: 'server' }` is for what the hub does by itself, which no ruling records yet. The shape mirrors Weaver-Web's `enum Principal { Server, Person { person_id } }`. Rulings written before 2026-12-04 have no `byPrincipal` and still read.
 

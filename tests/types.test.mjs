@@ -52,7 +52,11 @@ test('every exported function in hub/ says what it returns, in JSDoc (@returns o
 test('every hub file the compiler reads asks to be checked (// @ts-check), and the check is strict', () => {
   const unchecked = [...hubModules, ...hubUi].filter((f) => !/^(#![^\n]*\n)?\/\/ @ts-check\n/.test(read(f))).map(relName);
   assert.deepEqual(unchecked, [], 'files without // @ts-check at the top');
-  const config = JSON.parse(read(path.join(HUB, 'jsconfig.json')));
+  const configText = read(path.join(HUB, 'jsconfig.json'));
+  // the compiler reads comments in jsconfig.json; JSON.parse does not
+  const config = JSON.parse(configText.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n'));
+  assert.match(configText, /^\s*\/\/.*\blib\b.*\n(\s*\/\/.*\n)*/m, 'a comment says what the one lib covers');
+  assert.match(configText, /\/\/[^\n]*DOM[^\n]*\n(\s*\/\/[^\n]*\n)*[^\n]*|\/\/[^\n]*\n(\s*\/\/[^\n]*\n)*\s*\/\/[^\n]*DOM/, 'the comment says a DOM global in server code is not caught');
   const o = config.compilerOptions;
   assert.equal(o.strict, true);
   assert.equal(o.noEmit, true);
@@ -72,6 +76,15 @@ const SHAPES = [
   // the page
   'FloorplanHub',
 ];
+
+test('the header of hub/types.d.ts names every union not tagged by kind', () => {
+  const header = read(path.join(HUB, 'types.d.ts')).split('\n// ----------')[0];
+  assert.match(header, /stream-json[^]*`type`/);
+  assert.match(header, /WriteResult[^]*`ok`/);
+  assert.match(header, /ControlResponse[^]*`subtype`/);
+  assert.match(header, /PermissionResult[^]*`behavior`/);
+  assert.match(header, /GhResult[^]*`ok`/);
+});
 
 test('hub/types.d.ts names every shape the hub stores or sends', () => {
   const src = read(path.join(HUB, 'types.d.ts'));
@@ -182,6 +195,53 @@ test('hub.json without schemaVersion reads, and every write of it adds schemaVer
   });
 });
 
+test('a hub.json of another schemaVersion is refused when read, and never written over', async () => {
+  const rec = await hubLib('record.mjs');
+  const { readyToRun } = await hubLib('sessions.mjs');
+  await withProject(async (env, name, dir) => {
+    const file = path.join(dir, 'hub.json');
+    const text = JSON.stringify({ ...json(file), schemaVersion: 2, assistant: { engine: 'claude-code', enabled: false } }, null, 2) + '\n';
+    fs.writeFileSync(file, text);
+    await assert.rejects(rec.readRecord(name, env), /hub\.json is written as schemaVersion 2, and this hub reads schemaVersion 1/);
+    const on = await rec.setAssistant(name, { enabled: true }, env);
+    assert.equal(on.ok, false);
+    assert.match(JSON.stringify(on), /schemaVersion 2/);
+    assert.equal(read(file), text, 'the switch left hub.json as it was');
+    const id = await rec.setSessionId(name, '0b4c7e6a-1d2f-4a3b-9c8d-7e6f5a4b3c2d', env);
+    assert.equal(id.ok, false);
+    assert.match(JSON.stringify(id), /schemaVersion 2/);
+    assert.equal(read(file), text, 'setSessionId left hub.json as it was');
+    assert.ok(!fs.existsSync(path.join(dir, 'plan.json')), 'no ruling was written either');
+    assert.match(String(/** @type {{ error?: string }} */ (readyToRun(name, env)).error), /schemaVersion 2/);
+  });
+});
+
+test('a hub.json without schemaVersion gets 1 when setSessionId writes it', async () => {
+  const rec = await hubLib('record.mjs');
+  await withProject(async (env, name, dir) => {
+    const file = path.join(dir, 'hub.json');
+    const hub = json(file);
+    delete hub.schemaVersion;
+    fs.writeFileSync(file, JSON.stringify(hub));
+    const r = await rec.setSessionId(name, '0b4c7e6a-1d2f-4a3b-9c8d-7e6f5a4b3c2d', env);
+    assert.equal(r.ok, true);
+    assert.equal(json(file).schemaVersion, 1);
+    assert.equal(json(file).sessionId, '0b4c7e6a-1d2f-4a3b-9c8d-7e6f5a4b3c2d');
+  });
+});
+
+test('an approved question written with recommendation: null gives a ruling without one', async () => {
+  const rec = await hubLib('record.mjs');
+  await withProject(async (env, name, dir) => {
+    const old = [{ id: 'q1', asked: '2026-12-01T10:00:00.000Z', by: 'Claude Code', question: 'Add a goal?', recommendation: null, changes: [{ op: 'add', kind: 'goal', id: 'g1', value: { title: 'One' } }] }];
+    fs.writeFileSync(path.join(dir, 'questions.json'), JSON.stringify(old));
+    const r = await rec.approve(name, { id: 'q1' }, undefined, env);
+    assert.equal(r.ok, true);
+    const ruling = json(path.join(dir, 'plan.json')).rulings[0];
+    assert.ok(!('recommendation' in ruling), 'no recommendation: null in the ruling');
+  });
+});
+
 test('the type check stays out of the install: no dependency, no lockfile, no script, its own CI step', () => {
   const pkg = JSON.parse(read(path.join(REPO, 'package.json')));
   for (const k of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) assert.equal(pkg[k], undefined, k);
@@ -190,4 +250,9 @@ test('the type check stays out of the install: no dependency, no lockfile, no sc
   const ci = read(path.join(REPO, '.github', 'workflows', 'test.yml'));
   assert.match(ci, /tsc -p hub\/jsconfig\.json/, 'CI runs the compiler on the hub');
   assert.match(ci, /typescript@5/);
+  // the compiler and Node's types are pinned to the versions the check was made with, everywhere it is written
+  for (const [where, text] of [['CI', ci], ['docs/development.md', read(path.join(REPO, 'docs', 'development.md'))], ['hub/types.d.ts', read(path.join(HUB, 'types.d.ts'))]]) {
+    assert.match(text, /-p typescript@5\.9\.3 -p @types\/node@18\.19\.130 /, `${where} pins the compiler`);
+    assert.doesNotMatch(text, /typescript@5 |@types\/node@18 /, `${where} has no unpinned command left`);
+  }
 });

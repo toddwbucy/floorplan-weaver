@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { SCHEMA_VERSION } from './plan.mjs';
 
 /** @typedef {import('../types.js').Settings} Settings */
 /** The environment the hub reads its folders from: process.env, or a test's own. @typedef {Record<string, string | undefined>} Env */
@@ -60,6 +61,33 @@ export function readJson(file) {
   try { text = fs.readFileSync(file, 'utf8'); } catch (e) { throw new Error(`Cannot read ${file}: ${messageOf(e)}`); }
   if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
   try { return JSON.parse(text); } catch (e) { throw new Error(`${file} is not valid JSON: ${messageOf(e)}`); }
+}
+
+/**
+ * settingsProblem(value) -> null, or why this hub must not use a hub.json written as another schemaVersion. A file
+ * without schemaVersion is version 1.
+ * @param {unknown} value
+ * @returns {string | null}
+ */
+export function settingsProblem(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return 'hub.json is not an object';
+  const v = /** @type {{ schemaVersion?: unknown }} */ (value).schemaVersion;
+  if (v === undefined || v === SCHEMA_VERSION) return null;
+  return `hub.json is written as schemaVersion ${JSON.stringify(v)}, and this hub reads schemaVersion ${SCHEMA_VERSION}`;
+}
+
+/**
+ * readSettings(file) -> a project's hub.json. Throws when it cannot be read, or is written as another schemaVersion
+ * (settingsProblem), so no caller uses or writes over a file of a version it does not know.
+ * @param {string} file
+ * @returns {Settings}
+ */
+export function readSettings(file) {
+  /** @type {unknown} */
+  const value = readJson(file);
+  const problem = settingsProblem(value);
+  if (problem) throw new Error(problem);
+  return /** @type {Settings} */ (value);
 }
 
 /**

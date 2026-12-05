@@ -16,7 +16,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { scriptJson, withPolicy } from '../skills/floorplan/assets/page-safety.mjs';
-import { stateDir, projectDir, listProjects, readJson, writeJsonAtomic, messageOf } from './lib/state.mjs';
+import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
 import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setAssistant } from './lib/record.mjs';
 import { statusOf, STATUS_WORDS, today as dateIn } from './lib/plan.mjs';
 import { loadMap } from './lib/maplookup.mjs';
@@ -133,11 +133,12 @@ const projectExists = (name) => {
   try { return fs.existsSync(path.join(projectDir(name, env), 'hub.json')); } catch { return false; }
 };
 /**
- * The project's hub.json as written (unchecked, as a serde parse would take it).
+ * The project's hub.json as written (unchecked, as a serde parse would take it). Throws for a file of another
+ * schemaVersion, as for one that cannot be read.
  * @param {string} name
  * @returns {Settings}
  */
-const settingsOf = (name) => readJson(path.join(projectDir(name, env), 'hub.json'));
+const settingsOf = (name) => readSettings(path.join(projectDir(name, env), 'hub.json'));
 
 /**
  * @param {string} name

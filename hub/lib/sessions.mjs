@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { PROGRAMS } from './programs.mjs';
 import { ENGINES } from './engines.mjs';
-import { projectDir, readJson } from './state.mjs';
+import { projectDir, readSettings } from './state.mjs';
 import { isSessionId } from './record.mjs';
 /** @typedef {import('../types.js').Settings} Settings */
 /** @typedef {import('./engines.mjs').Engine} Engine */
@@ -44,7 +44,7 @@ export function childEnv() {
 export function readyToRun(project, env = process.env) {
   /** @type {Settings} */
   let settings;
-  try { settings = readJson(path.join(projectDir(project, env), 'hub.json')); } catch (e) { return { error: e instanceof Error ? e.message : String(e) }; }
+  try { settings = readSettings(path.join(projectDir(project, env), 'hub.json')); } catch (e) { return { error: e instanceof Error ? e.message : String(e) }; }
   const assistant = settings.assistant || {};
   if (assistant.enabled !== true) return { error: NOT_ENABLED };
   const engine = Object.hasOwn(ENGINES, assistant.engine || 'claude-code') ? ENGINES[assistant.engine || 'claude-code'] : null;

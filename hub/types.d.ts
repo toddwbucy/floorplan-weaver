@@ -1,14 +1,18 @@
 // Every shape the hub stores or sends, in one place. The hub's files stay plain JavaScript (.mjs, and the page's
 // ui/7*-hub*.js); they name these types in JSDoc, and the TypeScript compiler checks them against the code:
 //
-//   npx --yes -p typescript@5 -p @types/node@18 -c 'tsc -p hub/jsconfig.json --typeRoots "$(dirname "$(command -v tsc)")/../@types"'
+//   npx --yes -p typescript@5.9.3 -p @types/node@18.19.130 -c 'tsc -p hub/jsconfig.json --typeRoots "$(dirname "$(command -v tsc)")/../@types"'
 //
 // (docs/development.md says more). Nothing here is installed or loaded when the hub runs.
 //
 // When the hub moves into Weaver-Web (stage two), Weaver-Web's Rust structs lead and generate these definitions
 // (ts-rs or specta), and this file is replaced. So the shapes are ones serde maps cleanly:
-//   - every union of objects is tagged by a `kind` string (serde: #[serde(tag = "kind")]), except the lines of
-//     Claude Code's own stream-json, tagged by `type` as Claude Code writes them, and WriteResult, tagged by `ok`;
+//   - every union of objects is tagged by a `kind` string (serde: #[serde(tag = "kind")]), except these:
+//       - the lines of Claude Code's own stream-json (StreamLine, HubLine), tagged by `type`, and inside them
+//         ControlResponse.response, tagged by `subtype`, and PermissionResult, tagged by `behavior`, all as
+//         Claude Code's format has them;
+//       - WriteResult, tagged by `ok` (true, or false with the problems);
+//       - GhResult, tagged by `ok`, as the hub's call to gh answers;
 //   - ids and dates are strings: a Day is YYYY-MM-DD, a Moment is ISO-8601 (new Date().toISOString());
 //   - no field is sometimes one type and sometimes another, except those listed in docs/development.md under
 //     "Shapes to straighten in stage two", which stored files depend on;

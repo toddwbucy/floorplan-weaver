@@ -151,6 +151,20 @@ test('with Claude Code off, send is refused and nothing is spawned', { skip: POS
   assert.equal(hubJson('quiet', p.env).sessionId, null);
 });
 
+test('a hub.json of another schemaVersion: send is refused, nothing is spawned, and the file is left as it was', { skip: POSIX }, async () => {
+  const p = project('later', { schemaVersion: 2 });
+  const file = path.join(projectDir('later', p.env), 'hub.json');
+  const before = fs.readFileSync(file, 'utf8');
+  const c = chatOf('later', p);
+  const n0 = claudeStarts().length;
+  const r = await c.chat.send('hi');
+  assert.equal(r.ok, false);
+  assert.match(String(r.error), /schemaVersion 2/);
+  assert.equal(claudeStarts().length, n0, 'claude was not started');
+  await pause(100); // a session id would be written just after the start
+  assert.equal(fs.readFileSync(file, 'utf8'), before, 'hub.json is byte for byte as it was');
+});
+
 test('refs are sent as the plain prefix chips; a ref that is not a chip is refused', { skip: POSIX }, async () => {
   const p = project('refs');
   const c = chatOf('refs', p);
