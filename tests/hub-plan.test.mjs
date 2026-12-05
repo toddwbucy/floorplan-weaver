@@ -84,7 +84,7 @@ test('state paths, project listing and default settings', () => {
   writeJsonAtomic(path.join(projectDir('demo', env), 'hub.json'), defaultSettings('demo', '/x'));
   fs.mkdirSync(path.join(projectDir('empty', env)), { recursive: true });
   assert.deepEqual(listProjects(env), ['demo']);
-  assert.deepEqual(defaultSettings('demo', '/x'), { name: 'demo', root: '/x', repos: [], person: 'Todd', timeZone: 'America/Chicago', stuckDays: 3, assistant: { engine: 'claude-code', enabled: false }, sessionId: null });
+  assert.deepEqual(defaultSettings('demo', '/x'), { schemaVersion: 1, name: 'demo', root: '/x', repos: [], person: 'Todd', timeZone: 'America/Chicago', stuckDays: 3, assistant: { engine: 'claude-code', enabled: false }, sessionId: null });
 });
 test('readJson tolerates a byte order mark and names the file in its error', () => {
   const dir = tmp();

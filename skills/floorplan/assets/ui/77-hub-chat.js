@@ -1,3 +1,4 @@
+// @ts-check
 // The session column, for a map page opened through the hub: a chat with the project's own Claude Code session
 // (hub/lib/chat.mjs runs it without a terminal). Earlier messages come from Claude Code's own conversation file,
 // read by the hub (the person's messages, the replies, one line per tool), and load as the column is scrolled up;
@@ -7,15 +8,40 @@
 // With Claude Code off the column says what turning it on means and offers to. Every word from the hub goes in as
 // text, except the replies, which go through the viewer's md (it escapes first).
 (() => {
-  const H = window.FloorplanHub;
-  const SC = window.Floorplan;
-  const HUB = window.FLOORPLAN_HUB;
-  if (!H || !SC || !HUB || !H.slots) return;
+  /** @typedef {import('../../../../hub/types.js').Payload} Payload */
+  /** @typedef {import('../../../../hub/types.js').Selection} Selection */
+  /** @typedef {import('../../../../hub/types.js').SelectionKind} SelectionKind */
+  /** @typedef {import('../../../../hub/types.js').Entry} Entry */
+  /** @typedef {import('../../../../hub/types.js').ChatState} ChatState */
+  /** @typedef {import('../../../../hub/types.js').ChatMessage} ChatMessage */
+  /** @typedef {import('../../../../hub/types.js').ChatQuestion} ChatQuestion */
+  /** @typedef {import('../../../../hub/types.js').ChatAnswered} ChatAnswered */
+  /** @typedef {import('../../../../hub/types.js').HistoryEvent} HistoryEvent */
+  /** @template {object} [T={}] @typedef {import('../../../../hub/types.js').WriteResult<T>} WriteResult */
+  /** @typedef {{ key: string, kind: 'entry', entry: Entry, el: HTMLElement }} EntryItem */
+  /** @typedef {{ key: string, kind: 'stream', text: string, el: HTMLElement, say: HTMLElement, who: HTMLElement, name: HTMLElement }} StreamItem */
+  /** @typedef {{ key: string, kind: 'question', el: HTMLElement, question: ChatQuestion }} QuestionItem */
+  /** @typedef {{ key: string, kind: 'note', el: HTMLElement }} NoteItem */
+  /** What the stream showed that the conversation file has not caught up with. @typedef {EntryItem | StreamItem | QuestionItem | NoteItem} LiveItem */
+  const hubIn = window.FloorplanHub;
+  const scIn = window.Floorplan;
+  const hubConfig = window.FLOORPLAN_HUB;
+  if (!hubIn || !scIn || !hubConfig || !hubIn.slots) return;
+  // known to be there from here on, in the functions below too
+  const H = hubIn, SC = scIn, HUB = hubConfig, slots = hubIn.slots;
   const L = H.lib;
 
   // ---------- a selection as a reference the session can look up (no page needed) ----------
+  /**
+   * @param {unknown} v
+   * @param {number} n
+   */
   const words = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().replace(/"/g, "'").slice(0, n);
-  /** chipText(sel) -> '[goal g2 "Plan on the map"]', '[pr <repo>#<n>]', ..., or null for a kind the session does not know. */
+  /**
+   * chipText(sel) -> '[goal g2 "Plan on the map"]', '[pr <repo>#<n>]', ..., or null for a kind the session does not know.
+   * @param {Partial<Selection> | null} sel
+   * @returns {string | null}
+   */
   function chipText(sel) {
     if (!sel || typeof sel !== 'object') return null;
     const id = String(sel.id ?? '').replace(/\s+/g, ' ').trim();
@@ -30,7 +56,7 @@
   Object.assign(L, { chipText });
 
   // ---------- the column ----------
-  const pane = H.slots.session;
+  const pane = slots.session;
   const body = L.body ? L.body('session') : null;
   if (!pane || !body || !L.make) return;
   const make = L.make;
@@ -94,12 +120,23 @@
     .hub-off .hub-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }`;
   document.head.appendChild(style);
 
+  /**
+   * @param {string} word
+   * @param {string} cls
+   * @param {() => void} onClick
+   */
   const button = (word, cls, onClick) => {
     const b = make('button', 'btn' + (cls ? ' ' + cls : ''), word);
     b.type = 'button';
     b.addEventListener('click', onClick);
     return b;
   };
+  /**
+   * @template {object} [T={}]
+   * @param {string} action
+   * @param {object} data
+   * @returns {Promise<WriteResult<T>>}
+   */
   async function post(action, data) {
     try {
       const r = await fetch(API + '/' + action, {
@@ -107,17 +144,23 @@
         headers: { 'content-type': 'application/json', 'x-hub-token': HUB.token, 'x-hub-page': HUB.pageKey },
         body: JSON.stringify(data || {}),
       });
+      /** @type {unknown} */
       let out = null;
       try { out = await r.json(); } catch { /* no JSON in the answer */ }
-      return out && typeof out === 'object' ? out : { ok: false, error: `The hub answered ${r.status}.` };
+      return out && typeof out === 'object' ? /** @type {WriteResult<T>} */ (out) : { ok: false, error: `The hub answered ${r.status}.` };
     } catch { return { ok: false, error: 'The hub could not be reached.' }; }
   }
+  /**
+   * @param {unknown} v
+   * @returns {number}
+   */
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
   // ---------- the parts ----------
   const head = pane.children && pane.children[0];
   const toTerminal = button('Continue in a terminal', 'soft hub-open-win', async () => {
     toTerminal.disabled = true;
+    /** @type {import('../../../../hub/types.js').WindowResult} */
     const r = await post('window', {});
     draw();
     if (!r.ok) say(r.error, true);
@@ -167,7 +210,9 @@
   body.replaceChildren(rule, off, hist, status, foot);
 
   // ---------- which state the session is in ----------
+  /** @type {boolean | null} */
   let enabled = null; // from the project's payload: Claude Code turned on for it
+  /** @type {ChatState | null} */
   let chat = null; // the chat's state from the hub's stream: idle | working | asking | terminal | stopped
   const busy = () => chat === 'working' || chat === 'asking';
   function draw() {
@@ -184,6 +229,7 @@
     toTerminal.disabled = isOff || inTerminal;
     toTerminal.title = isOff ? 'Enable Claude Code for this project first.' : inTerminal ? 'The conversation is already open in a terminal window.' : 'Goes on with this conversation in a terminal window. This column waits until Claude Code ends there.';
   }
+  /** @param {Payload | null} p */
   function takePayload(p) {
     const a = p && p.project && p.project.assistant;
     const next = !!(a && a.enabled === true);
@@ -192,6 +238,10 @@
     if (enabled) offError.textContent = '';
     draw();
   }
+  /**
+   * @param {unknown} text
+   * @param {boolean} [isError]
+   */
   function say(text, isError) {
     status.textContent = String(text || '');
     status.classList.toggle('hub-err', !!isError);
@@ -206,7 +256,9 @@
   }
 
   // ---------- chips and the input ----------
+  /** @type {Array<{ kind: SelectionKind, id: string, label: string, fromMap: boolean }>} */
   let chips = []; // [{ kind, id, label, fromMap }]
+  /** @type {Record<string, string>} */
   const KIND_WORD = { goal: 'Goal', step: 'Step', card: 'Card', pr: 'PR', passage: 'Passage' };
   function drawChips() {
     chipRow.replaceChildren(...chips.map((c, i) => {
@@ -221,6 +273,10 @@
     }));
     chipRow.hidden = !chips.length;
   }
+  /**
+   * @param {Selection} sel
+   * @param {boolean} fromMap
+   */
   function addChip(sel, fromMap) {
     if (!chipText(sel)) return;
     if (fromMap) chips = chips.filter((c) => !c.fromMap);
@@ -230,6 +286,10 @@
   }
   H.on('select', (sel) => { if (sel) addChip(sel, false); });
   // a card chosen on the map: its reference as the plan writes it (a route as METHOD /path, a file by its path)
+  /**
+   * @param {string} id
+   * @returns {{ id: string, label: string } | null}
+   */
   function cardRef(id) {
     try {
       const info = typeof SC.info === 'function' ? SC.info(id) : null;
@@ -240,7 +300,9 @@
     } catch { /* not a card */ }
     return null;
   }
-  let mapSel, seenPanel = false;
+  /** @type {string | null | undefined} */
+  let mapSel;
+  let seenPanel = false;
   SC.on('panel', (p) => {
     const sel = p && typeof p.selected === 'string' ? p.selected : null;
     // the first panel is the page opening (perhaps on a shared link): not a choice made now
@@ -294,11 +356,17 @@
   }
 
   // ---------- the conversation ----------
-  let entries = [], more = false, loading = false;
+  /** @type {Entry[]} */
+  let entries = [];
+  let more = false, loading = false;
   let stick = true; // at the bottom: new entries keep it there
   const timeZone = () => (L.timeZoneOf ? L.timeZoneOf(H.payload) : undefined);
+  /**
+   * @param {unknown} at
+   * @returns {string}
+   */
   function when(at) {
-    const d = new Date(at);
+    const d = new Date(/** @type {string} */ (at)); // anything that is not a string is refused just below
     if (typeof at !== 'string' || Number.isNaN(d.getTime())) return '';
     const date = L.dateWords ? L.dateWords(at, timeZone()) : d.toISOString().slice(0, 10);
     let time = '';
@@ -307,13 +375,23 @@
   }
   // the conversation file has a tool's line as soon as Claude Code means to use it; one that asked is held back
   // until Allow, and stays out after Deny
+  /** @type {Set<string>} */
   const heldTools = new Set();
+  /** @type {Map<string, HTMLElement>} */
   const toolEls = new Map(); // entry id -> its line
+  /**
+   * @param {string} id
+   * @param {boolean} on
+   */
   function holdTool(id, on) {
     if (on) heldTools.add(id); else heldTools.delete(id);
     const el = toolEls.get(id);
     if (el) el.hidden = !!on;
   }
+  /**
+   * @param {Entry} e
+   * @returns {HTMLElement}
+   */
   function entryEl(e) {
     if (e.who === 'tool') {
       const el = make('div', 'hub-tool', String(e.text));
@@ -332,6 +410,7 @@
   }
   const atBottom = () => num(hist.scrollHeight) - num(hist.scrollTop) - num(hist.clientHeight) < 40;
   const toBottom = () => { hist.scrollTop = num(hist.scrollHeight); stick = true; };
+  /** @param {() => void} fn */
   const follow = (fn) => { const keep = stick || atBottom(); fn(); if (keep) toBottom(); };
   // with no room to scroll up, earlier entries load by themselves until there is
   const fillUp = () => { if (more && !loading && num(hist.scrollHeight) - num(hist.clientHeight) < 120) loadEarlier(); };
@@ -342,18 +421,24 @@
   }
 
   // what the stream showed: [{ key, kind: 'entry' | 'stream' | 'question' | 'note', entry?, text?, el }]
+  /** @type {LiveItem[]} */
   let shown = [];
+  /** @param {unknown} s */
   const norm = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+  /** @param {LiveItem} item */
   function addLive(item) {
     follow(() => { shown.push(item); live.appendChild(item.el); });
   }
+  /** @param {LiveItem} item */
   function dropLive(item) {
     shown = shown.filter((x) => x !== item);
     live.replaceChildren(...shown.map((x) => x.el));
   }
-  const known = (id) => entries.some((e) => e.id === id) || shown.some((x) => x.entry && x.entry.id === id);
+  /** @param {string} id */
+  const known = (id) => entries.some((e) => e.id === id) || shown.some((x) => x.kind === 'entry' && x.entry && x.entry.id === id);
 
   // the conversation file caught up: what it now has leaves the stream's part, so nothing shows twice
+  /** @param {Entry[]} list */
   function caughtUp(list) {
     let changed = false;
     for (const h of list) {
@@ -364,6 +449,7 @@
     if (changed) live.replaceChildren(...shown.map((x) => x.el));
   }
 
+  /** @param {HistoryEvent} data */
   function takeHistory(data) {
     const list = Array.isArray(data && data.entries) ? data.entries.filter((e) => e && typeof e.id === 'string') : [];
     if (data && data.reset) {
@@ -390,6 +476,7 @@
     if (loading || !more || !entries.length) return;
     loading = true;
     histNote.textContent = noteText();
+    /** @type {import('../../../../hub/types.js').HistoryAnswer | null} */
     let out = null;
     try {
       const r = await fetch(API + '/history?before=' + encodeURIComponent(entries[0].id), { headers: { 'x-hub-token': HUB.token } });
@@ -416,15 +503,22 @@
   });
 
   // ---------- the turn in progress ----------
+  /** @type {Set<StreamItem>} */
   const pending = new Set(); // streamed replies to draw on the next frame
+  /** @type {number | null} */
   let frame = null;
   function drawStreams() {
     frame = null;
     follow(() => { for (const item of pending) item.say.innerHTML = SC.md(item.text); });
     pending.clear();
   }
+  /**
+   * @param {string} id
+   * @param {string} delta
+   * @param {boolean} whole
+   */
   function streamed(id, delta, whole) {
-    let item = shown.find((x) => x.kind === 'stream' && x.key === id);
+    let item = shown.find(/** @returns {x is StreamItem} */ (x) => x.kind === 'stream' && x.key === id);
     if (!item) {
       const el = make('div', 'hub-turn hub-claude hub-streaming');
       const who = make('div', 'hub-who');
@@ -432,16 +526,19 @@
       who.append(name, make('span', '', 'writing'));
       const said = make('div', 'hub-say');
       el.append(who, said);
-      item = { key: id, kind: 'stream', text: '', el, say: said, who, name };
-      addLive(item);
+      /** @type {StreamItem} */
+      const made = { key: id, kind: 'stream', text: '', el, say: said, who, name };
+      item = made;
+      addLive(made);
     }
     item.text = whole ? delta : item.text + delta;
     pending.add(item);
     if (!frame) frame = window.requestAnimationFrame(drawStreams);
   }
+  /** @param {ChatMessage} e */
   function finished(e) {
     if (e.replaces) {
-      const s = shown.find((x) => x.kind === 'stream' && x.key === e.replaces);
+      const s = shown.find(/** @returns {x is StreamItem} */ (x) => x.kind === 'stream' && x.key === e.replaces);
       if (s) { pending.delete(s); dropLive(s); }
     }
     const entry = e.entry;
@@ -450,6 +547,7 @@
   }
 
   // a permission question: a card in the chat, in the Approvals card's style
+  /** @param {ChatQuestion} q */
   function questionCard(q) {
     if (shown.some((x) => x.kind === 'question' && x.key === q.requestId)) return;
     if (typeof q.toolEntry === 'string') holdTool(q.toolEntry, true);
@@ -467,7 +565,9 @@
     const acts = make('div', 'hub-acts');
     const error = make('p', 'hub-msg');
     error.hidden = true;
+    /** @type {HTMLButtonElement[]} */
     const btns = [];
+    /** @param {object} data */
     const answer = async (data) => {
       for (const b of btns) b.disabled = true;
       const r = await post('chat/answer', { requestId: q.requestId, ...data });
@@ -490,6 +590,7 @@
   const FOLD_OVER = 30;
   const FOLD_TO = 20;
   // Each caption names the input's own key, so every key Allow sends is on the card.
+  /** @type {Record<string, string>} */
   const DETAIL_CAP = {
     command: 'The command it runs (command)',
     content: 'What it writes (content)',
@@ -497,17 +598,27 @@
     'old_string/new_string': 'The change: lines with - are old_string, taken out; lines with + are new_string, put in',
     edits: 'The changes (edits): lines with - are old_string, taken out; lines with + are new_string, put in',
   };
+  /** @type {Record<string, string>} */
   const SUBJECT_CAP = { file_path: 'The file (file_path)', notebook_path: 'The notebook (notebook_path)', path: 'The folder or file (path)', url: 'The address (url)', pattern: 'The pattern (pattern)' };
   // a captioned block of lines; a long one folds, with its count and a button that says how many lines it holds
+  /**
+   * @param {string} caption
+   * @param {unknown} text
+   * @param {string} kind
+   * @returns {HTMLElement[]}
+   */
   function textBlock(caption, text, kind) {
     const lines = String(text).split('\n');
     const block = make('div', 'hub-q-block');
+    /** @param {string} l */
     const lineEl = (l) => {
       if (kind !== 'diff') return make('div', 'hub-q-line', l);
       if (l.startsWith('@ ')) return make('div', 'hub-q-line hub-note', l.slice(2));
       return make('div', 'hub-q-line' + (l.startsWith('- ') ? ' hub-del' : l.startsWith('+ ') ? ' hub-add' : ''), l);
     };
+    /** @param {number} n */
     const fill = (n) => block.replaceChildren(...lines.slice(0, n).map(lineEl));
+    /** @type {HTMLElement[]} */
     const out = [make('p', 'hub-q-cap', caption), block];
     if (lines.length > FOLD_OVER) {
       fill(FOLD_TO);
@@ -524,10 +635,15 @@
     return out;
   }
   // all of the request as Allow sends it: the subject, the input's description, the detail and every other key
+  /**
+   * @param {ChatQuestion} q
+   * @returns {HTMLElement[]}
+   */
   function requestParts(q) {
+    /** @type {HTMLElement[]} */
     const out = [];
     if (typeof q.subject === 'string' && q.subject) {
-      out.push(make('p', 'hub-q-cap', SUBJECT_CAP[q.subjectKey] || `The subject (${String(q.subjectKey || '')})`), make('p', 'hub-q-subject', q.subject));
+      out.push(make('p', 'hub-q-cap', SUBJECT_CAP[String(q.subjectKey)] || `The subject (${String(q.subjectKey || '')})`), make('p', 'hub-q-subject', q.subject));
     }
     if (typeof q.description === 'string' && q.description && q.description !== q.said) out.push(make('p', 'hub-what', q.description));
     if (typeof q.said === 'string') out.push(...textBlock('What it says it does (description)', q.said, 'text'));
@@ -537,8 +653,9 @@
   }
 
   // After Allow the "Used" line follows; after Deny a note says what was denied.
+  /** @param {ChatAnswered} e */
   function answered(e) {
-    const item = shown.find((x) => x.kind === 'question' && x.key === e.requestId);
+    const item = shown.find(/** @returns {x is QuestionItem} */ (x) => x.kind === 'question' && x.key === e.requestId);
     if (!item) return;
     dropLive(item);
     if (e.behavior === 'allow' && typeof item.question.toolEntry === 'string') holdTool(item.question.toolEntry, false);
@@ -552,14 +669,17 @@
   // a reply being written stops being written when the turn ends, or Claude Code stops: what it wrote stays
   function endStreams() {
     if (frame) { window.cancelAnimationFrame(frame); drawStreams(); }
-    for (const item of shown.filter((x) => x.kind === 'stream' && x.el.classList.contains('hub-streaming'))) {
+    for (const item of shown.filter(/** @returns {x is StreamItem} */ (x) => x.kind === 'stream' && x.el.classList.contains('hub-streaming'))) {
       item.el.classList.remove('hub-streaming');
       item.who.replaceChildren(item.name);
       item.say.innerHTML = SC.md(item.text);
     }
   }
+  /** @type {(v: unknown) => v is ChatState} */
+  const isChatState = (v) => typeof v === 'string' && ['idle', 'working', 'asking', 'terminal', 'stopped'].includes(v);
+  /** @param {unknown} state */
   function setChat(state) {
-    if (!['idle', 'working', 'asking', 'terminal', 'stopped'].includes(state)) return;
+    if (!isChatState(state)) return;
     chat = state;
     if (state !== 'working' && state !== 'asking') endStreams();
     // no process, no questions: what was open is dropped
@@ -578,6 +698,7 @@
       case 'text': if (typeof e.id === 'string' && typeof e.delta === 'string') streamed(e.id, e.delta, e.whole === true); break;
       case 'message': finished(e); break;
       case 'tool': if (typeof e.id === 'string' && !known(e.id)) {
+        /** @type {Entry} */
         const entry = { id: e.id, at: new Date().toISOString(), who: 'tool', text: `Used ${String(e.name || 'a tool')}` + (e.subject ? `: ${String(e.subject)}` : '') };
         addLive({ key: e.id, kind: 'entry', entry, el: entryEl(entry) });
       } break;

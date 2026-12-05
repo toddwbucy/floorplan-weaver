@@ -173,9 +173,10 @@ test('a new project: only a folder inside the projects folder, from the page; Cl
     assert.equal(settings.root, fs.realpathSync(path.join(root, 'widgets')));
     assert.equal(settings.assistant.enabled, false);
     assert.equal(settings.person, 'Todd');
+    assert.equal(settings.schemaVersion, 1);
     assert.equal(settings.sessionId, null);
     assert.deepEqual(settings.repos, [{ path: '.', github: 'acme/widgets' }, { path: 'api', github: 'acme/widgets-api' }]);
-    assert.deepEqual(readJson(path.join(dir, 'plan.json')), { goals: [], steps: [], rulings: [] });
+    assert.deepEqual(readJson(path.join(dir, 'plan.json')), { schemaVersion: 1, goals: [], steps: [], rulings: [] });
     if (process.platform !== 'win32') {
       assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
       assert.equal(fs.statSync(path.join(dir, 'hub.json')).mode & 0o777, 0o600);

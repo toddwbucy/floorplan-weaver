@@ -1,15 +1,33 @@
+// @ts-check
 // The plan's goals above the map, for a map page opened through the hub: a band of goal cards in the map column
 // (title, progress, "Blocked" when a step is held up), lines drawn over the map from each goal to the cards it
 // touches, and the map cards marked (blocked, lit by the selection, or what a reviewed approval changes).
 // It also holds the plan helpers the Goals, Approvals and Details parts share (FloorplanHub.lib), mirroring
 // hub/lib/plan.mjs, which a plain page script cannot import. Every word from the payload goes in as text.
 (() => {
-  const H = window.FloorplanHub;
-  const SC = window.Floorplan;
-  if (!H || !SC || !H.slots) return;
+  /** @typedef {import('../../../../hub/types.js').HubLib} HubLib */
+  /** @typedef {import('../../../../hub/types.js').Payload} Payload */
+  /** @typedef {import('../../../../hub/types.js').Plan} Plan */
+  /** @typedef {import('../../../../hub/types.js').Goal} Goal */
+  /** @typedef {import('../../../../hub/types.js').Step} Step */
+  /** @typedef {import('../../../../hub/types.js').Ruling} Ruling */
+  /** @typedef {import('../../../../hub/types.js').Blocker} Blocker */
+  /** @typedef {import('../../../../hub/types.js').Diff} Diff */
+  /** @typedef {import('../../../../hub/types.js').DecisionApproval} DecisionApproval */
+  /** @typedef {import('../../../../hub/types.js').GoalCard} GoalCard */
+  /** @typedef {import('../../../../hub/types.js').StepStatus} StepStatus */
+  /** @typedef {import('../../../../hub/types.js').PrStackRef} PrStackRef */
+  /** @typedef {import('../../../../hub/types.js').Selection} Selection */
+  /** @typedef {Partial<Plan> | null | undefined} PlanIn */
+  const hubIn = window.FloorplanHub;
+  const scIn = window.Floorplan;
+  if (!hubIn || !scIn || !hubIn.slots) return;
+  // known to be there from here on, in the functions below too
+  const H = hubIn, SC = scIn, slots = hubIn.slots;
 
   // ---------- the plan as numbers and words (no page needed) ----------
   // the record's statuses and their words on screen; tests/hub-page.test.mjs checks they equal plan.mjs's
+  /** @type {HubLib['STATUS_WORDS']} */
   const STATUS_WORDS = {
     'not started': 'To do',
     'in work': 'In progress',
@@ -18,11 +36,27 @@
     done: 'Done',
   };
   const STATUSES = Object.keys(STATUS_WORDS);
+  /** @type {Record<string, string>} */
+  const wordOf = STATUS_WORDS;
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  /**
+   * @template T
+   * @param {T[] | null | undefined} v
+   * @returns {T[]}
+   */
   const list = (v) => (Array.isArray(v) ? v : []);
+  /**
+   * @param {unknown} o
+   * @param {string} k
+   * @returns {boolean}
+   */
   const has = (o, k) => !!o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
 
   // a history value is a status, optionally followed by a note in brackets: "in work (waiting on CI)"
+  /**
+   * @param {unknown} text
+   * @returns {{ status: string, note: string }}
+   */
   function parseEntry(text) {
     const s = String(text);
     for (const status of STATUSES) {
@@ -31,7 +65,11 @@
     }
     return { status: s, note: '' };
   }
-  /** statusOf(step) -> { status, note, since }: the latest history entry, as hub/lib/plan.mjs reads it. */
+  /**
+   * statusOf(step) -> { status, note, since }: the latest history entry, as hub/lib/plan.mjs reads it.
+   * @param {Step | null | undefined} step
+   * @returns {StepStatus}
+   */
   function statusOf(step) {
     const hist = (step && typeof step.history === 'object' && step.history) || {};
     const dates = Object.keys(hist).sort();
@@ -42,8 +80,14 @@
     for (let i = entries.length - 2; i >= 0 && entries[i].status === last.status; i--) since = entries[i].d;
     return { status: last.status, note: last.note, since };
   }
-  const statusWord = (step) => { const s = statusOf(step).status; return has(STATUS_WORDS, s) ? STATUS_WORDS[s] : s; };
+  /** @type {HubLib['statusWord']} */
+  const statusWord = (step) => { const s = statusOf(step).status; return has(STATUS_WORDS, s) ? wordOf[s] : s; };
+  /**
+   * @param {PlanIn} plan
+   * @returns {Record<string, import('../../../../hub/types.js').Progress>}
+   */
   function progressOf(plan) {
+    /** @type {Record<string, import('../../../../hub/types.js').Progress>} */
     const out = Object.create(null); // keyed by goal id
     for (const g of list(plan && plan.goals)) out[g.id] = { done: 0, total: 0 };
     for (const s of list(plan && plan.steps)) {
@@ -54,24 +98,46 @@
     }
     return out;
   }
+  /** @type {HubLib['stepsOf']} */
   const stepsOf = (plan, goalId) => list(plan && plan.steps).filter((s) => s && s.goal === goalId);
+  /** @type {HubLib['blockedStepIds']} */
   const blockedStepIds = (payload) => new Set(list(payload && payload.blockers).map((b) => b && b.step).filter(Boolean));
-  /** The goals held up: one of their steps has a blocker, or the goal itself was marked blocked by hand. */
+  /**
+   * The goals held up: one of their steps has a blocker, or the goal itself was marked blocked by hand.
+   * @param {Payload | null} payload
+   * @returns {Set<string>}
+   */
   function blockedGoalIds(payload) {
+    /** @type {Partial<Plan>} */
     const plan = (payload && payload.plan) || {};
     const steps = blockedStepIds(payload);
+    /** @type {Set<string>} */
     const out = new Set();
     for (const s of list(plan.steps)) if (s && steps.has(s.id)) out.add(s.goal);
     for (const g of list(plan.goals)) if (g && g.block) out.add(g.id);
     return out;
   }
-  const asPlan = (d) => (d && Array.isArray(d.goals) ? d : d && d.draft && Array.isArray(d.draft.goals) ? d.draft : null);
+  /**
+   * A draft plan, or the one an approval carries, or null.
+   * @param {Plan | DecisionApproval | null | undefined} d
+   * @returns {Plan | null}
+   */
+  const asPlan = (d) => {
+    if (!d || typeof d !== 'object') return null;
+    if ('goals' in d && Array.isArray(d.goals)) return d;
+    if ('draft' in d && d.draft && Array.isArray(d.draft.goals)) return d.draft;
+    return null;
+  };
 
   /**
    * goalCards(payload, draft?) -> [{ id, title, done, total, after: { done, total } | null, blocked }]
    * draft: a draft plan (or an approval carrying one); its goals that the plan does not have yet come last.
+   * @param {Payload | null} payload
+   * @param {Plan | DecisionApproval | null} [draft]
+   * @returns {GoalCard[]}
    */
   function goalCards(payload, draft) {
+    /** @type {Partial<Plan>} */
     const plan = (payload && payload.plan) || {};
     const next = asPlan(draft);
     const now = progressOf(plan);
@@ -93,14 +159,24 @@
     });
   }
 
-  /** stepChips(step, blockers) -> the status word, plus "Blocked" when any blocker names the step. */
+  /**
+   * stepChips(step, blockers) -> the status word, plus "Blocked" when any blocker names the step.
+   * @param {Step} step
+   * @param {Blocker[]} blockers
+   * @returns {string[]}
+   */
   function stepChips(step, blockers) {
     const out = [statusWord(step)];
     if (list(blockers).some((b) => b && b.step === step.id)) out.push('Blocked');
     return out;
   }
 
-  /** The word for a goal as a whole: Blocked, Done, Waiting for approval, In progress or To do. */
+  /**
+   * The word for a goal as a whole: Blocked, Done, Waiting for approval, In progress or To do.
+   * @param {Payload | null} payload
+   * @param {string} goalId
+   * @returns {string}
+   */
   function goalStatus(payload, goalId) {
     if (blockedGoalIds(payload).has(goalId)) return 'Blocked';
     const steps = stepsOf(payload && payload.plan, goalId).map((s) => statusOf(s).status);
@@ -111,27 +187,51 @@
   }
 
   /** The map card id for a reference as the plan writes it, from the hub's payload.mapIds, or null. */
+  /** @type {HubLib['cardIdOf']} */
   const cardIdOf = (payload, ref) => {
     const ids = payload && payload.mapIds;
-    const id = typeof ref === 'string' && has(ids, ref) ? ids[ref] : null;
+    const id = typeof ref === 'string' && ids && has(ids, ref) ? ids[ref] : null;
     return typeof id === 'string' && id ? id : null;
   };
-  const itemOf = (plan, kind, id) => list(plan && plan[kind === 'goal' ? 'goals' : 'steps']).find((x) => x && x.id === id) || null;
-  /** The references a goal touches: its own and those of its steps. */
+  // a goal for kind 'goal', else a step (the overloads in HubLib say which)
+  const itemOf = /** @type {HubLib['itemOf']} */ (
+    (/** @type {PlanIn} */ plan, /** @type {string} */ kind, /** @type {string} */ id) =>
+      list(/** @type {Array<Goal | Step> | undefined} */ (plan && plan[kind === 'goal' ? 'goals' : 'steps'])).find((x) => x && x.id === id) || null);
+  /**
+   * The references the goal or step itself names.
+   * @param {PlanIn} plan
+   * @param {string} kind
+   * @param {string} id
+   */
+  const ownTouches = (plan, kind, id) => { const it = itemOf(plan, kind, id); return list(it && it.touches); };
+  /**
+   * The references a goal touches: its own and those of its steps.
+   * @type {HubLib['goalTouches']}
+   */
   const goalTouches = (plan, goalId) => {
     const g = itemOf(plan, 'goal', goalId);
     return [...new Set([...list(g && g.touches), ...stepsOf(plan, goalId).flatMap((s) => list(s.touches))])];
   };
-  const touchesOf = (plan, kind, id) => (kind === 'goal' ? goalTouches(plan, id) : list((itemOf(plan, kind, id) || {}).touches));
+  /** @type {HubLib['touchesOf']} */
+  const touchesOf = (plan, kind, id) => (kind === 'goal' ? goalTouches(plan, id) : ownTouches(plan, kind, id));
 
   /**
    * cardMarks(payload, selectedApproval?) -> { cardId: ['hub-blocked', ...] }
    * hub-blocked: the cards a blocked goal or a blocked step touches. With an approval under review, also
    * hub-added, hub-changed and hub-removed for what its draft changes, and hub-conflict for its conflicts.
+   * @param {Payload | null} payload
+   * @param {DecisionApproval | null} [approval]
+   * @returns {Record<string, string[]>}
    */
   function cardMarks(payload, approval) {
+    /** @type {Partial<Plan>} */
     const plan = (payload && payload.plan) || {};
+    /** @type {Record<string, string[]>} */
     const out = Object.create(null); // keyed by card id
+    /**
+     * @param {string[]} refs
+     * @param {string} cls
+     */
     const mark = (refs, cls) => {
       for (const ref of refs) {
         const id = cardIdOf(payload, ref);
@@ -145,10 +245,11 @@
     for (const s of list(plan.steps)) if (s && steps.has(s.id)) mark(list(s.touches), 'hub-blocked');
     if (approval && typeof approval === 'object') {
       const draft = asPlan(approval) || plan;
+      /** @type {Partial<Diff>} */
       const diff = approval.diff || {};
-      for (const x of list(diff.added)) mark(list((itemOf(draft, x.kind, x.id) || {}).touches), 'hub-added');
-      for (const x of list(diff.changed)) mark([...list((itemOf(draft, x.kind, x.id) || {}).touches), ...list((itemOf(plan, x.kind, x.id) || {}).touches)], 'hub-changed');
-      for (const x of list(diff.removed)) mark(list((itemOf(plan, x.kind, x.id) || {}).touches), 'hub-removed');
+      for (const x of list(diff.added)) mark(ownTouches(draft, x.kind, x.id), 'hub-added');
+      for (const x of list(diff.changed)) mark([...ownTouches(draft, x.kind, x.id), ...ownTouches(plan, x.kind, x.id)], 'hub-changed');
+      for (const x of list(diff.removed)) mark(ownTouches(plan, x.kind, x.id), 'hub-removed');
       for (const c of list(approval.conflicts)) {
         for (const id of list(c && c.ids)) {
           const kind = itemOf(draft, 'step', id) || itemOf(plan, 'step', id) ? 'step' : 'goal';
@@ -159,11 +260,16 @@
     return out;
   }
 
-  /** A date as people read it, "4 Dec 2026": a YYYY-MM-DD date as it is, a moment as its date in timeZone. */
+  /**
+   * A date as people read it, "4 Dec 2026": a YYYY-MM-DD date as it is, a moment as its date in timeZone.
+   * @param {unknown} value
+   * @param {string} [timeZone]
+   * @returns {string}
+   */
   function dateWords(value, timeZone) {
     let ymd = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
     if (!ymd) {
-      const t = new Date(value);
+      const t = new Date(/** @type {string} */ (value)); // anything that is not a string is refused just below
       if (typeof value !== 'string' || Number.isNaN(t.getTime())) return '';
       try {
         ymd = new Intl.DateTimeFormat('en-CA', { timeZone: timeZone || undefined, year: 'numeric', month: '2-digit', day: '2-digit' }).format(t);
@@ -173,40 +279,64 @@
     return `${d} ${MONTHS[m - 1] || ''} ${y}`;
   }
   /** "Decided by Todd, 2 Dec 2026": a ruling says who decided it and when. */
+  /** @type {HubLib['decidedBy']} */
   const decidedBy = (ruling, timeZone) => {
     const when = dateWords(ruling && ruling.at, timeZone);
     return `Decided by ${String((ruling && ruling.by) || '')}${when ? ', ' + when : ''}`;
   };
-  /** The rulings whose changes named the goal (or one of its steps) or the step, oldest first. */
+  /**
+   * The rulings whose changes named the goal (or one of its steps) or the step, oldest first.
+   * @param {PlanIn} plan
+   * @param {string} kind
+   * @param {string} id
+   * @returns {Ruling[]}
+   */
   function rulingsFor(plan, kind, id) {
     const ids = new Set([id]);
     if (kind === 'goal') for (const s of stepsOf(plan, id)) ids.add(s.id);
     return list(plan && plan.rulings).filter((r) => r && list(r.changes).some((c) => c && ids.has(c.id) && (c.kind === 'goal' || c.kind === 'step')));
   }
-  /** The open approvals whose changes name the goal (or one of its steps, or add a step to it) or the step. */
+  /**
+   * The open approvals whose changes name the goal (or one of its steps, or add a step to it) or the step.
+   * @param {Payload | null} payload
+   * @param {string} kind
+   * @param {string} id
+   * @returns {DecisionApproval[]}
+   */
   function approvalsFor(payload, kind, id) {
+    /** @type {Partial<Plan>} */
     const plan = (payload && payload.plan) || {};
     const ids = new Set([id]);
     if (kind === 'goal') for (const s of stepsOf(plan, id)) ids.add(s.id);
-    return list(payload && payload.approvals).filter((a) => a && list(a.changes).some((c) => c && (ids.has(c.id) || (kind === 'goal' && c.kind === 'step' && c.value && c.value.goal === id))));
+    // a merge approval has no changes
+    return list(payload && payload.approvals).filter(/** @returns {a is DecisionApproval} */ (a) => !!a && 'changes' in a && list(a.changes).some((c) => c && (ids.has(c.id) || (kind === 'goal' && c.kind === 'step' && c.value && c.value.goal === id))));
   }
   /** The approval being reviewed on the map: the selection, while it is still open. */
-  const reviewed = (payload, selection) => (selection && selection.kind === 'approval' ? list(payload && payload.approvals).find((a) => a && a.id === selection.id) || null : null);
+  /** @type {HubLib['reviewed']} */
+  const reviewed = (payload, selection) => (selection && selection.kind === 'approval'
+    // only a decision is reviewed on the map: its Review button selects kind 'approval'
+    ? list(payload && payload.approvals).find(/** @returns {a is DecisionApproval} */ (a) => !!a && a.kind !== 'merge' && a.id === selection.id) || null : null);
   /**
    * prStack(payload, id) -> { repo, root, members, steps } | null: the stack a pull request belongs to, from the
    * hub's payload.prs; id is "owner/name#12", for the stack's root or any pull request in it.
+   * @param {Payload | null} payload
+   * @param {string} id
+   * @returns {PrStackRef | null}
    */
   function prStack(payload, id) {
     const m = /^(.+)#(\d+)$/.exec(String(id || ''));
     const prs = payload && payload.prs;
-    if (!m || !has(prs, m[1]) || !prs[m[1]]) return null;
+    if (!m || !prs || !has(prs, m[1]) || !prs[m[1]]) return null;
     const n = Number(m[2]);
     const st = list(prs[m[1]].stacks).find((x) => x && list(x.members).includes(n));
     return st ? { repo: m[1], root: st.root, members: list(st.members), steps: list(st.steps) } : null;
   }
   /** The steps that name a pull request of the stack id belongs to. */
+  /** @type {HubLib['stepsForPr']} */
   const stepsForPr = (payload, id) => { const st = prStack(payload, id); return st ? st.steps : []; };
+  /** @type {HubLib['timeZoneOf']} */
   const timeZoneOf = (payload) => (payload && payload.project && payload.project.timeZone) || 'America/Chicago';
+  /** @type {HubLib['personOf']} */
   const personOf = (payload) => (payload && payload.project && typeof payload.project.person === 'string' && payload.project.person) || 'you';
 
   Object.assign(H.lib, {
@@ -216,6 +346,7 @@
   });
 
   // ---------- small page helpers the hub's parts share ----------
+  /** @type {HubLib['make']} */
   const make = (tag, cls, text) => {
     const el = document.createElement(tag);
     if (cls) el.className = cls;
@@ -223,9 +354,15 @@
     return el;
   };
   /** A status chip: the word on its tint (Done, Blocked, the waiting words, or To do on raise). */
+  /** @type {Record<string, string>} */
   const CHIP = { Done: 'hub-done', Blocked: 'hub-blk', 'In progress': 'hub-wait', 'In review': 'hub-wait', 'Waiting for approval': 'hub-wait' };
+  /** @param {string} word */
   const chip = (word) => make('span', 'hub-st ' + (CHIP[word] || ''), word);
   /** A progress line: the bar and "done/total", or "2/4 -> 2/6" when a draft changes the numbers. */
+  /**
+   * @param {GoalCard} card
+   * @returns {HTMLDivElement}
+   */
   function progressLine(card) {
     const line = make('div', 'hub-prog');
     const track = make('span', 'hub-tr');
@@ -238,10 +375,12 @@
       more.style.width = `${(100 * (card.after.total - card.total)) / total}%`;
       track.appendChild(more);
     }
-    const moved = card.after && (card.after.done !== card.done || card.after.total !== card.total);
-    line.append(track, make('span', 'hub-num', `${card.done}/${card.total}` + (moved ? ` -> ${card.after.done}/${card.after.total}` : '')));
+    const after = card.after;
+    const moved = after && (after.done !== card.done || after.total !== card.total);
+    line.append(track, make('span', 'hub-num', `${card.done}/${card.total}` + (after && moved ? ` -> ${after.done}/${after.total}` : '')));
     return line;
   }
+  /** @type {HubLib['stageRect']} */
   const stageRect = () => { const st = document.getElementById('stage'); return st && typeof st.getBoundingClientRect === 'function' ? st.getBoundingClientRect() : null; };
   Object.assign(H.lib, { make, chip, progressLine, stageRect });
 
@@ -285,7 +424,7 @@
     .card.hub-conflict::before { content: "Conflict"; background: var(--warn-bg); color: var(--warn-text); border-color: transparent; }`;
   document.head.appendChild(style);
 
-  const row = H.slots.goalRow;
+  const row = slots.goalRow;
   const emptyLine = row.children && row.children[0]; // the layout's line for a plan with no goals
   const scroller = make('div', 'hub-goals-row');
   scroller.setAttribute('role', 'list');
@@ -295,6 +434,7 @@
   svg.setAttribute('class', 'hub-lines');
   svg.setAttribute('aria-hidden', 'true');
   (document.getElementById('hub-cockpit') || document.body).appendChild(svg);
+  /** @type {Array<{ id: string, el: HTMLButtonElement, blocked: boolean, absent: HTMLSpanElement }>} */
   let cardEls = []; // [{ id, el, blocked, chips, absent }]
 
   const selectedGoal = () => {
@@ -353,11 +493,14 @@
       svg.style.width = box.width + 'px'; svg.style.height = box.height + 'px';
       svg.setAttribute('viewBox', `0 0 ${box.width} ${box.height}`);
     }
+    /** @type {Partial<Plan>} */
     const plan = (p && p.plan) || {};
     const picked = selectedGoal();
+    /** @type {SVGPathElement[]} */
     const paths = [];
     for (const c of cardEls) {
       const seen = new Set();
+      /** @type {DOMRect[]} */
       const targets = [];
       for (const ref of goalTouches(plan, c.id)) {
         const id = cardIdOf(p, ref);
@@ -415,6 +558,7 @@
     SC.markCards(marks);
   }
 
+  /** @type {number | null} */
   let frame = null;
   const soon = () => { if (frame === null) frame = window.requestAnimationFrame(() => { frame = null; drawLines(); }); };
   H.on('payload', () => { drawRow(); markMap(); });

@@ -1,3 +1,4 @@
+// @ts-check
 // What each project's Claude Code session needs before anything runs, and its "Continue in a terminal" window.
 // The session itself is the chat (chat.mjs): Claude Code without a terminal, talking to the page through the hub.
 // Nothing here starts a program for a project unless the person turned Claude Code on for it from the page
@@ -11,15 +12,20 @@ import { PROGRAMS } from './programs.mjs';
 import { ENGINES } from './engines.mjs';
 import { projectDir, readJson } from './state.mjs';
 import { isSessionId } from './record.mjs';
+/** @typedef {import('../types.js').Settings} Settings */
+/** @typedef {import('./engines.mjs').Engine} Engine */
+/** @typedef {import('./state.mjs').Env} Env */
 
 const CLONE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 // each engine's program, named here so the programs the hub can start stay a fixed list
+/** @type {Record<string, string | null>} */
 const ENGINE_PROGRAM = { claude: PROGRAMS.claude };
 export const NOT_ENABLED = 'Claude Code is not enabled for this project';
 
 /**
  * childEnv() -> the hub's environment without the marks of a Claude Code session the hub itself may have been
  * started from, which would make the project's Claude Code refuse to start.
+ * @returns {NodeJS.ProcessEnv}
  */
 export function childEnv() {
   const out = { ...process.env };
@@ -31,10 +37,14 @@ export function childEnv() {
  * readyToRun(project, env) -> { settings, engine, root } when the project's session may run now, or { error } in
  * words for the person: Claude Code off, an engine the hub does not know, its program missing, the folder gone.
  * hub.json is read each time, so a change made since counts.
+ * @param {string} project
+ * @param {Env} [env]
+ * @returns {{ settings: Settings, engine: Readonly<Engine>, root: string } | { error: string }}
  */
 export function readyToRun(project, env = process.env) {
+  /** @type {Settings} */
   let settings;
-  try { settings = readJson(path.join(projectDir(project, env), 'hub.json')); } catch (e) { return { error: e.message }; }
+  try { settings = readJson(path.join(projectDir(project, env), 'hub.json')); } catch (e) { return { error: e instanceof Error ? e.message : String(e) }; }
   const assistant = settings.assistant || {};
   if (assistant.enabled !== true) return { error: NOT_ENABLED };
   const engine = Object.hasOwn(ENGINES, assistant.engine || 'claude-code') ? ENGINES[assistant.engine || 'claude-code'] : null;
@@ -49,7 +59,10 @@ export function readyToRun(project, env = process.env) {
 }
 
 const NO_ALACRITTY = 'Alacritty is not installed on this computer, so the conversation cannot open in a terminal.';
-/** noWindow() -> why "Continue in a terminal" cannot work on this computer, or null when it can. */
+/**
+ * noWindow() -> why "Continue in a terminal" cannot work on this computer, or null when it can.
+ * @returns {string | null}
+ */
 export const noWindow = () => (PROGRAMS.alacritty ? null : NO_ALACRITTY);
 
 /**
@@ -58,26 +71,33 @@ export const noWindow = () => (PROGRAMS.alacritty ? null : NO_ALACRITTY);
  * in the project's folder, to go on with the same conversation in a terminal.
  * The answer waits only until Alacritty has started (or failed to); onExit() is called when the window closes.
  * The caller (chat.mjs) ends its own process first: only one side drives a conversation at a time.
+ * @param {string} project
+ * @param {Env} [env]
+ * @param {{ onExit?: () => void }} [opts]
+ * @returns {Promise<import('../types.js').WriteResult>}
  */
 export async function openWindow(project, env = process.env, { onExit } = {}) {
   const ready = readyToRun(project, env);
-  if (ready.error) return { ok: false, error: ready.error };
+  if ('error' in ready) return { ok: false, error: ready.error };
   if (!PROGRAMS.alacritty) return { ok: false, error: NO_ALACRITTY };
+  // readyToRun found the engine's program; said again here for the type check
+  if (!PROGRAMS.claude) return { ok: false, error: 'Claude Code is not installed on this computer.' };
   const { root, settings, engine } = ready;
   const sessionId = settings.sessionId;
   if (!isSessionId(sessionId)) return { ok: false, error: 'There is no conversation to continue yet. Send a first message here, then continue in a terminal.' };
+  /** @type {Error | null | undefined} */
   let failed;
   try {
     // the folder is one argument, never part of a format or a command line
     const child = spawn(PROGRAMS.alacritty, ['--working-directory', root, '-e', PROGRAMS.claude, ...engine.terminalArgs({ sessionId, clone: CLONE })], { detached: true, stdio: 'ignore', env: childEnv() });
-    failed = await new Promise((resolve) => {
+    failed = await /** @type {Promise<Error | null>} */ (new Promise((resolve) => {
       child.once('spawn', () => resolve(null));
       child.once('error', (e) => resolve(e));
-    });
+    }));
     if (!failed) {
       child.once('exit', () => { if (onExit) onExit(); });
       child.unref();
     }
-  } catch (e) { failed = e; }
+  } catch (e) { failed = e instanceof Error ? e : new Error(String(e)); }
   return failed ? { ok: false, error: `Alacritty could not start, so the terminal did not open: ${failed.message}` } : { ok: true };
 }

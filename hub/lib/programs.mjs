@@ -1,3 +1,4 @@
+// @ts-check
 // The programs the hub may start, fixed here and found once when the hub starts. Every spawn or
 // execFileSync in the hub names one of these (or process.execPath, Node itself), with an argument array.
 // FLOORPLAN_<NAME> points one at another file (the tests use stand-ins); a program not found is null.
@@ -10,6 +11,11 @@ const SETTINGS = {
   git: 'FLOORPLAN_GIT',
 };
 
+/**
+ * The program's path, from its FLOORPLAN_ setting or the PATH, or null.
+ * @param {keyof typeof SETTINGS} name
+ * @returns {string | null}
+ */
 function find(name) {
   const given = process.env[SETTINGS[name]];
   if (given) return given;
@@ -21,4 +27,8 @@ function find(name) {
   }
 }
 
-export const PROGRAMS = Object.freeze(Object.fromEntries(Object.keys(SETTINGS).map((name) => [name, find(name)])));
+/**
+ * Each program's path, or null when it is not found.
+ * @type {Readonly<Record<keyof typeof SETTINGS, string | null>>}
+ */
+export const PROGRAMS = Object.freeze(/** @type {Record<keyof typeof SETTINGS, string | null>} */ (Object.fromEntries(Object.keys(SETTINGS).map((name) => [name, find(/** @type {keyof typeof SETTINGS} */ (name))]))));

@@ -1,3 +1,4 @@
+// @ts-check
 // The assistants a project's session can run. Stage one has one: Claude Code, turned on per project by the
 // person from the page. An engine names its program (one of hub/lib/programs.mjs) and the arguments the hub
 // gives it; nothing here comes from the page or from saved settings except the session id.
@@ -5,6 +6,11 @@
 // Claude Code's installed Floorplan plugin is turned off for the hub's sessions, which use this clone's scripts.
 const SETTINGS = JSON.stringify({ enabledPlugins: { 'floorplan@floorplan': false } });
 
+/**
+ * The hub's instructions to the project's Claude Code.
+ * @param {string} clone
+ * @returns {string}
+ */
 function instructions(clone) {
   const propose = `node ${clone}/hub/propose.mjs`;
   return [
@@ -17,6 +23,17 @@ function instructions(clone) {
   ].join('\n');
 }
 
+/**
+ * An assistant the hub can run: its name, its program (one of programs.mjs) and the arguments the hub gives it.
+ * @typedef {{
+ *   name: string,
+ *   program: 'claude',
+ *   args(opts: { sessionId: string, first: boolean, clone: string }): string[],
+ *   terminalArgs(opts: { sessionId: string, clone: string }): string[],
+ * }} Engine
+ */
+
+/** @type {Readonly<Record<string, Readonly<Engine>>>} */
 export const ENGINES = Object.freeze({
   'claude-code': Object.freeze({
     name: 'Claude Code',
@@ -24,6 +41,7 @@ export const ENGINES = Object.freeze({
     // The chat's arguments: Claude Code without a terminal, reading messages and writing replies as one JSON object
     // per line, with the reply's text as it is written and its permission questions asked on the same pipes. What
     // needs asking stays Claude Code's own settings' choice: the hub gives no permission mode.
+    /** @param {{ sessionId: string, first: boolean, clone: string }} opts */
     args({ sessionId, first, clone }) {
       return [
         '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--settings', SETTINGS,
@@ -33,6 +51,7 @@ export const ENGINES = Object.freeze({
     },
     // "Continue in a terminal": the same conversation in Claude Code's own terminal screen, with the same settings
     // and the hub's instructions, so the session is the same one on both sides.
+    /** @param {{ sessionId: string, clone: string }} opts */
     terminalArgs({ sessionId, clone }) {
       return ['--resume', sessionId, '--settings', SETTINGS, '--append-system-prompt', instructions(clone)];
     },

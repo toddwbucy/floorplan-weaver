@@ -1,3 +1,4 @@
+// @ts-check
 // The history above the live screen: the project's conversation, read from Claude Code's own record of it,
 // <CLAUDE_CONFIG_DIR or ~/.claude>/projects/<folder>/<sessionId>.jsonl. Only the file of the session the hub
 // started is read, never written; nothing here starts a program or sends anything anywhere.
@@ -10,6 +11,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { maskSecrets } from '../../skills/floorplan/scripts/lib/health.mjs';
+/** @typedef {import('../types.js').Entry} Entry */
+/** @typedef {import('./state.mjs').Env} Env */
 
 const PAGE = 200;
 const CHUNK = 64 * 1024;
@@ -17,10 +20,19 @@ const HIDDEN = '\u00abhidden\u00bb'; // the Health check's own mark for a hidden
 // a session id names a file; it never carries a path
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
-/** The folder Claude Code keeps its conversations in. */
+/**
+ * The folder Claude Code keeps its conversations in.
+ * @param {Env} [env]
+ * @returns {string}
+ */
 export const projectsDir = (env = process.env) => path.join(env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
 
-/** findTranscript(sessionId, env) -> the path of <sessionId>.jsonl in a direct subfolder of the projects folder, or null. */
+/**
+ * findTranscript(sessionId, env) -> the path of <sessionId>.jsonl in a direct subfolder of the projects folder, or null.
+ * @param {unknown} sessionId
+ * @param {Env} [env]
+ * @returns {string | null}
+ */
 export function findTranscript(sessionId, env = process.env) {
   if (typeof sessionId !== 'string' || !SESSION_ID.test(sessionId)) return null;
   const dir = projectsDir(env);
@@ -38,8 +50,13 @@ export function findTranscript(sessionId, env = process.env) {
 
 // The usual ways a secret shows up in a command, beyond what the Health check's maskSecrets hides in prose.
 const SECRETISH = /(api_?key|apikey|secret|token|passw(?:or)?d|passwd|pwd|credential|private_?key|auth)/i;
-/** maskCommand(text) -> the text with every secret it can spot replaced by the Health check's hidden mark. */
+/**
+ * maskCommand(text) -> the text with every secret it can spot replaced by the Health check's hidden mark.
+ * @param {unknown} text
+ * @returns {string}
+ */
 export function maskCommand(text) {
+  /** @type {string} */
   let out = maskSecrets(String(text));
   // a user and password in an address: scheme://user:password@host
   out = out.replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@"'`]+:)([^\s@"'`]+)(@)/gi, (m, a, pass, at) => (pass.includes(HIDDEN) ? m : `${a}${HIDDEN}${at}`));
@@ -66,27 +83,47 @@ export function maskCommand(text) {
   return out;
 }
 
+/** @param {unknown} s */
 const oneLine = (s) => String(s).replace(/\s+/g, ' ').trim();
-/** toolName(name) -> a tool's name as one short line ("a tool" when it has none). */
+/**
+ * toolName(name) -> a tool's name as one short line ("a tool" when it has none).
+ * @param {unknown} name
+ * @returns {string}
+ */
 export const toolName = (name) => (typeof name === 'string' && name.trim() ? oneLine(name).slice(0, 80) : 'a tool');
-/** toolSubject(input) -> what a tool was used on, masked: the first of these the tool was given ('' when none). */
+/**
+ * toolSubject(input) -> what a tool was used on, masked: the first of these the tool was given ('' when none).
+ * @param {unknown} input
+ * @returns {string}
+ */
 export function toolSubject(input) {
-  const given = input && typeof input === 'object' ? input : {};
+  /** @type {Record<string, unknown>} */
+  const given = input && typeof input === 'object' ? /** @type {Record<string, unknown>} */ (input) : {};
   for (const k of ['file_path', 'path', 'pattern', 'url']) {
-    if (typeof given[k] === 'string' && given[k].trim()) return maskCommand(oneLine(given[k])).slice(0, 200);
+    const v = given[k];
+    if (typeof v === 'string' && v.trim()) return maskCommand(oneLine(v)).slice(0, 200);
   }
   for (const k of ['command', 'description']) {
-    if (typeof given[k] === 'string' && given[k].trim()) return oneLine(maskCommand(given[k])).slice(0, 80);
+    const v = given[k];
+    if (typeof v === 'string' && v.trim()) return oneLine(maskCommand(v)).slice(0, 80);
   }
   return '';
 }
-/** toolLine({ name, input }) -> "Used Bash: npm test", the history's line for one tool use. */
+/**
+ * toolLine({ name, input }) -> "Used Bash: npm test", the history's line for one tool use.
+ * @param {{ name?: unknown, input?: unknown }} block
+ * @returns {string}
+ */
 export function toolLine(block) {
   const subject = toolSubject(block.input);
   return `Used ${toolName(block.name)}` + (subject ? `: ${subject}` : '');
 }
 
-// A message the person typed. A slash command is shown as they typed it; the program's own output is not shown.
+/**
+ * A message the person typed. A slash command is shown as they typed it; the program's own output is not shown.
+ * @param {unknown} text
+ * @returns {string}
+ */
 function userText(text) {
   const s = String(text);
   if (/^\s*<local-command-(stdout|stderr)>/.test(s)) return '';
@@ -101,46 +138,66 @@ function userText(text) {
 /**
  * parseEntries(line) -> Entry[]: what one line of the file shows, Entry = { id, at, who: 'you'|'claude'|'tool', text }.
  * id is the record's uuid, with ":<block index>" added when one record gives several entries.
+ * @param {string} line
+ * @returns {Entry[]}
  */
 export function parseEntries(line) {
+  /**
+   * One record of Claude Code's conversation file: every field is checked before it is used.
+   * @type {{ type?: unknown, isSidechain?: unknown, isMeta?: unknown, uuid?: unknown, timestamp?: unknown, message?: { content?: unknown } | null } | null}
+   */
   let r;
   try { r = JSON.parse(line); } catch { return []; }
   if (!r || typeof r !== 'object' || Array.isArray(r)) return [];
   if (r.type !== 'user' && r.type !== 'assistant') return [];
   if (r.isSidechain === true || r.isMeta === true || typeof r.uuid !== 'string' || !r.uuid) return [];
+  const uuid = r.uuid;
   const content = r.message && typeof r.message === 'object' ? r.message.content : undefined;
   const at = typeof r.timestamp === 'string' ? r.timestamp : null;
+  /** @type {Array<{ block: number, who: Entry['who'], text: string }>} */
   const out = [];
+  /** @type {(b: unknown) => b is import('../types.js').ContentBlock} */
+  const isBlock = (b) => !!b && typeof b === 'object';
   if (r.type === 'user') {
     let text = '';
     if (typeof content === 'string') text = content;
     else if (Array.isArray(content)) {
       // a record of tool output carries tool_result blocks: not a message
-      if (content.some((b) => b && b.type === 'tool_result')) return [];
-      text = content.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n\n');
+      if (content.some((b) => isBlock(b) && b.type === 'tool_result')) return [];
+      text = content.filter((b) => isBlock(b) && b.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n\n');
     }
     text = userText(text);
     if (text.trim()) out.push({ block: 0, who: 'you', text });
   } else if (Array.isArray(content)) {
-    content.forEach((b, i) => {
-      if (!b || typeof b !== 'object') return;
+    content.forEach((/** @type {unknown} */ b, i) => {
+      if (!isBlock(b)) return;
       if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) out.push({ block: i, who: 'claude', text: b.text });
       else if (b.type === 'tool_use') out.push({ block: i, who: 'tool', text: toolLine(b) });
     });
   } else if (typeof content === 'string' && content.trim()) out.push({ block: 0, who: 'claude', text: content });
-  return out.map((e) => ({ id: out.length > 1 ? `${r.uuid}:${e.block}` : r.uuid, at, who: e.who, text: e.text }));
+  return out.map((e) => ({ id: out.length > 1 ? `${uuid}:${e.block}` : uuid, at, who: e.who, text: e.text }));
 }
 
-/** parseEntry(line) -> the first entry the line shows, or null. */
+/**
+ * parseEntry(line) -> the first entry the line shows, or null.
+ * @param {string} line
+ * @returns {Entry | null}
+ */
 export const parseEntry = (line) => parseEntries(line)[0] || null;
 
 // a cheap look before parsing: only user and assistant records can show anything
 const MAYBE = /"type"\s*:\s*"(user|assistant)"/;
+/** @param {Buffer} buf */
 const entriesOf = (buf) => { const s = buf.toString('utf8'); return MAYBE.test(s) ? parseEntries(s) : []; };
 
 // ---------- reading the file ----------
 
-/** The complete lines of fd before byte `end`, last first: yields { buf, start }. */
+/**
+ * The complete lines of fd before byte `end`, last first: yields { buf, start }.
+ * @param {number} fd
+ * @param {number} end
+ * @returns {Generator<{ buf: Buffer, start: number }>}
+ */
 function* linesBackward(fd, end) {
   let pos = end;
   let tail = Buffer.alloc(0);
@@ -161,7 +218,12 @@ function* linesBackward(fd, end) {
   if (tail.length) yield { buf: tail, start: 0 };
 }
 
-/** The end of the last complete line: everything before it has its newline. */
+/**
+ * The end of the last complete line: everything before it has its newline.
+ * @param {number} fd
+ * @param {number} size
+ * @returns {number}
+ */
 function completeEnd(fd, size) {
   if (!size) return 0;
   let pos = size;
@@ -176,8 +238,15 @@ function completeEnd(fd, size) {
   return 0;
 }
 
-/** The last `count` entries before byte `end`, oldest first, and whether earlier ones exist. */
+/**
+ * The last `count` entries before byte `end`, oldest first, and whether earlier ones exist.
+ * @param {number} fd
+ * @param {number} end
+ * @param {number} count
+ * @returns {{ entries: Entry[], more: boolean }}
+ */
 function lastEntries(fd, end, count) {
+  /** @type {Entry[]} */
   const got = [];
   let more = false;
   for (const { buf } of linesBackward(fd, end)) {
@@ -191,6 +260,10 @@ function lastEntries(fd, end, count) {
 }
 
 const HEAD = 256;
+/**
+ * @param {number} fd
+ * @param {number} size
+ */
 function headOf(fd, size) {
   const n = Math.min(HEAD, size);
   const b = Buffer.alloc(n);
@@ -203,10 +276,28 @@ function headOf(fd, size) {
  * with the last `last` entries (reset: true; more: earlier ones exist), then with each new entry as the file grows,
  * reading only what was appended. A last line without its newline waits for the next read. A file that got shorter,
  * was replaced (a new inode) or now starts differently is read again from the start (reset: true).
+ * @param {string} file
+ * @param {(entries: Entry[], info: { reset: boolean, more: boolean }) => void} onEntries
+ * @param {{ last?: number, interval?: number }} [opts]
+ * @returns {() => void}
  */
 export function follow(file, onEntries, { last = PAGE, interval = 250 } = {}) {
-  let offset = 0, ino = null, head = null, stopped = false, timer = null;
+  let offset = 0, stopped = false;
+  /** @type {number | null} */
+  let ino = null;
+  /** @type {Buffer} */
+  let head = Buffer.alloc(0);
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer;
+  /**
+   * @param {Entry[]} entries
+   * @param {{ reset: boolean, more: boolean }} info
+   */
   const call = (entries, info) => { try { onEntries(entries, info); } catch { /* the listener's problem */ } };
+  /**
+   * @param {number} fd
+   * @param {import('node:fs').Stats} st
+   */
   function readAll(fd, st) {
     offset = completeEnd(fd, st.size);
     ino = st.ino;
@@ -216,6 +307,7 @@ export function follow(file, onEntries, { last = PAGE, interval = 250 } = {}) {
   }
   function tick() {
     if (stopped) return;
+    /** @type {number | undefined} */
     let fd;
     try {
       fd = fs.openSync(file, 'r');
@@ -231,6 +323,7 @@ export function follow(file, onEntries, { last = PAGE, interval = 250 } = {}) {
       const nl = buf.lastIndexOf(0x0a);
       if (nl < 0) return;
       offset += nl + 1;
+      /** @type {Entry[]} */
       const entries = [];
       let from = 0;
       for (let i = 0; i <= nl; i++) {
@@ -248,12 +341,20 @@ export function follow(file, onEntries, { last = PAGE, interval = 250 } = {}) {
   return () => { stopped = true; clearTimeout(timer); };
 }
 
-/** before(file, id, count = 200) -> the `count` entries just before the entry `id`, oldest first ([] when none). */
+/**
+ * before(file, id, count = 200) -> the `count` entries just before the entry `id`, oldest first ([] when none).
+ * @param {string} file
+ * @param {string} id
+ * @param {number} [count]
+ * @returns {Entry[]}
+ */
 export function before(file, id, count = PAGE) {
+  /** @type {number} */
   let fd;
   try { fd = fs.openSync(file, 'r'); } catch { return []; }
   try {
     const end = completeEnd(fd, fs.fstatSync(fd).size);
+    /** @type {Entry[]} */
     const got = [];
     let found = false;
     for (const { buf } of linesBackward(fd, end)) {

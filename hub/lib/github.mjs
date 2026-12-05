@@ -1,9 +1,16 @@
+// @ts-check
 // Pull requests from GitHub, through GitHub's own command line tool (gh) and only to read: gh is started for
 // `pr list`, `pr view` or `auth status`, never anything that writes. gh is the program in programs.mjs, started
 // with spawn and an argument array, never through a shell; a repository reaches it only after it is checked to
 // be a plain owner/name. Nothing here throws for gh's sake: a missing, signed-out, failing or slow gh is a status.
 import { spawn } from 'node:child_process';
 import { PROGRAMS } from './programs.mjs';
+/** @typedef {import('../types.js').Pr} Pr */
+/** @typedef {import('../types.js').PrFetch} PrFetch */
+/** @typedef {import('../types.js').Stack} Stack */
+/** @typedef {import('../types.js').GhResult} GhResult */
+/** @typedef {import('../types.js').Checks} Checks */
+/** @typedef {import('../types.js').Review} Review */
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -18,16 +25,31 @@ export const DEFAULT_BRANCH = 'main';
 // the gh commands that only read; anything else is refused before gh starts
 const READ_ONLY = [['pr', 'list'], ['pr', 'view'], ['auth', 'status']];
 
-/** isRepoName(repo): a GitHub owner/name, with neither part starting with "-" (gh would read it as an option). */
+/**
+ * isRepoName(repo): a GitHub owner/name, with neither part starting with "-" (gh would read it as an option).
+ * @param {unknown} repo
+ * @returns {repo is string}
+ */
 export const isRepoName = (repo) => typeof repo === 'string' && REPO_RE.test(repo) && !repo.split('/').some((part) => part.startsWith('-') || part === '.' || part === '..');
 
-/** sameRepo(a, b): GitHub names repositories whatever their capitals. */
+/**
+ * sameRepo(a, b): GitHub names repositories whatever their capitals.
+ * @param {unknown} a
+ * @param {unknown} b
+ * @returns {boolean}
+ */
 export const sameRepo = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
 
-/** repoNames(settings) -> ['owner/name']: hub.json's repos, given as "owner/name" or as { path, github }, once each (capitals aside), as first written. */
+/**
+ * repoNames(settings) -> ['owner/name']: hub.json's repos, given as "owner/name" or as { path, github }, once each (capitals aside), as first written.
+ * @param {Partial<Pick<import('../types.js').Settings, 'repos'>> | null | undefined} settings
+ * @returns {string[]}
+ */
 export function repoNames(settings) {
+  /** @type {string[]} */
   const out = [];
-  for (const r of Array.isArray(settings && settings.repos) ? settings.repos : []) {
+  const repos = settings && settings.repos;
+  for (const r of Array.isArray(repos) ? repos : []) {
     const name = typeof r === 'string' ? r : r && typeof r === 'object' && typeof r.github === 'string' ? r.github : null;
     if (name && !out.some((x) => sameRepo(x, name))) out.push(name);
   }
@@ -35,8 +57,12 @@ export function repoNames(settings) {
 }
 
 // the gh programs still running, so the hub can stop them when it stops
+/** @type {Set<import('node:child_process').ChildProcess>} */
 const running = new Set();
-/** stopGh(): stops every gh still running (when the hub stops). */
+/**
+ * stopGh(): stops every gh still running (when the hub stops).
+ * @returns {void}
+ */
 export function stopGh() {
   for (const child of running) { try { child.kill('SIGKILL'); } catch { /* gone */ } }
   running.clear();
@@ -45,31 +71,37 @@ export function stopGh() {
 /**
  * runGh(args, { timeout }) -> Promise<{ ok: true, stdout, stderr } | { ok: false, missing?, timedOut?, code?, stderr?, error }>
  * Starts gh with args when they begin with one of the read-only commands. A timeout stops gh (SIGKILL).
+ * @param {string[]} args
+ * @param {{ timeout?: number }} [opts]
+ * @returns {Promise<GhResult>}
  */
 export function runGh(args, { timeout = TIMEOUT } = {}) {
   if (!Array.isArray(args) || !READ_ONLY.some(([a, b]) => args[0] === a && args[1] === b) || args.some((x) => typeof x !== 'string')) {
     return Promise.resolve({ ok: false, error: 'The hub only reads from GitHub (gh pr list, gh pr view, gh auth status).' });
   }
   if (!PROGRAMS.gh) return Promise.resolve({ ok: false, missing: true, error: 'gh is not installed' });
+  let child;
+  try {
+    child = spawn(PROGRAMS.gh, args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1', CLICOLOR: '0' },
+    });
+  } catch (e) {
+    return Promise.resolve(spawnFailed(e));
+  }
   return new Promise((resolve) => {
-    let child;
-    try {
-      child = spawn(PROGRAMS.gh, args, {
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1', CLICOLOR: '0' },
-      });
-    } catch (e) {
-      resolve(e && e.code === 'ENOENT' ? { ok: false, missing: true, error: 'gh is not installed' } : { ok: false, error: String((e && e.message) || e) });
-      return;
-    }
     running.add(child);
-    const out = [], err = [];
+    /** @type {Buffer[]} */
+    const out = [];
+    /** @type {Buffer[]} */
+    const err = [];
     let size = 0, done = false, timedOut = false;
+    /** @param {GhResult} value */
     const finish = (value) => { running.delete(child); if (done) return; done = true; clearTimeout(timer); resolve(value); };
     const timer = setTimeout(() => { timedOut = true; try { child.kill('SIGKILL'); } catch { /* gone */ } }, timeout);
     child.stdout.on('data', (d) => { size += d.length; if (size <= MAX_OUTPUT) out.push(d); else { try { child.kill('SIGKILL'); } catch { /* gone */ } } });
     child.stderr.on('data', (d) => { if (err.length < 64) err.push(d); });
-    child.on('error', (e) => finish(e && e.code === 'ENOENT' ? { ok: false, missing: true, error: 'gh is not installed' } : { ok: false, error: String((e && e.message) || e) }));
+    child.on('error', (e) => finish(spawnFailed(e)));
     child.on('close', (code) => {
       const stdout = Buffer.concat(out).toString('utf8'), stderr = Buffer.concat(err).toString('utf8');
       if (timedOut) return finish({ ok: false, timedOut: true, stderr, error: `gh did not answer within ${Math.round(timeout / 1000)} seconds` });
@@ -80,13 +112,31 @@ export function runGh(args, { timeout = TIMEOUT } = {}) {
   });
 }
 
+/**
+ * gh could not be started: missing when there is no such program.
+ * @param {unknown} e
+ * @returns {GhResult}
+ */
+function spawnFailed(e) {
+  const err = /** @type {NodeJS.ErrnoException | null | undefined} */ (e);
+  return err && err.code === 'ENOENT' ? { ok: false, missing: true, error: 'gh is not installed' } : { ok: false, error: String((err && err.message) || e) };
+}
+
+/** @param {unknown} text */
 const firstLine = (text) => String(text || '').split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '';
+/** @param {unknown} stderr */
 const signedOut = (stderr) => /gh auth login|not logged in|no oauth token|authentication required/i.test(String(stderr || ''));
 
 // statusCheckRollup holds check runs (status, conclusion) and commit statuses (state)
 const FAILING = new Set(['FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
 const PASSING = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
+/**
+ * One word for all of a pull request's checks.
+ * @param {unknown} rollup
+ * @returns {Checks}
+ */
 function checksOf(rollup) {
+  /** @type {Array<{ state?: unknown, status?: unknown, conclusion?: unknown }>} */
   const list = Array.isArray(rollup) ? rollup.filter((c) => c && typeof c === 'object') : [];
   if (!list.length) return 'none';
   const results = list.map((c) => {
@@ -98,11 +148,27 @@ function checksOf(rollup) {
   if (results.every((r) => PASSING.has(r))) return 'passing';
   return 'pending';
 }
+/** @type {Record<string, Review>} */
 const REVIEW = { APPROVED: 'approved', CHANGES_REQUESTED: 'changes requested', REVIEW_REQUIRED: 'waiting' };
+/**
+ * @param {unknown} decision
+ * @returns {Review}
+ */
 const reviewOf = (decision) => (typeof decision === 'string' && Object.hasOwn(REVIEW, decision) ? REVIEW[decision] : 'none');
+/** @param {unknown} v */
 const str = (v) => (typeof v === 'string' ? v : '');
+/**
+ * @param {unknown} v
+ * @returns {string | null}
+ */
 const when = (v) => (typeof v === 'string' && v && !Number.isNaN(Date.parse(v)) ? v : null);
 
+/**
+ * One item of gh's answer as a Pr.
+ * @param {string} repo
+ * @param {Record<string, unknown> & { number: number }} x
+ * @returns {Pr}
+ */
 function toPr(repo, x) {
   const state = str(x.state).toUpperCase();
   const merged = state === 'MERGED' || !!when(x.mergedAt);
@@ -131,6 +197,9 @@ function toPr(repo, x) {
  * Pr = { repo, number, title, url, state: 'open'|'closed'|'merged', draft, opened, closed: string|null, merged,
  *        head, base, checks: 'passing'|'failing'|'pending'|'none', review: 'approved'|'changes requested'|'waiting'|'none',
  *        cross: whether its branch is in another repository (a fork) }
+ * @param {unknown} repo
+ * @param {{ since?: string, limit?: number, timeout?: number }} [opts]
+ * @returns {Promise<PrFetch>}
  */
 export async function fetchPrs(repo, { since, limit = DEFAULT_LIMIT, timeout = TIMEOUT } = {}) {
   if (!isRepoName(repo)) return { status: 'error', message: `"${String(repo)}" is not a GitHub repository name written as owner/name.`, items: [] };
@@ -143,6 +212,7 @@ export async function fetchPrs(repo, { since, limit = DEFAULT_LIMIT, timeout = T
     if (r.timedOut) return { status: 'error', message: `GitHub ${r.error}, so the hub stopped asking.`, items: [] };
     return { status: 'error', message: `gh said: ${r.error}`, items: [] };
   }
+  /** @type {unknown} */
   let list;
   try { list = JSON.parse(r.stdout); } catch { return { status: 'error', message: 'GitHub\'s answer could not be read.', items: [] }; }
   if (!Array.isArray(list)) return { status: 'error', message: 'GitHub\'s answer was not a list of pull requests.', items: [] };
@@ -156,10 +226,15 @@ export async function fetchPrs(repo, { since, limit = DEFAULT_LIMIT, timeout = T
  * of different repositories never join. When two share a branch, the open one (else the newest) is the base.
  * Never a base: a pull request from main (a release from main into production, say) or from a fork's branch
  * (cross), whose branch only shares its name with one here.
+ * @param {ReadonlyArray<Pick<Pr, 'number' | 'head' | 'base' | 'state' | 'cross'> & { repo?: string }> | null | undefined} prs
+ * @returns {Stack[]}
  */
 export function stacks(prs) {
+  /** @typedef {Pick<Pr, 'number' | 'head' | 'base' | 'state' | 'cross'> & { repo?: string }} StackPr */
   const list = (Array.isArray(prs) ? prs : []).filter((p) => p && Number.isInteger(p.number));
+  /** @param {StackPr} p */
   const key = (p) => `${p.repo || ''}\n${p.number}`;
+  /** @type {Map<string, StackPr>} */
   const byHead = new Map();
   for (const p of list) {
     if (!p.head || p.head === DEFAULT_BRANCH || p.cross) continue;
@@ -168,25 +243,34 @@ export function stacks(prs) {
     const better = !have || (p.state === 'open') > (have.state === 'open') || ((p.state === 'open') === (have.state === 'open') && p.number > have.number);
     if (better) byHead.set(k, p);
   }
+  /** @type {Map<string, StackPr>} */
   const parent = new Map();
   for (const p of list) {
     const up = p.base ? byHead.get(`${p.repo || ''}\n${p.base}`) : null;
     if (up && up !== p) parent.set(key(p), up);
   }
   // the root of each: follow the bases up; a circle is cut at the lowest number in it
+  /**
+   * @param {StackPr} p
+   * @returns {StackPr}
+   */
   const rootOf = (p) => {
+    /** @type {StackPr[]} */
     const seen = [];
     let at = p;
-    while (parent.has(key(at)) && !seen.includes(at)) { seen.push(at); at = parent.get(key(at)); }
+    for (let up = parent.get(key(at)); up && !seen.includes(at); up = parent.get(key(at))) { seen.push(at); at = up; }
     if (seen.includes(at)) return seen.slice(seen.indexOf(at)).reduce((a, b) => (b.number < a.number ? b : a));
     return at;
   };
+  /** @type {Map<string, { root: StackPr, all: StackPr[] }>} */
   const groups = new Map();
   for (const p of list) {
     const r = rootOf(p);
-    if (!groups.has(key(r))) groups.set(key(r), { root: r, all: [] });
-    groups.get(key(r)).all.push(p);
+    const g = groups.get(key(r)) || { root: r, all: [] };
+    groups.set(key(r), g);
+    g.all.push(p);
   }
+  /** @type {Stack[]} */
   const out = [];
   for (const { root, all } of groups.values()) {
     // root first, then each one after its base, lower numbers first among siblings

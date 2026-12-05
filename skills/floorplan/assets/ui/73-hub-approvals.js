@@ -1,3 +1,4 @@
+// @ts-check
 // The Approvals column, for a map page opened through the hub: one card per open approval, saying what will
 // happen, what it changes and any conflicts, with Approve, Review on map and Decline. Approve asks for an
 // optional note (it becomes the ruling's answer) before it is sent; after it, Undo stays in the approval's place
@@ -6,11 +7,25 @@
 // file was changed outside a ruling or has a problem. Cards are built per kind: a decision, or a pull request into
 // main (shown, not merged: stage one reads GitHub and never writes to it, so its Approve is disabled with the reason).
 (() => {
-  const H = window.FloorplanHub;
+  /** @typedef {import('../../../../hub/types.js').HubLib} HubLib */
+  /** @typedef {import('../../../../hub/types.js').Payload} Payload */
+  /** @typedef {import('../../../../hub/types.js').Step} Step */
+  /** @typedef {import('../../../../hub/types.js').Diff} Diff */
+  /** @typedef {import('../../../../hub/types.js').DiffItem} DiffItem */
+  /** @typedef {import('../../../../hub/types.js').DecisionApproval} DecisionApproval */
+  /** @typedef {import('../../../../hub/types.js').MergeApproval} MergeApproval */
+  const hubIn = window.FloorplanHub;
   const SC = window.Floorplan;
-  if (!H || !SC || !H.slots || !H.lib.goalCards) return;
+  if (!hubIn || !SC || !hubIn.slots || !hubIn.lib.goalCards) return;
+  // known to be there from here on, in the functions below too
+  const H = hubIn;
   const L = H.lib;
   const { make } = L;
+  /**
+   * @template T
+   * @param {T[] | null | undefined} v
+   * @returns {T[]}
+   */
   const list = (v) => (Array.isArray(v) ? v : []);
   const UNDO_MS = 30000;
 
@@ -53,28 +68,56 @@
     .hub-banner b { font-weight: 600; }`;
   document.head.appendChild(style);
 
-  const body = L.body ? L.body('approvals') : null;
-  if (!body) return;
+  const bodyIn = L.body ? L.body('approvals') : null;
+  if (!bodyIn) return;
+  const body = bodyIn;
   const emptyLine = body.children && body.children[0];
+  /** @type {Map<string, { noting: boolean, note: string, error: string, busy: boolean }>} */
   const ui = new Map(); // approval id -> { noting, note, error, busy }
   // Undo after an Approve that changed the plan, for 30 seconds: { index, question, ruling, error, busy, timer }.
   // It names its ruling, and the hub refuses it once a newer ruling came after that one.
+  /** @typedef {{ index: number, question: string, ruling: string, error: string, busy: boolean, timer: ReturnType<typeof setTimeout> | null }} UndoOffer */
+  /** @type {UndoOffer | null} */
   let offer = null;
+  /** @type {Set<string>} */
   const approved = new Set(); // approvals approved here, hidden until a payload without them arrives
 
+  /**
+   * @param {string} word
+   * @param {string} cls
+   * @param {() => void} onClick
+   */
   const button = (word, cls, onClick) => {
     const b = make('button', 'btn' + (cls ? ' ' + cls : ''), word);
     b.type = 'button';
     b.addEventListener('click', onClick);
     return b;
   };
-  const stateOf = (id) => { if (!ui.has(id)) ui.set(id, { noting: false, note: '', error: '', busy: false }); return ui.get(id); };
+  /** @param {string} id */
+  const stateOf = (id) => {
+    let st = ui.get(id);
+    if (!st) { st = { noting: false, note: '', error: '', busy: false }; ui.set(id, st); }
+    return st;
+  };
+  /** @param {{ problems?: string[], error?: string } | null | undefined} r */
   const refusal = (r) => list(r && r.problems).join(' ') || (r && r.error) || 'The hub did not take this.';
+  /**
+   * @param {number} n
+   * @param {string} one
+   * @param {string} many
+   */
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-  /** "1 step added, 1 goal changed" from a diff. */
+  /**
+   * "1 step added, 1 goal changed" from a diff.
+   * @param {Partial<Diff> | null | undefined} diff
+   * @returns {string}
+   */
   function changeWords(diff) {
+    /** @type {string[]} */
     const parts = [];
-    for (const [key, verb] of [['added', 'added'], ['changed', 'changed'], ['removed', 'removed']]) {
+    /** @type {Array<['added' | 'changed' | 'removed', string]>} */
+    const KINDS = [['added', 'added'], ['changed', 'changed'], ['removed', 'removed']];
+    for (const [key, verb] of KINDS) {
       const xs = list(diff && diff[key]);
       const goals = xs.filter((x) => x.kind === 'goal').length, steps = xs.length - goals;
       if (goals) parts.push(`${plural(goals, 'goal', 'goals')} ${verb}`);
@@ -82,20 +125,34 @@
     }
     return parts.join(', ');
   }
-  /** "2 goals and 1 step", or "nothing". */
+  /**
+   * "2 goals and 1 step", or "nothing".
+   * @param {DiffItem[]} xs
+   * @returns {string}
+   */
   function countWords(xs) {
     const goals = xs.filter((x) => x.kind === 'goal').length, steps = xs.length - goals;
     const parts = [goals ? plural(goals, 'goal', 'goals') : '', steps ? plural(steps, 'step', 'steps') : ''].filter(Boolean);
     return parts.length ? parts.join(' and ') : 'nothing';
   }
   /** What the goal row will show after: "Customers see their refunds goes from 0/1 to 0/2." */
+  /**
+   * @param {Payload} payload
+   * @param {DecisionApproval} approval
+   * @returns {string[]}
+   */
   function progressWords(payload, approval) {
     return L.goalCards(payload, approval.draft)
-      .filter((c) => c.after && (c.after.done !== c.done || c.after.total !== c.total))
-      .map((c) => `${c.title} goes from ${c.done}/${c.total} to ${c.after.done}/${c.after.total}.`);
+      .flatMap((c) => (c.after && (c.after.done !== c.done || c.after.total !== c.total)
+        ? [`${c.title} goes from ${c.done}/${c.total} to ${c.after.done}/${c.after.total}.`] : []));
   }
 
   // ---------- one card per kind ----------
+  /**
+   * @param {DecisionApproval} a
+   * @param {Payload} payload
+   * @returns {HTMLElement}
+   */
   function decisionCard(a, payload) {
     const st = stateOf(a.id);
     const tz = L.timeZoneOf(payload);
@@ -180,11 +237,23 @@
   }
   // a pull request into main: shown with its review and checks; merging from the hub waits for write access
   const NO_WRITE = 'Merging from the hub needs write access to GitHub, which stage one does not have';
+  /** @type {Record<string, string>} */
   const REVIEW_MARK = { approved: 'hub-ok', 'changes requested': 'hub-fail', waiting: 'hub-hold', none: 'hub-absent' };
+  /** @type {Record<string, string>} */
   const CHECK_MARK = { passing: 'hub-ok', failing: 'hub-fail', pending: 'hub-hold', none: 'hub-absent' };
-  const statusMark = (word, table) => make('span', 'hub-mk ' + (Object.prototype.hasOwnProperty.call(table, word) ? table[word] : 'hub-absent'), String(word || 'none'));
+  /**
+   * @param {unknown} word
+   * @param {Record<string, string>} table
+   */
+  const statusMark = (word, table) => make('span', 'hub-mk ' + (Object.prototype.hasOwnProperty.call(table, String(word)) ? table[String(word)] : 'hub-absent'), String(word || 'none'));
   // only an address on GitHub becomes a link
+  /** @param {unknown} u */
   const githubUrl = (u) => (typeof u === 'string' && /^https:\/\/github\.com\/[^\s"'<>]+$/.test(u) ? u : null);
+  /**
+   * @param {MergeApproval} a
+   * @param {Payload} payload
+   * @returns {HTMLElement}
+   */
   function mergeCard(a, payload) {
     const selected = !!(H.selection && H.selection.kind === 'pr' && H.selection.id === a.id);
     const card = make('article', 'hub-appr' + (selected ? ' hub-sel' : ''));
@@ -194,7 +263,7 @@
     const opened = L.dateWords(a.opened, L.timeZoneOf(payload));
     if (opened) top.appendChild(make('span', 'hub-asked', `Opened ${opened}`));
     card.append(top, make('h3', '', String(a.title || `Pull request #${a.number}`)));
-    const steps = list(a.steps).map((id) => L.itemOf(payload && payload.plan, 'step', id)).filter(Boolean);
+    const steps = list(a.steps).map((id) => L.itemOf(payload && payload.plan, 'step', id)).filter(/** @returns {s is Step} */ (s) => !!s);
     if (steps.length) card.appendChild(make('p', 'hub-what', `For ${steps.length === 1 ? 'step' : 'steps'}: ${steps.map((s) => String(s.title || s.id)).join('; ')}.`));
 
     const dl = make('dl');
@@ -237,9 +306,15 @@
   }
 
   // kind -> card builder
+  /** @type {NonNullable<HubLib['approvalBuilders']>} */
   const BUILDERS = { decision: decisionCard, merge: mergeCard };
   L.approvalBuilders = BUILDERS;
 
+  /**
+   * @param {DecisionApproval} a
+   * @param {string} note
+   * @returns {Promise<void>}
+   */
   async function send(a, note) {
     const st = stateOf(a.id);
     if (st.busy) return;
@@ -256,6 +331,7 @@
     // a ruling with no copy of the plan before it changed nothing, so there is nothing to undo
     const ruling = r.ruling && typeof r.ruling === 'object' ? r.ruling : null;
     if (ruling && typeof ruling.id === 'string' && ruling.before) {
+      /** @type {UndoOffer} */
       const mine = { index: Math.max(0, index), question: String(a.question || ''), ruling: ruling.id, error: '', busy: false, timer: null };
       mine.timer = setTimeout(() => { if (offer === mine) { offer = null; draw(true); } }, UNDO_MS);
       offer = mine;
@@ -264,31 +340,37 @@
     draw(true);
   }
 
+  /**
+   * @param {Payload | null} payload
+   * @returns {HTMLElement}
+   */
   function undoCard(payload) {
+    const mine = /** @type {UndoOffer} */ (offer); // draw calls this only while there is an offer
     const card = make('article', 'hub-appr');
-    card.appendChild(make('h3', '', `Approved: ${offer.question}`));
+    card.appendChild(make('h3', '', `Approved: ${mine.question}`));
     card.appendChild(make('p', 'hub-what', `Decided by ${L.personOf(payload)}, ${L.dateWords(payload && payload.today) || 'today'}.`));
     const acts = make('div', 'hub-acts');
-    const mine = offer;
     const undo = button('Undo', 'soft', async () => {
       if (mine.busy || offer !== mine) return;
       mine.busy = true; mine.error = '';
       draw(true);
       const r = await H.undo(mine.ruling);
       mine.busy = false;
-      if (r && r.ok) { clearTimeout(mine.timer); if (offer === mine) offer = null; }
+      if (r && r.ok) { clearTimeout(mine.timer ?? undefined); if (offer === mine) offer = null; }
       else mine.error = refusal(r);
       draw(true);
     });
     undo.disabled = mine.busy;
     acts.append(undo, make('span', 'hub-note', mine.busy ? 'Sending...' : 'Undo for 30 seconds'));
     card.appendChild(acts);
-    if (offer.error) { const m = make('p', 'hub-msg', offer.error); m.setAttribute('role', 'status'); card.appendChild(m); }
+    if (mine.error) { const m = make('p', 'hub-msg', mine.error); m.setAttribute('role', 'status'); card.appendChild(m); }
     return card;
   }
 
   // ---------- the column ----------
+  /** @type {string | null} */
   let drawn = null;
+  /** @param {boolean} force */
   function draw(force) {
     const p = H.payload;
     const all = list(p && p.approvals);
@@ -299,7 +381,8 @@
     if (!force && key === drawn) return;
     drawn = key;
     for (const id of [...ui.keys()]) if (!items.some((a) => a.id === id)) ui.delete(id);
-    const cards = items.map((a) => BUILDERS[a.kind](a, p));
+    // items come from p's approvals, so there are none without a payload
+    const cards = p ? items.map((a) => (a.kind === 'merge' ? BUILDERS.merge(a, p) : BUILDERS.decision(a, p))) : [];
     if (offer) cards.splice(Math.min(offer.index, cards.length), 0, undoCard(p));
     if (!cards.length) body.replaceChildren(...(emptyLine ? [emptyLine] : []));
     else body.replaceChildren(...cards);
@@ -312,6 +395,7 @@
   (document.getElementById('hub-cockpit') || document.body).appendChild(banners);
   function drawBanners() {
     const p = H.payload;
+    /** @type {HTMLElement[]} */
     const out = [];
     const a = L.reviewed(p, H.selection);
     if (a) {
@@ -320,6 +404,7 @@
       const head = make('div', 'hub-row');
       head.append(make('span', 'hub-mk', 'Proposal'), make('b', '', String(a.question || '')));
       b.appendChild(head);
+      /** @type {Partial<Diff>} */
       const d = a.diff || {};
       b.appendChild(make('p', '', `Not decided yet. It adds ${countWords(list(d.added))}, changes ${countWords(list(d.changed))} and removes ${countWords(list(d.removed))}. Its cards on the map are marked Added, Changed, Removed or Conflict.`));
       if (list(a.conflicts).length) {

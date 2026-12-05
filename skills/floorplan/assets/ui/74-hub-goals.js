@@ -1,14 +1,26 @@
+// @ts-check
 // The Goals column and the plan's sections in Details, for a map page opened through the hub. Goals lists every
 // goal: one that is blocked or has an approval open shows its steps, each with its status and "Blocked" when a
 // blocker names it; the rest are one line with their status and progress. Selecting a goal or a step shows in
 // Details its steps with today's status, its blockers, the approvals open on it and the rulings that shaped it,
 // each "Decided by <person>, <date>". Every word from the payload goes in as text.
 (() => {
-  const H = window.FloorplanHub;
-  const SC = window.Floorplan;
-  if (!H || !SC || !H.slots || !H.lib.goalCards) return;
+  /** @typedef {import('../../../../hub/types.js').Payload} Payload */
+  /** @typedef {import('../../../../hub/types.js').Plan} Plan */
+  /** @typedef {import('../../../../hub/types.js').Step} Step */
+  /** @typedef {import('../../../../hub/types.js').SelectionKind} SelectionKind */
+  const hubIn = window.FloorplanHub;
+  const scIn = window.Floorplan;
+  if (!hubIn || !scIn || !hubIn.slots || !hubIn.lib.goalCards) return;
+  // known to be there from here on, in the functions below too
+  const H = hubIn, SC = scIn;
   const L = H.lib;
   const { make, chip } = L;
+  /**
+   * @template T
+   * @param {T[] | null | undefined} v
+   * @returns {T[]}
+   */
   const list = (v) => (Array.isArray(v) ? v : []);
 
   const style = make('style');
@@ -41,19 +53,45 @@
 
   const body = L.body ? L.body('goals') : null;
   const emptyLine = body && body.children && body.children[0];
+  /** @type {Map<string, boolean>} */
   const toggled = new Map(); // goal id -> open or closed, as the person chose this visit
+  /**
+   * @param {string} word
+   * @param {string} cls
+   * @param {() => void} onClick
+   */
   const button = (word, cls, onClick) => {
     const b = make('button', cls, word);
     b.type = 'button';
     b.addEventListener('click', onClick);
     return b;
   };
+  /**
+   * @param {SelectionKind} kind
+   * @param {string} id
+   */
   const isSel = (kind, id) => !!(H.selection && H.selection.kind === kind && H.selection.id === id);
+  /**
+   * @param {SelectionKind} kind
+   * @param {string} id
+   * @param {string} label
+   */
   const pick = (kind, id, label) => H.select(isSel(kind, id) ? null : { kind, id, label });
 
   // the steps lit by a selected pull request (a bar on the strip, or a merge card's Review on map)
+  /**
+   * @param {Payload | null} payload
+   * @returns {Set<string>}
+   */
   const prSteps = (payload) => new Set(H.selection && H.selection.kind === 'pr' && L.stepsForPr ? L.stepsForPr(payload, H.selection.id) : []);
 
+  /**
+   * @param {Step} step
+   * @param {number} n
+   * @param {Payload} payload
+   * @param {Set<string>} lit
+   * @returns {HTMLLIElement}
+   */
   function stepRow(step, n, payload, lit) {
     const row = make('li');
     const b = make('button', 'hub-step' + (isSel('step', step.id) || lit.has(step.id) ? ' hub-sel' : ''));
@@ -69,15 +107,17 @@
   }
 
   // ---------- the Goals column ----------
+  /** @type {string | null} */
   let drawn = null;
+  /** @param {boolean} force */
   function draw(force) {
     if (!body) return;
     const p = H.payload;
-    const key = JSON.stringify([p && p.plan && { goals: p.plan.goals, steps: p.plan.steps }, p && p.blockers, p && p.approvals && p.approvals.map((a) => [a.id, a.changes]), H.selection, [...toggled], p && [...prSteps(p)]]);
+    const key = JSON.stringify([p && p.plan && { goals: p.plan.goals, steps: p.plan.steps }, p && p.blockers, p && p.approvals && p.approvals.map((a) => [a.id, 'changes' in a ? a.changes : undefined]), H.selection, [...toggled], p && [...prSteps(p)]]);
     if (!force && key === drawn) return;
     drawn = key;
     const cards = p ? L.goalCards(p) : [];
-    if (!cards.length) { body.replaceChildren(...(emptyLine ? [emptyLine] : [])); return; }
+    if (!p || !cards.length) { body.replaceChildren(...(emptyLine ? [emptyLine] : [])); return; }
     const selStep = H.selection && H.selection.kind === 'step' ? L.itemOf(p.plan, 'step', H.selection.id) : null;
     const lit = prSteps(p);
     body.replaceChildren(...cards.map((c) => {
@@ -110,7 +150,7 @@
         steps.forEach((s, i) => ul.appendChild(stepRow(s, i + 1, p, lit)));
         card.appendChild(ul);
         const acts = make('div', 'hub-acts');
-        acts.appendChild(toggle);
+        if (toggle) acts.appendChild(toggle);
         card.appendChild(acts);
       }
       return card;
@@ -118,6 +158,10 @@
   }
 
   // ---------- Details: the selected goal or step ----------
+  /**
+   * @param {string} title
+   * @param {HTMLElement[]} items
+   */
   function section(title, items) {
     const sec = make('div', 'sec');
     const h = make('h3', '', title);
@@ -128,14 +172,18 @@
     sec.append(h, ul);
     return sec;
   }
+  /** @returns {HTMLElement | null} */
   function details() {
     const p = H.payload, sel = H.selection;
     if (!p || !sel || (sel.kind !== 'goal' && sel.kind !== 'step')) return null;
+    /** @type {Partial<Plan>} */
     const plan = p.plan || {};
-    const item = L.itemOf(plan, sel.kind, sel.id);
+    const goalItem = sel.kind === 'goal' ? L.itemOf(plan, 'goal', sel.id) : null;
+    const stepItem = sel.kind === 'step' ? L.itemOf(plan, 'step', sel.id) : null;
+    const item = goalItem || stepItem;
     if (!item) return null;
     const tz = L.timeZoneOf(p);
-    const steps = sel.kind === 'goal' ? L.stepsOf(plan, item.id) : [item];
+    const steps = goalItem ? L.stepsOf(plan, item.id) : stepItem ? [stepItem] : [];
     const stepIds = new Set(steps.map((s) => s.id));
     const root = make('div', 'hub-details');
 
@@ -145,9 +193,9 @@
     if (sel.kind === 'goal') {
       const card = L.goalCards(p).find((c) => c.id === item.id);
       if (card) head.appendChild(L.progressLine(card));
-      if (item.summary) head.appendChild(make('p', 'hub-sub', String(item.summary)));
+      if (goalItem && goalItem.summary) head.appendChild(make('p', 'hub-sub', String(goalItem.summary)));
     } else {
-      const goal = L.itemOf(plan, 'goal', item.goal);
+      const goal = stepItem ? L.itemOf(plan, 'goal', stepItem.goal) : null;
       if (goal) head.appendChild(make('p', 'hub-sub', `Part of the goal: ${String(goal.title || goal.id)}`));
     }
     const acts = make('div', 'hub-acts');
@@ -197,6 +245,7 @@
     return root;
   }
   // the panel puts the section's holder in place, then bind fills it with elements built from text
+  /** @returns {import('../../../../hub/types.js').PanelSection | ''} */
   const panelSection = () => {
     const node = details();
     if (!node) return '';

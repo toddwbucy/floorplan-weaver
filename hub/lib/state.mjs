@@ -1,22 +1,46 @@
+// @ts-check
 // Where the hub keeps each project's record: outside every repository, in one state folder.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+/** @typedef {import('../types.js').Settings} Settings */
+/** The environment the hub reads its folders from: process.env, or a test's own. @typedef {Record<string, string | undefined>} Env */
+
 const KEEP_SNAPSHOTS = 50;
 
+/**
+ * messageOf(e) -> what a caught error says.
+ * @param {unknown} e
+ * @returns {string}
+ */
+export const messageOf = (e) => (e instanceof Error ? e.message : String(e));
+
+/**
+ * @param {Env} [env]
+ * @returns {string}
+ */
 export function stateDir(env = process.env) {
   return env.FLOORPLAN_HUB_STATE || path.join(env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state'), 'floorplan-weaver');
 }
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
+/**
+ * @param {string} name
+ * @param {Env} [env]
+ * @returns {string}
+ */
 export function projectDir(name, env = process.env) {
   if (typeof name !== 'string' || !NAME_RE.test(name) || name.includes('..')) throw new Error(`"${name}" is not a usable project name`);
   return path.join(stateDir(env), 'projects', name);
 }
 
-// Names of the projects that have a hub.json.
+/**
+ * Names of the projects that have a hub.json.
+ * @param {Env} [env]
+ * @returns {string[]}
+ */
 export function listProjects(env = process.env) {
   const dir = path.join(stateDir(env), 'projects');
   let names;
@@ -24,14 +48,26 @@ export function listProjects(env = process.env) {
   return names.filter((n) => fs.existsSync(path.join(dir, n, 'hub.json'))).sort();
 }
 
+/**
+ * readJson(file) -> the file's JSON, as the type the caller names (the shape is trusted, as serde would parse it;
+ * callers that cannot trust it check it, as validatePlan does).
+ * @template [T=unknown]
+ * @param {string} file
+ * @returns {T}
+ */
 export function readJson(file) {
   let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { throw new Error(`Cannot read ${file}: ${e.message}`); }
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { throw new Error(`Cannot read ${file}: ${messageOf(e)}`); }
   if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
-  try { return JSON.parse(text); } catch (e) { throw new Error(`${file} is not valid JSON: ${e.message}`); }
+  try { return JSON.parse(text); } catch (e) { throw new Error(`${file} is not valid JSON: ${messageOf(e)}`); }
 }
 
-// Write to <file>.tmp-<pid>, then rename, so a reader never sees half a file.
+/**
+ * Write to <file>.tmp-<pid>, then rename, so a reader never sees half a file.
+ * @param {string} file
+ * @param {unknown} value
+ * @returns {void}
+ */
 export function writeJsonAtomic(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.tmp-${process.pid}`;
@@ -44,7 +80,12 @@ export function writeJsonAtomic(file, value) {
   }
 }
 
-// Copy plan.json to .history/<base36 time>/plan.json and keep the newest 50. Returns the snapshot name.
+/**
+ * Copy plan.json to .history/<base36 time>/plan.json and keep the newest 50. Returns the snapshot name.
+ * @param {string} name
+ * @param {Env} [env]
+ * @returns {string}
+ */
 export function snapshot(name, env = process.env) {
   const dir = projectDir(name, env);
   const hist = path.join(dir, '.history');
@@ -60,8 +101,15 @@ export function snapshot(name, env = process.env) {
   return snap;
 }
 
+/**
+ * A new project's hub.json: Claude Code off, no conversation yet.
+ * @param {string} name
+ * @param {string} root
+ * @returns {Settings}
+ */
 export function defaultSettings(name, root) {
   return {
+    schemaVersion: 1,
     name,
     root,
     repos: [],

@@ -1,3 +1,4 @@
+// @ts-check
 // Each project's map is served by the map's own server (skills/floorplan/assets/serve.mjs from this clone),
 // started by the hub as a child on its own port, and reached only through the hub under /p/<project>/.
 // The hub checks the browser's Host and Origin against its own address first; the child then sees requests
@@ -8,6 +9,11 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { stateDir, projectDir, readJson } from './state.mjs';
+/** @typedef {import('./state.mjs').Env} Env */
+/** @typedef {import('../types.js').Settings} Settings */
+/** @typedef {import('node:http').IncomingMessage} IncomingMessage */
+/** @typedef {import('node:http').ServerResponse} ServerResponse */
+/** @typedef {{ child: import('node:child_process').ChildProcess | null, port: number | null, ready?: Promise<{ port: number, token: string | null }> }} MapEntry */
 
 const CLONE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SERVE = path.join(CLONE, 'skills', 'floorplan', 'assets', 'serve.mjs');
@@ -16,21 +22,49 @@ const LAST_PORT = 4599;
 const START_WAIT = 20000;
 
 // name -> { child, ready: Promise<{ port, token }>, port }
+/** @type {Map<string, MapEntry>} */
 const running = new Map();
 // ports handed to a child that may not be listening yet
+/** @type {Set<number>} */
 const handedOut = new Set();
 
-/** The hub's settings for the map page; set once by the server before any map starts. */
+/**
+ * The hub's settings for the map page; set once by the server before any map starts.
+ * @type {{ token: string, pageKey: string } | null}
+ */
 let hubSettings = null;
+/**
+ * @param {{ token: string, pageKey: string }} settings
+ * @returns {void}
+ */
 export function configureMaps({ token, pageKey }) {
   hubSettings = { token, pageKey };
 }
 
-const rootOf = (name, env) => readJson(path.join(projectDir(name, env), 'hub.json')).root;
+/**
+ * @param {string} name
+ * @param {Env} env
+ * @returns {string}
+ */
+const rootOf = (name, env) => /** @type {Settings} */ (readJson(path.join(projectDir(name, env), 'hub.json'))).root;
+/**
+ * graphFile(root) -> the map's graph.json in the project's folder.
+ * @param {string} root
+ * @returns {string}
+ */
 export const graphFile = (root) => path.join(root, 'floorplan', 'graph.json');
+/**
+ * hasMap(root): whether the project's map has been drawn.
+ * @param {unknown} root
+ * @returns {boolean}
+ */
 export const hasMap = (root) => typeof root === 'string' && fs.existsSync(graphFile(root));
 
-// A port nothing on 127.0.0.1 is listening on, from FIRST_PORT up.
+/**
+ * A port nothing on 127.0.0.1 is listening on, from FIRST_PORT up.
+ * @param {number} [port]
+ * @returns {Promise<number>}
+ */
 function freePort(port = FIRST_PORT) {
   if (port > LAST_PORT) return Promise.reject(new Error(`no free port between ${FIRST_PORT} and ${LAST_PORT}`));
   if (handedOut.has(port)) return freePort(port + 1);
@@ -41,13 +75,20 @@ function freePort(port = FIRST_PORT) {
   });
 }
 
-/** Starts the project's map server, or returns the one already running: Promise<{ port, token }>. */
+/**
+ * Starts the project's map server, or returns the one already running: Promise<{ port, token }>.
+ * @param {string} name
+ * @param {Env} [env]
+ * @returns {Promise<{ port: number, token: string | null }>}
+ */
 export function startMap(name, env = process.env) {
   const have = running.get(name);
-  if (have) return have.ready;
+  if (have && have.ready) return have.ready;
   if (!hubSettings) return Promise.reject(new Error('the hub has not given the map its settings'));
+  const settings = hubSettings;
+  /** @type {MapEntry} */
   const entry = { child: null, port: null };
-  entry.ready = (async () => {
+  const ready = (async () => {
     const root = rootOf(name, env);
     if (!hasMap(root)) throw new Error('This project has no map yet.');
     const port = await freePort();
@@ -55,12 +96,14 @@ export function startMap(name, env = process.env) {
     const mapsDir = path.join(stateDir(env), 'maps');
     fs.mkdirSync(mapsDir, { recursive: true, mode: 0o700 });
     const state = path.join(mapsDir, `${name}.json`);
-    const hub = { base: '/hub/', token: hubSettings.token, project: name, pageKey: hubSettings.pageKey, mapBase: `/p/${name}/` };
+    /** @type {import('../types.js').HubPageConfig} */
+    const hub = { base: '/hub/', token: settings.token, project: name, pageKey: settings.pageKey, mapBase: `/p/${name}/` };
     const child = spawn(process.execPath, [SERVE, '--map', path.join(root, 'floorplan'), '--state', state, '--no-open', '--port', String(port)], {
       cwd: root, env: { ...process.env, FLOORPLAN_HUB: JSON.stringify(hub) }, stdio: ['ignore', 'pipe', 'pipe'],
     });
     entry.child = child;
     child.on('exit', () => { if (running.get(name) === entry) running.delete(name); handedOut.delete(port); });
+    /** @type {number} */
     const started = await new Promise((resolve, reject) => {
       let out = '';
       const timer = setTimeout(() => { child.kill(); reject(new Error(`the map server did not start in time. ${out.trim()}`)); }, START_WAIT);
@@ -77,50 +120,77 @@ export function startMap(name, env = process.env) {
     });
     entry.port = started;
     let token = null;
-    try { const s = readJson(state); if (s.pid === child.pid) token = s.token; } catch { /* the map server could not record itself */ }
+    try {
+      /** @type {{ pid?: number, token?: string }} */
+      const s = readJson(state);
+      if (s.pid === child.pid && typeof s.token === 'string') token = s.token;
+    } catch { /* the map server could not record itself */ }
     return { port: started, token };
   })();
+  entry.ready = ready;
   running.set(name, entry);
-  entry.ready.catch(() => { if (running.get(name) === entry) running.delete(name); });
-  return entry.ready;
+  ready.catch(() => { if (running.get(name) === entry) running.delete(name); });
+  return ready;
 }
 
-/** Stops the project's map server; resolves when it has exited. */
+/**
+ * Stops the project's map server; resolves when it has exited.
+ * @param {string} name
+ * @returns {Promise<void>}
+ */
 export function stopMap(name) {
   const entry = running.get(name);
   running.delete(name);
   const child = entry && entry.child;
   if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
-  return new Promise((resolve) => {
+  return new Promise(/** @param {(value?: void) => void} resolve */ (resolve) => {
     const force = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } }, 3000);
     child.once('exit', () => { clearTimeout(force); resolve(); });
     try { child.kill('SIGTERM'); } catch { clearTimeout(force); resolve(); }
   });
 }
 
-/** Stops every map server: on the hub's way out. stopAllNow sends the signal and does not wait. */
+/**
+ * Stops every map server: on the hub's way out. stopAllNow sends the signal and does not wait.
+ * @returns {Promise<void[]>}
+ */
 export const stopAll = () => Promise.all([...running.keys()].map(stopMap));
+/** @returns {void} */
 export function stopAllNow() {
   for (const { child } of running.values()) { try { if (child) child.kill('SIGTERM'); } catch { /* gone */ } }
 }
 
 // Headers that belong to one connection and are never passed on.
 const HOP = ['connection', 'keep-alive', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
+/**
+ * @param {ServerResponse} res
+ * @param {number} status
+ * @param {string} text
+ */
 const plain = (res, status, text) => {
   if (res.headersSent) { res.destroy(); return; }
   res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(text);
 };
 
-/** Passes the request on to the project's map server at subpath (with the query), streaming both ways. */
+/**
+ * Passes the request on to the project's map server at subpath (with the query), streaming both ways.
+ * @param {IncomingMessage} req
+ * @param {ServerResponse} res
+ * @param {string} name
+ * @param {string} subpath
+ * @param {Env} [env]
+ * @returns {Promise<void>}
+ */
 export async function forward(req, res, name, subpath, env = process.env) {
+  /** @type {number} */
   let port;
   try {
     ({ port } = await startMap(name, env));
   } catch (e) {
-    return plain(res, 502, `The map for ${name} could not be started: ${e.message}`);
+    return plain(res, 502, `The map for ${name} could not be started: ${e instanceof Error ? e.message : String(e)}`);
   }
-  const u = new URL(req.url, 'http://hub');
+  const u = new URL(req.url || '/', 'http://hub');
   const headers = { ...req.headers };
   for (const h of HOP) delete headers[h];
   headers.host = `127.0.0.1:${port}`;
@@ -129,7 +199,7 @@ export async function forward(req, res, name, subpath, env = process.env) {
   const up = http.request({ host: '127.0.0.1', port, method: req.method, path: subpath + u.search, headers }, (answer) => {
     const out = { ...answer.headers };
     for (const h of HOP) delete out[h];
-    res.writeHead(answer.statusCode, out);
+    res.writeHead(answer.statusCode || 502, out);
     answer.pipe(res);
   });
   up.on('error', () => plain(res, 502, `The map for ${name} did not answer.`));

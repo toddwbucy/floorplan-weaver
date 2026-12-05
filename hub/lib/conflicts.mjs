@@ -1,47 +1,89 @@
+// @ts-check
 // What a draft would break in the ratified plan. Pure: plans, the map and the pull requests come in as values.
 import { statusOf, diffPlans } from './plan.mjs';
+/** @typedef {import('../types.js').Plan} Plan */
+/** @typedef {import('../types.js').Step} Step */
+/** @typedef {import('../types.js').Conflict} Conflict */
 
 const STARTED = new Set(['in work', 'in review', 'done']);
 const ACTIVE = new Set(['in work', 'in review']);
+/** @type {Record<string, string>} */
 const STATUS_PHRASE = { 'in work': 'in progress', 'in review': 'in review', done: 'done' };
 
+/** @type {(v: string | null | undefined) => v is string} */
+const isId = (v) => !!v;
+
+/** @param {string[]} ids */
 const list = (ids) => (ids.length <= 2 ? ids.join(' and ') : `${ids.slice(0, -1).join(', ')} and ${ids.at(-1)}`);
 
-// Groups of steps that wait on each other in a circle (strongly connected, or waiting on itself).
+/**
+ * Groups of steps that wait on each other in a circle (strongly connected, or waiting on itself).
+ * @param {Step[]} steps
+ * @returns {string[][]}
+ */
 function cycles(steps) {
   const ids = new Set(steps.map((s) => s.id));
+  /** @type {Map<string, string[]>} */
   const next = new Map(steps.map((s) => [s.id, (s.waitsOn || []).filter((w) => ids.has(w))]));
   let n = 0;
-  const index = new Map(), low = new Map(), onStack = new Set(), stack = [], out = [];
+  /** @type {Map<string, number>} */
+  const index = new Map(), low = new Map();
+  /** @type {Set<string>} */
+  const onStack = new Set();
+  /** @type {string[]} */
+  const stack = [];
+  /** @type {string[][]} */
+  const out = [];
+  /** @param {string} v */
   const visit = (v) => {
     index.set(v, n); low.set(v, n); n++; stack.push(v); onStack.add(v);
-    for (const w of next.get(v)) {
-      if (!index.has(w)) { visit(w); low.set(v, Math.min(low.get(v), low.get(w))); }
-      else if (onStack.has(w)) low.set(v, Math.min(low.get(v), index.get(w)));
+    const num = (/** @type {Map<string, number>} */ m, /** @type {string} */ k) => /** @type {number} */ (m.get(k));
+    for (const w of next.get(v) || []) {
+      if (!index.has(w)) { visit(w); low.set(v, Math.min(num(low, v), num(low, w))); }
+      else if (onStack.has(w)) low.set(v, Math.min(num(low, v), num(index, w)));
     }
     if (low.get(v) === index.get(v)) {
+      /** @type {string[]} */
       const group = [];
+      /** @type {string | undefined} */
       let w;
-      do { w = stack.pop(); onStack.delete(w); group.push(w); } while (w !== v);
-      if (group.length > 1 || next.get(v).includes(v)) out.push(group.reverse());
+      do { w = /** @type {string} */ (stack.pop()); onStack.delete(w); group.push(w); } while (w !== v);
+      if (group.length > 1 || (next.get(v) || []).includes(v)) out.push(group.reverse());
     }
   };
   for (const id of ids) if (!index.has(id)) visit(id);
   return out;
 }
 
+/**
+ * findConflicts(...) -> what the draft would break in the ratified plan: a started step changed or removed, a wait
+ * on a removed step, steps waiting in a circle, a reference with nothing on the map, two steps under way in the same
+ * part, a goal left with no steps, another open question on the same items.
+ * @param {{ ratified: Plan, draft: Plan, map?: import('../types.js').MapLookup | null,
+ *   prs?: Record<string, Array<Pick<import('../types.js').LinkedPr, 'open'>>>, today?: string,
+ *   otherQuestions?: Array<{ id: string, touchedIds: string[] }> }} input
+ * @returns {Conflict[]}
+ */
 export function findConflicts({ ratified, draft, map, prs, today, otherQuestions }) {
+  /** @type {Conflict[]} */
   const out = [];
   const diff = diffPlans(ratified, draft);
   const oldSteps = new Map((ratified.steps || []).map((s) => [s.id, s]));
   const newSteps = draft.steps || [];
+  /**
+   * @param {'goal' | 'step'} kind
+   * @param {string} id
+   * @param {Plan} plan
+   */
   const title = (kind, id, plan) => {
-    const item = ((plan[kind === 'goal' ? 'goals' : 'steps']) || []).find((x) => x.id === id);
+    /** @type {Array<{ id: string, title?: string }>} */
+    const items = plan[kind === 'goal' ? 'goals' : 'steps'] || [];
+    const item = items.find((x) => x.id === id);
     return item && item.title ? `${kind === 'goal' ? 'Goal' : 'Step'} ${id} (${item.title})` : `${kind === 'goal' ? 'Goal' : 'Step'} ${id}`;
   };
 
   // started: a changed or removed step that has begun
-  for (const c of [...diff.changed, ...diff.removed.map((r) => ({ ...r, removed: true }))]) {
+  for (const c of [...diff.changed.map((x) => ({ ...x, removed: false })), ...diff.removed.map((r) => ({ ...r, removed: true }))]) {
     if (c.kind !== 'step') continue;
     const status = statusOf(oldSteps.get(c.id)).status;
     const openPr = ((prs || {})[c.id] || []).some((p) => p && p.open);
@@ -71,7 +113,14 @@ export function findConflicts({ ratified, draft, map, prs, today, otherQuestions
       }
     }
     const active = newSteps.filter((s) => ACTIVE.has(statusOf(s).status));
-    const owners = (s) => new Set((s.touches || []).map((t) => map.resolve(t)).filter(Boolean).map((id) => map.ownerChain(id).at(-1)).filter(Boolean));
+    const m = map;
+    /**
+     * The outermost parts a step works in.
+     * @param {Step} s
+     * @returns {Set<string>}
+     */
+    const owners = (s) => new Set((s.touches || []).map((t) => m.resolve(t)).filter(isId).map((id) => m.ownerChain(id).at(-1)).filter(isId));
+    /** @type {Array<[Step, Set<string>]>} */
     const held = active.map((s) => [s, owners(s)]);
     for (let i = 0; i < held.length; i++) {
       for (let j = i + 1; j < held.length; j++) {
@@ -83,6 +132,10 @@ export function findConflicts({ ratified, draft, map, prs, today, otherQuestions
 
   // goal-left: a goal that had steps and would have none
   const draftGoals = new Map(((draft.goals) || []).map((g) => [g.id, g]));
+  /**
+   * @param {Step[]} steps
+   * @param {string} id
+   */
   const withSteps = (steps, id) => steps.some((s) => s.goal === id);
   for (const g of ratified.goals || []) {
     if (withSteps(ratified.steps || [], g.id) && !withSteps(newSteps, g.id)) {
