@@ -38,6 +38,8 @@ function rig() {
 const KEYS = ['Backspace', '/', 'Enter', 'f', 'p', '-', '='];
 const fields = {
   textarea: { tagName: 'TEXTAREA' }, input: { tagName: 'INPUT' }, select: { tagName: 'SELECT' },
+  // the strip's From and To fields
+  'date field': { tagName: 'INPUT', type: 'date' },
   contentEditable: { tagName: 'DIV', isContentEditable: true },
 };
 

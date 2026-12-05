@@ -33,6 +33,18 @@
     undo: (rulingId) => send('undo', typeof rulingId === 'string' ? { ruling: rulingId } : {}),
     /** reads the project's pull requests from GitHub again; the fresh payload comes on the events stream */
     refresh: () => send('refresh', {}),
+    /** the strip for a range of days (YYYY-MM-DD): { ok: true, from, to, today, days, bars, rulings, reading, partial } or { ok: false, error } */
+    strip: async (from, to) => {
+      try {
+        const r = await fetch(API + '/strip?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to), { headers: { 'x-hub-token': HUB.token } });
+        let out = null;
+        try { out = await r.json(); } catch { /* no JSON in the answer */ }
+        if (!out || typeof out !== 'object') return { ok: false, error: `The hub answered ${r.status}.` };
+        return r.ok ? { ...out, ok: true } : { ok: false, error: String(out.error || `The hub answered ${r.status}.`) };
+      } catch (e) {
+        return { ok: false, error: 'The hub could not be reached.' };
+      }
+    },
     lib: {},
   };
   window.FloorplanHub = hub;

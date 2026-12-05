@@ -9,6 +9,9 @@ const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const FIELDS = 'number,title,url,state,isDraft,createdAt,mergedAt,closedAt,headRefName,baseRefName,statusCheckRollup,reviewDecision,isCrossRepository';
 const TIMEOUT = 30000;
+/** How many pull requests one read asks for: 200 unless told, never more than 1000. */
+export const DEFAULT_LIMIT = 200;
+export const MAX_LIMIT = 1000;
 const MAX_OUTPUT = 32 * 1024 * 1024;
 /** The branch pull requests merge into to reach main (spec: main; the hub asks GitHub nothing more). Never a stack's base. */
 export const DEFAULT_BRANCH = 'main';
@@ -122,16 +125,18 @@ function toPr(repo, x) {
 }
 
 /**
- * fetchPrs(repo, { since, timeout }) -> Promise<{ status: 'ok'|'missing'|'signed-out'|'error', message?, items: Pr[] }>
- * The repository's pull requests updated on or after since (YYYY-MM-DD), up to 200.
+ * fetchPrs(repo, { since, limit, timeout }) -> Promise<{ status: 'ok'|'missing'|'signed-out'|'error', message?, items: Pr[], limit?, limited? }>
+ * The repository's pull requests updated on or after since (YYYY-MM-DD), up to limit (200 unless told, at most
+ * 1000). An answer that is ok carries the limit, and limited: true when GitHub gave that many (there may be more).
  * Pr = { repo, number, title, url, state: 'open'|'closed'|'merged', draft, opened, closed: string|null, merged,
  *        head, base, checks: 'passing'|'failing'|'pending'|'none', review: 'approved'|'changes requested'|'waiting'|'none',
  *        cross: whether its branch is in another repository (a fork) }
  */
-export async function fetchPrs(repo, { since, timeout = TIMEOUT } = {}) {
+export async function fetchPrs(repo, { since, limit = DEFAULT_LIMIT, timeout = TIMEOUT } = {}) {
   if (!isRepoName(repo)) return { status: 'error', message: `"${String(repo)}" is not a GitHub repository name written as owner/name.`, items: [] };
   if (typeof since !== 'string' || !DATE_RE.test(since)) return { status: 'error', message: 'The first day to read from is not a date written YYYY-MM-DD.', items: [] };
-  const r = await runGh(['pr', 'list', '-R', repo, '--state', 'all', '--limit', '200', '--search', `updated:>=${since}`, '--json', FIELDS], { timeout });
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) return { status: 'error', message: `The hub reads 1 to ${MAX_LIMIT} pull requests at once.`, items: [] };
+  const r = await runGh(['pr', 'list', '-R', repo, '--state', 'all', '--limit', String(limit), '--search', `updated:>=${since}`, '--json', FIELDS], { timeout });
   if (!r.ok) {
     if (r.missing) return { status: 'missing', message: 'GitHub\'s command line tool (gh) is not installed on this computer.', items: [] };
     if (signedOut(r.stderr)) return { status: 'signed-out', message: 'GitHub is not signed in on this computer: run gh auth login', items: [] };
@@ -142,7 +147,7 @@ export async function fetchPrs(repo, { since, timeout = TIMEOUT } = {}) {
   try { list = JSON.parse(r.stdout); } catch { return { status: 'error', message: 'GitHub\'s answer could not be read.', items: [] }; }
   if (!Array.isArray(list)) return { status: 'error', message: 'GitHub\'s answer was not a list of pull requests.', items: [] };
   const items = list.filter((x) => x && typeof x === 'object' && Number.isInteger(x.number) && x.number > 0).map((x) => toPr(repo, x));
-  return { status: 'ok', items };
+  return { status: 'ok', items, limit, limited: list.length >= limit };
 }
 
 /**

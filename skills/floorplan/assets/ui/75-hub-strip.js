@@ -1,84 +1,68 @@
-// The two-week strip under the map, for a map page opened through the hub: the 14 days ending today across, one
-// lane per repository with a bar per stack of pull requests (from its first one's opening to its last one's merge
-// or close, or to today while one is open; Blocked from the day a step it is for got stuck), and a lane of dots for
-// the rulings and reports. Clicking a bar selects its pull request, which lights its steps, their cards on the map
-// and its merge card; with anything selected, the bars it has nothing to do with are dimmed. When GitHub cannot be
-// read the strip says why, in words, and keeps the last bars it had. Every word from the payload goes in as text.
+// The strip under the map, for a map page opened through the hub: days across (the two weeks ending today unless
+// the person picks another range: 1, 2 or 4 weeks ending today, or any first and last day), one lane per
+// repository with a bar per stack of pull requests (from its first one's opening to its last one's merge or close,
+// or to today while one is open; Blocked from the day a step it is for got stuck), and a lane of dots for the
+// rulings and reports. The hub works out the days, bars and rulings (hub/lib/computed.mjs): the payload brings the
+// default two weeks, and any other range comes from the hub's strip route, asked again after each payload. "Today"
+// is always the payload's, never this computer's clock. The choice is kept per project in the page's storage.
+// Clicking a bar selects its pull request, which lights its steps, their cards on the map and its merge card; with
+// anything selected, the bars it has nothing to do with are dimmed. When GitHub cannot be read the strip says why,
+// in words, and keeps the last bars it had. Every word from the payload goes in as text.
 (() => {
   const H = window.FloorplanHub;
   const SC = window.Floorplan;
-  if (!H || !SC || !H.slots || !H.slots.strip || !H.lib.make) return;
+  const HUB = window.FLOORPLAN_HUB;
+  if (!H || !SC || !HUB || !H.slots || !H.slots.strip || !H.lib.make) return;
   const L = H.lib;
   const { make } = L;
   const list = (v) => (Array.isArray(v) ? v : []);
   const has = (o, k) => !!o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
-  const DAYS = 14;
   const DAY = 86400000;
+  const MAX_DAYS = 182; // the hub's rule: a range is 1 to 182 days
+  const DEFAULT = 14;
+  // [days, button, title]
+  const PRESETS = [[7, '1 week', 'Last week'], [14, '2 weeks', 'Last two weeks'], [28, '4 weeks', 'Last four weeks']];
+  const KEY = 'floorplan-hub:strip:' + HUB.project;
   const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const isDate = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d + 'T00:00:00Z'));
   const at = (d) => Date.parse(d + 'T00:00:00Z');
-  // the hub dates every pull request in the project's time zone (openedOn, closedOn); a bare moment is cut to its day
-  const dayOf = (local, iso) => (isDate(local) ? local : typeof iso === 'string' && isDate(iso.slice(0, 10)) ? iso.slice(0, 10) : null);
+  const isDate = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(at(d)) && new Date(at(d)).toISOString().slice(0, 10) === d;
+  const addDays = (d, n) => new Date(at(d) + n * DAY).toISOString().slice(0, 10);
+  const daysFrom = (first, d) => Math.round((at(d) - at(first)) / DAY);
+  const preset = (days) => PRESETS.find(([n]) => n === days) || null;
 
-  // ---------- the strip as numbers (no page needed) ----------
-  /** stripDays(today) -> the 14 dates YYYY-MM-DD ending today; today comes from the hub's payload. */
-  function stripDays(today) {
-    if (!isDate(today)) return [];
-    const end = at(today);
-    return Array.from({ length: DAYS }, (_, i) => new Date(end - (DAYS - 1 - i) * DAY).toISOString().slice(0, 10));
+  // ---------- the range ----------
+  /** What is wrong with a range, in plain words, or '' (the hub's rules, said with dates as people read them). */
+  function rangeWhy(from, to, today) {
+    if (!from || !to) return 'Choose a first day and a last day.';
+    if (!isDate(from) || !isDate(to)) return 'Each day must be a date, such as 2026-12-04.';
+    if (from > to) return 'The first day comes after the last day.';
+    if (isDate(today) && to > today) return `The last day is after today, ${L.dateWords(today)}.`;
+    const n = daysFrom(from, to) + 1;
+    if (n > MAX_DAYS) return `A range can be at most ${MAX_DAYS} days; this one is ${n} days.`;
+    return '';
   }
-  const indexIn = (first, d) => Math.round((at(d) - at(first)) / DAY);
+  // the choice: { preset: 7|14|28 } (ends on the payload's today, whatever day it was chosen) or { from, to }
+  function loadChoice() {
+    let saved = null;
+    try { saved = JSON.parse(window.localStorage.getItem(KEY) || 'null'); } catch { saved = null; }
+    if (saved && typeof saved === 'object' && preset(saved.preset)) return { preset: saved.preset };
+    if (saved && typeof saved === 'object' && !rangeWhy(saved.from, saved.to, null)) return { from: saved.from, to: saved.to };
+    return { preset: DEFAULT };
+  }
+  const saveChoice = () => { try { window.localStorage.setItem(KEY, JSON.stringify(choice)); } catch { /* storage is off: kept for this visit */ } };
+  /** The range the choice means today: { from, to, title, custom }. A custom range that no longer holds is the default. */
+  function rangeOf(c, today) {
+    if (c.preset === undefined && !rangeWhy(c.from, c.to, today)) return { from: c.from, to: c.to, title: `${L.dateWords(c.from)} to ${L.dateWords(c.to)}`, custom: true };
+    const [days, , title] = preset(c.preset) || preset(DEFAULT);
+    return { from: addDays(today, -(days - 1)), to: today, title, custom: false };
+  }
 
-  /**
-   * stripBars(payload, today) -> [{ lane, root, startDay, endDay, blockedFrom, steps }]
-   * One bar per stack of pull requests that shows in the strip's days, lane by lane in the hub's order. Days count
-   * 0..13 from the strip's first day. blockedFrom: for a stack still open, the day the first blocker on one of its
-   * steps began to hold it up (the hub's from: for a stuck step the day its stuck days ran out; today when the
-   * blocker has no date), or null.
-   */
-  function stripBars(payload, today) {
-    const days = stripDays(today);
-    if (!days.length) return [];
-    const first = days[0];
-    const blockers = list(payload && payload.blockers);
-    const out = [];
-    const prs = payload && payload.prs && typeof payload.prs === 'object' ? payload.prs : {};
-    for (const repo of Object.keys(prs)) {
-      const got = prs[repo];
-      if (!got || typeof got !== 'object') continue;
-      const byNumber = new Map(list(got.items).filter((p) => p && typeof p === 'object').map((p) => [p.number, p]));
-      for (const st of list(got.stacks)) {
-        const members = list(st && st.members).map((n) => byNumber.get(n)).filter(Boolean);
-        const opens = members.map((p) => dayOf(p.openedOn, p.opened)).filter(Boolean).sort();
-        if (!opens.length) continue;
-        const open = members.some((p) => p.state === 'open');
-        const closes = members.map((p) => dayOf(p.closedOn, p.closed)).filter(Boolean).sort();
-        const end = open || !closes.length ? today : closes[closes.length - 1];
-        const endDay = Math.min(DAYS - 1, indexIn(first, end));
-        let startDay = Math.max(0, indexIn(first, opens[0]));
-        if (endDay < 0 || startDay > DAYS - 1) continue;
-        startDay = Math.min(startDay, endDay);
-        const steps = list(st.steps).map(String);
-        let blockedFrom = null;
-        if (open) {
-          const mine = blockers.filter((b) => b && steps.includes(b.step));
-          if (mine.length) {
-            const from = Math.min(...mine.map((b) => (isDate(b.from) ? indexIn(first, b.from) : isDate(b.since) ? indexIn(first, b.since) : endDay)));
-            blockedFrom = Math.min(endDay, Math.max(startDay, from));
-          }
-        }
-        out.push({ lane: repo, root: st.root, startDay, endDay, blockedFrom, steps });
-      }
-    }
-    return out;
-  }
   /** The date the bar's blocker began, as people read it: the earliest blocker on its steps, else today. */
   function blockedSince(payload, bar, today) {
-    const dates = list(payload && payload.blockers).filter((b) => b && bar.steps.includes(b.step)).map((b) => (isDate(b.from) ? b.from : b.since)).filter(isDate).sort();
+    const dates = list(payload && payload.blockers).filter((b) => b && list(bar.steps).includes(b.step)).map((b) => (isDate(b.from) ? b.from : b.since)).filter(isDate).sort();
     return L.dateWords(dates[0] || today);
   }
-  Object.assign(H.lib, { stripDays, stripBars });
 
   // the steps a selection is about, or null when the selection does not concern the strip (nothing dims then)
   function selectedSteps(payload, sel) {
@@ -104,7 +88,19 @@
   const style = make('style');
   style.textContent = `
     .hub-band.hub-strip.hub-has-strip { flex-direction: column; align-items: stretch; gap: 8px; padding: 10px 16px; overflow: hidden; }
-    .hub-stop { display: flex; align-items: center; gap: 12px; flex: none; min-width: 0; }
+    .hub-stop { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; flex: none; min-width: 0; }
+    .hub-shead, .hub-sact { display: inline-flex; align-items: center; gap: 12px; min-width: 0; }
+    .hub-range { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+    .hub-range-seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--raise); }
+    .hub-range-seg button { height: 36px; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; color: var(--text-2); font: inherit; font-size: 15px; cursor: pointer; white-space: nowrap; }
+    .hub-range-seg button:hover { color: var(--text); }
+    .hub-range-seg button[aria-pressed="true"] { background: var(--raise-2); color: var(--text); font-weight: 600; }
+    .hub-range-custom { display: inline-flex; align-items: center; gap: 12px; }
+    .hub-range-custom[hidden], .hub-range-why[hidden] { display: none; }
+    .hub-range label { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; color: var(--text-2); white-space: nowrap; }
+    .hub-range input { height: 36px; box-sizing: border-box; padding: 0 10px; border-radius: var(--r-ctl); border: 1px solid var(--hair-2); background: var(--raise); color: var(--text); font: inherit; font-size: 16px; }
+    .hub-range-why { margin: 0; font-size: 15px; color: var(--err-text); }
+    .hub-range button:focus-visible, .hub-range input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
     .hub-stop b { font-size: 17px; font-weight: 600; white-space: nowrap; }
     .hub-stop .hub-rng { font-size: 15px; color: var(--text-2); white-space: nowrap; }
     .hub-stop .hub-snote { font-size: 14px; color: var(--text-2); white-space: nowrap; }
@@ -120,14 +116,17 @@
     .hub-legend .hub-k-report { width: 12px; height: 12px; box-shadow: inset 0 0 0 3px var(--text); }
     .hub-smsg { margin: 0; flex: none; align-self: flex-start; max-width: 760px; padding: 4px 12px; border-radius: var(--r-ctl); background: var(--warn-bg); color: var(--warn-text); font-size: 15px; line-height: 1.45; }
     .hub-smsg.hub-err { background: var(--surface); color: var(--err-text); border: 1px solid var(--hair-2); }
-    .hub-sscroll { flex: 1; min-height: 0; overflow: auto; }
-    .hub-sgrid { display: grid; position: relative; width: 100%; min-width: ${200 + DAYS * 88}px; grid-template-columns: 200px repeat(${DAYS}, minmax(88px, 1fr)); }
+    .hub-sscroll { flex: 1; min-height: 0; overflow: auto; container-type: inline-size; }
+    /* a day keeps the width it has in two weeks (at least 88px): a longer range scrolls rather than squeezes */
+    .hub-sgrid { --hub-day: max(88px, calc((100cqw - 200px) / ${DEFAULT})); display: grid; position: relative; width: 100%; }
     .hub-dh { grid-row: 1; padding: 0 0 6px 8px; border-left: 1px solid var(--hair-2); font-size: 14px; color: var(--text-3); white-space: nowrap; }
     .hub-dh.hub-today { color: var(--text); font-weight: 600; }
     .hub-col { grid-row: 2 / -1; border-left: 1px solid var(--hair-2); }
     .hub-col.hub-today { background: var(--hair); }
     .hub-sep { grid-column: 1 / -1; align-self: start; height: 0; border-top: 1px solid var(--hair); }
     .hub-ln { grid-column: 1; display: flex; align-items: center; min-width: 0; padding-right: 10px; font-family: var(--mono); font-size: 14px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* the lane names stay at the left edge while a long range scrolls under them */
+    .hub-ln, .hub-corner { position: sticky; left: 0; z-index: 3; background: var(--surface); }
     .hub-ln.hub-words { font-family: inherit; }
     .hub-bar { position: relative; z-index: 1; align-self: center; display: flex; min-width: 0; height: 30px; margin: 0 3px; padding: 0; border: 0; border-radius: 999px; overflow: hidden; background: transparent; color: var(--text); font: inherit; font-size: 14px; font-weight: 500; text-align: left; cursor: pointer; }
     .hub-bar .hub-seg { flex: 1 1 0; display: flex; align-items: center; gap: 7px; min-width: 0; padding: 0 12px; box-sizing: border-box; white-space: nowrap; overflow: hidden; }
@@ -152,12 +151,103 @@
 
   const band = H.slots.strip;
   const top = make('div', 'hub-stop');
+  const head = make('span', 'hub-shead');
+  const act = make('span', 'hub-sact');
   const msgs = make('div');
   msgs.style.display = 'contents';
   const scroller = make('div', 'hub-sscroll');
   const grid = make('div', 'hub-sgrid');
   scroller.appendChild(grid);
-  let busy = false, failed = '', scrolled = false;
+  let busy = false, failed = '', scrolledFor = '';
+
+  // what the strip shows now: the choice, the hub's answer for a range not in the payload, and the control's state
+  let choice = loadChoice();
+  let answer = null; // { from, to, days, bars, rulings, reading, partial } from the strip route
+  let askError = '', asked = 0;
+  let customOpen = choice.preset === undefined, why = '';
+  let fillFields = customOpen; // a remembered custom range shows its dates once the payload says what today is
+
+  const todayOf = () => (H.payload && isDate(H.payload.today) ? H.payload.today : null);
+  const current = () => { const t = todayOf(); return t ? rangeOf(choice, t) : null; };
+  const inPayload = (r) => { const s = H.payload && H.payload.strip; return !!s && s.from === r.from && s.to === r.to && Array.isArray(s.days); };
+  /** The days, bars and rulings for range r, or null while the hub has not answered for it. */
+  function dataFor(r) {
+    if (inPayload(r)) return { ...H.payload.strip, reading: false, partial: false };
+    if (answer && answer.from === r.from && answer.to === r.to) return answer;
+    return null;
+  }
+  // only the answer to the latest question counts
+  async function ask() {
+    const r = current();
+    if (!r || inPayload(r) || typeof H.strip !== 'function') return;
+    const n = ++asked;
+    const got = await H.strip(r.from, r.to);
+    if (n !== asked) return;
+    if (got && got.ok && got.from === r.from && got.to === r.to && Array.isArray(got.days)) { answer = got; askError = ''; }
+    else askError = String((got && got.error) || 'The hub could not draw that range just now.');
+    draw(true);
+  }
+  function choose(c) {
+    choice = c;
+    saveChoice();
+    why = '';
+    askError = '';
+    ask();
+    draw(true);
+  }
+
+  // ---------- the range control: 1 week, 2 weeks, 4 weeks, Custom (From, To, Apply) ----------
+  const control = make('div', 'hub-range');
+  const seg = make('div', 'hub-range-seg');
+  seg.setAttribute('role', 'group');
+  seg.setAttribute('aria-label', 'Days the strip shows');
+  const presetButtons = PRESETS.map(([days, words]) => {
+    const b = make('button', '', words);
+    b.type = 'button';
+    b.addEventListener('click', () => { customOpen = false; choose({ preset: days }); });
+    seg.appendChild(b);
+    return [days, b];
+  });
+  const customButton = make('button', '', 'Custom');
+  customButton.type = 'button';
+  seg.appendChild(customButton);
+  const custom = make('span', 'hub-range-custom');
+  const dateField = (words) => {
+    const label = make('label');
+    const input = make('input');
+    input.type = 'date';
+    input.setAttribute('aria-label', words);
+    input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); apply(); } });
+    label.append(make('span', '', words), input);
+    custom.appendChild(label);
+    return input;
+  };
+  const fromField = dateField('From');
+  const toField = dateField('To');
+  const applyButton = make('button', 'btn primary', 'Apply');
+  applyButton.type = 'button';
+  custom.appendChild(applyButton);
+  const whyLine = make('p', 'hub-range-why');
+  whyLine.setAttribute('role', 'status');
+  control.append(seg, custom, whyLine);
+  const fill = () => { const r = current(); if (r) { fromField.value = r.from; toField.value = r.to; } };
+  customButton.addEventListener('click', () => {
+    customOpen = choice.preset === undefined ? true : !customOpen;
+    why = '';
+    if (customOpen) fill();
+    draw(true);
+  });
+  // a range that breaks a rule is not applied: the strip keeps its range and the control says why
+  function apply() {
+    const today = todayOf();
+    if (!today) return;
+    const from = String(fromField.value || ''), to = String(toField.value || '');
+    why = rangeWhy(from, to, today);
+    if (why) { draw(true); return; }
+    choose({ from, to });
+  }
+  applyButton.addEventListener('click', apply);
+  top.append(head, control, act);
 
   const STATUS_WORDS = {
     'signed-out': () => 'GitHub is not signed in on this computer: run gh auth login',
@@ -172,6 +262,10 @@
     const out = [];
     for (const repo of repos) {
       const got = prs[repo] || {};
+      if (got.limited === true) {
+        const limit = Number.isInteger(got.limit) ? ` (${got.limit})` : '';
+        out.push({ text: `GitHub has more pull requests for ${repo} than the hub reads at once${limit}, so the oldest ones may be missing from the strip.`, err: false });
+      }
       if (got.status === 'ok') continue;
       const word = has(STATUS_WORDS, got.status) ? STATUS_WORDS[got.status](repo, got) : STATUS_WORDS.error(repo, got);
       const kept = got.status !== 'reading' && list(got.items).length ? ' The bars are from the last time it could be read.' : '';
@@ -195,6 +289,7 @@
     }
     return l;
   };
+  top.appendChild(legend());
   const place = (el, col, row) => { el.style.gridColumn = col; el.style.gridRow = row; return el; };
 
   async function refresh() {
@@ -210,48 +305,68 @@
   let drawn = null;
   function draw(force) {
     const p = H.payload;
-    if (!p) return;
+    const r = current();
+    if (!p || !r) return;
     const today = p.today;
-    const days = stripDays(today);
-    const key = JSON.stringify([p.prs, p.events, p.blockers, today, p.plan && p.plan.steps, H.selection, busy, failed]);
+    const data = dataFor(r);
+    // until the hub answers for a new range, its days show without bars
+    const days = data ? list(data.days) : Array.from({ length: daysFrom(r.from, r.to) + 1 }, (_, i) => addDays(r.from, i));
+    const key = JSON.stringify([p.prs, p.blockers, today, p.plan && p.plan.steps, H.selection, busy, failed, r, data, askError, customOpen, why]);
     if (!force && key === drawn) return;
     drawn = key;
     band.classList.add('hub-has-strip');
 
-    // the top line: the title, the dates, Refresh and the legend
+    // the top line: the title and dates, the range control, Refresh and the legend
+    const parts = [make('b', '', r.title)];
+    if (!r.custom) parts.push(make('span', 'hub-rng', `${L.dateWords(r.from)} to ${L.dateWords(r.to)}`));
+    head.replaceChildren(...parts);
+    for (const [days, b] of presetButtons) b.setAttribute('aria-pressed', String(choice.preset === days));
+    customButton.setAttribute('aria-pressed', String(choice.preset === undefined));
+    customButton.setAttribute('aria-expanded', String(customOpen));
+    custom.hidden = !customOpen;
+    if (fillFields) { fill(); fillFields = false; }
+    fromField.setAttribute('max', today);
+    toField.setAttribute('max', today);
+    whyLine.textContent = why;
+    whyLine.hidden = !why;
     const b = make('button', 'btn soft', busy ? 'Reading...' : 'Refresh');
     b.type = 'button';
     b.disabled = busy;
     b.addEventListener('click', refresh);
-    const parts = [make('b', '', 'Last two weeks')];
-    if (days.length) parts.push(make('span', 'hub-rng', `${L.dateWords(days[0])} to ${L.dateWords(days[DAYS - 1])}`));
-    parts.push(b);
-    if (busy) parts.push(make('span', 'hub-snote', 'Reading from GitHub, which can take up to 30 seconds'));
-    parts.push(legend());
-    top.replaceChildren(...parts);
+    const actions = [b];
+    if (busy) actions.push(make('span', 'hub-snote', 'Reading from GitHub, which can take up to 30 seconds'));
+    else if (data && data.reading) actions.push(make('span', 'hub-snote', `Reading pull requests from GitHub back to ${L.dateWords(r.from)}...`));
+    act.replaceChildren(...actions);
 
-    const notes = messages(p).map((m) => { const el = make('p', 'hub-smsg' + (m.err ? ' hub-err' : ''), m.text); el.setAttribute('role', 'status'); return el; });
-    if (failed) { const el = make('p', 'hub-smsg hub-err', failed); el.setAttribute('role', 'status'); notes.push(el); }
+    const note = (text, err) => { const el = make('p', 'hub-smsg' + (err ? ' hub-err' : ''), text); el.setAttribute('role', 'status'); return el; };
+    const notes = messages(p).map((m) => note(m.text, m.err));
+    if (data && data.partial) notes.push(note(`The hub reads pull requests back to ${L.dateWords(addDays(today, -MAX_DAYS))} at most, so earlier ones may be missing from this range.`, false));
+    if (askError) notes.push(note(askError, true));
+    if (failed) notes.push(note(failed, true));
     msgs.replaceChildren(...notes);
 
     // lanes: each repository's bars packed into rows so none overlap, then the rulings and reports
-    const bars = stripBars(p, today);
+    const bars = data ? list(data.bars).map((x) => ({ ...x })) : [];
     const lanes = Object.keys(p.prs && typeof p.prs === 'object' ? p.prs : {}).map((repo) => {
       const rows = [];
       for (const bar of bars.filter((x) => x.lane === repo).sort((x, y) => x.startDay - y.startDay || x.root - y.root)) {
-        let r = rows.findIndex((ends) => ends < bar.startDay);
-        if (r < 0) { rows.push(-1); r = rows.length - 1; }
-        rows[r] = bar.endDay;
-        bar.row = r;
+        let row = rows.findIndex((ends) => ends < bar.startDay);
+        if (row < 0) { rows.push(-1); row = rows.length - 1; }
+        rows[row] = bar.endDay;
+        bar.row = row;
       }
       return { repo, rows: Math.max(1, rows.length), bars: bars.filter((x) => x.lane === repo) };
     });
     const totalRows = lanes.reduce((n, l) => n + l.rows, 0) + 1;
+    const n = days.length;
+    grid.style.gridTemplateColumns = `200px repeat(${n}, minmax(var(--hub-day), 1fr))`;
+    grid.style.minWidth = `calc(200px + ${n} * var(--hub-day))`;
     grid.style.gridTemplateRows = `auto repeat(${totalRows}, 42px)`;
 
-    const kids = [make('span')];
-    days.forEach((d, i) => kids.push(place(make('span', 'hub-dh' + (i === DAYS - 1 ? ' hub-today' : ''), dayHead(d, i)), String(i + 2), '1')));
-    days.forEach((_, i) => kids.push(place(make('span', 'hub-col' + (i === DAYS - 1 ? ' hub-today' : '')), String(i + 2), '2 / -1')));
+    const ti = days.indexOf(today);
+    const kids = [place(make('span', 'hub-corner'), '1', '1')];
+    days.forEach((d, i) => kids.push(place(make('span', 'hub-dh' + (i === ti ? ' hub-today' : ''), dayHead(d, i)), String(i + 2), '1')));
+    days.forEach((_, i) => kids.push(place(make('span', 'hub-col' + (i === ti ? ' hub-today' : '')), String(i + 2), '2 / -1')));
 
     const sel = H.selection;
     const steps = selectedSteps(p, sel);
@@ -267,28 +382,28 @@
       for (const bar of lane.bars) {
         const id = `${lane.repo}#${bar.root}`;
         const st = list(got.stacks).find((x) => x && x.root === bar.root) || { members: [bar.root] };
-        const members = list(st.members).map((n) => byNumber.get(n)).filter(Boolean);
+        const members = list(st.members).map((m) => byNumber.get(m)).filter(Boolean);
         const root = byNumber.get(bar.root) || {};
         const state = members.some((x) => x.state === 'open') ? 'open' : root.state === 'merged' ? 'merged' : 'closed';
         const isSel = !!(selStack && selStack.repo === lane.repo && selStack.root === bar.root);
-        const linked = selStack ? isSel : steps ? bar.steps.some((s) => steps.has(s)) : true;
+        const linked = selStack ? isSel : steps ? list(bar.steps).some((s) => steps.has(s)) : true;
         const el = make('button', `hub-bar hub-${state}` + (isSel ? ' hub-sel' : '') + (linked ? '' : ' hub-dim'));
         el.type = 'button';
         el.dataset.pr = id;
         el.setAttribute('aria-pressed', String(isSel));
         const title = String(root.title || `Pull request #${bar.root}`);
-        const seg = make('span', 'hub-seg');
-        seg.append(make('span', 'hub-t', `${title} #${bar.root}`));
-        if (members.length > 1) seg.appendChild(make('span', 'hub-n', String(members.length)));
+        const segment = make('span', 'hub-seg');
+        segment.append(make('span', 'hub-t', `${title} #${bar.root}`));
+        if (members.length > 1) segment.appendChild(make('span', 'hub-n', String(members.length)));
         const since = bar.blockedFrom === null ? '' : `Blocked since ${blockedSince(p, bar, today)}`;
-        if (bar.blockedFrom === null) el.appendChild(seg);
-        else if (bar.blockedFrom <= bar.startDay) { seg.classList.add('hub-blk'); seg.appendChild(make('span', 'hub-t', since)); el.appendChild(seg); }
+        if (bar.blockedFrom === null) el.appendChild(segment);
+        else if (bar.blockedFrom <= bar.startDay) { segment.classList.add('hub-blk'); segment.appendChild(make('span', 'hub-t', since)); el.appendChild(segment); }
         else {
-          seg.style.flexGrow = String(bar.blockedFrom - bar.startDay);
+          segment.style.flexGrow = String(bar.blockedFrom - bar.startDay);
           const blk = make('span', 'hub-seg hub-blk');
           blk.style.flexGrow = String(bar.endDay - bar.blockedFrom + 1);
           blk.appendChild(make('span', 'hub-t', since));
-          el.append(seg, blk);
+          el.append(segment, blk);
         }
         const opened = L.dateWords(root.openedOn || root.opened);
         const words = [`${lane.repo} #${bar.root}: ${title}`, members.length > 1 ? `a stack of ${members.length} pull requests` : '', opened ? `opened ${opened}` : '',
@@ -304,10 +419,10 @@
     kids.push(place(make('span', 'hub-sep'), '1 / -1', String(row)));
     kids.push(place(make('span', 'hub-ln hub-words', 'Rulings and reports'), '1', String(row)));
     const byDay = new Map();
-    for (const ev of list(p.events)) {
-      if (!ev || !isDate(ev.on) || !days.length) continue;
-      const i = indexIn(days[0], ev.on);
-      if (i < 0 || i >= DAYS) continue;
+    for (const ev of data ? list(data.rulings) : []) {
+      if (!ev || !isDate(ev.on)) continue;
+      const i = days.indexOf(ev.on);
+      if (i < 0) continue;
       if (!byDay.has(i)) byDay.set(i, []);
       byDay.get(i).push(ev);
     }
@@ -324,14 +439,17 @@
       }
       kids.push(place(box, String(i + 2), String(row)));
     }
-    if (days.length) kids.push(place(make('span', 'hub-now'), String(DAYS + 1), '1 / -1'));
+    // the today line, when today is in the range
+    if (ti >= 0) kids.push(place(make('span', 'hub-now'), String(ti + 2), '1 / -1'));
     grid.replaceChildren(...kids);
     if (band.children[0] !== top) band.replaceChildren(top, msgs, scroller);
-    // the first time, the strip shows today at its right edge
-    if (!scrolled && scroller.scrollWidth > scroller.clientWidth) { scroller.scrollLeft = scroller.scrollWidth; scrolled = true; }
+    // a range starts scrolled to its end, so its last day (today, for a preset) is at the right edge
+    const rangeKey = r.from + '|' + r.to;
+    if (scrolledFor !== rangeKey && scroller.scrollWidth > scroller.clientWidth) { scroller.scrollLeft = scroller.scrollWidth; scrolledFor = rangeKey; }
   }
 
-  H.on('payload', () => draw(false));
+  // a range the payload does not carry is asked of the hub again after each payload
+  H.on('payload', () => { ask(); draw(false); });
   H.on('select', () => draw(false));
-  if (H.payload) draw(true);
+  if (H.payload) { ask(); draw(true); }
 })();

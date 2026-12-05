@@ -19,8 +19,8 @@ import { stateDir, projectDir, listProjects, readJson, writeJsonAtomic } from '.
 import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setAssistant } from './lib/record.mjs';
 import { statusOf, STATUS_WORDS, today as dateIn } from './lib/plan.mjs';
 import { loadMap } from './lib/maplookup.mjs';
-import { computeProject, pullRequests, prsByStep } from './lib/computed.mjs';
-import { fetchPrs, repoNames, stopGh } from './lib/github.mjs';
+import { computeProject, pullRequests, prsByStep, stripRange, rangeProblem, addDays, STRIP_MAX_DAYS } from './lib/computed.mjs';
+import { fetchPrs, repoNames, stopGh, DEFAULT_LIMIT, MAX_LIMIT } from './lib/github.mjs';
 import { configureMaps, forward, hasMap, graphFile, stopAll, stopAllNow } from './lib/maps.mjs';
 import { newProject, listFolders } from './lib/projects.mjs';
 import { openChat, chatFor, stopAllChats, stopAllChatsNow } from './lib/chat.mjs';
@@ -40,6 +40,7 @@ const DEBOUNCE = 300;
 const PR_EVERY = 15 * 60 * 1000; // GitHub is read for every project this often, and when the page asks
 const PR_DAYS = 14; // the strip's two weeks
 const PR_FRESH = 60 * 1000; // a page that connects within this long of the last read does not read again
+const PR_WISH = 60 * 60 * 1000; // pull requests are read back to the earliest day a page's strip asked for in this long
 
 const token = crypto.randomBytes(16).toString('hex');
 const pageKey = crypto.randomBytes(16).toString('hex');
@@ -111,32 +112,58 @@ function mapFor(root) {
 }
 
 // ---------- pull requests: read from GitHub with gh, kept in memory, one read at a time per project ----------
-const pulls = new Map(); // name -> { repos: { [repo]: { status, message?, items } }, running: Promise|null, at: ms }
+// name -> { repos: { [repo]: { status, message?, items, limit?, limited? } }, running: Promise|null, at: ms,
+//           since: the first day the last read went back to, runningSince: the same for the read under way,
+//           again: read once more when the one under way ends (a page asked for further back meanwhile),
+//           wishes: [{ from, at: ms }], the first days pages' strips asked for }
+const pulls = new Map();
 const prsOf = (name) => (pulls.get(name) || {}).repos || {};
+const entryOf = (name) => {
+  let entry = pulls.get(name);
+  if (!entry) { entry = { repos: Object.create(null), running: null, at: 0, since: null, runningSince: null, again: false, wishes: [] }; pulls.set(name, entry); }
+  return entry;
+};
+const todayOf = (settings) => dateIn(settings.timeZone || 'America/Chicago');
+// GitHub's updated:>= is read from the day before a range's first day, as the default two weeks always were
+// (14 days before today for the 14 days ending today), and never further back than 182 days before today
+const sinceForFrom = (from, today) => { const s = addDays(from, -1), floor = addDays(today, -STRIP_MAX_DAYS); return s < floor ? floor : s; };
 
-/** The day 14 days before today in the project's time zone, YYYY-MM-DD. */
-function sinceFor(settings) {
-  const today = dateIn(settings.timeZone || 'America/Chicago');
-  return new Date(Date.parse(`${today}T00:00:00Z`) - PR_DAYS * 86400000).toISOString().slice(0, 10);
+/** The first day to read from: the day before the strip's two weeks, or before the earliest first day a page asked for in the last hour. */
+function sinceFor(settings, entry) {
+  const today = todayOf(settings);
+  let since = addDays(today, -PR_DAYS);
+  const now = Date.now();
+  for (const w of (entry && entry.wishes) || []) {
+    if (now - w.at >= PR_WISH) continue;
+    const s = sinceForFrom(w.from, today);
+    if (s < since) since = s;
+  }
+  return since;
 }
+/** How many pull requests to ask for: 200 for every 30 days read, at most 1000. */
+const limitFor = (since, today) => Math.min(MAX_LIMIT, DEFAULT_LIMIT * Math.max(1, Math.ceil((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${since}T00:00:00Z`)) / (30 * 86400000))));
 
 /**
  * refreshPrs(name) -> Promise<{ ok, error? }>: reads each of the project's repositories again. A read that fails
  * keeps the last good list with the new status. Open pages get a fresh payload afterwards.
  */
 function refreshPrs(name) {
-  let entry = pulls.get(name);
-  if (!entry) { entry = { repos: Object.create(null), running: null, at: 0 }; pulls.set(name, entry); }
+  const entry = entryOf(name);
   if (entry.running) return entry.running;
+  entry.again = false;
   entry.running = (async () => {
     let settings;
     try { settings = settingsOf(name); } catch (e) {
       if (!projectExists(name)) pulls.delete(name);
       return { ok: false, error: e.message };
     }
-    const since = sinceFor(settings);
+    const now = Date.now();
+    entry.wishes = entry.wishes.filter((w) => now - w.at < PR_WISH);
+    const since = sinceFor(settings, entry);
+    const limit = limitFor(since, todayOf(settings));
+    entry.runningSince = since;
     const names = repoNames(settings);
-    const read = await Promise.all(names.map((repo) => fetchPrs(repo, { since }).catch((e) => ({ status: 'error', message: e.message, items: [] }))));
+    const read = await Promise.all(names.map((repo) => fetchPrs(repo, { since, limit }).catch((e) => ({ status: 'error', message: e.message, items: [] }))));
     const next = Object.create(null); // a repository named "__proto__" is a key like any other
     names.forEach((repo, i) => {
       const got = read[i];
@@ -145,13 +172,50 @@ function refreshPrs(name) {
     });
     entry.repos = next;
     entry.at = Date.now();
+    // a read that failed counts too, so a page asking again does not start read after read; its status says why
+    entry.since = since;
     return { ok: true };
   })().finally(() => {
     entry.running = null;
+    entry.runningSince = null;
+    if (entry.again && pulls.get(name) === entry) refreshPrs(name).catch(() => {});
     const s = streams.get(name);
     if (s) changed(s, name);
   });
   return entry.running;
+}
+
+/**
+ * wantStrip(name, from, settings) -> whether pull requests are still being read back to from: notes that a page's
+ * strip asked for it, and starts one read when what was read does not go back that far (or, when a read is
+ * under way that does not either, one more read after it).
+ */
+function wantStrip(name, from, settings) {
+  const entry = entryOf(name);
+  const now = Date.now();
+  entry.wishes = entry.wishes.filter((w) => now - w.at < PR_WISH && w.from !== from);
+  entry.wishes.push({ from, at: now });
+  if (entry.wishes.length > 50) entry.wishes.splice(0, entry.wishes.length - 50); // the newest 50 are plenty
+  const need = sinceForFrom(from, todayOf(settings));
+  const covered = !!entry.since && entry.since <= need;
+  if (entry.running) {
+    // the read under way would replace what was read with less: read again after it
+    if (!(entry.runningSince && entry.runningSince <= need)) entry.again = true;
+  } else if (!covered) refreshPrs(name).catch(() => {});
+  return !covered;
+}
+
+// The strip for a range of days: { from, to, today, days, bars, rulings, reading, partial }. reading: pull requests
+// are still being read back to from; partial: from is further back than the hub reads (182 days).
+async function stripRoute(res, name, url) {
+  const from = url.searchParams.get('from'), to = url.searchParams.get('to');
+  let settings, payload;
+  try { settings = settingsOf(name); payload = await payloadFor(name); } catch (e) { return json(res, 500, { error: e.message }); }
+  const problem = rangeProblem(from, to, payload.today);
+  if (problem) return json(res, 400, { error: problem });
+  const reading = wantStrip(name, from, settings);
+  const partial = addDays(from, -1) < addDays(payload.today, -STRIP_MAX_DAYS);
+  return json(res, 200, { ...stripRange(payload, from, to), today: payload.today, reading, partial });
 }
 
 function refreshAll() {
@@ -441,6 +505,11 @@ async function handle(req, res) {
       if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });
       if (!projectExists(m[1])) return json(res, 404, { error: noProject(m[1]) });
       return historyRoute(res, m[1], url);
+    }
+    if (m[2] === 'strip' && m[1]) {
+      if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });
+      if (!projectExists(m[1])) return json(res, 404, { error: noProject(m[1]) });
+      return stripRoute(res, m[1], url);
     }
     if (m[2] && !events) return writeRoute(req, res, m[1], m[2]);
     if (!m[1] && req.method === 'POST') return createRoute(req, res);

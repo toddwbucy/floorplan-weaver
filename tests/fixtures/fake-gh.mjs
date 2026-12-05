@@ -3,7 +3,8 @@
 // The wrapper that runs it sets FAKE_PROGRAMS_DIR, where it writes gh.log (one JSON array per call).
 // What it does comes from FAKE_GH_MODE, or else the file gh-mode in that folder, or else "ok":
 //   ok          prints the list for the -R repository from FAKE_GH_DATA, or else gh-prs.json in that folder
-//               ({ "owner/name": [ ...gh's JSON items ] }); a repository not there gets []
+//               ({ "owner/name": [ ...gh's JSON items ] }); a repository not there gets []. As gh does, it prints
+//               no more than --limit items
 //   signed-out  says to run gh auth login, as gh does when no one is signed in, and exits 4
 //   fail        prints a GitHub error on two lines and exits 1
 //   sleep       writes its pid to gh-sleep.pid and waits 60 seconds
@@ -34,6 +35,9 @@ if (mode === 'sleep') {
   const repo = i < 0 ? '' : args[i + 1];
   let data = {};
   try { data = JSON.parse(read(process.env.FAKE_GH_DATA || path.join(dir, 'gh-prs.json'), '{}')); } catch { data = {}; }
-  process.stdout.write(JSON.stringify(Object.hasOwn(data, repo) ? data[repo] : []) + '\n');
+  const l = args.indexOf('--limit');
+  const limit = l < 0 ? 30 : Number(args[l + 1]);
+  const items = Object.hasOwn(data, repo) && Array.isArray(data[repo]) ? data[repo] : [];
+  process.stdout.write(JSON.stringify(items.slice(0, limit)) + '\n');
   process.exit(0);
 }

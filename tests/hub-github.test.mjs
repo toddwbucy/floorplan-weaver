@@ -23,7 +23,7 @@ try {
   mods = await Promise.all(['programs.mjs', 'github.mjs', 'computed.mjs', 'plan.mjs', 'state.mjs'].map(lib));
   assertFakePrograms(mods[0].PROGRAMS, fakes.dir);
 } catch (e) { fakes.cleanup(); throw e; }
-const [, { fetchPrs, stacks, runGh, repoNames }, { computeProject }, { validatePlan }, { defaultSettings, writeJsonAtomic, projectDir }] = mods;
+const [, { fetchPrs, stacks, runGh, repoNames }, { computeProject, stripRange, stripDays, stripBars, rangeProblem }, { validatePlan }, { defaultSettings, writeJsonAtomic, projectDir }] = mods;
 
 const TODAY = '2026-12-04';
 const HOSTILE = '<img src=x onerror=alert(1)>';
@@ -72,6 +72,18 @@ test('fetchPrs runs gh pr list read only and maps the fields', async () => {
   assert.deepEqual([by[10].state, by[10].merged, by[10].closed, by[10].checks, by[10].review], ['merged', true, '2026-11-23T15:00:00Z', 'none', 'none']);
   assert.deepEqual([by[11].state, by[11].merged, by[11].closed], ['closed', false, '2026-11-25T15:00:00Z']);
   assert.equal(by[15].draft, true);
+});
+
+test('fetchPrs asks for up to limit pull requests (200 unless told, never more than 1000) and says when it got that many', async () => {
+  const before = ghCalls().length;
+  const all200 = await fetchPrs('acme/shop', { since: '2026-11-20' });
+  assert.deepEqual([all200.limit, all200.limited], [200, false]);
+  const three = await fetchPrs('acme/shop', { since: '2026-11-20', limit: 3 });
+  assert.equal(ghCalls().slice(before).at(-1)[7], '3');
+  assert.deepEqual([three.status, three.items.length, three.limit, three.limited], ['ok', 3, 3, true]);
+  const calls = ghCalls().length;
+  for (const bad of [0, 1001, 2.5, '50', -1]) assert.equal((await fetchPrs('acme/shop', { since: '2026-11-20', limit: bad })).status, 'error', String(bad));
+  assert.equal(ghCalls().length, calls, 'a limit out of bounds runs no gh');
 });
 
 test('checks: failing beats pending beats passing; nothing is none', async () => {
@@ -288,13 +300,26 @@ async function stripPayload(overrides = {}) {
   payload.today = TODAY;
   // s1 stuck since 1 Dec, s3 held by its failing checks (no date)
   payload.blockers = [{ step: 's1', kind: 'stuck', reason: 'Step s1 has had the same status for 6 days.', since: '2026-11-28', from: '2026-12-01' }, { step: 's3', kind: 'checks', reason: 'A pull request for step s3 has failing checks.', since: null, from: TODAY }];
-  return { ...payload, ...overrides };
+  const out = { ...payload, ...overrides };
+  // the hub works out the default two weeks for the payload, from the payload's own today and blockers
+  out.strip = stripRange(out, '2026-11-21', out.today);
+  return out;
 }
-async function page(data, answers = {}) {
+// the hub's strip route as the page sees it: { from, to, today, days, bars, rulings, reading } for the range asked
+function stripAnswer(data, url, extra = {}) {
+  const q = new URL(url, 'http://hub').searchParams;
+  const from = q.get('from'), to = q.get('to');
+  const problem = rangeProblem(from, to, data.today);
+  if (problem) return { ok: false, status: 400, json: async () => ({ error: problem }) };
+  return { ok: true, status: 200, json: async () => ({ ...stripRange(data, from, to), today: data.today, reading: false, ...extra }) };
+}
+async function page(data, answers = {}, { storage = {} } = {}) {
   const selected = [];
   const win = loadUi(FILES, {
     hub: HUB,
+    storage,
     fetch: (url) => {
+      if (/\/strip\?/.test(url)) return stripAnswer(data, url, answers.strip);
       const action = /\/(approve|decline|undo|refresh)$/.exec(url)?.[1];
       return { ok: true, status: 200, json: async () => (action ? (answers[action] || { ok: true }) : data) };
     },
@@ -321,8 +346,7 @@ test('a blocker says the day it began to hold the step up: a stuck one when the 
 
 test('stripBars: one bar per stack, its days counted from the strip\'s first day, blocked from the day its step stuck', async () => {
   const data = await stripPayload();
-  const { H } = await page(data);
-  const bars = plain(H.lib.stripBars(data, TODAY));
+  const bars = plain(stripBars(data, '2026-11-21', TODAY));
   assert.deepEqual(bars, [
     { lane: 'acme/shop', root: 10, startDay: 0, endDay: 2, blockedFrom: null, steps: [] },
     { lane: 'acme/shop', root: 11, startDay: 3, endDay: 4, blockedFrom: null, steps: [] },
@@ -332,7 +356,53 @@ test('stripBars: one bar per stack, its days counted from the strip\'s first day
     { lane: 'acme/shop', root: 16, startDay: 12, endDay: 13, blockedFrom: null, steps: [] },
   ], 'the one closed before the strip began has no bar');
   // the strip's days end today, as the hub dates them
-  assert.deepEqual(plain(H.lib.stripDays(TODAY)).slice(0, 1).concat(plain(H.lib.stripDays(TODAY)).slice(-1)), ['2026-11-21', '2026-12-04']);
+  assert.deepEqual(plain(stripDays('2026-11-21', TODAY)).slice(0, 1).concat(plain(stripDays('2026-11-21', TODAY)).slice(-1)), ['2026-11-21', '2026-12-04']);
+  assert.equal(stripDays('2026-11-21', TODAY).length, 14);
+  // the payload carries the default two weeks, ending on the payload's today
+  assert.deepEqual([data.strip.from, data.strip.to, data.strip.days.length], ['2026-11-21', TODAY, 14]);
+  assert.deepEqual(plain(data.strip.bars), bars);
+  assert.deepEqual(plain(data.strip.rulings), [{ kind: 'ruling', id: 'r1', on: '2026-12-02', label: `Add refunds? ${HOSTILE}` }]);
+});
+
+test('the strip for any range: one day, a week in the past, sixty days; bars cut at the range\'s ends', async () => {
+  const data = await stripPayload();
+  // one day, today: only what is open today, each a day long; #12 began before the range, so it starts at its edge
+  const one = plain(stripRange(data, TODAY, TODAY));
+  assert.deepEqual(one.days, [TODAY]);
+  assert.deepEqual(one.bars, [
+    { lane: 'acme/shop', root: 12, startDay: 0, endDay: 0, blockedFrom: 0, steps: ['s1', 's2'] },
+    { lane: 'acme/shop', root: 14, startDay: 0, endDay: 0, blockedFrom: 0, steps: ['s3'] },
+    { lane: 'acme/shop', root: 15, startDay: 0, endDay: 0, blockedFrom: null, steps: [] },
+    { lane: 'acme/shop', root: 16, startDay: 0, endDay: 0, blockedFrom: null, steps: [] },
+  ]);
+  assert.deepEqual(one.rulings, [], 'the ruling of 2 Dec is outside the range');
+  // a week that ended before today: the open #12 is drawn to the range's last day; it was not yet stuck then
+  const week = plain(stripRange(data, '2026-11-24', '2026-11-30'));
+  assert.equal(week.days.length, 7);
+  assert.deepEqual([week.days[0], week.days[6]], ['2026-11-24', '2026-11-30']);
+  assert.deepEqual(week.bars, [
+    { lane: 'acme/shop', root: 11, startDay: 0, endDay: 1, blockedFrom: null, steps: [] },
+    { lane: 'acme/shop', root: 12, startDay: 4, endDay: 6, blockedFrom: null, steps: ['s1', 's2'] },
+  ], 'what merged before it and what opened after it have no bar');
+  // sixty days: the one closed before the two weeks is back
+  const sixty = plain(stripRange(data, '2026-10-06', TODAY));
+  assert.equal(sixty.days.length, 60);
+  assert.deepEqual([sixty.days[0], sixty.days[59]], ['2026-10-06', TODAY]);
+  assert.deepEqual(sixty.bars.map((b) => [b.root, b.startDay, b.endDay, b.blockedFrom]), [
+    [9, 35, 44, null], [10, 40, 48, null], [11, 49, 50, null], [12, 53, 59, 56], [14, 57, 59, 59], [15, 58, 59, null], [16, 58, 59, null],
+  ]);
+  assert.deepEqual(sixty.rulings.map((r) => r.on), ['2026-12-02']);
+});
+
+test('a range\'s rules: dates written YYYY-MM-DD, the first on or before the last, the last at most today, 1 to 182 days', () => {
+  assert.equal(rangeProblem(TODAY, TODAY, TODAY), null);
+  assert.equal(rangeProblem('2026-06-06', TODAY, TODAY), null, '182 days');
+  for (const [from, to, words] of [
+    ['yesterday', TODAY, /first day.*YYYY-MM-DD/], [TODAY, '2026-12-4', /last day.*YYYY-MM-DD/], ['2026-02-30', '2026-03-02', /first day.*YYYY-MM-DD/], [null, TODAY, /first day/],
+    ['2026-12-03', '2026-12-01', /first day comes after the last day/],
+    ['2026-12-01', '2026-12-05', /last day is after today, 2026-12-04/],
+    ['2026-06-05', TODAY, /at most 182 days.*183 days/],
+  ]) assert.match(String(rangeProblem(from, to, TODAY)), words, `${from} to ${to}`);
 });
 
 test('the strip: lanes, bars with their titles as text, the rulings lane, and a bar click selects its pull request', async () => {
@@ -420,6 +490,172 @@ test('Refresh on the strip asks the hub with the page key', async () => {
   assert.ok(sent, 'refresh was posted');
   assert.equal(sent.method, 'POST');
   assert.equal(sent.headers['x-hub-page'], 'pk');
+});
+
+// ---------- the strip's range ----------
+
+const STRIP_KEY = 'floorplan-hub:strip:shop';
+const button = (root, words) => all(root).find((x) => x.tagName === 'BUTTON' && x.textContent === words);
+const field = (root, name) => all(root).find((x) => x.tagName === 'INPUT' && x.getAttribute('aria-label') === name);
+const stripAsks = (win) => win.__fetches.filter((f) => /\/api\/projects\/shop\/strip\?/.test(f.url)).map((f) => {
+  const q = new URL(f.url, 'http://hub').searchParams;
+  return [q.get('from'), q.get('to'), f.headers && f.headers['x-hub-token']];
+});
+const dayHeads = (strip) => byClass(strip, 'hub-dh');
+
+test('the range control: 2 weeks by default from the payload, presets ask the hub for their range, each with its title', async () => {
+  const data = await stripPayload();
+  const { win, H } = await page(data);
+  const strip = H.slots.strip;
+  for (const words of ['1 week', '2 weeks', '4 weeks', 'Custom']) assert.ok(button(strip, words), words);
+  assert.equal(button(strip, '2 weeks').getAttribute('aria-pressed'), 'true');
+  assert.equal(button(strip, '1 week').getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(stripAsks(win), [], 'the default two weeks come with the payload');
+  assert.equal(dayHeads(strip).length, 14);
+  assert.ok(all(strip).filter((x) => x.classList && x.classList.contains('hub-range-custom')).every((x) => x.hidden), 'the date fields wait for Custom');
+
+  button(strip, '1 week').dispatch('click');
+  await tick();
+  assert.deepEqual(stripAsks(win), [['2026-11-28', TODAY, 'tok']]);
+  assert.match(textOf(strip), /Last week/);
+  assert.match(textOf(strip), /28 Nov 2026 to 4 Dec 2026/);
+  assert.equal(dayHeads(strip).length, 7);
+  assert.equal(button(strip, '1 week').getAttribute('aria-pressed'), 'true');
+  assert.equal(byClass(strip, 'hub-now').length, 1, 'today is in the range, so its line shows');
+
+  button(strip, '4 weeks').dispatch('click');
+  await tick();
+  assert.deepEqual(stripAsks(win).at(-1), ['2026-11-07', TODAY, 'tok']);
+  assert.match(textOf(strip), /Last four weeks/);
+  assert.equal(dayHeads(strip).length, 28);
+  assert.equal(byClass(strip, 'hub-bar').length, 7, 'the one closed on 19 Nov is in four weeks');
+  assert.equal(JSON.parse(win.localStorage.getItem(STRIP_KEY)).preset, 28, 'the choice is kept for this project');
+
+  button(strip, '2 weeks').dispatch('click');
+  await tick();
+  assert.match(textOf(strip), /Last two weeks/);
+  assert.equal(dayHeads(strip).length, 14);
+});
+
+test('Custom: From, To and Apply draw any range; a broken range is not applied and the control says why', async () => {
+  const data = await stripPayload();
+  const { win, H } = await page(data);
+  const strip = H.slots.strip;
+  button(strip, 'Custom').dispatch('click');
+  await tick();
+  const from = field(strip, 'From'), to = field(strip, 'To');
+  assert.ok(from && to);
+  assert.deepEqual([from.type, to.type], ['date', 'date']);
+  assert.equal(to.getAttribute('max'), TODAY, 'no day after today can be picked');
+  assert.deepEqual([from.value, to.value], ['2026-11-21', TODAY], 'the fields start at the range shown');
+  assert.ok(all(strip).filter((x) => x.classList && x.classList.contains('hub-range-custom')).every((x) => !x.hidden));
+  assert.deepEqual(stripAsks(win), [], 'Custom alone changes nothing');
+
+  const broken = [
+    ['2026-12-03', '2026-12-01', /The first day comes after the last day/],
+    ['2026-12-01', '2026-12-05', /The last day is after today, 4 Dec 2026/],
+    ['2026-06-05', TODAY, /at most 182 days.*183 days/],
+    ['', TODAY, /Choose a first day and a last day/],
+  ];
+  for (const [f, t, words] of broken) {
+    from.value = f; to.value = t;
+    button(strip, 'Apply').dispatch('click');
+    await tick();
+    const said = byClass(strip, 'hub-range-why').map((x) => x.textContent).join(' ');
+    assert.match(said, words, `${f} to ${t}`);
+    assert.match(textOf(strip), /Last two weeks/, 'the old range stays');
+    assert.equal(dayHeads(strip).length, 14);
+  }
+  assert.deepEqual(stripAsks(win), [], 'a broken range is never sent');
+  assert.equal(win.localStorage.getItem(STRIP_KEY), null, 'nor kept');
+
+  from.value = '2026-10-06'; to.value = TODAY;
+  button(strip, 'Apply').dispatch('click');
+  await tick();
+  assert.deepEqual(stripAsks(win), [['2026-10-06', TODAY, 'tok']]);
+  assert.equal(byClass(strip, 'hub-range-why').map((x) => x.textContent).join(''), '', 'the reason goes once the range applies');
+  assert.match(textOf(strip), /6 Oct 2026 to 4 Dec 2026/);
+  assert.doesNotMatch(textOf(strip), /Last two weeks/);
+  assert.equal(dayHeads(strip).length, 60);
+  assert.equal(byClass(strip, 'hub-bar').length, 7);
+  assert.equal(button(strip, 'Custom').getAttribute('aria-pressed'), 'true');
+  // the grid gives each of the sixty days a column, so a long range scrolls rather than squeezes
+  const grid = byClass(strip, 'hub-sgrid')[0];
+  assert.match(grid.style.gridTemplateColumns, /repeat\(60,/);
+
+  // a range in the past: no today line
+  from.value = '2026-11-24'; to.value = '2026-11-30';
+  button(strip, 'Apply').dispatch('click');
+  await tick();
+  assert.match(textOf(strip), /24 Nov 2026 to 30 Nov 2026/);
+  assert.equal(byClass(strip, 'hub-now').length, 0);
+  assert.equal(dayHeads(strip).filter((x) => x.classList.contains('hub-today')).length, 0);
+});
+
+test('the choice survives a reload; a preset keeps ending today, a custom range keeps its dates', async () => {
+  const data = await stripPayload();
+  const first = await page(data);
+  button(first.H.slots.strip, 'Custom').dispatch('click');
+  field(first.H.slots.strip, 'From').value = '2026-10-06';
+  field(first.H.slots.strip, 'To').value = '2026-11-30';
+  button(first.H.slots.strip, 'Apply').dispatch('click');
+  await tick();
+  const kept = first.win.localStorage.getItem(STRIP_KEY);
+  assert.ok(kept);
+
+  // reloaded a week later: the custom range is the same dates
+  const later = await stripPayload();
+  later.today = '2026-12-11';
+  later.strip = stripRange(later, '2026-11-28', '2026-12-11');
+  const again = await page(later, {}, { storage: { [STRIP_KEY]: kept } });
+  assert.deepEqual(stripAsks(again.win), [['2026-10-06', '2026-11-30', 'tok']]);
+  assert.match(textOf(again.H.slots.strip), /6 Oct 2026 to 30 Nov 2026/);
+  assert.equal(button(again.H.slots.strip, 'Custom').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual([field(again.H.slots.strip, 'From').value, field(again.H.slots.strip, 'To').value], ['2026-10-06', '2026-11-30'], 'the fields show the remembered dates');
+
+  // a remembered "1 week" ends on the payload's today, whatever day it was chosen
+  const week = await page(later, {}, { storage: { [STRIP_KEY]: JSON.stringify({ preset: 7 }) } });
+  assert.deepEqual(stripAsks(week.win), [['2026-12-05', '2026-12-11', 'tok']]);
+  assert.match(textOf(week.H.slots.strip), /Last week/);
+  assert.match(textOf(week.H.slots.strip), /5 Dec 2026 to 11 Dec 2026/);
+  // a remembered "2 weeks" is the payload's own
+  const two = await page(later, {}, { storage: { [STRIP_KEY]: JSON.stringify({ preset: 14 }) } });
+  assert.deepEqual(stripAsks(two.win), []);
+  // anything else remembered is the default
+  for (const junk of ['{"preset":9}', '{"from":"x","to":"y"}', 'not json', '{"from":"2026-12-01","to":"2026-11-01"}']) {
+    const j = await page(later, {}, { storage: { [STRIP_KEY]: junk } });
+    assert.deepEqual(stripAsks(j.win), [], junk);
+    assert.match(textOf(j.H.slots.strip), /Last two weeks/, junk);
+  }
+});
+
+test('another range is asked again after each payload; while the hub reads further back the strip says Reading...', async () => {
+  const data = await stripPayload();
+  const { win, H } = await page(data, { strip: { reading: true } });
+  const strip = H.slots.strip;
+  button(strip, '4 weeks').dispatch('click');
+  await tick();
+  assert.match(textOf(strip), /Reading pull requests from GitHub back to 7 Nov 2026\.\.\./);
+  const asked = stripAsks(win).length;
+  win.__events[0].emit('plan', data);
+  await tick();
+  assert.equal(stripAsks(win).length, asked + 1, 'a fresh payload asks for the range again');
+  // a range further back than the hub reads says so
+  const old = await page(data, { strip: { partial: true } });
+  button(old.H.slots.strip, '4 weeks').dispatch('click');
+  await tick();
+  assert.match(textOf(old.H.slots.strip), /The hub reads pull requests back to 5 Jun 2026 at most, so earlier ones may be missing from this range/);
+  // a route that refuses the range (today moved on, say) says why, in its words
+  const refusing = await page(data);
+  refusing.win.fetch = async (url) => (/\/strip\?/.test(url) ? { ok: false, status: 400, json: async () => ({ error: `The last day is after today ${HOSTILE}` }) } : { ok: true, status: 200, json: async () => data });
+  button(refusing.H.slots.strip, '1 week').dispatch('click');
+  await tick();
+  assert.ok(textOf(refusing.H.slots.strip).includes(`The last day is after today ${HOSTILE}`));
+  // when GitHub had more pull requests than the hub reads at once, the strip says so
+  const many = await stripPayload();
+  many.prs = { 'acme/shop': { ...many.prs['acme/shop'], limited: true, limit: 400 } };
+  const m = await page(many);
+  assert.match(textOf(m.H.slots.strip), /GitHub has more pull requests for acme\/shop than the hub reads at once \(400\)/);
 });
 
 test('a merge card: pull request, repository and number, review and checks, Approve disabled with its reason, the stacked child inside', async () => {
@@ -518,6 +754,82 @@ test('the hub reads pull requests when it starts, refreshes on the page\'s word,
       // a repository name that is not owner/name, even "__proto__", is a repository like any other, in error
       assert.equal(p.prs.__proto__ && p.prs.__proto__.status, 'error');
     }, { programs, projects: [{ name: 'shop', root, settings: { repos: ['acme/shop', '__proto__'] } }] });
+  } finally { programs.cleanup(); }
+});
+
+test('the strip route: a range\'s days, bars and rulings for the token, read only; a wider range reads GitHub further back once', async () => {
+  const programs = fakePrograms();
+  programs.setPrs({ 'acme/shop': SHOP });
+  const root = tempDir('hub-github-root-');
+  try {
+    await withHub(async (hub) => {
+      const payload = async () => (await hub.get('/hub/api/projects/shop')).json();
+      let p;
+      for (let i = 0; i < 100; i++) { p = await payload(); if (p.prs['acme/shop'] && p.prs['acme/shop'].status === 'ok') break; await new Promise((r) => setTimeout(r, 50)); }
+      const today = p.today;
+      const back = (n) => new Date(Date.parse(`${today}T00:00:00Z`) - n * 86400000).toISOString().slice(0, 10);
+      // the payload keeps the default two weeks
+      assert.deepEqual([p.strip.from, p.strip.to, p.strip.days.length], [back(13), today, 14]);
+      const ghBefore = programs.calls('gh').length;
+      const strip = (from, to, opts) => hub.get(`/hub/api/projects/shop/strip?from=${from}&to=${to}`, opts);
+
+      // a range inside what was read: answered at once, no gh
+      let r = await strip(back(6), today);
+      assert.equal(r.status, 200);
+      let got = await r.json();
+      assert.deepEqual([got.from, got.to, got.today, got.days.length, got.reading], [back(6), today, today, 7, false]);
+      assert.ok(Array.isArray(got.bars) && Array.isArray(got.rulings));
+      assert.equal(programs.calls('gh').length, ghBefore);
+
+      // the rules, each a 400 in plain words
+      for (const [from, to, words] of [
+        ['2026-1-1', today, /first day.*YYYY-MM-DD/], [back(1), back(3), /first day comes after the last day/],
+        [back(1), back(-1), /last day is after today/], [back(182), today, /at most 182 days/],
+      ]) {
+        const bad = await strip(from, to);
+        assert.equal(bad.status, 400, `${from} to ${to}`);
+        assert.match((await bad.json()).error, words);
+      }
+      assert.equal((await hub.get(`/hub/api/projects/shop/strip?from=${back(1)}`)).status, 400, 'both days are needed');
+      // the token, and reading only
+      assert.equal((await strip(back(6), today, { headers: { 'x-hub-token': 'wrong' } })).status, 403);
+      assert.equal((await hub.post(`/hub/api/projects/shop/strip?from=${back(6)}&to=${today}`, {}, { page: true })).status, 405);
+      assert.equal((await hub.get(`/hub/api/projects/nobody/strip?from=${back(6)}&to=${today}`)).status, 404);
+      assert.equal(programs.calls('gh').length, ghBefore, 'none of that ran gh');
+
+      // sixty days: one read of GitHub from the day before the range, with a higher limit, and Reading... until it is in
+      r = await strip(back(59), today);
+      got = await r.json();
+      assert.equal(got.reading, true);
+      assert.equal(got.days.length, 60);
+      await strip(back(59), today);
+      await strip(back(40), today);
+      for (let i = 0; i < 100 && (await (await strip(back(59), today)).json()).reading; i++) await new Promise((res) => setTimeout(res, 50));
+      const calls = programs.calls('gh').slice(ghBefore);
+      assert.equal(calls.length, 1, 'one read for the wider range, however often it was asked');
+      assert.equal(calls[0][9], `updated:>=${back(60)}`);
+      assert.equal(calls[0][7], '400');
+      assert.deepEqual(calls[0].slice(0, 2), ['pr', 'list']);
+      got = await (await strip(back(59), today)).json();
+      assert.equal(got.reading, false);
+      assert.ok(got.bars.some((b) => b.root === 9), 'the pull request closed before the two weeks is drawn');
+      // the payload pushed to pages still carries the default two weeks, and now every pull request read
+      p = await payload();
+      assert.deepEqual([p.strip.from, p.strip.days.length], [back(13), 14]);
+      // a range already read asks GitHub nothing more
+      await strip(back(30), today);
+      assert.equal(programs.calls('gh').length, ghBefore + 1);
+      // a refresh within the hour still reads back as far as a page asked
+      assert.equal((await hub.post('/hub/api/projects/shop/refresh', {}, { page: true })).status, 200);
+      assert.equal(programs.calls('gh').at(-1)[9], `updated:>=${back(60)}`);
+      // a range further back than the hub reads: read back 182 days at most, and the answer says so
+      got = await (await strip(back(250), back(200))).json();
+      assert.deepEqual([got.partial, got.days.length], [true, 51]);
+      for (let i = 0; i < 100 && (await (await strip(back(250), back(200))).json()).reading; i++) await new Promise((res) => setTimeout(res, 50));
+      assert.equal(programs.calls('gh').at(-1)[9], `updated:>=${back(182)}`);
+      assert.equal(programs.calls('gh').at(-1)[7], '1000');
+      assert.equal((await (await strip(back(59), today)).json()).partial, false);
+    }, { programs, projects: [{ name: 'shop', root, settings: { repos: ['acme/shop'] } }] });
   } finally { programs.cleanup(); }
 });
 
