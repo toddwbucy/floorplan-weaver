@@ -5,10 +5,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeProject, shopApp, scanAndBuild, cleanup } from './helpers.mjs';
+import { makeProject, shopApp, scanAndBuild, cleanup, importFile } from './helpers.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const hubLib = (f) => import(path.join(here, '..', 'hub', 'lib', f));
+const hubLib = (f) => importFile(path.join(here, '..', 'hub', 'lib', f));
 const { loadMap } = await hubLib('maplookup.mjs');
 const { findConflicts } = await hubLib('conflicts.mjs');
 const { findBlockers } = await hubLib('blockers.mjs');
@@ -66,8 +66,9 @@ test('two steps in progress that touch the same module collide, only when they s
     assert.ok(map.resolve(one) && map.resolve(other));
     const owner = (p) => map.ownerChain(map.resolve(p)).at(-1);
     const sibling = [one, other, far].find((p) => p !== one && owner(p) === owner(one));
-    const stranger = [other, far, 'shop-web'].map((p) => p).find((p) => map.resolve(p) && owner(p) !== owner(one));
+    const stranger = [other, far, 'shop-web'].find((p) => map.resolve(p) && owner(p) !== owner(one));
     assert.ok(sibling, 'sample has two files in one module');
+    assert.ok(stranger, 'sample has a file in another module');
     const mk = (b) => plan([step('a', { history: inWork, touches: [one] }), step('b', { history: b.history || inWork, touches: [b.touch] })]);
     const ratified = plan([]);
     const run = (p) => findConflicts({ ratified, draft: p, map, prs: {}, today: TODAY, otherQuestions: [] }).filter((c) => c.kind === 'collision');
@@ -75,7 +76,7 @@ test('two steps in progress that touch the same module collide, only when they s
     assert.equal(hit.length, 1);
     assert.deepEqual([...hit[0].ids].sort(), ['a', 'b']);
     // look-alikes: a different module, or the second step not started
-    if (stranger) assert.deepEqual(run(mk({ touch: stranger })), []);
+    assert.deepEqual(run(mk({ touch: stranger })), []);
     assert.deepEqual(run(mk({ touch: sibling, history: {} })), []);
   } finally { cleanup(root); }
 });

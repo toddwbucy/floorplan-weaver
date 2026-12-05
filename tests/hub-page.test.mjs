@@ -6,10 +6,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { shopApp, scanAndBuild, readGraph, cleanup, REPO } from './helpers.mjs';
+import { shopApp, scanAndBuild, readGraph, cleanup, REPO, importFile } from './helpers.mjs';
 import { loadUi } from './hub-helpers.mjs';
 
-const hubLib = (name) => import(path.join(REPO, 'hub', 'lib', name));
+const hubLib = (name) => importFile(path.join(REPO, 'hub', 'lib', name));
 const { computeProject } = await hubLib('computed.mjs');
 const { loadMap } = await hubLib('maplookup.mjs');
 const { findBlockers } = await hubLib('blockers.mjs');

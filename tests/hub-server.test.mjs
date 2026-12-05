@@ -7,12 +7,13 @@ import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { shopApp, scanAndBuild, cleanup, REPO } from './helpers.mjs';
-import { withHub, loadUi, fakePrograms } from './hub-helpers.mjs';
+import { pathToFileURL } from 'node:url';
+import { shopApp, scanAndBuild, cleanup, REPO, importFile } from './helpers.mjs';
+import { withHub, loadUi, fakePrograms, POSIX_ONLY } from './hub-helpers.mjs';
 
-const { askQuestion } = await import(path.join(REPO, 'hub', 'lib', 'record.mjs'));
-const maps = await import(path.join(REPO, 'hub', 'lib', 'maps.mjs'));
-const stateLib = await import(path.join(REPO, 'hub', 'lib', 'state.mjs'));
+const { askQuestion } = await importFile(path.join(REPO, 'hub', 'lib', 'record.mjs'));
+const maps = await importFile(path.join(REPO, 'hub', 'lib', 'maps.mjs'));
+const stateLib = await importFile(path.join(REPO, 'hub', 'lib', 'state.mjs'));
 
 let root, empty;
 before(() => {
@@ -235,14 +236,16 @@ test('the page key is never written to disk', async () => {
   await withHub(async (hub) => {
     assert.match(hub.pageKey || '', /^[0-9a-f]{32}$/);
     await fetch(hub.url + '/p/shop/'); // starts the map server, which records itself in the state folder
-    const files = fs.readdirSync(hub.stateDir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath ?? e.path, e.name));
+    // every file under the state folder (readdirSync's recursive option needs Node 18.17)
+    const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : e.isFile() ? [path.join(d, e.name)] : []));
+    const files = walk(hub.stateDir);
     assert.ok(files.some((f) => f.endsWith(path.join('maps', 'shop.json'))), 'the map server is recorded');
     for (const f of files) assert.ok(!fs.readFileSync(f, 'utf8').includes(hub.pageKey), f);
     assert.ok(!fs.readFileSync(path.join(hub.stateDir, 'server.json'), 'utf8').includes(hub.pageKey));
   }, { projects: projects() });
 });
 
-test('stopping the hub stops its map servers and removes server.json', async () => {
+test('stopping the hub stops its map servers and removes server.json', { skip: process.platform === 'win32' && 'Windows ends a program at once on SIGTERM, without its clean-up' }, async () => {
   let stateDir, pid;
   await withHub(async (hub) => {
     stateDir = hub.stateDir;
@@ -282,7 +285,7 @@ const stopChild = (child) => new Promise((resolve) => {
   child.kill('SIGTERM');
 });
 
-test('a second hub on the same state folder says where the first one is and stops; server.json still names the first', { skip: process.platform === 'win32' && 'the stand-ins need a POSIX system' }, async () => {
+test('a second hub on the same state folder says where the first one is and stops; server.json still names the first', { skip: POSIX_ONLY }, async () => {
   await withHub(async (hub) => {
     const lockFile = path.join(hub.stateDir, 'hub.lock');
     const lock = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
@@ -301,7 +304,7 @@ test('a second hub on the same state folder says where the first one is and stop
   }, { projects: projects() });
 });
 
-test('a lock left by a hub that is gone, or whose address does not answer, is taken over; a hub that stops removes its lock', { skip: process.platform === 'win32' && 'the stand-ins need a POSIX system' }, async () => {
+test('a lock left by a hub that is gone, or whose address does not answer, is taken over; a hub that stops removes its lock', { skip: POSIX_ONLY }, async () => {
   const fakes = fakePrograms();
   const gone = spawnSync(process.execPath, ['-e', '']).pid;
   try {
@@ -398,7 +401,7 @@ test('a map page cut off mid-body is cut off for the browser too, not left hangi
 });
 
 test('programs: each found once, and the FLOORPLAN_* settings override them', () => {
-  const code = `import(${JSON.stringify(path.join(REPO, 'hub', 'lib', 'programs.mjs'))}).then((m) => console.log(JSON.stringify(m.PROGRAMS)))`;
+  const code = `import(${JSON.stringify(pathToFileURL(path.join(REPO, 'hub', 'lib', 'programs.mjs')).href)}).then((m) => console.log(JSON.stringify(m.PROGRAMS)))`;
   const out = execFileSync(process.execPath, ['--input-type=module', '-e', code], {
     encoding: 'utf8', env: { ...process.env, FLOORPLAN_TMUX: '/x/fake-tmux', FLOORPLAN_GH: '/x/fake-gh', FLOORPLAN_CLAUDE: '/x/fake-claude', FLOORPLAN_ALACRITTY: '/x/fake-alacritty', FLOORPLAN_GIT: '/x/fake-git' },
   });

@@ -8,8 +8,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { REPO } from './helpers.mjs';
-import { withHub, fakePrograms, assertFakePrograms, loadUi } from './hub-helpers.mjs';
+import { REPO, importFile } from './helpers.mjs';
+import { withHub, fakePrograms, assertFakePrograms, loadUi, POSIX_ONLY } from './hub-helpers.mjs';
 
 const fakes = fakePrograms();
 const temps = [];
@@ -17,7 +17,7 @@ after(() => { for (const d of temps) fs.rmSync(d, { recursive: true, force: true
 Object.assign(process.env, fakes.env);
 delete process.env.FAKE_GH_MODE;
 // the hub's modules read PROGRAMS when imported, so they come after the stand-ins are set
-const lib = (f) => import(path.join(REPO, 'hub', 'lib', f));
+const lib = (f) => importFile(path.join(REPO, 'hub', 'lib', f));
 let mods;
 try {
   mods = await Promise.all(['programs.mjs', 'github.mjs', 'computed.mjs', 'plan.mjs', 'state.mjs'].map(lib));
@@ -54,7 +54,7 @@ const SHOP = [
 ];
 fakes.setPrs({ 'acme/shop': SHOP });
 
-test('fetchPrs runs gh pr list read only and maps the fields', async () => {
+test('fetchPrs runs gh pr list read only and maps the fields', { skip: POSIX_ONLY }, async () => {
   const before = ghCalls().length;
   const got = await fetchPrs('acme/shop', { since: '2026-11-20' });
   assert.equal(got.status, 'ok');
@@ -74,7 +74,7 @@ test('fetchPrs runs gh pr list read only and maps the fields', async () => {
   assert.equal(by[15].draft, true);
 });
 
-test('fetchPrs asks for up to limit pull requests (200 unless told, never more than 1000) and says when it got that many', async () => {
+test('fetchPrs asks for up to limit pull requests (200 unless told, never more than 1000) and says when it got that many', { skip: POSIX_ONLY }, async () => {
   const before = ghCalls().length;
   const all200 = await fetchPrs('acme/shop', { since: '2026-11-20' });
   assert.deepEqual([all200.limit, all200.limited], [200, false]);
@@ -86,7 +86,7 @@ test('fetchPrs asks for up to limit pull requests (200 unless told, never more t
   assert.equal(ghCalls().length, calls, 'a limit out of bounds runs no gh');
 });
 
-test('checks: failing beats pending beats passing; nothing is none', async () => {
+test('checks: failing beats pending beats passing; nothing is none', { skip: POSIX_ONLY }, async () => {
   const one = async (rollup) => {
     fakes.setPrs({ 'acme/one': [raw(1, { statusCheckRollup: rollup })] });
     try { return (await fetchPrs('acme/one', { since: '2026-11-20' })).items[0].checks; } finally { fakes.setPrs({ 'acme/shop': SHOP }); }
@@ -101,7 +101,7 @@ test('checks: failing beats pending beats passing; nothing is none', async () =>
   assert.equal(await one(null), 'none');
 });
 
-test('a pull request based on another one\'s branch joins its stack', async () => {
+test('a pull request based on another one\'s branch joins its stack', { skip: POSIX_ONLY }, async () => {
   const { items } = await fetchPrs('acme/shop', { since: '2026-11-20' });
   assert.deepEqual(plain(stacks(items)).find((s) => s.root === 12), { root: 12, members: [12, 13] });
   assert.deepEqual(plain(stacks(items)).map((s) => s.root), [9, 10, 11, 12, 14, 15, 16]);
@@ -119,7 +119,7 @@ test('a pull request based on another one\'s branch joins its stack', async () =
   assert.equal(stacks([pr(1, 'a', 'b'), pr(2, 'b', 'a')]).flatMap((s) => s.members).sort().join(), '1,2');
 });
 
-test('signed out, not installed, failing and too slow each give a status, never a throw', async () => {
+test('signed out, not installed, failing and too slow each give a status, never a throw', { skip: POSIX_ONLY }, async () => {
   process.env.FAKE_GH_MODE = 'signed-out';
   try {
     const out = await fetchPrs('acme/shop', { since: '2026-11-20' });
@@ -158,7 +158,7 @@ test('signed out, not installed, failing and too slow each give a status, never 
   } finally { delete process.env.FAKE_GH_MODE; }
 });
 
-test('a repository name that is not owner/name runs no gh at all', async () => {
+test('a repository name that is not owner/name runs no gh at all', { skip: POSIX_ONLY }, async () => {
   const before = ghCalls().length;
   for (const bad of ['-R/x', '--repo=x/y', 'acme', 'acme/shop;rm -rf ~', '../x', 'a/b/c', 'acme/ shop', '', 42, null, '-x/y', 'x/-y']) {
     const out = await fetchPrs(bad, { since: '2026-11-20' });
@@ -171,7 +171,7 @@ test('a repository name that is not owner/name runs no gh at all', async () => {
   assert.equal((await fetchPrs('acme/.github', { since: '2026-11-20' })).status, 'ok');
 });
 
-test('gh is started only for reading: pr list, pr view, auth status', async () => {
+test('gh is started only for reading: pr list, pr view, auth status', { skip: POSIX_ONLY }, async () => {
   const before = ghCalls().length;
   for (const args of [['pr', 'merge', '12'], ['api', '-X', 'POST', 'x'], ['repo', 'delete', 'acme/shop'], ['pr'], []]) {
     const out = await runGh(args, { timeout: 2000 });
@@ -223,7 +223,7 @@ async function shopPrs() {
   return { 'acme/shop': got };
 }
 
-test('the payload: pull requests per repository with their stacks, and merge approvals for open ones into main', async () => {
+test('the payload: pull requests per repository with their stacks, and merge approvals for open ones into main', { skip: POSIX_ONLY }, async () => {
   const env = await record();
   const payload = await computeProject('shop', { prs: await shopPrs() }, env);
   const shop = payload.prs['acme/shop'];
@@ -265,7 +265,7 @@ test('a release pull request from main and one from a fork\'s main leave the oth
   assert.deepEqual(merges.map((a) => [a.number, a.stacked.length]), [[6, 0], [7, 0], [8, 0]]);
 });
 
-test('repository names match whatever their capitals', async () => {
+test('repository names match whatever their capitals', { skip: POSIX_ONLY }, async () => {
   const env = await record(['Acme/Shop', 'acme/shop']);
   const dir = projectDir('shop', env);
   writeJsonAtomic(path.join(dir, 'plan.json'), { ...PLAN, steps: PLAN.steps.map((s) => (s.id === 's1' ? { ...s, prs: [{ repo: 'ACME/shop', number: 12 }] } : s)) });
@@ -278,7 +278,7 @@ test('repository names match whatever their capitals', async () => {
   assert.deepEqual(repoNames({ repos: ['Acme/Shop', 'acme/shop', { github: 'ACME/SHOP' }] }), ['Acme/Shop']);
 });
 
-test('a draft that changes a step with an open pull request is a "started" conflict', async () => {
+test('a draft that changes a step with an open pull request is a "started" conflict', { skip: POSIX_ONLY }, async () => {
   const env = await record();
   const { askQuestion } = await lib('record.mjs');
   const q = await askQuestion('shop', { question: 'Reword s3?', changes: [{ op: 'update', kind: 'step', id: 's3', value: { title: 'Search, faster' } }] }, env);
@@ -344,7 +344,7 @@ test('a blocker says the day it began to hold the step up: a stuck one when the 
   ]);
 });
 
-test('stripBars: one bar per stack, its days counted from the strip\'s first day, blocked from the day its step stuck', async () => {
+test('stripBars: one bar per stack, its days counted from the strip\'s first day, blocked from the day its step stuck', { skip: POSIX_ONLY }, async () => {
   const data = await stripPayload();
   const bars = plain(stripBars(data, '2026-11-21', TODAY));
   assert.deepEqual(bars, [
@@ -364,7 +364,7 @@ test('stripBars: one bar per stack, its days counted from the strip\'s first day
   assert.deepEqual(plain(data.strip.rulings), [{ kind: 'ruling', id: 'r1', on: '2026-12-02', label: `Add refunds? ${HOSTILE}` }]);
 });
 
-test('the strip for any range: one day, a week in the past, sixty days; bars cut at the range\'s ends', async () => {
+test('the strip for any range: one day, a week in the past, sixty days; bars cut at the range\'s ends', { skip: POSIX_ONLY }, async () => {
   const data = await stripPayload();
   // one day, today: only what is open today, each a day long; #12 began before the range, so it starts at its edge
   const one = plain(stripRange(data, TODAY, TODAY));
@@ -405,7 +405,7 @@ test('a range\'s rules: dates written YYYY-MM-DD, the first on or before the las
   ]) assert.match(String(rangeProblem(from, to, TODAY)), words, `${from} to ${to}`);
 });
 
-test('the strip: lanes, bars with their titles as text, the rulings lane, and a bar click selects its pull request', async () => {
+test('the strip: lanes, bars with their titles as text, the rulings lane, and a bar click selects its pull request', { skip: POSIX_ONLY }, async () => {
   const data = await stripPayload();
   const { win, H, selected } = await page(data);
   const strip = H.slots.strip;
@@ -447,7 +447,7 @@ test('the strip: lanes, bars with their titles as text, the rulings lane, and a 
   assert.equal(selected.at(-1), null);
 });
 
-test('a selected pull request lights its steps in Goals and their cards on the map', async () => {
+test('a selected pull request lights its steps in Goals and their cards on the map', { skip: POSIX_ONLY }, async () => {
   const data = await stripPayload();
   data.mapIds = { 'GET /api/refunds': 'r:3' };
   data.plan = { ...data.plan, steps: data.plan.steps.map((s) => (s.id === 's2' ? { ...s, touches: ['GET /api/refunds'] } : s)) };
@@ -456,13 +456,14 @@ test('a selected pull request lights its steps in Goals and their cards on the m
   await tick();
   const H = win.FloorplanHub;
   H.select({ kind: 'pr', id: 'acme/shop#12', label: 'Refund list' });
-  assert.deepEqual(plain(marks.at(-1)['r:3']), ['hub-lit']);
+  // lit by the selection; blocked too, since its goal g1 is held up by s1 and a blocked goal marks all its steps touch
+  assert.deepEqual(plain(marks.at(-1)['r:3']), ['hub-blocked', 'hub-lit']);
   const goals = H.lib.body('goals');
   const lit = all(goals).filter((x) => x.classList && x.classList.contains('hub-step') && x.classList.contains('hub-sel'));
   assert.deepEqual(lit.map((x) => textOf(x)).map((t) => /List refunds|Export refunds/.exec(t)[0]), ['List refunds', 'Export refunds']);
 });
 
-test('when GitHub is not signed in, the strip says so and the rest of the page works', async () => {
+test('when GitHub is not signed in, the strip says so and the rest of the page works', { skip: POSIX_ONLY }, async () => {
   const data = await stripPayload();
   data.prs = { 'acme/shop': { ...data.prs['acme/shop'], status: 'signed-out' } };
   const { H } = await page(data);
@@ -479,7 +480,7 @@ test('when GitHub is not signed in, the strip says so and the rest of the page w
   assert.match(textOf(none.H.slots.strip), /names no GitHub repositories/);
 });
 
-test('Refresh on the strip asks the hub with the page key', async () => {
+test('Refresh on the strip asks the hub with the page key', { skip: POSIX_ONLY }, async () => {
   const data = await stripPayload();
   const { win, H } = await page(data);
   const refresh = all(H.slots.strip).find((x) => x.tagName === 'BUTTON' && x.textContent === 'Refresh');
@@ -503,7 +504,7 @@ const stripAsks = (win) => win.__fetches.filter((f) => /\/api\/projects\/shop\/s
 });
 const dayHeads = (strip) => byClass(strip, 'hub-dh');
 
-test('the range control: 2 weeks by default from the payload, presets ask the hub for their range, each with its title', async () => {
+test('the range control: 2 weeks by default from the payload, presets ask the hub for their range, each with its title', { skip: POSIX_ONLY }, async () => {
   const data = await stripPayload();
   const { win, H } = await page(data);
   const strip = H.slots.strip;
@@ -537,7 +538,7 @@ test('the range control: 2 weeks by default from the payload, presets ask the hu
   assert.equal(dayHeads(strip).length, 14);
 });
 
-test('Custom: From, To and Apply draw any range; a broken range is not applied and the control says why', async () => {
+test('Custom: From, To and Apply draw any range; a broken range is not applied and the control says why', { skip: POSIX_ONLY }, async () => {
   const data = await stripPayload();
   const { win, H } = await page(data);
   const strip = H.slots.strip;
@@ -592,7 +593,7 @@ test('Custom: From, To and Apply draw any range; a broken range is not applied a
   assert.equal(dayHeads(strip).filter((x) => x.classList.contains('hub-today')).length, 0);
 });
 
-test('the choice survives a reload; a preset keeps ending today, a custom range keeps its dates', async () => {
+test('the choice survives a reload; a preset keeps ending today, a custom range keeps its dates', { skip: POSIX_ONLY }, async () => {
   const data = await stripPayload();
   const first = await page(data);
   button(first.H.slots.strip, 'Custom').dispatch('click');
@@ -629,7 +630,7 @@ test('the choice survives a reload; a preset keeps ending today, a custom range 
   }
 });
 
-test('another range is asked again after each payload; while the hub reads further back the strip says Reading...', async () => {
+test('another range is asked again after each payload; while the hub reads further back the strip says Reading...', { skip: POSIX_ONLY }, async () => {
   const data = await stripPayload();
   const { win, H } = await page(data, { strip: { reading: true } });
   const strip = H.slots.strip;
@@ -658,7 +659,7 @@ test('another range is asked again after each payload; while the hub reads furth
   assert.match(textOf(m.H.slots.strip), /GitHub has more pull requests for acme\/shop than the hub reads at once \(400\)/);
 });
 
-test('a merge card: pull request, repository and number, review and checks, Approve disabled with its reason, the stacked child inside', async () => {
+test('a merge card: pull request, repository and number, review and checks, Approve disabled with its reason, the stacked child inside', { skip: POSIX_ONLY }, async () => {
   const data = await stripPayload();
   const { H, selected } = await page(data);
   const body = H.lib.body('approvals');
@@ -695,7 +696,7 @@ test('a merge card: pull request, repository and number, review and checks, Appr
   assert.ok(again.classList.contains('hub-sel'));
 });
 
-test('an address that is not GitHub\'s gets no link', async () => {
+test('an address that is not GitHub\'s gets no link', { skip: POSIX_ONLY }, async () => {
   const data = await stripPayload();
   data.approvals = data.approvals.map((a) => (a.kind === 'merge' ? { ...a, url: 'https://example.com/x' } : a));
   const { H } = await page(data);
@@ -704,7 +705,7 @@ test('an address that is not GitHub\'s gets no link', async () => {
 
 // ---------- the hub ----------
 
-test('the hub reads pull requests when it starts, refreshes on the page\'s word, and keeps the last good ones when gh fails', async () => {
+test('the hub reads pull requests when it starts, refreshes on the page\'s word, and keeps the last good ones when gh fails', { skip: POSIX_ONLY }, async () => {
   const programs = fakePrograms();
   programs.setPrs({ 'acme/shop': SHOP });
   const root = tempDir('hub-github-root-');
@@ -757,7 +758,7 @@ test('the hub reads pull requests when it starts, refreshes on the page\'s word,
   } finally { programs.cleanup(); }
 });
 
-test('the strip route: a range\'s days, bars and rulings for the token, read only; a wider range reads GitHub further back once', async () => {
+test('the strip route: a range\'s days, bars and rulings for the token, read only; a wider range reads GitHub further back once', { skip: POSIX_ONLY }, async () => {
   const programs = fakePrograms();
   programs.setPrs({ 'acme/shop': SHOP });
   const root = tempDir('hub-github-root-');
@@ -833,7 +834,7 @@ test('the strip route: a range\'s days, bars and rulings for the token, read onl
   } finally { programs.cleanup(); }
 });
 
-test('stopping the hub stops a gh still reading', async () => {
+test('stopping the hub stops a gh still reading', { skip: POSIX_ONLY }, async () => {
   const programs = fakePrograms();
   programs.setGhMode('sleep');
   const root = tempDir('hub-github-root-');

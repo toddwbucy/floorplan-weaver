@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { importFile } from './helpers.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const hubLib = (f) => import(path.join(here, '..', 'hub', 'lib', f));
+const hubLib = (f) => importFile(path.join(here, '..', 'hub', 'lib', f));
 const { today, statusOf, validatePlan, applyChanges, progress, diffPlans, emptyPlan, STATUSES, STATUS_WORDS } = await hubLib('plan.mjs');
 const { stateDir, projectDir, listProjects, readJson, writeJsonAtomic, snapshot, defaultSettings } = await hubLib('state.mjs');
 

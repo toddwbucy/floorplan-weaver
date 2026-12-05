@@ -6,9 +6,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { REPO, FAKE_PASSWORD } from './helpers.mjs';
+import { REPO, FAKE_PASSWORD, importFile } from './helpers.mjs';
 
-const { parseEntry, parseEntries, findTranscript, follow, before } = await import(path.join(REPO, 'hub', 'lib', 'transcript.mjs'));
+const { parseEntry, parseEntries, findTranscript, follow, before } = await importFile(path.join(REPO, 'hub', 'lib', 'transcript.mjs'));
 
 const temps = [];
 after(() => { for (const d of temps) fs.rmSync(d, { recursive: true, force: true }); });

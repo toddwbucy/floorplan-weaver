@@ -6,10 +6,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { cleanup, REPO } from './helpers.mjs';
+import { cleanup, REPO, importFile } from './helpers.mjs';
 import { withHub, loadUi } from './hub-helpers.mjs';
 
-const { indexDocuments, resolveDocument, parseDocument, splitHeader, TEXT_CAP } = await import(path.join(REPO, 'hub', 'lib', 'documents.mjs'));
+const { indexDocuments, resolveDocument, parseDocument, splitHeader, TEXT_CAP } = await importFile(path.join(REPO, 'hub', 'lib', 'documents.mjs'));
 
 // text that would be markup if anything put it in as HTML
 const HOSTILE = '<img src=x onerror=alert(1)>';
@@ -435,7 +435,7 @@ test('Details lists the documents about the selected goal, step or card', async 
 });
 
 test('the session is told both passage forms: a project doc by its path, a hub report by its full path', async () => {
-  const { ENGINES } = await import(path.join(REPO, 'hub', 'lib', 'engines.mjs'));
+  const { ENGINES } = await importFile(path.join(REPO, 'hub', 'lib', 'engines.mjs'));
   const args = ENGINES['claude-code'].args({ sessionId: 'x', first: true, clone: '/clone' });
   const words = args[args.indexOf('--append-system-prompt') + 1];
   assert.match(words, /\[passage docs\/<path> "\.\.\."\]/);

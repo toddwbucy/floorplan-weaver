@@ -6,11 +6,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { shopApp, cleanup, REPO } from './helpers.mjs';
+import { shopApp, cleanup, REPO, importFile } from './helpers.mjs';
 import { withHub } from './hub-helpers.mjs';
 
 const PROPOSE = path.join(REPO, 'hub', 'propose.mjs');
-const { projectDir } = await import(path.join(REPO, 'hub', 'lib', 'state.mjs'));
+const { projectDir } = await importFile(path.join(REPO, 'hub', 'lib', 'state.mjs'));
 
 let root, outside;
 before(() => { root = shopApp(); outside = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-outside-')); });
@@ -153,7 +153,7 @@ test('propose.mjs outside every project says no project was found; with no hub i
   // the hub is not running: a state folder with the project but no server.json
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-nohub-'));
   try {
-    const { defaultSettings, writeJsonAtomic } = await import(path.join(REPO, 'hub', 'lib', 'state.mjs'));
+    const { defaultSettings, writeJsonAtomic } = await importFile(path.join(REPO, 'hub', 'lib', 'state.mjs'));
     const env = { FLOORPLAN_HUB_STATE: state };
     writeJsonAtomic(path.join(projectDir('shop', env), 'hub.json'), defaultSettings('shop', root));
     const r = spawnSync(process.execPath, [PROPOSE, 'show'], { cwd: root, env: { ...process.env, ...env }, encoding: 'utf8', timeout: 20000 });

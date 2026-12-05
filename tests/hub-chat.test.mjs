@@ -8,8 +8,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { REPO, FAKE_PASSWORD } from './helpers.mjs';
-import { withHub, fakePrograms, assertFakePrograms, loadUi } from './hub-helpers.mjs';
+import { REPO, FAKE_PASSWORD, importFile } from './helpers.mjs';
+import { withHub, fakePrograms, assertFakePrograms, loadUi, POSIX_ONLY } from './hub-helpers.mjs';
 
 const fakes = fakePrograms();
 const temps = [];
@@ -17,7 +17,7 @@ const tempDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), pr
 // the stand-in writes its conversation files here, never in ~/.claude
 const claudeDir = tempDir('hub-chat-claude-');
 Object.assign(process.env, fakes.env, { CLAUDE_CONFIG_DIR: claudeDir });
-const lib = (f) => import(path.join(REPO, 'hub', 'lib', f));
+const lib = (f) => importFile(path.join(REPO, 'hub', 'lib', f));
 let mods;
 try {
   mods = await Promise.all(['programs.mjs', 'chat.mjs', 'engines.mjs', 'record.mjs', 'state.mjs', 'sessions.mjs', 'transcript.mjs'].map(lib));
@@ -30,7 +30,7 @@ after(async () => {
   fakes.cleanup();
 });
 
-const POSIX = process.platform === 'win32' && 'the stand-ins need a POSIX system';
+const POSIX = POSIX_ONLY;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SETTINGS = '{"enabledPlugins":{"floorplan@floorplan":false}}';
 const HIDDEN = '\u00abhidden\u00bb'; // the Health check's mark for a hidden value

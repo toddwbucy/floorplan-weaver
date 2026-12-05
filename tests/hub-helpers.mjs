@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { spawn } from 'node:child_process';
-import { REPO, SKILL } from './helpers.mjs';
+import { REPO, SKILL, importFile } from './helpers.mjs';
 
 const HUB_SERVER = path.join(REPO, 'hub', 'server.mjs');
 const UI = path.join(SKILL, 'assets', 'ui');
@@ -25,7 +25,7 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
  * page: true also the page key (a string is sent as given).
  */
 export async function withHub(fn, { projects = [], settings = null, programs = null } = {}) {
-  const { defaultSettings, writeJsonAtomic, projectDir } = await import(path.join(REPO, 'hub', 'lib', 'state.mjs'));
+  const { defaultSettings, writeJsonAtomic, projectDir } = await importFile(path.join(REPO, 'hub', 'lib', 'state.mjs'));
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-test-state-'));
   const fakes = programs || fakePrograms();
   assertFakePrograms(fakes.env, fakes.dir);
@@ -44,30 +44,39 @@ export async function withHub(fn, { projects = [], settings = null, programs = n
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });
   const stop = async () => {
-    if (child.exitCode === null && child.signalCode === null) {
-      await new Promise((resolve) => {
-        const t = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 5000);
-        child.once('exit', () => { clearTimeout(t); resolve(); });
-        child.kill('SIGTERM');
-      });
+    try {
+      // a child that never started (spawn failed: no pid) has nothing to wait for
+      if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+        await new Promise((resolve) => {
+          const t = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 5000);
+          child.once('exit', () => { clearTimeout(t); resolve(); });
+          child.kill('SIGTERM');
+        });
+      }
+      // a map server left behind (a hub that crashed) is stopped by the pid it recorded
+      const maps = path.join(stateDir, 'maps');
+      for (const f of fs.existsSync(maps) ? fs.readdirSync(maps) : []) {
+        try {
+          const { pid } = JSON.parse(fs.readFileSync(path.join(maps, f), 'utf8'));
+          if (pid && alive(pid)) { process.kill(pid); for (let i = 0; i < 50 && alive(pid); i++) await pause(50); }
+        } catch {}
+      }
+    } finally {
+      fs.rmSync(stateDir, { recursive: true, force: true });
+      if (!programs) fakes.cleanup();
     }
-    // a map server left behind (a hub that crashed) is stopped by the pid it recorded
-    const maps = path.join(stateDir, 'maps');
-    for (const f of fs.existsSync(maps) ? fs.readdirSync(maps) : []) {
-      try {
-        const { pid } = JSON.parse(fs.readFileSync(path.join(maps, f), 'utf8'));
-        if (pid && alive(pid)) { process.kill(pid); for (let i = 0; i < 50 && alive(pid); i++) await pause(50); }
-      } catch {}
-    }
-    fs.rmSync(stateDir, { recursive: true, force: true });
-    if (!programs) fakes.cleanup();
   };
+  // a hub that cannot be started at all fails the test with the reason, rather than waiting it out
+  let failed = null;
+  child.once('error', (e) => { failed = e; });
   try {
     const url = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error(`the hub did not start: ${out}`)), 20000);
       const look = () => { const m = /Hub: (http:\/\/\S+)/.exec(out); if (m) { clearTimeout(timer); resolve(m[1]); } };
       child.stdout.on('data', look);
       child.once('exit', (code) => { clearTimeout(timer); reject(new Error(`the hub exited (${code}): ${out}`)); });
+      child.once('error', (e) => { clearTimeout(timer); reject(new Error(`the hub could not be started: ${e.message}`)); });
+      if (failed) { clearTimeout(timer); reject(new Error(`the hub could not be started: ${failed.message}`)); }
       look();
     });
     const { token } = JSON.parse(fs.readFileSync(path.join(stateDir, 'server.json'), 'utf8'));
@@ -90,6 +99,12 @@ export async function withHub(fn, { projects = [], settings = null, programs = n
 }
 
 // ---------- stand-ins for the hub's programs ----------
+
+/**
+ * A test's skip option when it runs one of the stand-ins: they are /bin/sh scripts, which Windows cannot start.
+ * false (the test runs) everywhere else.
+ */
+export const POSIX_ONLY = process.platform === 'win32' && 'the stand-ins for claude, gh and alacritty are /bin/sh scripts, which Windows cannot run';
 
 // each program's FLOORPLAN_ setting and the stand-in that plays it
 const FAKE = { alacritty: ['FLOORPLAN_ALACRITTY', 'fake-alacritty.mjs'], claude: ['FLOORPLAN_CLAUDE', 'fake-claude-chat.mjs'], gh: ['FLOORPLAN_GH', 'fake-gh.mjs'] };

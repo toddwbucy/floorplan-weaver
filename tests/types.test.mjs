@@ -6,11 +6,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { REPO, SKILL } from './helpers.mjs';
+import { REPO, SKILL, importFile } from './helpers.mjs';
 
 const HUB = path.join(REPO, 'hub');
 const read = (f) => fs.readFileSync(f, 'utf8');
-const hubLib = (f) => import(path.join(HUB, 'lib', f));
+const hubLib = (f) => importFile(path.join(HUB, 'lib', f));
 
 const filesUnder = (dir, re) => fs.readdirSync(dir, { recursive: true, withFileTypes: true })
   .filter((e) => e.isFile() && re.test(e.name))

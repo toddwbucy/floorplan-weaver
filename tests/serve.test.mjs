@@ -8,7 +8,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { shopApp, scanAndBuild, cleanup, REPO } from './helpers.mjs';
+import { shopApp, scanAndBuild, cleanup, REPO, importFile } from './helpers.mjs';
 
 let root, server, base, token;
 before(async () => {
@@ -126,7 +126,7 @@ test('behind the hub: the page carries FLOORPLAN_HUB, a same-origin frame policy
     assert.match(html, /frame-src 'self'/);
     assert.match(html, /connect-src 'self'/);
     // every inline script is allowed by hash, and nothing else is
-    const { scriptBlocks } = await import(path.join(s.hubRoot, 'floorplan', 'page-safety.mjs'));
+    const { scriptBlocks } = await importFile(path.join(s.hubRoot, 'floorplan', 'page-safety.mjs'));
     const want = new Set(scriptBlocks(html).map((b) => `'sha256-${crypto.createHash('sha256').update(b.body.replace(/\r\n?/g, '\n')).digest('base64')}'`));
     const csp = /Content-Security-Policy" [^>]*content="([^"]*)"/.exec(html)[1];
     const got = new Set(/script-src ([^;]*)/.exec(csp)[1].split(/\s+/));
@@ -165,7 +165,7 @@ test('a standalone map still keeps its record in its own .cache and uses the loc
 });
 
 test('the viewer and its add-ons reach the server only through API, never a bare /api/ path', () => {
-  const dir = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'skills', 'floorplan', 'assets');
+  const dir = path.join(REPO, 'skills', 'floorplan', 'assets');
   const files = [path.join(dir, 'viewer.html'), ...fs.readdirSync(path.join(dir, 'ui')).filter((n) => n.endsWith('.js')).map((n) => path.join(dir, 'ui', n))];
   for (const f of files) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /['"`]\/api\/|fetch\(\s*['"`]\/['"`]/, f);
 });

@@ -9,8 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { execFileSync } from 'node:child_process';
-import { REPO } from './helpers.mjs';
-import { withHub, fakePrograms, assertFakePrograms, element } from './hub-helpers.mjs';
+import { REPO, importFile } from './helpers.mjs';
+import { withHub, fakePrograms, assertFakePrograms, element, POSIX_ONLY } from './hub-helpers.mjs';
 
 const fakes = fakePrograms();
 const temps = [];
@@ -18,7 +18,7 @@ after(() => { for (const d of temps) fs.rmSync(d, { recursive: true, force: true
 Object.assign(process.env, fakes.env);
 // the hub's modules read PROGRAMS when imported, so they come after the stand-ins are set; a module that fails
 // to load ends the file before after() runs, so the stand-ins are removed here
-const lib = (f) => import(path.join(REPO, 'hub', 'lib', f));
+const lib = (f) => importFile(path.join(REPO, 'hub', 'lib', f));
 let mods;
 try {
   mods = await Promise.all(['programs.mjs', 'sessions.mjs', 'record.mjs', 'state.mjs', 'engines.mjs'].map(lib));
@@ -28,7 +28,7 @@ const [{ PROGRAMS }, { openWindow, readyToRun, NOT_ENABLED }, { setAssistant }, 
 
 const tempDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); temps.push(d); return d; };
 
-const POSIX = process.platform === 'win32' && 'the stand-ins need a POSIX system';
+const POSIX = POSIX_ONLY;
 const ID = '3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
 
 /** A fresh state folder holding one project rooted at root. */
