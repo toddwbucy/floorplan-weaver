@@ -60,5 +60,8 @@ test('the unit starts the hub server and the docs never name tmux', () => {
   const unit = read('hub', 'floorplan-weaver-hub.service');
   assert.match(unit, /^ExecStart=.*hub\/server\.mjs --no-open$/m);
   assert.match(unit, /^Restart=on-failure$/m);
+  // a second hub exits 3 while another holds the lock: not restarted, and not a failure
+  assert.match(unit, /^RestartPreventExitStatus=3$/m);
+  assert.match(unit, /^SuccessExitStatus=3$/m);
   assert.doesNotMatch(DOC, /tmux/i);
 });

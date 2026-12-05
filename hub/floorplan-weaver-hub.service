@@ -12,6 +12,9 @@ ExecStart=/usr/bin/node %h/path/to/floorplan-weaver/hub/server.mjs --no-open
 # Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
 Restart=on-failure
 RestartSec=5
+# exit code 3 means another hub already holds the state folder: do not restart, and do not count it as a failure
+RestartPreventExitStatus=3
+SuccessExitStatus=3
 
 [Install]
 WantedBy=default.target

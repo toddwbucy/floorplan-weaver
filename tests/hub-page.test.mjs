@@ -132,6 +132,21 @@ test('a blocked goal with no touches of its own marks the cards its steps touch'
   assert.deepEqual(plain(lib.cardMarks(data)[ordersId] || []), ['hub-blocked']);
 });
 
+test('a goal held up only by one stuck step leaves its healthy steps\' cards unmarked', async () => {
+  const { lib } = await page();
+  const data = {
+    ...plain(payload),
+    plan: { goals: [{ id: 'gy', title: 'Mixed', touches: [] }], steps: [
+      { id: 'sy1', goal: 'gy', title: 'Stuck', touches: ['GET /api/refunds'], history: {}, block: { reason: 'waiting', by: 'Todd', at: '2026-12-03T00:00:00.000Z' } },
+      { id: 'sy2', goal: 'gy', title: 'Healthy', touches: ['GET /api/orders'], history: {} },
+    ], rulings: [] },
+    blockers: [{ step: 'sy1', goal: 'gy', kind: 'marked', reason: 'waiting', since: '2026-12-03' }],
+  };
+  data.mapIds = { ...data.mapIds, 'GET /api/refunds': 'r:900' };
+  assert.deepEqual(plain(lib.cardMarks(data)['r:900'] || []), ['hub-blocked'], 'the stuck step\'s own card is marked');
+  assert.deepEqual(plain(lib.cardMarks(data)[ordersId] || []), [], 'the healthy sibling\'s card is not marked blocked');
+});
+
 test('a goal only the reviewed proposal adds draws its lines from the proposal, not the current plan', async () => {
   const draftPlan = { ...plain(payload.plan), goals: [...plain(payload.plan.goals), { id: 'g7', title: 'New goal', touches: ['GET /api/orders'] }] };
   const data = {

@@ -241,8 +241,9 @@
       }
     };
     const goals = blockedGoalIds(payload), steps = blockedStepIds(payload);
-    // a blocked goal marks what it and its steps touch, so one with no touches of its own still shows
-    for (const g of list(plan.goals)) if (g && goals.has(g.id)) mark(goalTouches(plan, g.id), 'hub-blocked');
+    // a goal blocked by hand marks what it and its steps touch, so one with no touches of its own still shows;
+    // a goal held up by one stuck step marks only its own touches, never its healthy steps' cards
+    for (const g of list(plan.goals)) if (g && goals.has(g.id)) mark(g.block ? goalTouches(plan, g.id) : list(g.touches), 'hub-blocked');
     for (const s of list(plan.steps)) if (s && steps.has(s.id)) mark(list(s.touches), 'hub-blocked');
     if (approval && typeof approval === 'object') {
       const draft = asPlan(approval) || plan;

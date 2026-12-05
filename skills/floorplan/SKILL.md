@@ -166,7 +166,7 @@ It writes `floorplan/<project>-map.html` unless given a file. `--include` defaul
 - **Start here.** A one-minute tour runs on first open and can be replayed from the header. It uses your `tour`, or builds one automatically.
 - **Plain words by default.** Connection types read "Uses", "Web requests", "Background jobs". Common technical terms are underlined and explained on hover. **Filters → Show technical detail** switches to developer terms and shows exports.
 
-Flows people make on a served map are saved to `floorplan/custom-flows.json`, and every build folds them into the map (steps pointing at deleted code are dropped with a warning). Treat that file as user content: keep it on refresh, and don't edit it unless asked.
+Flows saved earlier stay in `floorplan/custom-flows.json` (the map no longer makes new ones; people ask the agent session for a new flow), and every build folds them into the map (steps pointing at deleted code are dropped with a warning). Treat that file as user content: keep it on refresh, and don't edit it unless asked.
 
 ## Notes
 

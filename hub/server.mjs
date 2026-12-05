@@ -918,6 +918,8 @@ const server = http.createServer((req, res) => {
 // Two hubs on one record would each keep their own write queue, chats and page key. The first takes hub.lock (made
 // with O_EXCL, naming its pid and, once it listens, its address); a later one finds it and stops. A lock whose pid
 // is gone, or whose address does not answer, was left by a hub that stopped without removing it, and is taken over.
+// the exit code of a second hub: the service unit treats it as done, not as a failure to restart
+const ALREADY_RUNNING = 3;
 const LOCK_FILE = path.join(STATE, 'hub.lock');
 const LOCK_WAIT = 5000; // how long a lock with no address yet (a hub still starting) is waited on
 /** @param {number} pid */
@@ -970,7 +972,7 @@ async function takeLock() {
       return;
     } catch (e) { if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'EEXIST') throw e; }
     const held = await holder();
-    if (held.url) { console.error(`The hub is already running at ${held.url}.`); process.exit(1); }
+    if (held.url) { console.error(`The hub is already running at ${held.url}.`); process.exit(ALREADY_RUNNING); }
     // stale: removed only if it is still the lock that was judged, not one another hub has just taken
     try { if (fs.readFileSync(LOCK_FILE, 'utf8') === held.text) fs.unlinkSync(LOCK_FILE); } catch { /* gone already */ }
   }
@@ -1000,7 +1002,6 @@ async function leave() {
   if (leaving) return;
   leaving = true;
   forget();
-  releaseLock();
   stopGh();
   setTimeout(() => process.exit(0), 4000).unref();
   await Promise.all([stopAll(), stopAllChats()]);

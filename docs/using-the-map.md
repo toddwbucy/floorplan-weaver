@@ -103,7 +103,7 @@ Replays the one-minute tour that runs the first time you open a map. The tour do
 ### Flows
 Guided walkthroughs of the app's main jobs, like "Checkout" or "Sign up". A flow moves across the board step by step, with a narration at each stop. Use **←** / **→** or the flow bar's buttons to step through, and **Esc** to stop.
 
-To get a new flow, ask your agent session to trace one in plain words ("how does a refund get back to the customer's card?"). Flows made on a served map are saved with it.
+For a new flow, ask your agent session to trace one in plain words ("how does a refund get back to the customer's card?"). Flows saved earlier stay in `floorplan/custom-flows.json`, and every build shows them.
 
 ### Filters
 - **Show connections:** turn kinds of lines on or off (Uses, Web requests, Background jobs and so on).

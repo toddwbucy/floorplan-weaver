@@ -456,8 +456,7 @@ test('a selected pull request lights its steps in Goals and their cards on the m
   await tick();
   const H = win.FloorplanHub;
   H.select({ kind: 'pr', id: 'acme/shop#12', label: 'Refund list' });
-  // lit by the selection; blocked too, since its goal g1 is held up by s1 and a blocked goal marks all its steps touch
-  assert.deepEqual(plain(marks.at(-1)['r:3']), ['hub-blocked', 'hub-lit']);
+  assert.deepEqual(plain(marks.at(-1)['r:3']), ['hub-lit']);
   const goals = H.lib.body('goals');
   const lit = all(goals).filter((x) => x.classList && x.classList.contains('hub-step') && x.classList.contains('hub-sel'));
   assert.deepEqual(lit.map((x) => textOf(x)).map((t) => /List refunds|Export refunds/.exec(t)[0]), ['List refunds', 'Export refunds']);

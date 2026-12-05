@@ -296,7 +296,7 @@ test('a second hub on the same state folder says where the first one is and stop
     const second = await runHub({ ...hub.programs.env, ...hub.env });
     if (second.child) await stopChild(second.child);
     assert.ok(!second.child, `a second hub started: ${second.out}`);
-    assert.notEqual(second.code, 0);
+    assert.equal(second.code, 3, 'exit code 3: the service does not restart it');
     assert.ok(second.out.includes(`The hub is already running at ${hub.url}`), second.out);
     assert.equal(fs.readFileSync(path.join(hub.stateDir, 'server.json'), 'utf8'), server, 'server.json untouched');
     assert.equal(fs.readFileSync(lockFile, 'utf8'), JSON.stringify(lock, null, 2) + '\n', 'the lock untouched');
