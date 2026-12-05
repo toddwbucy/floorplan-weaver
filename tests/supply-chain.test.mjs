@@ -73,18 +73,26 @@ test('the only commands pre-approved are the skill’s own scripts, and that lis
 test('it never reaches the internet: every request goes to the map\'s own local server', () => {
   // no network modules except the map's own local server
   const netImports = find(/from\s+['"](?:node:)?(https?|http2|net|tls|dgram|dns|undici)['"]|require\(\s*['"](?:node:)?(https?|http2|net|tls|dgram|dns|undici)['"]\s*\)/);
-  assert.deepEqual(netImports.map((x) => `${x.file}: ${x.text}`), [`assets/serve.mjs: from 'node:http'`], `network modules. ${UPDATE}`);
-  // the server listens on this machine only
+  // the map's server, and the hub's: its server and the module that forwards to each project's map server
+  assert.deepEqual(netImports.map((x) => `${x.file}: ${x.text}`).sort(), [`assets/serve.mjs: from 'node:http'`, `hub/lib/maps.mjs: from 'node:http'`, `hub/server.mjs: from 'node:http'`], `network modules. ${UPDATE}`);
+  // the servers listen on this machine only
   assert.match(read(path.join(SKILL, 'assets', 'serve.mjs')), /server\.listen\(port, '127\.0\.0\.1'\);/);
   assert.doesNotMatch(read(path.join(SKILL, 'assets', 'serve.mjs')), /\.listen\([^)]*(0\.0\.0\.0|::)/);
+  assert.match(read(path.join(HUB, 'server.mjs')), /server\.listen\(port, '127\.0\.0\.1'\);/);
+  for (const f of ['server.mjs', path.join('lib', 'maps.mjs')]) {
+    const src = read(path.join(HUB, f));
+    assert.doesNotMatch(src, /0\.0\.0\.0|['"`]::['"`]|\[::\]/, `hub/${f} never listens on every address`);
+    // every .listen( names 127.0.0.1
+    for (const m of src.matchAll(/\.listen\(([^)]*)\)/g)) assert.match(m[1], /'127\.0\.0\.1'/, `hub/${f}: ${m[0]}`);
+  }
 
   // every request: to the map's own server
-  const LOCAL = /^(['"`]\/|s\.url \+)/;
+  const LOCAL = /^(['"`]\/|s\.url \+|API(?: \+)?$|API \+|(?:SC|Floorplan)\.api \+)/;
   const calls = find(/\bfetch\(\s*([^,)]+)/).map((x) => ({ ...x, arg: x.m[1].trim() }));
   const outside = calls.filter((c) => !LOCAL.test(c.arg));
   assert.deepEqual(outside.map((c) => `${c.file}: fetch(${c.arg}`), [], `requests that leave this computer. ${UPDATE}`);
   assert.deepEqual(find(/\b(WebSocket|XMLHttpRequest|sendBeacon|importScripts)\b/).map((x) => `${x.file}: ${x.text}`), [], `other ways to reach a server. ${UPDATE}`);
-  assert.deepEqual(find(/new EventSource\(\s*(?!['"`]\/)/).map((x) => `${x.file}:${x.line}`), [], 'live reload only from the local server');
+  assert.deepEqual(find(/new EventSource\(\s*(?!['"`]\/|API \+)/).map((x) => `${x.file}:${x.line}`), [], 'live reload only from the local server');
 
   // the map page loads nothing from the internet: layout engine and fonts are built in
   const page = read(path.join(SKILL, 'assets', 'viewer.html'));
@@ -95,14 +103,14 @@ test('it never reaches the internet: every request goes to the map\'s own local 
 
 test('it runs a fixed list of programs, and never through a shell', () => {
   const importers = find(/from\s+['"](?:node:)?child_process['"]/).map((x) => x.file).sort();
-  assert.deepEqual(importers, ['assets/serve.mjs', 'scripts/lib/common.mjs', 'scripts/open.mjs', 'scripts/refresh.mjs'], `files that start programs. ${UPDATE}`);
+  assert.deepEqual(importers, ['assets/serve.mjs', 'hub/lib/chat.mjs', 'hub/lib/github.mjs', 'hub/lib/maps.mjs', 'hub/lib/programs.mjs', 'hub/lib/projects.mjs', 'hub/lib/sessions.mjs', 'hub/server.mjs', 'scripts/lib/common.mjs', 'scripts/open.mjs', 'scripts/refresh.mjs'], `files that start programs. ${UPDATE}`);
   // only spawn and execFileSync, which take a program and its arguments (regex .exec() is text matching)
   const names = find(/import\s*\{([^}]*)\}\s*from\s+['"](?:node:)?child_process['"]/).flatMap((x) => x.m[1].split(',').map((n) => n.trim()));
   assert.deepEqual([...new Set(names)].sort(), ['execFileSync', 'spawn'], `child_process functions used. ${UPDATE}`);
   assert.deepEqual(find(/(?<![.\w])(exec|execSync|fork|spawnSync|execFile)\(/).map((x) => `${x.file}:${x.line} ${x.text}`), [], `other ways to start programs. ${UPDATE}`);
   assert.deepEqual(find(/shell:\s*true/).map((x) => `${x.file}:${x.line}`), [], 'never through a shell');
-  // what each call starts: where/which, Node running the skill's own scripts,
-  // git, and the system's "open this address in the browser" command
+  // what each call starts: where/which, Node running the skill's own scripts (and the hub's map servers),
+  // git, the system's "open this address in the browser" command, and the hub's fixed programs (hub/lib/programs.mjs)
   const ALLOWED = new Set([
     "process.platform === 'win32' ? 'where' : 'which'",
     'process.execPath',
@@ -113,17 +121,72 @@ test('it runs a fixed list of programs, and never through a shell', () => {
   ]);
   const starts = find(/\b(spawn|execFileSync)\(\s*([^,]+),/).map((x) => ({ ...x, prog: x.m[2].trim() }));
   assert.ok(starts.length >= 7, 'found the calls');
-  assert.deepEqual(starts.filter((s) => !ALLOWED.has(s.prog)).map((s) => `${s.file}:${s.line} ${s.prog}`), [], `programs started. ${UPDATE}`);
+  const HUB_PROGRAM = /^PROGRAMS\.(claude|alacritty|gh|git)$/;
+  assert.deepEqual(starts.filter((s) => !ALLOWED.has(s.prog) && !(s.file.startsWith('hub/') && HUB_PROGRAM.test(s.prog))).map((s) => `${s.file}:${s.line} ${s.prog}`), [], `programs started. ${UPDATE}`);
+  // the hub's programs are the four named in programs.mjs, each overridable only by its own FLOORPLAN_ setting; tmux is not one
+  const programs = read(path.join(HUB, 'lib', 'programs.mjs'));
+  assert.deepEqual([...programs.matchAll(/^\s+(\w+): 'FLOORPLAN_(\w+)',$/gm)].map((m) => [m[1], m[2]]), [['claude', 'CLAUDE'], ['alacritty', 'ALACRITTY'], ['gh', 'GH'], ['git', 'GIT']], `hub programs. ${UPDATE}`);
+  assert.deepEqual(find(/\btmux\b/i).map((x) => `${x.file}:${x.line}`), [], `nothing in the hub runs or names tmux. ${UPDATE}`);
+  const uses = (prog) => [...new Set(find(new RegExp(`\\bPROGRAMS\\.${prog}\\b`)).map((x) => x.file))].sort();
+  assert.deepEqual(find(/\bPROGRAMS\s*\[/).map((x) => `${x.file}:${x.line}`), [], `the hub's programs are named, never looked up by a computed key. ${UPDATE}`);
+  // claude is started only by the chat (its arguments come from the engine table); the sessions module names it only
+  // as the program Alacritty runs for "Continue in a terminal", and Alacritty is started only there
+  assert.deepEqual(starts.filter((s) => s.prog === 'PROGRAMS.claude').map((s) => s.file), ['hub/lib/chat.mjs'], `claude is started only from hub/lib/chat.mjs. ${UPDATE}`);
+  assert.deepEqual(uses('claude'), ['hub/lib/chat.mjs', 'hub/lib/sessions.mjs'], `claude is named only in chat.mjs and sessions.mjs. ${UPDATE}`);
+  assert.deepEqual(starts.filter((s) => s.prog === 'PROGRAMS.alacritty').map((s) => s.file), ['hub/lib/sessions.mjs'], `alacritty is started only from hub/lib/sessions.mjs. ${UPDATE}`);
+  assert.deepEqual(uses('alacritty'), ['hub/lib/sessions.mjs'], `alacritty is named only in sessions.mjs. ${UPDATE}`);
+  const chat = read(path.join(HUB, 'lib', 'chat.mjs'));
+  assert.match(chat, /spawn\(PROGRAMS\.claude, engine\.args\(/, `the chat's claude takes the engine's arguments. ${UPDATE}`);
+  assert.match(read(path.join(HUB, 'lib', 'sessions.mjs')), /spawn\(PROGRAMS\.alacritty, \['--working-directory', root, '-e', PROGRAMS\.claude, \.\.\.engine\.terminalArgs\(\{ sessionId, clone: CLONE \}\)\],/, `Alacritty runs only claude with the engine's terminal arguments, in the project's folder. ${UPDATE}`);
+  assert.match(read(path.join(HUB, 'lib', 'engines.mjs')), /terminalArgs\(\{ sessionId, clone \}\) \{\n\s+return \['--resume', sessionId, '--settings', SETTINGS, '--append-system-prompt', instructions\(clone\)\];/, `the terminal's argv. ${UPDATE}`);
+  // the chat's argv, pinned: stream-json both ways, questions on stdio, no permission mode of the hub's own
+  const engines = read(path.join(HUB, 'lib', 'engines.mjs'));
+  assert.match(engines, /'-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--settings', SETTINGS,/, `the chat's argv. ${UPDATE}`);
+  assert.doesNotMatch(engines + chat, /--permission-mode|--dangerously|--allowedTools|--allowed-tools/, `the hub never changes what Claude Code asks. ${UPDATE}`);
+  // git in the hub: only to read a repository's GitHub name, from the module that makes new projects
+  assert.deepEqual(uses('git'), ['hub/lib/projects.mjs'], `git is started only from hub/lib/projects.mjs. ${UPDATE}`);
+  assert.deepEqual(starts.filter((s) => s.file.startsWith('hub/') && s.prog === "'git'").map((s) => `${s.file}:${s.line}`), [], `the hub's git is the one in programs.mjs. ${UPDATE}`);
+  const gitCalls = starts.filter((s) => s.prog === 'PROGRAMS.git');
+  assert.equal(gitCalls.length, 1, `one git call in the hub. ${UPDATE}`);
+  for (const c of gitCalls) assert.match(read(path.join(HUB, c.file.slice('hub/'.length))).split('\n')[c.line - 1], /execFileSync\(PROGRAMS\.git, \['-C', \w+, 'remote', 'get-url', 'origin'\],/, `git only reads the origin's address. ${UPDATE}`);
+  // gh in the hub: only from the module that reads pull requests, once, and only for commands that read
+  assert.deepEqual(uses('gh'), ['hub/lib/github.mjs'], `gh is started only from hub/lib/github.mjs. ${UPDATE}`);
+  const ghCalls = starts.filter((s) => s.prog === 'PROGRAMS.gh');
+  assert.equal(ghCalls.length, 1, `one gh call in the hub. ${UPDATE}`);
+  const github = read(path.join(HUB, 'lib', 'github.mjs'));
+  assert.match(github.split('\n')[ghCalls[0].line - 1], /spawn\(PROGRAMS\.gh, args, \{/, `gh gets the checked argument list. ${UPDATE}`);
+  assert.match(github, /^const READ_ONLY = \[\['pr', 'list'\], \['pr', 'view'\], \['auth', 'status'\]\];$/m, `gh's commands: pr list, pr view, auth status. ${UPDATE}`);
+  assert.match(github, /if \(!Array\.isArray\(args\) \|\| !READ_ONLY\.some\(/, `gh's arguments are checked against the read-only commands before it starts. ${UPDATE}`);
+  const ghRuns = [...github.matchAll(/\brunGh\(\s*\[([^\]]*)/g)].map((m) => m[1].split(',').slice(0, 2).map((x) => x.trim()).join(' '));
+  assert.ok(ghRuns.length >= 1, 'found the gh commands');
+  for (const r of ghRuns) assert.ok(["'pr' 'list'", "'pr' 'view'", "'auth' 'status'"].includes(r), `gh ${r}: only pr list, pr view or auth status. ${UPDATE}`);
+  // the hub starts each map server with Node and the map's own server from this clone
+  assert.match(read(path.join(HUB, 'lib', 'maps.mjs')), /spawn\(process\.execPath, \[SERVE, /);
   assert.match(read(path.join(SKILL, 'scripts', 'refresh.mjs')), /const node = process\.execPath;/);
   // the browser openers open the map's local address and nothing else
   const openers = /\? \['cmd', \['\/c', 'start', '', u\]\] : process\.platform === 'darwin' \? \['open', \[u\]\] : \['xdg-open', \[u\]\]/;
   assert.match(read(path.join(SKILL, 'assets', 'serve.mjs')), openers);
   assert.match(read(path.join(SKILL, 'scripts', 'open.mjs')), openers);
+  assert.match(read(path.join(HUB, 'server.mjs')), openers);
 });
 
 test('no Ask bar, no waitlist, no account email', () => {
-  for (const f of code) assert.doesNotMatch(read(f), /WAITLIST_URL|joinWaitlist|floorplan-waitlist|\/api\/cloud|claude-email|\/api\/ask|ask-form|codex exec|'-p'/i, rel(f));
+  // '-p' is claude's mode without a terminal: only the chat's own argv in the engine table has it
+  for (const f of code) assert.doesNotMatch(read(f), rel(f) === 'hub/lib/engines.mjs' ? /WAITLIST_URL|joinWaitlist|floorplan-waitlist|\/api\/cloud|claude-email|\/api\/ask|ask-form|codex exec/i : /WAITLIST_URL|joinWaitlist|floorplan-waitlist|\/api\/cloud|claude-email|\/api\/ask|ask-form|codex exec|'-p'/i, rel(f));
   assert.ok(!fs.existsSync(path.join(SKILL, 'assets', 'ui', '50-cloud.js')));
+});
+
+test('the session column only reads Claude Code\'s conversation file, and the chat sends nothing over the network', () => {
+  // hub/lib/transcript.mjs reads the file of the session the hub started: no writes, no programs, no network
+  const transcript = read(path.join(HUB, 'lib', 'transcript.mjs'));
+  assert.doesNotMatch(transcript, /\b(writeFile|appendFile|createWriteStream|mkdir|mkdtemp|rm|rmdir|unlink|rename|copyFile|cp|truncate|ftruncate|chmod|chown|symlink|link|utimes|write|writev)(Sync)?\s*\(/, `transcript.mjs never writes. ${UPDATE}`);
+  assert.doesNotMatch(transcript, /child_process|node:https?|node:net|\bfetch\(/, `transcript.mjs starts nothing and sends nothing. ${UPDATE}`);
+  // the chat talks to Claude Code only through the pipes of the process it started: no network of its own
+  const chat = read(path.join(HUB, 'lib', 'chat.mjs'));
+  assert.doesNotMatch(chat, /node:(https?|http2|net|tls|dgram|dns)\b|\bfetch\(|WebSocket/, `chat.mjs sends nothing over the network. ${UPDATE}`);
+  assert.doesNotMatch(chat, /shell:/, `chat.mjs never uses a shell. ${UPDATE}`);
+  // the terminal mirror is gone
+  for (const f of ['hub/lib/mirror.mjs', 'skills/floorplan/assets/ui/76-hub-terminal.js', 'skills/floorplan/assets/ui/77-hub-session.js']) assert.ok(!fs.existsSync(path.join(REPO, f)), f);
 });
 
 test('no code is downloaded, decoded or built from text at run time', () => {
@@ -150,16 +213,17 @@ test('vendored files are unchanged: the layout engine matches elkjs 0.9.3 on npm
     // npm: elkjs@0.9.3, package/lib/elk.bundled.js
     'elk.bundled.js': 'b0745abd7f23cd91690a1587e377edbe19fd7233c783300290936720546216d4',
     'elkjs-LICENSE.md': null,
-    'fonts/inter-LICENSE.txt': null,
-    'fonts/inter-latin-ext-wght-normal.woff2': null,
-    'fonts/inter-latin-wght-normal.woff2': null,
-    'fonts/jetbrains-mono-LICENSE.txt': null,
-    'fonts/jetbrains-mono-latin-ext-wght-normal.woff2': null,
-    'fonts/jetbrains-mono-latin-wght-normal.woff2': null,
+    // Atkinson Hyperlegible Next and Mono (SIL Open Font License), from the design system
+    'fonts/atkinson-hyperlegible-mono-LICENSE.txt': '05327050630a640eb824c8fcb7de8b2e605600d8863e4f531ca7c348239916c6',
+    'fonts/atkinson-hyperlegible-mono-latin-ext-wght-normal.woff2': '3fa1fa7e990377c87018d62f356cc42b8db39fd88cee5724431e9f0d63b7f32f',
+    'fonts/atkinson-hyperlegible-mono-latin-wght-normal.woff2': '2706b1ee4f452e744ea91f7e4908cbde9c5d35521bf5ffffc71a382a2de89613',
+    'fonts/atkinson-hyperlegible-next-LICENSE.txt': '474a034e99845062f661855caaa505880d0e9009deddc2727a92795eab374955',
+    'fonts/atkinson-hyperlegible-next-latin-ext-wght-normal.woff2': '7dae0c6c66af1aec82e096186aeb1f0e6fa36ab8061ed65422f2b7daf4dd93f3',
+    'fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2': '18b2a1a39a2fa298b0ba5390aca68462669826c90925656f1c1f6796e0e1bbaf',
   };
   const dir = path.join(SKILL, 'assets', 'vendor');
   assert.deepEqual(allFiles(dir).sort(), Object.keys(VENDOR).sort(), `vendored files. ${UPDATE}`);
-  assert.equal(sha256(path.join(dir, 'elk.bundled.js')), VENDOR['elk.bundled.js'], `elk.bundled.js changed. ${UPDATE}`);
+  for (const [f, hash] of Object.entries(VENDOR)) if (hash) assert.equal(sha256(path.join(dir, f)), hash, `${f} changed. ${UPDATE}`);
 });
 
 test('checksums tell an exact copy of a release from a changed one', async () => {

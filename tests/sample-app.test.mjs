@@ -46,7 +46,7 @@ test('the map makes no outside requests: scripts, styles and fonts are all insid
   assert.doesNotMatch(html, /<link[^>]*\shref\s*=\s*["']?(https?:)?\/\//i);
   assert.doesNotMatch(html, /url\(\s*["']?(https?:)?\/\//i);
   assert.doesNotMatch(html, /@import/);
-  assert.match(html, /@font-face\{font-family:"Inter"/);
+  assert.match(html, /@font-face\{font-family:"Atkinson Hyperlegible Next"/);
 });
 
 test('nothing Floorplan makes is committed: floorplan/ ignores itself', () => {

@@ -1,0 +1,458 @@
+// The document column: the project's reports (in its state folder) and its own Markdown docs (docs/**/*.md),
+// indexed by hub/lib/documents.mjs, served one at a time by the hub, and listed, searched and shown beside the
+// session by ui/76-hub-documents.js.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { cleanup, REPO, importFile } from './helpers.mjs';
+import { withHub, loadUi } from './hub-helpers.mjs';
+
+const { indexDocuments, resolveDocument, parseDocument, splitHeader, TEXT_CAP } = await importFile(path.join(REPO, 'hub', 'lib', 'documents.mjs'));
+
+// text that would be markup if anything put it in as HTML
+const HOSTILE = '<img src=x onerror=alert(1)>';
+const MD_REPORT = [
+  '---',
+  'title: Refunds, first week',
+  'date: 2026-12-03',
+  'about: g1, s1, GET /api/orders',
+  '---',
+  '# A heading the header outranks',
+  '',
+  'Customers asked for refunds on the orders page. This week the list of refunds shipped.',
+  '',
+  `- a point with ${HOSTILE}`,
+].join('\n');
+const HTML_REPORT = `<!doctype html>
+<html><head><meta charset="utf-8"><title>Morning review, 2 December</title>
+<style>body { color: red }</style><script>window.chart = 1;</script></head>
+<body><h1>Morning</h1><p>Two pull requests landed overnight and one review waits.</p></body></html>
+`;
+
+let reportsDir, root, outside;
+before(() => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-docs-'));
+  reportsDir = path.join(base, 'reports');
+  root = path.join(base, 'project');
+  outside = path.join(base, 'outside');
+  fs.mkdirSync(reportsDir, { recursive: true });
+  fs.mkdirSync(path.join(root, 'docs', 'plans'), { recursive: true });
+  fs.mkdirSync(outside, { recursive: true });
+  fs.writeFileSync(path.join(reportsDir, '2026-12-03-refunds.md'), MD_REPORT);
+  fs.writeFileSync(path.join(reportsDir, '2026-12-02-morning-review.html'), HTML_REPORT);
+  fs.writeFileSync(path.join(reportsDir, 'notes.txt'), 'not a report');
+  fs.writeFileSync(path.join(root, 'docs', 'guide.md'), '# The guide\n\nHow to use it.\n');
+  fs.writeFileSync(path.join(root, 'docs', 'plans', '2026-11-30-the-plan.md'), '# The plan\n\nWhat comes first.\n' + 'long words '.repeat(5000));
+  fs.writeFileSync(path.join(outside, 'secret.md'), '# Not yours\n\nA file outside the docs folder.\n');
+  fs.symlinkSync(path.join(outside, 'secret.md'), path.join(root, 'docs', 'escape.md'));
+  fs.symlinkSync(path.join(outside, 'secret.md'), path.join(reportsDir, 'escape.md'));
+});
+after(() => cleanup(path.dirname(reportsDir)));
+
+const byId = (docs) => Object.fromEntries(docs.map((d) => [d.id, d]));
+
+// ---------- the index ----------
+
+test('a Markdown report with a header is indexed with its title, date and about list', () => {
+  const doc = byId(indexDocuments({ reportsDir, root }))['r:2026-12-03-refunds.md'];
+  assert.ok(doc, 'the report is listed');
+  assert.equal(doc.source, 'report');
+  assert.equal(doc.kind, 'md');
+  assert.equal(doc.file, '2026-12-03-refunds.md');
+  assert.equal(doc.title, 'Refunds, first week');
+  assert.equal(doc.date, '2026-12-03');
+  assert.deepEqual(doc.about, ['g1', 's1', 'GET /api/orders']);
+  assert.match(doc.summary, /^Customers asked for refunds/);
+  assert.match(doc.text, /list of refunds shipped/);
+  assert.doesNotMatch(doc.text, /^---|about:/, 'the header is not part of the text');
+});
+
+test('an HTML report with no header is listed by its <title> and the date in its file name', () => {
+  const doc = byId(indexDocuments({ reportsDir, root }))['r:2026-12-02-morning-review.html'];
+  assert.ok(doc, 'the report is listed');
+  assert.equal(doc.source, 'report');
+  assert.equal(doc.kind, 'html');
+  assert.equal(doc.title, 'Morning review, 2 December');
+  assert.equal(doc.date, '2026-12-02');
+  assert.deepEqual(doc.about, []);
+  assert.match(doc.text, /Two pull requests landed overnight/);
+  assert.doesNotMatch(doc.text, /window\.chart|color: red|<p>/, 'scripts, styles and tags are not text');
+});
+
+test('an HTML report\'s header (hub:about, hub:date) is read', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-docs-head-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'weekly.html'), '<html><head><meta content="g2, s3" name="hub:about"><meta name="hub:date" content="2026-12-01"><title>Weekly &amp; more</title></head><body><p>Hi.</p></body></html>');
+    const [doc] = indexDocuments({ reportsDir: dir, root: null });
+    assert.equal(doc.title, 'Weekly & more');
+    assert.equal(doc.date, '2026-12-01');
+    assert.deepEqual(doc.about, ['g2', 's3']);
+  } finally { cleanup(dir); }
+});
+
+test('this clone\'s spec under docs/superpowers/specs/ is listed as source docs', () => {
+  const docs = indexDocuments({ reportsDir: path.join(os.tmpdir(), 'no-such-reports-folder'), root: REPO });
+  const spec = byId(docs)['d:superpowers/specs/2026-12-04-hub-stage-one-design.md'];
+  assert.ok(spec, 'the spec is listed');
+  assert.equal(spec.source, 'docs');
+  assert.equal(spec.kind, 'md');
+  assert.equal(spec.file, 'docs/superpowers/specs/2026-12-04-hub-stage-one-design.md');
+  assert.equal(spec.date, '2026-12-04');
+  assert.ok(spec.title.length > 0);
+  assert.ok(docs.some((d) => d.id === 'd:development.md'), 'a doc at the top of docs/ is listed too');
+});
+
+test('the list is newest first, text is capped, and only reports and Markdown docs inside their folders count', () => {
+  const docs = indexDocuments({ reportsDir, root });
+  const ids = docs.map((d) => d.id);
+  assert.deepEqual(ids, ['r:2026-12-03-refunds.md', 'r:2026-12-02-morning-review.html', 'd:plans/2026-11-30-the-plan.md', 'd:guide.md']);
+  assert.ok(docs.every((d) => d.text.length <= TEXT_CAP), 'no text is longer than the cap');
+  assert.equal(TEXT_CAP, 20000);
+  assert.equal(byId(docs)['d:guide.md'].date, null, 'a doc with no date in its header or name has none');
+  assert.ok(!ids.includes('d:escape.md') && !ids.includes('r:escape.md'), 'a link to a file outside is not listed');
+});
+
+test('resolveDocument refuses names outside the folders', () => {
+  assert.equal(resolveDocument({ reportsDir, root }, 'r:../../etc/passwd'), null);
+  assert.equal(resolveDocument({ reportsDir, root }, 'r:notes.txt'), null);
+  assert.equal(resolveDocument({ reportsDir, root }, 'd:escape.md'), null);
+  assert.equal(resolveDocument({ reportsDir, root }, 'd:../outside/secret.md'), null);
+  assert.equal(resolveDocument({ reportsDir, root }, 'x:guide.md'), null);
+  assert.equal(resolveDocument({ reportsDir, root }, 'd:guide.md')?.kind, 'md');
+});
+
+test('a docs/ folder whose real path lies outside the project counts as no docs', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-docs-away-'));
+  try {
+    const proj = path.join(base, 'proj'), away = path.join(base, 'away');
+    fs.mkdirSync(proj, { recursive: true });
+    fs.mkdirSync(away, { recursive: true });
+    fs.writeFileSync(path.join(away, 'a.md'), '# Somewhere else\n');
+    fs.symlinkSync(away, path.join(proj, 'docs'));
+    assert.deepEqual(indexDocuments({ reportsDir: null, root: proj }), []);
+    assert.equal(resolveDocument({ reportsDir: null, root: proj }, 'd:a.md'), null);
+  } finally { cleanup(base); }
+});
+
+test('the docs walk looks at no more than 5000 entries a pass', () => {
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-docs-many-'));
+  try {
+    fs.mkdirSync(path.join(proj, 'docs'));
+    for (let i = 0; i < 5100; i++) fs.writeFileSync(path.join(proj, 'docs', `a${String(i).padStart(5, '0')}.txt`), '');
+    fs.writeFileSync(path.join(proj, 'docs', 'early.md'), '# Early\n');
+    fs.writeFileSync(path.join(proj, 'docs', 'zz-late.md'), '# Late\n');
+    const ids = indexDocuments({ reportsDir: null, root: proj }).map((d) => d.id);
+    assert.ok(!ids.includes('d:zz-late.md'), 'an entry past the first 5000 is not reached');
+  } finally { cleanup(proj); }
+});
+
+test('no pattern stalls on a hostile 1 MB document (each parses within 500 ms)', () => {
+  const MB = 1024 * 1024;
+  const fill = (unit) => unit.repeat(Math.ceil(MB / unit.length)).slice(0, MB);
+  const cases = [
+    ['md', 'a heading with a long run of spaces', '# a' + ' '.repeat(MB) + 'b'],
+    ['md', 'unclosed links', fill('[')],
+    ['md', 'unclosed images', fill('![')],
+    ['html', 'unclosed meta tags', fill('<meta')],
+    ['html', 'unclosed script tags', fill('<script')],
+    ['html', 'unclosed comments', fill('<!--')],
+    ['html', 'unclosed tags', fill('<')],
+    ['html', 'unclosed titles', fill('<title')],
+  ];
+  for (const [kind, what, text] of cases) {
+    const t = process.hrtime.bigint();
+    const doc = parseDocument(text, kind, 'x.' + kind);
+    const ms = Number(process.hrtime.bigint() - t) / 1e6;
+    assert.ok(ms < 500, `${what}: ${ms.toFixed(0)} ms`);
+    assert.ok(doc.text.length <= TEXT_CAP && doc.title.length > 0, what);
+  }
+});
+
+test('a header line ending in a lone carriage return or line separator is read in one pass (within 500 ms)', () => {
+  const MB = 1024 * 1024;
+  for (const end of ['\r', String.fromCharCode(0x2028)]) {
+    for (const len of [MB, 60000]) {
+      const text = '---\ntitle:' + ' '.repeat(len) + end + 'x\n---\n# Body\n';
+      const t = process.hrtime.bigint();
+      splitHeader(text);
+      parseDocument(text, 'md', 'x.md');
+      const ms = Number(process.hrtime.bigint() - t) / 1e6;
+      assert.ok(ms < 500, `${len} spaces then ${end === '\r' ? 'CR' : 'U+2028'}: ${ms.toFixed(0)} ms`);
+    }
+  }
+  const { fields, body } = splitHeader('---\ntitle:   A title  \ndate: 2026-12-01\n---\nThe body.\n');
+  assert.equal(fields.title, 'A title', 'the value is trimmed');
+  assert.equal(fields.date, '2026-12-01');
+  assert.equal(body, 'The body.\n');
+});
+
+test('an HTML report\'s title, hub:date and hub:about are found past a long <style>', () => {
+  const html = '<!doctype html><html><head><meta charset="utf-8"><style>' + 'b{}'.repeat(24000)
+    + '</style><title>Late title</title><meta name="hub:date" content="2026-11-29"><meta name="hub:about" content="g1, s2"></head><body><p>Hi.</p></body></html>';
+  assert.ok(html.indexOf('<title>') > 70 * 1024, 'the title comes after 70 KB');
+  const doc = parseDocument(html, 'html', 'late.html');
+  assert.equal(doc.title, 'Late title');
+  assert.equal(doc.date, '2026-11-29');
+  assert.deepEqual(doc.about, ['g1', 's2']);
+  assert.equal(doc.summary, 'Hi.');
+});
+
+// ---------- the hub's routes ----------
+
+/** A hub with project "shop" rooted at the temp project, its reports copied into the project's state folder. */
+async function hubWithDocs(fn) {
+  await withHub(async (hub) => {
+    const into = path.join(hub.stateDir, 'projects', 'shop', 'reports');
+    fs.mkdirSync(into, { recursive: true });
+    for (const f of ['2026-12-03-refunds.md', '2026-12-02-morning-review.html']) fs.copyFileSync(path.join(reportsDir, f), path.join(into, f));
+    await fn(hub);
+  }, { projects: [{ name: 'shop', root }] });
+}
+const docUrl = (id) => '/hub/api/projects/shop/documents/' + encodeURIComponent(id);
+
+test('the hub serves a Markdown document as { title, markdown } and refuses paths outside the folders', async () => {
+  await hubWithDocs(async (hub) => {
+    const r = await hub.get(docUrl('r:2026-12-03-refunds.md'));
+    assert.equal(r.status, 200);
+    const got = await r.json();
+    assert.equal(got.title, 'Refunds, first week');
+    assert.match(got.markdown, /^# A heading the header outranks/, 'the header is left out');
+    const doc = await (await hub.get(docUrl('d:guide.md'))).json();
+    assert.equal(doc.title, 'The guide');
+
+    assert.equal((await hub.get('/hub/api/projects/shop/documents/r:..%2F..%2Fetc%2Fpasswd')).status, 404);
+    assert.equal((await hub.get(docUrl('d:escape.md'))).status, 404, 'a link in docs/ to a file outside');
+    assert.equal((await hub.get(docUrl('r:escape.md'))).status, 404, 'a link in reports/ to a file outside');
+    assert.equal((await hub.get(docUrl('d:../outside/secret.md'))).status, 404);
+    assert.equal((await hub.get('/hub/api/projects/shop/documents/%E0%A4%A')).status, 404, 'an id that does not decode');
+    assert.equal((await fetch(hub.url + docUrl('d:guide.md'))).status, 403, 'it needs the token');
+  });
+});
+
+test('opening a Markdown report with a hostile header line answers at once', async () => {
+  await hubWithDocs(async (hub) => {
+    const file = path.join(hub.stateDir, 'projects', 'shop', 'reports', 'slow.md');
+    fs.writeFileSync(file, '---\ntitle:' + ' '.repeat(60000) + '\rx\n---\n# Slow\n\nBody.\n');
+    const t = Date.now();
+    const r = await hub.get(docUrl('r:slow.md'));
+    const ms = Date.now() - t;
+    assert.equal(r.status, 200);
+    assert.match((await r.json()).markdown, /^# Slow/);
+    assert.ok(ms < 1000, `answered in ${ms} ms`);
+  });
+});
+
+/** The listed documents of project "shop", by id, as the payload has them (each with its key). */
+const listed = async (hub) => Object.fromEntries((await (await hub.get('/hub/api/projects/shop')).json()).documents.map((d) => [d.id, d]));
+
+test('an HTML report is served as its own page with connect-src \'none\', opened by its own key, never the token', async () => {
+  await hubWithDocs(async (hub) => {
+    const docs = await listed(hub);
+    const html = 'r:2026-12-02-morning-review.html', md = 'r:2026-12-03-refunds.md';
+    assert.match(docs[html].key, /^[0-9a-f]{32,}$/, 'each listed document has a key');
+    assert.notEqual(docs[html].key, docs[md].key);
+    const r = await fetch(hub.url + docUrl(html) + '?key=' + docs[html].key);
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('content-type'), /^text\/html/);
+    const header = r.headers.get('content-security-policy');
+    assert.match(header, /connect-src 'none'/, 'the policy as a header covers the whole page');
+    assert.match(header, /frame-ancestors 'self'/);
+    assert.match(header, /sandbox allow-scripts/, 'the page is sealed even when opened outside the frame');
+    assert.equal(r.headers.get('referrer-policy'), 'no-referrer');
+    const page = await r.text();
+    const meta = /<meta http-equiv="Content-Security-Policy" [^>]*content="([^"]*)">/.exec(page);
+    assert.ok(meta, 'the page carries its policy');
+    assert.match(meta[1], /connect-src 'none'/);
+    assert.match(meta[1], /script-src 'sha256-/, 'its own inline scripts may run');
+    assert.match(page, /Two pull requests landed overnight/);
+    assert.equal((await fetch(hub.url + docUrl(html) + '?token=wrong')).status, 403);
+    assert.equal((await fetch(hub.url + docUrl(html) + '?token=' + hub.token)).status, 403, 'the token in the address does not open a document');
+    assert.equal((await fetch(hub.url + docUrl(html) + '?key=' + docs[html].key + '&token=' + hub.token)).status, 403, 'nor with a key beside it');
+    assert.equal((await fetch(hub.url + docUrl(html) + '?key=' + docs[md].key)).status, 403, 'a key for one document does not open another');
+    assert.equal((await fetch(hub.url + docUrl(html) + '?key=' + '0'.repeat(docs[html].key.length))).status, 403, 'a wrong key');
+    assert.equal((await fetch(hub.url + docUrl(html))).status, 403, 'no key, no token');
+    assert.equal((await hub.get(docUrl(md))).status, 200, 'the page reads a Markdown document with the token in its header');
+  });
+});
+
+test('a document key opens nothing else: every other route refuses ?key=', async () => {
+  await hubWithDocs(async (hub) => {
+    const { key } = (await listed(hub))['r:2026-12-02-morning-review.html'];
+    assert.equal((await hub.get('/hub/api/projects/shop?key=' + key)).status, 403);
+    assert.equal((await hub.get('/hub/api/projects/shop/documents?key=' + key)).status, 403);
+    assert.equal((await hub.get('/hub/api/projects?key=' + key)).status, 403);
+    assert.equal((await fetch(hub.url + '/hub/api/projects/shop/events?token=' + hub.token + '&key=' + key)).status, 403, 'the events stream');
+    assert.equal((await fetch(hub.url + '/hub/api/projects/shop/history?before=x&key=' + key)).status, 403);
+  });
+});
+
+test('the payload lists the documents without their text; the documents route has the text for search', async () => {
+  await hubWithDocs(async (hub) => {
+    const p = await (await hub.get('/hub/api/projects/shop')).json();
+    const ids = p.documents.map((d) => d.id);
+    assert.deepEqual(ids, ['r:2026-12-03-refunds.md', 'r:2026-12-02-morning-review.html', 'd:plans/2026-11-30-the-plan.md', 'd:guide.md']);
+    for (const d of p.documents) assert.deepEqual(Object.keys(d).sort(), ['about', 'date', 'file', 'id', 'key', 'kind', 'path', 'source', 'summary', 'title']);
+    const byIdP = Object.fromEntries(p.documents.map((d) => [d.id, d]));
+    assert.equal(byIdP['d:guide.md'].path, 'docs/guide.md', 'a project doc names its path in the project');
+    assert.equal(byIdP['r:2026-12-03-refunds.md'].path, path.join(hub.stateDir, 'projects', 'shop', 'reports', '2026-12-03-refunds.md'), 'a report names its full path');
+    assert.ok(p.events.some((e) => e.kind === 'report' && e.id === 'r:2026-12-03-refunds.md' && e.on === '2026-12-03'), 'a dated report is a dot on the strip');
+    assert.ok(!p.events.some((e) => e.id === 'd:guide.md'), 'the project\'s own docs are not');
+    const all = await (await hub.get('/hub/api/projects/shop/documents')).json();
+    assert.deepEqual(all.documents.map((d) => d.id), ids);
+    assert.ok(all.documents.every((d) => typeof d.text === 'string' && d.text.length <= 20000));
+    assert.match(all.documents.find((d) => d.id === 'd:plans/2026-11-30-the-plan.md').text, /long words/);
+  });
+});
+
+// ---------- the column ----------
+
+const FILES = ['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '76-hub-documents.js', '77-hub-chat.js'];
+const HUB = { base: '/hub/', token: 'tok', project: 'shop', pageKey: 'pk', mapBase: '/p/shop/' };
+const pause = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+const all = (el) => [el, ...(el.children || []).flatMap(all)];
+const textOf = (el) => all(el).map((x) => x.textContent || '').join(' ');
+const buttons = (el, word) => all(el).filter((x) => x.tagName === 'BUTTON' && x.textContent === word);
+
+const DOCS = [
+  { id: 'd:guide.md', source: 'docs', file: 'docs/guide.md', path: 'docs/guide.md', key: 'k1', title: 'The guide', date: null, about: [], summary: 'How to use it.', kind: 'md' },
+  { id: 'r:2026-12-02-morning-review.html', source: 'report', file: '2026-12-02-morning-review.html', path: '/state/projects/shop/reports/2026-12-02-morning-review.html', key: 'abc123', title: 'Morning review, 2 December', date: '2026-12-02', about: [], summary: 'Two pull requests landed.', kind: 'html' },
+  { id: 'r:2026-12-03-refunds.md', source: 'report', file: '2026-12-03-refunds.md', path: '/state/projects/shop/reports/2026-12-03-refunds.md', key: 'k3', title: `Refunds ${HOSTILE}`, date: '2026-12-03', about: ['g1', 's1', 'GET /api/orders'], summary: 'Customers asked.', kind: 'md' },
+];
+const TEXTS = { 'd:guide.md': 'How to use it. A morning walk.', 'r:2026-12-02-morning-review.html': 'Morning. Two pull requests landed overnight.', 'r:2026-12-03-refunds.md': 'Customers asked for a review of refunds.' };
+const PAYLOAD = {
+  project: { name: 'shop', timeZone: 'America/Chicago', person: 'Todd', assistant: { engine: 'claude-code', enabled: true } },
+  today: '2026-12-04',
+  plan: { goals: [{ id: 'g1', title: 'Customers see their refunds' }], steps: [{ id: 's1', goal: 'g1', title: 'List refunds' }], rulings: [] },
+  approvals: [], blockers: [], progress: {}, events: [], prs: {},
+  documents: DOCS, mapIds: { 'GET /api/orders': 'r:GET /api/orders' },
+};
+
+async function column({ docs = DOCS } = {}) {
+  const sections = { overview: [], item: [] };
+  const revealed = [];
+  const payload = { ...PAYLOAD, documents: docs };
+  const win = loadUi(FILES, {
+    hub: HUB, payload,
+    floorplan: { addPanelSection: (where, fn) => sections[where].push(fn), reveal: (id) => revealed.push(id) },
+    fetch: (url) => {
+      let out = payload;
+      if (/\/documents$/.test(url)) out = { documents: docs.map((d) => ({ ...d, text: TEXTS[d.id] || '' })) };
+      else if (/\/documents\//.test(url)) out = { title: 'Refunds', markdown: `# Refunds\n\nThe list of refunds shipped.\n\n${HOSTILE}\n\n\`\`\`\n<b>code</b>\n\`\`\`` };
+      return { ok: true, status: 200, json: async () => out, text: async () => JSON.stringify(out) };
+    },
+  });
+  await pause();
+  return { win, H: win.FloorplanHub, col: win.FloorplanHub.slots.document, sections, revealed };
+}
+
+test('FloorplanHub.lib.searchDocs matches only documents with every word, in title, summary or text', async () => {
+  const { H } = await column();
+  const docs = DOCS.map((d) => ({ ...d, text: TEXTS[d.id] }));
+  assert.deepEqual(H.lib.searchDocs(docs, 'morning review').map((d) => d.id), ['r:2026-12-02-morning-review.html']);
+  assert.deepEqual(H.lib.searchDocs(docs, 'MORNING').map((d) => d.id).sort(), ['d:guide.md', 'r:2026-12-02-morning-review.html'], 'case does not matter; text counts');
+  assert.deepEqual(H.lib.searchDocs(docs, 'customers asked').map((d) => d.id), ['r:2026-12-03-refunds.md'], 'the summary counts');
+  assert.equal(H.lib.searchDocs(docs, '  ').length, 3, 'no words: every document');
+  assert.equal(H.lib.searchDocs(docs, 'nothing-like-this').length, 0);
+});
+
+test('the column lists documents newest first, reports and docs marked apart, every word as text', async () => {
+  const { col } = await column();
+  const items = all(col).filter((x) => x.dataset && x.dataset.doc);
+  assert.deepEqual(items.map((x) => x.dataset.doc), ['r:2026-12-03-refunds.md', 'r:2026-12-02-morning-review.html', 'd:guide.md']);
+  const words = textOf(col);
+  assert.match(words, /Report/);
+  assert.match(words, /Project document/);
+  assert.ok(words.includes(`Refunds ${HOSTILE}`), 'a title goes in as text');
+  assert.ok(!all(col).some((x) => /<img/.test(x.innerHTML || '')), 'nothing from the list is put in as HTML');
+});
+
+test('a Markdown document opens in the column at 18px through the viewer\'s md; selecting text offers Add to message', async () => {
+  const { win, H, col } = await column();
+  const item = all(col).find((x) => x.dataset && x.dataset.doc === 'r:2026-12-03-refunds.md');
+  item.dispatch('click');
+  await pause();
+  assert.ok(win.__fetches.some((f) => /\/api\/projects\/shop\/documents\/r%3A2026-12-03-refunds\.md$/.test(f.url) && f.headers['x-hub-token'] === 'tok'), 'the document is read with the token');
+  const prose = all(col).find((x) => x.classList.contains('hub-prose'));
+  assert.ok(prose, 'the document is drawn');
+  assert.ok(all(prose).some((x) => x.innerHTML.includes('&lt;img')), 'its paragraphs go through md, which escapes');
+  assert.ok(all(prose).some((x) => x.tagName === 'PRE' && x.textContent === '<b>code</b>'), 'code is text');
+  assert.ok(!all(prose).some((x) => /<img|<b>/.test(x.innerHTML || '')), 'no markup from the document');
+  // its links to goals, steps and cards
+  const goal = buttons(col, 'Goal: Customers see their refunds')[0];
+  assert.ok(goal, 'a link to the goal it is about');
+  assert.ok(buttons(col, 'Step: List refunds')[0], 'a link to the step');
+  assert.ok(buttons(col, 'Card: GET /api/orders')[0], 'a link to the card');
+  goal.dispatch('click');
+  assert.deepEqual({ ...H.selection }, { kind: 'goal', id: 'g1', label: 'Customers see their refunds' });
+
+  const add = buttons(col, 'Add to message')[0];
+  assert.ok(add, 'Add to message is offered');
+  assert.equal(add.disabled, true, 'disabled with nothing selected');
+  assert.match(textOf(col), /Select some text in the document first/);
+  win.getSelection = () => ({ toString: () => 'The list of refunds shipped.', rangeCount: 1, anchorNode: prose, focusNode: prose });
+  prose.contains = () => true;
+  prose.dispatch('mouseup'); // as a selection made with the mouse ends
+  assert.equal(add.disabled, false, 'a selection in the document enables it');
+  add.dispatch('click');
+  assert.deepEqual({ ...H.selection }, { kind: 'passage', id: 'r:2026-12-03-refunds.md', label: 'The list of refunds shipped.' });
+  assert.equal(H.lib.chipText(H.selection), '[passage hub report 2026-12-03-refunds.md /state/projects/shop/reports/2026-12-03-refunds.md "The list of refunds shipped."]', 'a report passage names the report and its full path');
+  const long = 'word '.repeat(100);
+  assert.equal(H.lib.chipText({ kind: 'passage', id: 'd:guide.md', label: long }), `[passage docs/guide.md "${long.trim().slice(0, 300)}"]`, 'a doc passage names its path in the project and carries up to 300 characters');
+  const ref = H.lib.chipText({ kind: 'passage', id: 'r:2026-12-03-refunds.md', label: long });
+  assert.ok(ref.length <= 400, 'within what the chat accepts for one reference');
+});
+
+test('an HTML report opens in a sandboxed frame without same-origin; Add to message says why it is off', async () => {
+  const { col } = await column();
+  all(col).find((x) => x.dataset && x.dataset.doc === 'r:2026-12-02-morning-review.html').dispatch('click');
+  await pause();
+  const frame = all(col).find((x) => x.tagName === 'IFRAME');
+  assert.ok(frame, 'the report is in a frame');
+  assert.equal(frame.getAttribute('sandbox'), 'allow-scripts');
+  assert.equal(frame.src, '/hub/api/projects/shop/documents/r%3A2026-12-02-morning-review.html?key=abc123', 'opened by its own key, never the token');
+  assert.match(textOf(col), /This report runs in a sealed frame: it cannot reach the hub, and a link it follows opens inside the frame\./);
+  const add = buttons(col, 'Add to message')[0];
+  assert.equal(add.disabled, true);
+  assert.match(textOf(col), /Passages can be added from Markdown documents only/);
+});
+
+test('Details lists the documents about the selected goal, step or card', async () => {
+  const { H, sections } = await column();
+  H.select({ kind: 'goal', id: 'g1', label: 'Customers see their refunds' });
+  const drawn = sections.overview.map((fn) => fn()).filter(Boolean);
+  assert.equal(drawn.length, 1, 'one section for the selected goal');
+  const holder = { children: [], appendChild(k) { this.children.push(k); return k; } };
+  drawn[0].bind(holder);
+  assert.match(textOf(holder.children[0]), /Documents/);
+  assert.ok(textOf(holder.children[0]).includes(`Refunds ${HOSTILE}`));
+  H.select(null);
+  assert.deepEqual(sections.overview.map((fn) => fn()).filter(Boolean), [], 'nothing selected: no section');
+  const card = sections.item.map((fn) => fn('r:GET /api/orders')).filter(Boolean);
+  assert.equal(card.length, 1, 'a card a document is about lists it');
+  assert.deepEqual(sections.item.map((fn) => fn('n:something-else')).filter(Boolean), []);
+});
+
+test('the session is told both passage forms: a project doc by its path, a hub report by its full path', async () => {
+  const { ENGINES } = await importFile(path.join(REPO, 'hub', 'lib', 'engines.mjs'));
+  const args = ENGINES['claude-code'].args({ sessionId: 'x', first: true, clone: '/clone' });
+  const words = args[args.indexOf('--append-system-prompt') + 1];
+  assert.match(words, /\[passage docs\/<path> "\.\.\."\]/);
+  assert.match(words, /\[passage hub report <file> <full path> "\.\.\."\]/);
+});
+
+test('a passage whose path cannot fit in one reference is not offered: Add to message says why', async () => {
+  const long = { id: 'd:' + 'a'.repeat(390) + '.md', source: 'docs', file: 'docs/' + 'a'.repeat(390) + '.md', path: 'docs/' + 'a'.repeat(390) + '.md', key: 'k9', title: 'Long name', date: '2026-12-04', about: [], summary: '', kind: 'md' };
+  const { win, H, col } = await column({ docs: [...DOCS, long] });
+  assert.equal(H.lib.chipText({ kind: 'passage', id: long.id, label: 'some words' }), null, 'never the raw id in its place');
+  all(col).find((x) => x.dataset && x.dataset.doc === long.id).dispatch('click');
+  await pause();
+  const prose = all(col).find((x) => x.classList.contains('hub-prose'));
+  win.getSelection = () => ({ toString: () => 'The list of refunds shipped.', rangeCount: 1, anchorNode: prose, focusNode: prose });
+  prose.contains = () => true;
+  prose.dispatch('mouseup');
+  const add = buttons(col, 'Add to message')[0];
+  assert.equal(add.disabled, true);
+  assert.match(textOf(col), /This file's path is too long to send as a passage/);
+});

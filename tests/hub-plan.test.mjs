@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { importFile } from './helpers.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const hubLib = (f) => import(path.join(here, '..', 'hub', 'lib', f));
+const hubLib = (f) => importFile(path.join(here, '..', 'hub', 'lib', f));
 const { today, statusOf, validatePlan, applyChanges, progress, diffPlans, emptyPlan, STATUSES, STATUS_WORDS } = await hubLib('plan.mjs');
 const { stateDir, projectDir, listProjects, readJson, writeJsonAtomic, snapshot, defaultSettings } = await hubLib('state.mjs');
 
@@ -59,6 +60,47 @@ test('applyChanges stamps a block with who and when only when told', () => {
   const plain = applyChanges(p, change);
   assert.match(validatePlan(plain.plan).join('\n'), /who decided/);
 });
+test('applyChanges: add keeps the change\'s own id, whatever id the value carries', () => {
+  const base = { goals: [{ id: 'g1' }], steps: [{ id: 's1', goal: 'g1', history: {} }], rulings: [] };
+  const { plan, problems } = applyChanges(base, [{ op: 'add', kind: 'step', id: 's2', value: { id: 's1', goal: 'g1', title: 'Two' } }]);
+  assert.deepEqual(problems, []);
+  assert.deepEqual(plan.steps.map((s) => s.id), ['s1', 's2']);
+  assert.equal(plan.steps[1].title, 'Two');
+});
+test('applyChanges: block null in an update clears the block and stamps nothing; a value that is not an object is refused', () => {
+  const base = { goals: [{ id: 'g1', block: { reason: 'Waiting', by: 'Todd', at: '2026-12-01T00:00:00Z' } }], steps: [{ id: 's1', goal: 'g1', history: {}, block: { by: 'Todd', at: '2026-12-01T00:00:00Z' } }], rulings: [] };
+  const { plan, problems } = applyChanges(base, [
+    { op: 'update', kind: 'step', id: 's1', value: { block: null } },
+    { op: 'update', kind: 'goal', id: 'g1', value: { block: null, title: 'Kept' } },
+  ], { by: 'Todd', at: '2026-12-04T00:00:00Z' });
+  assert.deepEqual(problems, []);
+  assert.ok(!Object.hasOwn(plan.steps[0], 'block'), 'no block key left');
+  assert.deepEqual(plan.goals[0], { id: 'g1', title: 'Kept' });
+  assert.deepEqual(validatePlan(plan), []);
+  assert.ok(base.steps[0].block, 'the input is untouched');
+  // an add with block null is an add with no block
+  const added = applyChanges(base, [{ op: 'add', kind: 'step', id: 's2', value: { goal: 'g1', block: null } }]);
+  assert.ok(!Object.hasOwn(added.plan.steps[1], 'block'));
+  for (const value of ['words', 7, ['x']]) {
+    const r = applyChanges(base, [{ op: 'add', kind: 'goal', id: 'g2', value }]);
+    assert.equal(r.problems.length, 1, JSON.stringify(value));
+    assert.match(r.problems[0], /Goal g2: the value must be a set of fields/);
+    assert.equal(r.plan.goals.length, 1);
+  }
+});
+test('validatePlan checks goals\' and steps\' titles, summaries, touches and repos', () => {
+  const good = { goals: [{ id: 'g1', title: 'G', summary: 'S', touches: ['a.js'] }], steps: [{ id: 's1', goal: 'g1', title: 'T', repos: ['o/r'], history: {} }], rulings: [] };
+  assert.deepEqual(validatePlan(good), []);
+  const bad = { goals: [{ id: 'g1', title: {}, summary: 7, touches: 'abc' }, { id: 'g2', touches: [1] }], steps: [{ id: 's1', goal: 'g1', title: 5, repos: 'o/r', history: {} }], rulings: [] };
+  const problems = validatePlan(bad).join('\n');
+  assert.match(problems, /Goal g1: "title" must be words/);
+  assert.match(problems, /Goal g1: "summary" must be words/);
+  assert.match(problems, /Goal g1: "touches" must be a list/);
+  assert.match(problems, /Goal g2: "touches" must be a list/);
+  assert.match(problems, /Step s1: "title" must be words/);
+  assert.match(problems, /Step s1: "repos" must be a list/);
+  assert.match(validatePlan({ goals: [{ id: 'g1' }], steps: [{ id: 's1', goal: 'g1', waitsOn: 's0' }], rulings: [] }).join('\n'), /"waitsOn" must be a list/);
+});
 test('progress counts done steps per goal', () => {
   const p = { goals: [{ id: 'g1' }], steps: [{ id: 'a', goal: 'g1', history: { '2026-12-01': 'done' } }, { id: 'b', goal: 'g1', history: {} }], rulings: [] };
   assert.deepEqual(progress(p), { g1: { done: 1, total: 2 } });
@@ -84,7 +126,7 @@ test('state paths, project listing and default settings', () => {
   writeJsonAtomic(path.join(projectDir('demo', env), 'hub.json'), defaultSettings('demo', '/x'));
   fs.mkdirSync(path.join(projectDir('empty', env)), { recursive: true });
   assert.deepEqual(listProjects(env), ['demo']);
-  assert.deepEqual(defaultSettings('demo', '/x'), { name: 'demo', root: '/x', repos: [], person: 'Todd', timeZone: 'America/Chicago', stuckDays: 3, assistant: { engine: 'claude-code', enabled: false }, sessionId: null });
+  assert.deepEqual(defaultSettings('demo', '/x'), { schemaVersion: 1, name: 'demo', root: '/x', repos: [], person: 'Todd', timeZone: 'America/Chicago', stuckDays: 3, assistant: { engine: 'claude-code', enabled: false }, sessionId: null });
 });
 test('readJson tolerates a byte order mark and names the file in its error', () => {
   const dir = tmp();
@@ -106,6 +148,20 @@ test('snapshot keeps the newest 50', () => {
   const left = fs.readdirSync(hist);
   assert.equal(left.length, 50);
   assert.ok(left.includes(name));
+});
+test('snapshots taken in the same millisecond get names of their own, in the order taken', () => {
+  const root = tmp();
+  try {
+    const env = { FLOORPLAN_HUB_STATE: root };
+    const dir = projectDir('p', env);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'plan.json'), '{}');
+    const names = Array.from({ length: 5 }, () => snapshot('p', env));
+    assert.equal(new Set(names).size, 5, names.join(' '));
+    const sorted = [...names].sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0));
+    assert.deepEqual(sorted, names, 'oldest first by length, then by letters');
+    for (const n of names) assert.ok(fs.existsSync(path.join(dir, '.history', n, 'plan.json')), n);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 test('writeJsonAtomic leaves no temporary file and makes 0700 folders and 0600 files', () => {
   const dir = tmp();

@@ -17,8 +17,9 @@ Plugins for Claude Code and Codex can run code on your computer, so it's worth a
 
 - **The map's server** (`floorplan/serve.mjs`) listens on `127.0.0.1` only, so other machines can't reach it. It answers only to `127.0.0.1` and `localhost` at its own port, and its API needs a token that only the map page receives.
 - **No outbound requests at all.** Floorplan sends nothing anywhere: no sign-up, no analytics, no questions to an AI service. Questions about the code go to the agent session you are already using, not to the map.
+- **The hub, in this fork,** adds one more local server (`hub/server.mjs`). It listens on `127.0.0.1` only, answers only to its own name, and wants its token for every request except the pages themselves (`/` and `/p/<project>/`), which carry the token. It sends nothing to the internet itself. Outside traffic comes only from Claude Code, and only for a project where you enabled it (Claude Code talks to Anthropic as it always does, with your own login), and from read-only `gh` calls that read pull requests. The programs it may start are listed under "The hub's programs" below. Its record is kept in a state folder outside every repository.
 - **The map page loads nothing from the internet.** Its layout engine and fonts are built into the file. 
-- **The page enforces that itself.** Every map carries a Content-Security-Policy: only the page's own scripts run (each is allowed by its SHA-256 hash, computed when the page is written), and images and fonts can only come from inside the file. An **exported copy** may contact nothing at all (`connect-src 'none'`); `floorplan/index.html` and the page the map's server serves may contact only that local server (`connect-src 'self'`), for live reload, flows, Health dismissals and Export. So even if text from a repository ever slipped past the map's escaping and became script, it couldn't send the map anywhere. The copy made for the Claude app (`--artifact`) has no policy of its own, because the Claude app runs its own code in that page and applies its own rules.
+- **The page enforces that itself.** Every map carries a Content-Security-Policy: only the page's own scripts run (each is allowed by its SHA-256 hash, computed when the page is written), and images and fonts can only come from inside the file. An **exported copy** may contact nothing at all (`connect-src 'none'`); `floorplan/index.html` and the page the map's server serves may contact only that local server (`connect-src 'self'`), for live reload, flows, Health dismissals and Export. This limits what the page may connect to. It is one layer of protection, not a promise that nothing could leave if text from a repository ever slipped past the map's escaping and became script: the policy does not stop such script from moving the page to another address. The copy made for the Claude app (`--artifact`) has no policy of its own, because the Claude app runs its own code in that page and applies its own rules.
 
 
 ### The programs it runs
@@ -30,6 +31,20 @@ Plugins for Claude Code and Codex can run code on your computer, so it's worth a
 | `cmd /c start`, `open` or `xdg-open` | opening the map | Opening the map's local address in your browser |
 
 Each is started directly with its arguments, never as a command line for a shell to interpret. The one shell is Windows' `cmd /c start`, given only the map's own local address.
+
+### The hub's programs
+
+The hub (`hub/server.mjs`, run from a clone, not part of the installed plugin) starts only the programs fixed in `hub/lib/programs.mjs`, each directly with its arguments:
+
+| Program | When | Why |
+|---|---|---|
+| `claude` | a message sent from a project's session column, only for a project whose Claude Code you turned on | The project's chat: `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-prompt-tool stdio --settings <...>` with `--session-id` or `--resume`, in the project's folder (`hub/lib/chat.mjs`, arguments from `hub/lib/engines.mjs`). It uses your own Claude Code login, and its own permission settings decide what it asks; each question comes to the page as a card. |
+| `alacritty` | Continue in a terminal | A window running `claude --resume <id> --settings <...> --append-system-prompt <...>` in the project's folder, with the same settings and instructions as the chat (`hub/lib/sessions.mjs`, arguments from `hub/lib/engines.mjs`) |
+| `git` | making a project | Read-only: each repository's GitHub address (`git -C <repo> remote get-url origin`) |
+| `gh` | reading pull requests | Read-only |
+| `node`, `xdg-open` | throughout; opening the hub | Each project's map server; the hub's local address in your browser |
+
+Only the hub's own page is meant to send a message to Claude Code or answer its questions: it holds a value kept in memory, never written to disk, so the session cannot do it by reading the hub's token file. This is a guard against mistakes, not a lock. The hub has no sign-in, so any program running as you can load the page and read that value. The hub no longer uses tmux.
 
 ### What runs without asking
 

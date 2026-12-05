@@ -31,12 +31,12 @@
 <style>/*__FONTS__*/</style>
 <style>
 :root {
-  --sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: "JetBrains Mono", ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+  --sans: "Atkinson Hyperlegible Next", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "Atkinson Hyperlegible Mono", ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
   --bg: #0f0f0f; --bg-rgb: 15, 15, 15; --grid: #1f1f1f;
   --ink: 255, 255, 255; /* the colour the page tints with: white on dark, black on light */
   --surface: #191919; --surface-hover: #1e1e1e; --raise: #232323; --raise-2: #2b2b2b;
-  --elev: rgba(26, 26, 26, .86); --hair: rgba(var(--ink), .06); --hair-2: rgba(var(--ink), .1);
+  --elev: rgba(26, 26, 26, .86); --hair: rgba(255, 255, 255, .06); --hair-2: rgba(255, 255, 255, .1);
   --text: #ececec; --text-2: #b4b4b4; --text-3: #8b8b8b; --text-4: #5c5c5c;
   --recent: #4ade80; --on-recent-text: #0b1f12;
   --on: #ececec; --on-hover: #fff; --on-text: #0f0f0f; /* solid buttons, badges and dots */
@@ -49,16 +49,26 @@
   --scrim: rgba(0, 0, 0, .45); --scrim-2: rgba(0, 0, 0, .5);
   --shadow-lift: 0 18px 40px -20px rgba(0, 0, 0, 1);
   --shadow-deep: 0 24px 64px -24px rgba(0, 0, 0, .9);
-  --ring: rgba(var(--ink), .88); --focus: rgba(var(--ink), .16);
+  --ring: rgba(255, 255, 255, .88); --focus: rgba(255, 255, 255, .16);
   --r-card: 20px; --r-panel: 24px; --r-ctl: 12px;
   --ease: cubic-bezier(.16, 1, .3, 1); --ease-io: cubic-bezier(.65, 0, .35, 1);
-  --shadow-card: 0 1px 0 rgba(var(--ink), .035) inset, 0 12px 32px -20px rgba(0, 0, 0, .95);
-  --shadow-float: 0 0 0 1px rgba(var(--ink), .05), 0 24px 64px -24px rgba(0, 0, 0, .9);
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, .035) inset, 0 12px 32px -20px rgba(0, 0, 0, .95);
+  --shadow-float: 0 0 0 1px rgba(255, 255, 255, .05), 0 24px 64px -24px rgba(0, 0, 0, .9);
   --k-import: #6e6e6e; --k-http: #7aa7ff; --k-call: #b49cff; --k-rpc: #8f9bff; --k-event: #f19ac7; --k-queue: #f0c36b; --k-data: #63d2b8; --k-config: #6b7280; --k-contains: #4a4a4a;
   --n-ui: #7cc4ff; --n-service: #b49cff; --n-worker: #f0c36b; --n-library: #6fd7a8; --n-feature: #8fb4ff; --n-data: #63d2b8; --n-config: #a3a3a3;
   --n-test: #f19ac7; --n-script: #f5a66b; --n-infra: #f28b8b; --n-external: #e3a6f0; --n-misc: #8b8b8b; --n-dir: #a3a3a3; --n-file: #a3a3a3;
   --n-module: #a3a3a3; --n-symbol: #c7b8ff; --n-route: #7aa7ff; --n-connector: #8b8b8b;
   --m-GET: #6fd7a8; --m-POST: #7aa7ff; --m-PUT: #f0c36b; --m-PATCH: #c7a3ff; --m-DELETE: #f28b8b; --m-CALL: #6fcfd9; --m-ANY: #a3a3a3;
+  --blocked: #e07a2a; --on-blocked: #0f0f0f; /* blockers only, never health: a blocker is not a failure */
+  --fail-bg: rgba(242, 139, 139, .10); --blocked-bg: rgba(224, 122, 42, .12);
+  /* Weaver-Web role names: aliases of the tokens above, so each follows the theme with the token it names */
+  --panel: var(--surface); --inset: var(--raise); --line: var(--hair-2); --line-soft: var(--hair);
+  --fg: var(--text); --dim: var(--text-2); --faint: var(--text-3); --accent: var(--ring); --accent-soft: var(--focus);
+  --hold: var(--sev-medium); --fail: var(--sev-high); --ok-soft: var(--ok-bg); --hold-soft: var(--warn-bg); --fail-soft: var(--fail-bg);
+  /* the session column's terminal: the 16 colours a program names by number (SGR 30-37, 90-97), its text and ground */
+  --term-0: #3b3b3b; --term-1: #f28b8b; --term-2: #6fd7a8; --term-3: #f0c36b; --term-4: #7aa7ff; --term-5: #c7a3ff; --term-6: #63d2b8; --term-7: #d0d0d0;
+  --term-8: #8b8b8b; --term-9: #f6a5a5; --term-10: #a9e5c9; --term-11: #f3d79b; --term-12: #a3c2ff; --term-13: #e3a6f0; --term-14: #9be3d3; --term-15: #ececec;
+  --term-fg: var(--text); --term-bg: var(--bg);
   --panel-w: 360px; --pw: calc(var(--panel-w) + 32px); --gutter: 28px;
   color-scheme: dark;
 }
@@ -86,20 +96,26 @@
   --n-ui: #1f7ac4; --n-service: #7a5ad8; --n-worker: #a8710c; --n-library: #1a8a5b; --n-feature: #3b6fd1; --n-data: #0f8a76; --n-config: #666666;
   --n-test: #c43c86; --n-script: #c06a1d; --n-infra: #c94a4a; --n-external: #a24dbb; --n-misc: #666666; --n-dir: #666666; --n-file: #666666;
   --n-module: #666666; --n-symbol: #6a55c4; --n-route: #2f6fe0; --n-connector: #666666;
+  --blocked: #96410f; --on-blocked: #ffffff;
+  --fail-bg: rgba(201, 74, 74, .10); --blocked-bg: rgba(150, 65, 15, .10);
   --m-GET: #1a8a5b; --m-POST: #2f6fe0; --m-PUT: #a8710c; --m-PATCH: #7a4fd0; --m-DELETE: #c94a4a; --m-CALL: #0d7f8c; --m-ANY: #666666;
+  /* on a light ground, "white" and the bright colours are drawn dark enough to read */
+  --term-0: #161616; --term-1: #b42323; --term-2: #14603f; --term-3: #6b4500; --term-4: #1f5fd6; --term-5: #6a45d6; --term-6: #0b6b5a; --term-7: #595959;
+  --term-8: #666666; --term-9: #c94a4a; --term-10: #1a7a50; --term-11: #855400; --term-12: #2f6fe0; --term-13: #8f3fa6; --term-14: #0d6f7a; --term-15: #3f3f3f;
+  --term-fg: var(--text); --term-bg: var(--bg);
 }
 :root[data-theme="light"] .mark { filter: invert(1); } /* the logo image is white, so it is inverted to black */
 :root[data-theme="light"] #search::placeholder { color: var(--text-3); } /* the browser's default grey is too faint on white */
 html.theme-switching *, html.theme-switching *::before, html.theme-switching *::after { transition: none !important; } /* a change of theme is instant, never animated */
 body.no-panel { --pw: 0px; }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 13.5px; overflow: hidden; -webkit-font-smoothing: antialiased; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 17px; overflow: hidden; -webkit-font-smoothing: antialiased; }
 button, input { font: inherit; color: inherit; }
 button { -webkit-tap-highlight-color: transparent; }
 ::selection { background: rgba(var(--ink), .2); }
 svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .glass { background: var(--elev); backdrop-filter: blur(20px) saturate(1.2); -webkit-backdrop-filter: blur(20px) saturate(1.2); box-shadow: var(--shadow-float); }
-.kbd { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); background: rgba(var(--ink), .06); border-radius: 6px; padding: 1px 6px; line-height: 17px; }
+.kbd { font-family: var(--mono); font-size: 14px; color: var(--text-3); background: rgba(var(--ink), .06); border-radius: 6px; padding: 1px 6px; line-height: 17px; }
 
 /* ---------- top bar: brand + path left, search centered, actions right ---------- */
 header { position: fixed; inset: 0 0 auto 0; height: 64px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; padding: 0 16px; z-index: 10; pointer-events: none;
@@ -108,14 +124,14 @@ header > * { pointer-events: auto; }
 .hl { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .hc { display: flex; justify-content: center; }
 .hr { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; padding-right: 6px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; white-space: nowrap; padding-right: 6px; }
 .mark { height: 22px; width: auto; display: block; flex: none; }
 #crumbs { display: flex; align-items: center; min-width: 0; overflow: hidden; }
 #crumbs .sep { color: var(--text-4); padding: 0 1px; }
 #crumbs button { background: none; border: 0; padding: 6px 10px; border-radius: 999px; cursor: pointer; color: var(--text-3); white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; transition: background .2s var(--ease), color .2s var(--ease); }
 #crumbs button:hover { background: rgba(var(--ink), .06); color: var(--text); }
 #crumbs button.cur { color: var(--text); }
-.btn { height: 36px; display: inline-flex; align-items: center; gap: 8px; padding: 0 14px; border-radius: 999px; border: 0; background: transparent; color: var(--text-2); cursor: pointer; white-space: nowrap; text-decoration: none; font-size: 13px;
+.btn { height: 36px; display: inline-flex; align-items: center; gap: 8px; padding: 0 14px; border-radius: 999px; border: 0; background: transparent; color: var(--text-2); cursor: pointer; white-space: nowrap; text-decoration: none; font-size: 15px;
   transition: background .2s var(--ease), color .2s var(--ease), transform .2s var(--ease); }
 .btn:hover { background: rgba(var(--ink), .07); color: var(--text); }
 .btn:active { transform: scale(.97); }
@@ -125,7 +141,7 @@ header > * { pointer-events: auto; }
 .btn.primary { background: var(--on); color: var(--on-text); }
 .btn.primary:hover { background: var(--on-hover); }
 .btn:disabled { opacity: .35; cursor: default; }
-.btn .badge { min-width: 16px; height: 16px; border-radius: 999px; background: var(--on); color: var(--on-text); font-size: 10px; font-weight: 600; display: grid; place-items: center; padding: 0 4px; }
+.btn .badge { min-width: 16px; height: 16px; border-radius: 999px; background: var(--on); color: var(--on-text); font-size: 14px; font-weight: 600; display: grid; place-items: center; padding: 0 4px; }
 #btn-up[hidden] { display: none; }
 #search-btn { width: min(460px, 36vw); height: 40px; justify-content: flex-start; gap: 10px; padding: 0 8px 0 16px; background: var(--raise); color: var(--text-3); }
 /* the Theme button adds 48px (44px and a gap) to the right side, so the search box gives up the same, and the project name and buttons fit as before. Under 701px the bar is the phone layout's job and is left as it was. */
@@ -145,17 +161,17 @@ header > * { pointer-events: auto; }
 #context { position: absolute; left: 24px; top: calc(var(--hh, 64px) + 8px); max-width: min(520px, calc(100% - var(--pw) - 64px)); pointer-events: none; transition: opacity .3s var(--ease); }
 /* the flow bar takes the heading's place while a flow plays */
 body.in-flow #context { opacity: 0; }
-#context .k { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-3); }
+#context .k { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text-3); }
 #context .k .ico { width: 20px; height: 20px; border-radius: 7px; }
 #context::before { content: ""; position: absolute; inset: -28px -60px -28px -40px; background: radial-gradient(closest-side, rgba(var(--bg-rgb), .9), rgba(var(--bg-rgb), 0)); z-index: -1; }
-#context h1 { margin: 6px 0 4px; font-size: 24px; font-weight: 600; letter-spacing: -.025em; }
-#context p { margin: 0; color: var(--text-2); line-height: 1.55; font-size: 14px; }
+#context h1 { margin: 6px 0 4px; font-size: 30px; font-weight: 600; }
+#context p { margin: 0; color: var(--text-2); line-height: 1.55; font-size: 18px; }
 .ctx-more { display: none; } /* the More / Less toggle under the description is for phones and short windows */
 /* a short window (a laptop with the map in a frame, say): a long description folds to three lines so the boxes keep their room */
 @media (min-width: 701px) and (max-height: 760px) {
   #context.folded .cd { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
   #context.folded .cx { display: none; }
-  #context .ctx-more:not([hidden]) { display: inline-flex; align-items: center; min-height: 32px; margin: 0 0 -6px -10px; padding: 0 10px; border: 0; border-radius: 999px; background: none; color: var(--text); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; pointer-events: auto; }
+  #context .ctx-more:not([hidden]) { display: inline-flex; align-items: center; min-height: 32px; margin: 0 0 -6px -10px; padding: 0 10px; border: 0; border-radius: 999px; background: none; color: var(--text); font: inherit; font-size: 15px; font-weight: 500; cursor: pointer; pointer-events: auto; }
   #context .ctx-more:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 }
 
@@ -177,19 +193,19 @@ body.in-flow #context { opacity: 0; }
 .head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .ico { width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center; flex: none; color: var(--c); background: color-mix(in srgb, var(--c) 13%, transparent); }
 .ico svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.title { font-size: 15px; font-weight: 600; letter-spacing: -.015em; line-height: 1.3; overflow: hidden; min-width: 0; flex: 1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.title { font-size: 19px; font-weight: 600; line-height: 1.3; overflow: hidden; min-width: 0; flex: 1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .card > .title { flex: none; } /* an endpoint's name, on its own row under the method and path */
 /* footer: size on the left, recent-work pill on the right, pinned to the bottom of the card */
-.foot { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 23px; }
+.foot { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
 .foot .meta { align-self: center; }
 svg.lod-low .foot .meta { visibility: hidden; }
-.title.mono { font-family: var(--mono); font-size: 13px; font-weight: 500; }
-.meta { font-size: 11.5px; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; background: rgba(var(--ink), .05); border-radius: 999px; padding: 2px 8px; }
-.desc { color: var(--text-2); font-size: 13px; line-height: 19px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 2); overflow: hidden; max-height: calc(var(--lines, 2) * 19px); }
+.title.mono { font-family: var(--mono); font-size: 16px; font-weight: 500; }
+.meta { font-size: 14px; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; background: rgba(var(--ink), .05); border-radius: 999px; padding: 2px 8px; }
+.desc { color: var(--text-2); font-size: 16px; line-height: 24px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 2); overflow: hidden; max-height: calc(var(--lines, 2) * 24px); }
 .desc[style*="--lines:1"] { -webkit-line-clamp: 1; } .desc[style*="--lines:2"] { -webkit-line-clamp: 2; } .desc[style*="--lines:3"] { -webkit-line-clamp: 3; }
 .desc.empty { color: var(--text-4); }
-.method { font-family: var(--mono); font-size: 10.5px; font-weight: 600; padding: 3px 8px; border-radius: 8px; color: var(--m); background: color-mix(in srgb, var(--m) 14%, transparent); letter-spacing: .02em; flex: none; }
-.rpath { font-family: var(--mono); font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.method { font-family: var(--mono); font-size: 14px; font-weight: 600; padding: 3px 8px; border-radius: 8px; color: var(--m); background: color-mix(in srgb, var(--m) 14%, transparent); flex: none; }
+.rpath { font-family: var(--mono); font-size: 15px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .card.external { background: transparent; box-shadow: inset 0 0 0 1.5px rgba(var(--ink), .1); }
 .node:hover .card.external { background: rgba(var(--ink), .03); }
 .card.dir { background: var(--dir-bg); box-shadow: inset 0 0 0 1px rgba(var(--ink), .05); }
@@ -198,7 +214,7 @@ svg.lod-low .foot .meta { visibility: hidden; }
 .card.recent { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--recent) 62%, transparent), var(--shadow-card); }
 .node:hover .card.recent { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--recent) 85%, transparent), var(--shadow-lift); }
 .card.recent-in { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--recent) 30%, transparent), var(--shadow-card); }
-.rw { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; line-height: 1; color: var(--recent); background: color-mix(in srgb, var(--recent) 13%, transparent); border-radius: 999px; padding: 4px 8px 4px 7px; white-space: nowrap; }
+.rw { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 14px; font-weight: 600; line-height: 1; color: var(--recent); background: color-mix(in srgb, var(--recent) 13%, transparent); border-radius: 999px; padding: 4px 8px 4px 7px; white-space: nowrap; }
 .rw::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .rw.soft { font-weight: 500; }
 body.no-recent .rw { display: none; }
@@ -207,13 +223,13 @@ svg.lod-low .rw { font-size: 18px; padding: 6px 12px; }
 .card.has-note .title::after { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--sev-medium); margin-left: 8px; vertical-align: middle; }
 .card.connector { flex-direction: row; align-items: center; gap: 10px; padding: 0 14px 0 10px; border-radius: var(--r-card); background: var(--raise); }
 .card.connector .ico { width: 26px; height: 26px; border-radius: 9px; }
-.card.connector .lbl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); font-weight: 500; font-size: 13px; flex: 1; }
+.card.connector .lbl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); font-weight: 500; font-size: 15px; flex: 1; }
 .card.connector .dir-ico { color: var(--text-4); display: grid; }
 .card.connector .dir-ico svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.anote { margin-top: 4px; display: flex; gap: 9px; align-items: flex-start; padding: 9px 11px; border-radius: 14px; background: rgba(var(--ink), .05); font-size: 12.5px; line-height: 1.45; color: var(--text); }
-.anote b { flex: none; width: 19px; height: 19px; border-radius: 999px; background: var(--on); color: var(--on-text); display: grid; place-items: center; font-size: 10.5px; font-weight: 700; }
+.anote { margin-top: 4px; display: flex; gap: 9px; align-items: flex-start; padding: 9px 11px; border-radius: 14px; background: rgba(var(--ink), .05); font-size: 14px; line-height: 1.45; color: var(--text); }
+.anote b { flex: none; width: 19px; height: 19px; border-radius: 999px; background: var(--on); color: var(--on-text); display: grid; place-items: center; font-size: 14px; font-weight: 700; }
 .anote span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-svg.lod-mid .desc { -webkit-line-clamp: 1 !important; max-height: 19px; }
+svg.lod-mid .desc { -webkit-line-clamp: 1 !important; max-height: 24px; }
 svg.lod-low .meta, svg.lod-low .anote { visibility: hidden; }
 /* far out, the big title and the footer pill are what's readable: drop the description so they fit */
 svg.lod-low .desc { display: none; }
@@ -226,7 +242,7 @@ svg.dim .node:not(.hl) .card > * { opacity: .28; transition: opacity .3s var(--e
 /* column brackets over a view: what uses this part · what's inside it · what it uses */
 .cols { animation: fadeIn .7s var(--ease) .2s both; pointer-events: none; }
 .cols path { fill: none; stroke: rgba(var(--ink), .16); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.cols text { fill: var(--text-3); font: 500 13px Inter, system-ui, sans-serif; letter-spacing: -.005em; dominant-baseline: central; text-anchor: middle; }
+.cols text { fill: var(--text-3); font: 500 14px var(--sans); dominant-baseline: central; text-anchor: middle; }
 @keyframes fadeIn { from { opacity: 0; } }
 .edge { color: var(--k-import); }
 .edge .trace { fill: none; stroke: currentColor; stroke-opacity: .5; stroke-linecap: round; stroke-linejoin: round; transition: stroke-opacity .25s var(--ease), stroke-width .25s var(--ease); }
@@ -254,31 +270,31 @@ svg.dim .edge:not(.hl) { opacity: .1; }
 #flowmenu .r { padding: 10px 12px; border-radius: 12px; cursor: pointer; transition: background .15s var(--ease); }
 #flowmenu .r:hover { background: rgba(var(--ink), .07); }
 #flowmenu .r b { font-weight: 500; display: block; }
-#flowmenu .r span { color: var(--text-3); font-size: 12.5px; }
+#flowmenu .r span { color: var(--text-3); font-size: 14px; }
 #flowmenu .r.custom { display: flex; gap: 8px; align-items: flex-start; }
 #flowmenu .r.custom .rt { flex: 1; min-width: 0; }
 #flowmenu .r .del { border: 0; background: none; color: var(--text-4); border-radius: 999px; width: 26px; height: 26px; display: grid; place-items: center; cursor: pointer; opacity: 0; transition: opacity .15s var(--ease), background .15s var(--ease); flex: none; }
 #flowmenu .r:hover .del { opacity: 1; }
 #flowmenu .r .del:hover { background: rgba(var(--ink), .1); color: var(--text); }
-#flowmenu .yours { font-size: 11px; color: var(--text-3); background: rgba(var(--ink), .06); border-radius: 999px; padding: 1px 7px; margin-left: 6px; font-weight: 400; }
+#flowmenu .yours { font-size: 14px; color: var(--text-3); background: rgba(var(--ink), .06); border-radius: 999px; padding: 1px 7px; margin-left: 6px; font-weight: 400; }
 #flowmenu .new { display: flex; align-items: center; gap: 10px; color: var(--text); }
 #flowmenu .new svg { color: var(--text-3); }
 .ff { padding: 8px 6px 6px; }
-.ff label { display: block; font-size: 12.5px; color: var(--text-3); padding: 2px 6px 8px; }
+.ff label { display: block; font-size: 14px; color: var(--text-3); padding: 2px 6px 8px; }
 .ff textarea { width: 100%; min-height: 84px; resize: none; background: rgba(var(--ink), .05); border: 0; border-radius: 14px; padding: 11px 13px; color: var(--text); outline: none; font: inherit; line-height: 1.5; transition: background .2s var(--ease), box-shadow .2s var(--ease); }
 .ff textarea:focus { background: rgba(var(--ink), .07); box-shadow: 0 0 0 1px rgba(var(--ink), .14); }
 .ff .ffa { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; }
 .ff .ffa .btn { height: 34px; }
-.ff .note { font-size: 12px; color: var(--text-4); padding: 8px 6px 0; }
-#legend { width: 250px; }
-#legend .lh { padding: 8px 12px 6px; font-size: 12px; color: var(--text-3); }
+.ff .note { font-size: 14px; color: var(--text-4); padding: 8px 6px 0; }
+#legend { width: 280px; }
+#legend .lh { padding: 8px 12px 6px; font-size: 14px; color: var(--text-3); }
 #legend label { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 12px; cursor: pointer; color: var(--text); user-select: none; transition: background .15s var(--ease); }
 #legend label:hover { background: rgba(var(--ink), .07); }
 #legend label.off { color: var(--text-4); }
 #legend label.off .sw { opacity: .25; }
 #legend input { display: none; }
 #legend .sw { width: 16px; height: 3px; border-radius: 2px; }
-#legend .n { margin-left: auto; color: var(--text-3); font-variant-numeric: tabular-nums; font-size: 12px; }
+#legend .n { margin-left: auto; color: var(--text-3); font-variant-numeric: tabular-nums; font-size: 14px; }
 #legend .tog { width: 28px; height: 16px; border-radius: 999px; background: rgba(var(--ink), .12); position: relative; transition: background .2s var(--ease); flex: none; }
 #legend .tog::after { content: ""; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--text-3); transition: transform .25s var(--ease), background .2s var(--ease); }
 #legend label:not(.off) .tog { background: rgba(var(--ink), .28); }
@@ -286,34 +302,34 @@ svg.dim .edge:not(.hl) { opacity: .1; }
 #ctxmenu { position: fixed; display: block; transform-origin: top left; }
 #ctxmenu[hidden] { display: none; }
 #ctxmenu:not([hidden]) { animation: menuIn .18s var(--ease); }
-.mi { width: 100%; display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 0; border-radius: 12px; background: none; cursor: pointer; color: var(--text); text-align: left; font-size: 13px; transition: background .15s var(--ease); }
+.mi { width: 100%; display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 0; border-radius: 12px; background: none; cursor: pointer; color: var(--text); text-align: left; font-size: 16px; transition: background .15s var(--ease); }
 .mi:hover { background: rgba(var(--ink), .08); }
 .mi svg { color: var(--text-3); }
-.mi .hint { margin-left: auto; color: var(--text-4); font-size: 12px; }
+.mi .hint { margin-left: auto; color: var(--text-4); font-size: 14px; }
 .mi-sep { height: 1px; background: var(--hair); margin: 5px 8px; }
-.mi-title { padding: 8px 12px 6px; font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }
+.mi-title { padding: 8px 12px 6px; font-size: 14px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }
 #flowbar { position: absolute; left: calc((100% - var(--pw)) / 2); top: calc(var(--hh, 64px) + 12px); transform: translateX(-50%); width: min(680px, calc(100% - var(--pw) - 48px)); padding: 14px 14px 14px 20px; display: flex; gap: 12px; align-items: center; z-index: 3; border-radius: var(--r-panel); animation: sheetIn .4s var(--ease); transition: left .45s var(--ease); }
 #flowbar[hidden] { display: none; }
-#flowbar .fk { font-size: 12px; color: var(--text-3); margin-bottom: 2px; }
+#flowbar .fk { font-size: 14px; color: var(--text-3); margin-bottom: 2px; }
 #flowbar .ft { flex: 1; min-width: 0; line-height: 1.5; }
 #flowbar .ft b { font-weight: 600; }
 #flowbar .ft span { color: var(--text-2); }
 #flowbar .dots { display: flex; gap: 4px; margin-top: 8px; }
 #flowbar .dots i { width: 18px; height: 3px; border-radius: 2px; background: rgba(var(--ink), .12); transition: background .3s var(--ease); }
 #flowbar .dots i.on { background: var(--on); }
-#tooltip { position: absolute; pointer-events: none; padding: 11px 13px; max-width: 320px; z-index: 6; font-size: 12.5px; line-height: 1.5; border-radius: 16px; animation: tipIn .2s var(--ease); }
+#tooltip { position: absolute; pointer-events: none; padding: 11px 13px; max-width: 320px; z-index: 6; font-size: 14px; line-height: 1.5; border-radius: 16px; animation: tipIn .2s var(--ease); }
 @keyframes tipIn { from { opacity: 0; transform: translateY(3px); } }
 #tooltip[hidden] { display: none; }
 #tooltip .tt { font-weight: 600; }
 #tooltip .td { color: var(--text-2); }
-#tooltip .tp { color: var(--text-3); font-family: var(--mono); font-size: 11.5px; margin-top: 4px; word-break: break-all; white-space: pre-line; }
-#tooltip .th { display: flex; gap: 10px; margin-top: 8px; color: var(--text-3); font-size: 11.5px; }
+#tooltip .tp { color: var(--text-3); font-family: var(--mono); font-size: 14px; margin-top: 4px; word-break: break-all; white-space: pre-line; }
+#tooltip .th { display: flex; gap: 10px; margin-top: 8px; color: var(--text-3); font-size: 14px; }
 #tooltip .trw { margin-top: 9px; padding: 8px 10px; border-radius: 11px; background: color-mix(in srgb, var(--recent) 9%, transparent); }
-#tooltip .trh { display: flex; align-items: center; gap: 6px; color: var(--recent); font-size: 11.5px; font-weight: 600; }
+#tooltip .trh { display: flex; align-items: center; gap: 6px; color: var(--recent); font-size: 14px; font-weight: 600; }
 #tooltip .trh::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
 #tooltip .trn { color: var(--text); margin-top: 3px; }
 #tooltip .th span { display: inline-flex; gap: 5px; align-items: center; }
-#loading { position: absolute; left: calc((100% - var(--pw)) / 2); top: 50%; transform: translate(-50%, -50%); padding: 10px 16px; border-radius: 999px; font-size: 12.5px; color: var(--text-2); opacity: 0; transition: opacity .3s var(--ease); pointer-events: none; }
+#loading { position: absolute; left: calc((100% - var(--pw)) / 2); top: 50%; transform: translate(-50%, -50%); padding: 10px 16px; border-radius: 999px; font-size: 14px; color: var(--text-2); opacity: 0; transition: opacity .3s var(--ease); pointer-events: none; }
 #loading.on { opacity: 1; }
 #empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-3); pointer-events: none; }
 
@@ -328,33 +344,42 @@ body.no-panel #panel { transform: translateX(24px) scale(.98); opacity: 0; point
 body.resizing #panel-resize::after { background: rgba(var(--ink), .4); }
 body.resizing, body.resizing * { cursor: ew-resize !important; user-select: none; }
 body.resizing #panel, body.resizing #flowbar { transition: none; }
-.xtag { font-size: 11.5px; font-weight: 500; color: var(--text-3); background: rgba(var(--ink), .06); border-radius: 999px; padding: 3px 9px; margin-left: 8px; white-space: nowrap; cursor: default; }
+.xtag { font-size: 14px; font-weight: 500; color: var(--text-3); background: rgba(var(--ink), .06); border-radius: 999px; padding: 3px 9px; margin-left: 8px; white-space: nowrap; cursor: default; }
 body.no-panel #panel-resize { opacity: 0; pointer-events: none; }
 #panel::-webkit-scrollbar { width: 12px; } #panel::-webkit-scrollbar-thumb { background: rgba(var(--ink), .1); border-radius: 10px; border: 4px solid transparent; background-clip: padding-box; }
 #panel > * { animation: panelIn .4s var(--ease) both; }
 @keyframes panelIn { from { opacity: 0; transform: translateY(6px); } }
+/* in the hub's cockpit (ui/71-hub-layout.js) the map has a column of its own (setStageBox) and the details
+   panel lives in the Details column (movePanel): no glass, no slide-out, no resize handle of its own */
+body.hub-stage { --pw: 0px; }
+body.hub-stage #stage { inset: auto; }
+body.hub-stage #context { top: 12px; }
+body.hub-stage #flowbar { top: 12px; }
+body.hub-stage #tour { left: calc(var(--stage-left, 0px) + 16px); bottom: calc(var(--stage-bottom, 0px) + 76px); } /* the tour card stays over the map */
+body.panel-moved #panel, body.panel-moved.no-panel #panel { position: static; flex: 1; min-height: 0; width: auto; border-radius: 0; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; transform: none; opacity: 1; pointer-events: auto; visibility: visible; }
+body.panel-moved #panel-resize { display: none; }
 .sec { padding: 18px 20px 6px; }
 .sec:first-child { padding-top: 22px; }
 .sec:last-child { padding-bottom: 22px; }
-.sec h3 { margin: 0 0 8px; font-size: 12.5px; font-weight: 500; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
+.sec h3 { margin: 0 0 8px; font-size: 14px; font-weight: 500; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
 .sec h3 .c { color: var(--text-4); }
 .ph { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-.ph .kindlabel { font-size: 12.5px; color: var(--text-3); text-transform: capitalize; }
-.pt { margin: 0 0 6px; font-size: 20px; font-weight: 600; letter-spacing: -.02em; line-height: 1.3; word-break: break-word; }
+.ph .kindlabel { font-size: 14px; color: var(--text-3); text-transform: capitalize; }
+.pt { margin: 0 0 6px; font-size: 25px; font-weight: 600; line-height: 1.3; word-break: break-word; }
 .pd { margin: 0; color: var(--text-2); line-height: 1.6; }
 .pd.empty { color: var(--text-4); }
-.pp { display: flex; align-items: center; gap: 6px; margin-top: 14px; font-family: var(--mono); font-size: 11.5px; color: var(--text-3); background: rgba(var(--ink), .04); border-radius: 12px; padding: 8px 10px 8px 12px; word-break: break-all; }
+.pp { display: flex; align-items: center; gap: 6px; margin-top: 14px; font-family: var(--mono); font-size: 14px; color: var(--text-3); background: rgba(var(--ink), .04); border-radius: 12px; padding: 8px 10px 8px 12px; word-break: break-all; }
 .pp button { margin-left: auto; background: none; border: 0; color: var(--text-3); cursor: pointer; padding: 4px; display: grid; border-radius: 8px; transition: background .2s var(--ease), color .2s var(--ease); }
 .pp button:hover { color: var(--text); background: rgba(var(--ink), .08); }
 .actions { display: flex; gap: 6px; margin-top: 14px; flex-wrap: wrap; }
 .actions .btn { height: 34px; }
 .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .stats div { background: rgba(var(--ink), .04); border-radius: 14px; padding: 10px 12px; }
-.stats b { display: block; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
-.stats span { font-size: 12px; color: var(--text-3); }
+.stats b { display: block; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stats span { font-size: 14px; color: var(--text-3); }
 .bar { display: flex; height: 6px; border-radius: 999px; overflow: hidden; margin: 14px 0 10px; gap: 3px; }
 .bar span { border-radius: 999px; }
-.legend-row { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text-2); }
+.legend-row { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 14px; color: var(--text-2); }
 .legend-row span { display: inline-flex; align-items: center; gap: 6px; }
 .dot { width: 8px; height: 8px; border-radius: 999px; display: inline-block; flex: none; }
 .list { display: flex; flex-direction: column; gap: 2px; margin: 0 -10px; }
@@ -363,13 +388,13 @@ body.no-panel #panel-resize { opacity: 0; pointer-events: none; }
 .row .dot { margin-top: 6px; }
 .row .rt { flex: 1; min-width: 0; }
 .row .rn { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.row .rd { color: var(--text-3); font-size: 12.5px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 1px; }
-.row .rp { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.row .rc { font-size: 12px; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.more { color: var(--text-4); font-size: 12.5px; padding: 6px 10px; }
+.row .rd { color: var(--text-3); font-size: 14px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 1px; }
+.row .rp { font-family: var(--mono); font-size: 14px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .rc { font-size: 14px; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.more { color: var(--text-4); font-size: 14px; padding: 6px 10px; }
 .tags { display: flex; flex-wrap: wrap; gap: 6px; }
-.tag { font-family: var(--mono); font-size: 11.5px; color: var(--text-2); background: rgba(var(--ink), .05); border-radius: 999px; padding: 3px 10px; }
-.callout { margin-top: 14px; padding: 11px 13px; border-radius: 14px; background: var(--warn-bg); color: var(--warn-text); font-size: 13px; line-height: 1.55; }
+.tag { font-family: var(--mono); font-size: 14px; color: var(--text-2); background: rgba(var(--ink), .05); border-radius: 999px; padding: 3px 10px; }
+.callout { margin-top: 14px; padding: 11px 13px; border-radius: 14px; background: var(--warn-bg); color: var(--warn-text); font-size: 16px; line-height: 1.55; }
 
 /* ---------- command palette ---------- */
 #palette { position: fixed; inset: 0; z-index: 40; background: var(--scrim); backdrop-filter: blur(4px); display: none; align-items: flex-start; justify-content: center; padding-top: 14vh; }
@@ -382,12 +407,12 @@ body.no-panel #panel-resize { opacity: 0; pointer-events: none; }
 #results .r.active { background: rgba(var(--ink), .07); }
 #results .r .rt { flex: 1; min-width: 0; }
 #results .r .rn { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#results .r .rd { color: var(--text-3); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#results .r .rk { font-size: 12px; color: var(--text-4); white-space: nowrap; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+#results .r .rd { color: var(--text-3); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#results .r .rk { font-size: 14px; color: var(--text-4); white-space: nowrap; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
 #results .empty { padding: 22px; color: var(--text-3); text-align: center; }
-#palette .hint { display: flex; gap: 16px; padding: 12px 20px; color: var(--text-4); font-size: 12px; background: rgba(var(--ink), .02); }
+#palette .hint { display: flex; gap: 16px; padding: 12px 20px; color: var(--text-4); font-size: 14px; background: rgba(var(--ink), .02); }
 
-.ref { display: inline-flex; align-items: center; gap: 6px; padding: 0 9px 0 7px; border-radius: 999px; background: rgba(var(--ink), .08); color: var(--text); cursor: pointer; font-weight: 500; font-size: 13px; line-height: 23px; white-space: nowrap; vertical-align: 1px; transition: background .2s var(--ease); }
+.ref { display: inline-flex; align-items: center; gap: 6px; padding: 0 9px 0 7px; border-radius: 999px; background: rgba(var(--ink), .08); color: var(--text); cursor: pointer; font-weight: 500; font-size: 15px; line-height: 23px; white-space: nowrap; vertical-align: 1px; transition: background .2s var(--ease); }
 .ref:hover { background: rgba(var(--ink), .15); }
 .ref i { width: 7px; height: 7px; border-radius: 999px; background: var(--c); }
 
@@ -396,15 +421,15 @@ body.no-panel #panel-resize { opacity: 0; pointer-events: none; }
 #modal { position: fixed; inset: 0; z-index: 45; background: var(--scrim-2); backdrop-filter: blur(4px); display: none; align-items: center; justify-content: center; padding: 24px; }
 #modal.open { display: flex; animation: fadeIn .2s var(--ease); }
 #modal .box { width: min(620px, 100%); max-height: min(80vh, 760px); overflow: auto; border-radius: var(--r-panel); background: var(--modal-bg); animation: menuIn .3s var(--ease); padding: 22px 24px 20px; }
-#modal h2 { margin: 0 0 8px; font-size: 18px; font-weight: 600; letter-spacing: -.015em; }
+#modal h2 { margin: 0 0 8px; font-size: 22px; font-weight: 600; }
 #modal .mb { color: var(--text-2); line-height: 1.6; }
-#modal pre { white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 12px; line-height: 1.55; background: rgba(var(--ink), .05); border-radius: 14px; padding: 14px 16px; color: var(--text); margin: 12px 0 0; max-height: 46vh; overflow: auto; }
+#modal pre { white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 14px; line-height: 1.55; background: rgba(var(--ink), .05); border-radius: 14px; padding: 14px 16px; color: var(--text); margin: 12px 0 0; max-height: 46vh; overflow: auto; }
 #modal .ma { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
-#toast { position: fixed; left: calc((100% - var(--pw)) / 2); bottom: 96px; transform: translateX(-50%); z-index: 50; padding: 10px 16px; border-radius: 999px; font-size: 13px; pointer-events: none; opacity: 0; transition: opacity .25s var(--ease), transform .3s var(--ease); }
+#toast { position: fixed; left: calc((100% - var(--pw)) / 2); bottom: 96px; transform: translateX(-50%); z-index: 50; padding: 10px 16px; border-radius: 999px; font-size: 16px; pointer-events: none; opacity: 0; transition: opacity .25s var(--ease), transform .3s var(--ease); }
 #toast.on { opacity: 1; transform: translateX(-50%) translateY(-4px); }
-.group-h { display: flex; align-items: baseline; gap: 8px; margin: 14px 0 4px; font-size: 12.5px; color: var(--text-2); font-weight: 500; }
+.group-h { display: flex; align-items: baseline; gap: 8px; margin: 14px 0 4px; font-size: 14px; color: var(--text-2); font-weight: 500; }
 .group-h:first-of-type { margin-top: 2px; }
-.group-h .gd { color: var(--text-4); font-weight: 400; font-size: 12px; }
+.group-h .gd { color: var(--text-4); font-weight: 400; font-size: 14px; }
 #legend .tech { border-top: 1px solid var(--hair); margin-top: 4px; padding-top: 4px; }
 /* Safari/WebKit: HTML inside <foreignObject> that gets its own render layer (position, overflow clip,
    transform, opacity, animation) is painted at the page origin, ignoring the SVG transform. Keep cards layer-free there. */
@@ -458,11 +483,11 @@ html.wk svg.dim .node:not(.hl) foreignObject { opacity: .28; }
   #crumbs button { padding: 6px 8px; max-width: 160px; }
   #crumbs button:not(.cur), #crumbs .sep { display: none; } /* only where you are; the Up arrow goes back */
   #context { left: 16px; right: 16px; max-width: none; }
-  #context h1 { font-size: 20px; }
+  #context h1 { font-size: 25px; }
   /* the description folds to one line with a More / Less toggle, so it doesn't fill the screen */
   #context.folded .cd { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
   #context.folded .cx { display: none; }
-  #context .ctx-more:not([hidden]) { display: inline-flex; align-items: center; min-height: 44px; margin: -8px 0 -12px -10px; padding: 0 10px; border: 0; border-radius: 999px; background: none; color: var(--text); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; pointer-events: auto; }
+  #context .ctx-more:not([hidden]) { display: inline-flex; align-items: center; min-height: 44px; margin: -8px 0 -12px -10px; padding: 0 10px; border: 0; border-radius: 999px; background: none; color: var(--text); font: inherit; font-size: 15px; font-weight: 500; cursor: pointer; pointer-events: auto; }
   #context .ctx-more:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
   /* the details panel becomes a sheet at the bottom: closed until a box is tapped */
   #panel { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; max-height: min(56vh, 480px); }
@@ -904,10 +929,10 @@ function buildView(container) {
 // Cards carry only what you read at a glance: icon, name, description, one count. Paths, kinds and
 // sizes live in the hover tooltip and the details panel.
 // [width, min height]
-const SIZES = { node: [300, 128], dir: [272, 110], file: [284, 110], module: [284, 110], route: [300, 128], symbol: [260, 100] };
-const NOTE_H = 64;
-const FOOT_H = 30;   // the footer row: size on the left, recent-work pill on the right
-const TITLE2_H = 10; // a title that wraps onto a second line
+const SIZES = { node: [350, 158], dir: [312, 132], file: [328, 132], module: [328, 132], route: [350, 158], symbol: [300, 122] };
+const NOTE_H = 80;
+const FOOT_H = 36;   // the footer row: size on the left, recent-work pill on the right
+const TITLE2_H = 25; // a title that wraps onto a second line
 const GUTTER = 28; // room around each card for its shadow, selection ring and hover lift (matches --gutter)
 /** Footer pieces: the card's size (modules / files / endpoints) and its recent-work pill. Empty when neither applies. */
 function cardFoot(item) {
@@ -927,7 +952,7 @@ function cardExtraH(item) {
   const [w] = SIZES[i.type] || SIZES.file;
   const name = i.type === 'route' ? i.r.name : i.type === 'symbol' ? i.s[0] : i.name;
   const room = w - 36 - (i.type === 'route' ? 0 : 40); // padding, and the icon beside the title
-  return (cardFoot(item) ? FOOT_H : 0) + (textW(name, 15, 600) > room ? TITLE2_H : 0);
+  return (cardFoot(item) ? FOOT_H : 0) + (textW(name, 19, 600) > room ? TITLE2_H : 0);
 }
 function cardHTML(item) {
   const i = info(item);
@@ -995,7 +1020,7 @@ function recentTip(id) {
 
 // ======================= layout =======================
 const measure = document.createElement('canvas').getContext('2d');
-const textW = (s, px = 12, w = 500) => { measure.font = `${w} ${px}px Inter, system-ui, sans-serif`; return measure.measureText(s).width; };
+const textW = (s, px = 16, w = 500) => { measure.font = `${w} ${px}px "Atkinson Hyperlegible Next", system-ui, sans-serif`; return measure.measureText(s).width; };
 
 async function layout(view) {
   const deg = new Map();
@@ -1008,7 +1033,7 @@ async function layout(view) {
     children.push({ id: item, width: w, height: Math.max(hh + cardExtraH(item) + (answerNote(item) ? NOTE_H : 0), (deg.get(item) || 0) * 7 + 28), ...(ext ? { layoutOptions: { 'elk.layered.layering.layerConstraint': 'LAST' } } : {}) });
   }
   for (const c of view.connectors) {
-    children.push({ id: c.id, width: clamp(textW(info(c.entity).name, 13) + 84, 150, 320), height: Math.max(42, (deg.get(c.id) || 0) * 7 + 14),
+    children.push({ id: c.id, width: clamp(textW(info(c.entity).name, 16) + 92, 170, 360), height: Math.max(42, (deg.get(c.id) || 0) * 7 + 14),
       layoutOptions: { 'elk.layered.layering.layerConstraint': c.side === 'in' ? 'FIRST_SEPARATE' : 'LAST_SEPARATE' } });
   }
   return elk.layout({
@@ -1109,6 +1134,7 @@ function draw(view, res) {
     g.addEventListener('mouseleave', hideTip);
     state.chipEls.set(c.id, g);
   }
+  applyMarks();
 }
 
 /** Brackets over the three columns of a view that has outside connections: what uses this part (left),
@@ -1124,7 +1150,7 @@ function drawColumns(g, view, res) {
   for (const [s, label] of cols) {
     if (!s) continue;
     const [x0, x1] = s, cx = (x0 + x1) / 2;
-    const half = Math.min(textW(label, 13, 500) / 2 + 10, (x1 - x0) / 2 - 12);
+    const half = Math.min(textW(label, 14, 500) / 2 + 10, (x1 - x0) / 2 - 12);
     // ⌐—— label ——¬ : end ticks curl down toward the cards, with a gap in the line for the label
     el('path', { d: `M${x0},${y + 9} v-5 q0,-4 4,-4 H${cx - half} M${cx + half},${y} H${x1 - 4} q4,0 4,4 v5` }, g);
     el('text', { x: cx, y }, g).textContent = revealHidden(label);
@@ -1242,6 +1268,7 @@ function applyTransform() {
   vp.style.transform = `translate(${x}px,${y}px) scale(${k})`;
   svg.classList.toggle('lod-low', k < 0.42);
   svg.classList.toggle('lod-mid', k >= 0.42 && k < 0.65);
+  emit('transform', { x, y, k });
 }
 const stageRect = () => svg.getBoundingClientRect();
 function setT(t, animate) {
@@ -1253,9 +1280,10 @@ function freeArea() {
   const r = stageRect();
   const open = !document.body.classList.contains('no-panel');
   const sheet = isPhone(); // on a phone the details panel is a sheet at the bottom, not a column at the side
-  const panelW = open && !sheet ? $('#panel').offsetWidth + 32 : 0;
-  // the whole heading is kept clear (a long description used to run over the boxes), but never more than 45% of the map
-  const top = ($('header').offsetHeight || 64) + 8 + Math.min(r.height * 0.45, $('#context').offsetHeight + 8);
+  const panelW = open && !sheet && !panelMoved ? $('#panel').offsetWidth + 32 : 0;
+  // the whole heading is kept clear (a long description used to run over the boxes), but never more than 45% of the map;
+  // in the hub's cockpit the map sits under the top bar, not behind it
+  const top = (stageBox ? 4 : ($('header').offsetHeight || 64)) + 8 + Math.min(r.height * 0.45, $('#context').offsetHeight + 8);
   const bottom = open && sheet ? $('#panel').offsetHeight + 24 : 36;
   return { x: 16, y: top, w: Math.max(200, r.width - panelW - 32), h: Math.max(140, r.height - top - bottom) };
 }
@@ -1441,7 +1469,7 @@ function renderContext() {
   const i = info(state.container);
   const kind = state.container === 'root' ? 'Overview' : i.type === 'node' ? i.kind.charAt(0).toUpperCase() + i.kind.slice(1) : i.type === 'dir' ? 'Folder' : i.type === 'file' ? 'File' : i.type;
   const badge = state.container === 'root' ? '' : `<span class="ico" style="--c:${colorOf(i)}">${icon(iconKey(i))}</span>`;
-  $('#context').innerHTML = `<div class="k">${badge}${h(kind)}</div><h1>${h(i.name)}</h1>${i.desc ? `<p class="cd" id="ctx-desc">${h(i.desc)}</p>` : ''}${state.view?.hidden ? `<p class="cx" style="color:var(--text-3);font-size:12.5px;margin-top:8px">${state.view.hidden} more exports aren't imported by name anywhere; they're listed in the details panel.</p>` : ''}${i.desc ? '<button type="button" class="ctx-more" aria-controls="ctx-desc" hidden></button>' : ''}`;
+  $('#context').innerHTML = `<div class="k">${badge}${h(kind)}</div><h1>${h(i.name)}</h1>${i.desc ? `<p class="cd" id="ctx-desc">${h(i.desc)}</p>` : ''}${state.view?.hidden ? `<p class="cx" style="color:var(--text-3);font-size:14px;margin-top:8px">${state.view.hidden} more exports aren't imported by name anywhere; they're listed in the details panel.</p>` : ''}${i.desc ? '<button type="button" class="ctx-more" aria-controls="ctx-desc" hidden></button>' : ''}`;
   foldContext();
 }
 /** On a phone the description folds to one line; the More / Less toggle shows only when there's more to read, and the choice is remembered on this device. */
@@ -1613,7 +1641,7 @@ function overviewPanel() {
     ${listSec('Guided flows', G.flows.map((f) => `<a class="row" data-flow="${hk(f.id)}"><span class="dot" style="background:var(--accent)"></span><span class="rt"><div class="rn">${h(f.title)}</div>${f.description ? `<div class="rd">${h(f.description)}</div>` : ''}</span><span class="rc">${f.steps.length} steps</span></a>`))}
     ${listSec('Repositories', G.meta.repos.map((r) => `<div class="row" style="cursor:default"><span class="dot" style="background:var(--text-4)"></span><span class="rt"><div class="rn">${h(r.name)}</div><div class="rp">${h(r.branch || '')} @ ${h((r.head || '').slice(0, 7))}</div></span></div>`))}
     ${p.entrypoints?.length ? listSec('Entrypoints', p.entrypoints.filter((e) => files.has(e)).map((e) => rowFor('f:' + e))) : ''}
-    <div class="sec" style="color:var(--text-3);line-height:1.7;font-size:12px">Click a card to inspect it · double-click to open it<br><span class="kbd">/</span> search · <span class="kbd">⌫</span> up · <span class="kbd">F</span> fit · <span class="kbd">P</span> inspector</div>`;
+    <div class="sec" style="color:var(--text-3);line-height:1.7;font-size:14px">Click a card to inspect it · double-click to open it<br><span class="kbd">/</span> search · <span class="kbd">⌫</span> up · <span class="kbd">F</span> fit · <span class="kbd">P</span> inspector</div>`;
 }
 
 function connections(item) {
@@ -1676,7 +1704,7 @@ function itemPanel(item, viaConnector) {
     html += listSec('Used by', inL.map((l) => rowL(l, l.a)));
     html += listSec('Depends on', outL.map((l) => rowL(l, l.b)));
     const handlers = new Set((routesByFile.get(f.p) || []).map((ri) => routes[ri].h));
-    if (technical()) html += listSec('Exports', (f.s || []).map((s, k) => [s, k]).filter(([s]) => !handlers.has(s[0])).map(([s, k]) => `<a class="row" ${parentOf.has(`s:${f.p}#${k}`) ? `data-go="s:${hk(f.p)}#${k}"` : ''}><span class="dot" style="background:var(--n-symbol)"></span><span class="rt"><div class="rn" style="font-family:var(--mono);font-size:12px">${h(s[0])}</div>${s[4] ? `<div class="rd">${h(s[4])}</div>` : ''}</span><span class="rc">${h(s[1])} · L${s[2]}</span></a>`), undefined, 60);
+    if (technical()) html += listSec('Exports', (f.s || []).map((s, k) => [s, k]).filter(([s]) => !handlers.has(s[0])).map(([s, k]) => `<a class="row" ${parentOf.has(`s:${f.p}#${k}`) ? `data-go="s:${hk(f.p)}#${k}"` : ''}><span class="dot" style="background:var(--n-symbol)"></span><span class="rt"><div class="rn" style="font-family:var(--mono);font-size:14px">${h(s[0])}</div>${s[4] ? `<div class="rd">${h(s[4])}</div>` : ''}</span><span class="rc">${h(s[1])} · L${s[2]}</span></a>`), undefined, 60);
   } else if (i.type === 'route') {
     const r = i.r, url = editorUrl(r.f, r.l);
     html += pathBox(`${r.m} ${r.p}`);
@@ -1770,7 +1798,7 @@ function renderFlowMenu() {
   fm.innerHTML = G.flows.map((f) => f.custom && !EXPORTED
     ? `<div class="r custom" data-flow="${hk(f.id)}"><div class="rt"><b>${h(f.title)}<span class="yours">yours</span></b><span>${f.steps.length} steps${f.description ? ' · ' + h(f.description) : ''}</span></div><button class="del" data-del="${hk(f.id)}" title="Delete flow">${iconI('x')}</button></div>`
     : `<div class="r" data-flow="${hk(f.id)}"><b>${h(f.title)}</b><span>${f.steps.length} steps${f.description ? ' · ' + h(f.description) : ''}</span></div>`).join('')
-    + (EXPORTED ? (G.flows.length ? '' : '<div class="r" style="cursor:default"><span>No flows in this copy.</span></div>') : (G.flows.length ? '<div class="mi-sep"></div>' : ''));
+    + (EXPORTED ? (G.flows.length ? '' : '<div class="r" style="cursor:default"><span>No flows in this copy.</span></div>') : (G.flows.length ? '<div class="mi-sep"></div>' : '<div class="r" style="cursor:default"><span>No flows yet.</span></div>'));
   fm.querySelectorAll('[data-flow]').forEach((r) => r.onclick = () => { fm.classList.remove('open'); startFlow(r.dataset.flow); });
   fm.querySelectorAll('[data-del]').forEach((b) => b.onclick = (ev) => { ev.stopPropagation(); deleteCustomFlow(b.dataset.del); });
 }
@@ -1792,7 +1820,9 @@ function addFlow(stored) {
   G.flows.push(fl);
   return fl;
 }
-const serverApi = (method, body) => fetch('/api/flows', { method, headers: { 'content-type': 'application/json', 'x-floorplan-token': window.FLOORPLAN_SERVER.token }, ...(body ? { body: JSON.stringify(body) } : {}) }).then((r) => r.json());
+// where this map's server is: '/' on its own, the project's path under the hub when the hub forwards to it
+const API = window.FLOORPLAN_HUB?.mapBase ?? '/';
+const serverApi = (method, body) => fetch(API + 'api/flows', { method, headers: { 'content-type': 'application/json', 'x-floorplan-token': window.FLOORPLAN_SERVER.token }, ...(body ? { body: JSON.stringify(body) } : {}) }).then((r) => r.json());
 async function saveCustomFlow(fl) {
   if (window.FLOORPLAN_SERVER) { try { await serverApi('POST', { flow: toStored(fl) }); return; } catch {} }
   store.set(FLOWS_KEY, [...store.get(FLOWS_KEY, []).filter((x) => x.id !== fl.id), toStored(fl)]);
@@ -1816,13 +1846,13 @@ async function loadCustomFlows() {
   const S = window.FLOORPLAN_SERVER;
   if (!S || typeof EventSource === 'undefined') return;
   const reload = () => { toast('Map updated'); setTimeout(() => location.reload(), 500); };
-  const es = new EventSource('/api/events?token=' + encodeURIComponent(S.token));
+  const es = new EventSource(API + 'api/events?token=' + encodeURIComponent(S.token));
   es.addEventListener('reload', reload);
   es.onerror = () => {
     if (es.readyState !== EventSource.CLOSED) return; // a dropped connection retries on its own
     // every second at first (a restart takes about that long), then every 5s, for up to 30 minutes
     const t0 = Date.now();
-    const check = () => fetch('/', { cache: 'no-store' }).then((r) => (r.ok ? reload() : next()), next);
+    const check = () => fetch(API, { cache: 'no-store' }).then((r) => (r.ok ? reload() : next()), next);
     const next = () => { const age = Date.now() - t0; if (age < 30 * 60000) setTimeout(check, age < 30000 ? 1000 : 5000); };
     check();
   };
@@ -1979,8 +2009,10 @@ const placeZoom = () => { if (isPhone()) headerEl.insertBefore(zoomEl, headerEl.
 phoneQuery.addEventListener('change', placeZoom); placeZoom();
 $('#btn-panel').onclick = () => setPanel(document.body.classList.contains('no-panel'));
 Object.assign(state.kinds, store.get('kinds', {}));
+// a key pressed in a text box (or while an IME is composing) belongs to that box, never to a map shortcut
+const typingIn = (el) => !!el && (el.isContentEditable === true || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
 window.addEventListener('keydown', (ev) => {
-  if (pal.classList.contains('open') || ev.target.tagName === 'INPUT') return;
+  if (pal.classList.contains('open') || ev.isComposing || typingIn(ev.target)) return;
   if (ev.key === '/' || (ev.key === 'k' && (ev.metaKey || ev.ctrlKey))) { ev.preventDefault(); openPalette(); }
   else if (ev.key === 'Backspace') { ev.preventDefault(); up(); }
   else if (ev.key === 'Escape') {
@@ -2030,11 +2062,61 @@ function playFlow({ title = 'Tour', description = '', steps = [], inPlace = fals
   state.flow = { f: { id: 'tmp-' + Date.now(), title, description, steps: st }, i: 0, inPlace };
   flowStep();
 }
+// ---------- hooks for the hub's cockpit (ui/7x-hub*.js); a map opened on its own never calls them ----------
+let stageBox = null, panelMoved = false, cardMarks = {};
+/** Puts the map (#stage) in this box of the window and fits it again when its size changed (a move alone keeps
+ *  the pan and zoom). A box with no width or height hides it. */
+function setStageBox(box) {
+  const n = (v) => Math.max(0, Math.round(Number(v) || 0));
+  const was = stageBox;
+  stageBox = { left: n(box?.left), top: n(box?.top), width: n(box?.width), height: n(box?.height) };
+  const sameSize = !!was && was.width === stageBox.width && was.height === stageBox.height;
+  document.body.classList.add('hub-stage');
+  const st = $('#stage').style;
+  st.left = stageBox.left + 'px'; st.top = stageBox.top + 'px'; st.width = stageBox.width + 'px'; st.height = stageBox.height + 'px';
+  st.visibility = stageBox.width && stageBox.height ? '' : 'hidden';
+  // for what sits over the map but outside #stage (the tour card)
+  document.documentElement.style.setProperty('--stage-left', stageBox.left + 'px');
+  document.documentElement.style.setProperty('--stage-bottom', Math.max(0, innerHeight - stageBox.top - stageBox.height) + 'px');
+  if (!sameSize) fit(false);
+}
+/** The details panel renders inside `into` (the hub's Details column) from now on, always open. */
+function movePanel(into) {
+  if (!into || typeof into.appendChild !== 'function') return;
+  panelMoved = true;
+  document.body.classList.add('panel-moved');
+  into.appendChild(panel);
+  fit(false);
+}
+/** The screen box of the card for id on this board, or of the card on this board that contains it. */
+function cardRect(id) {
+  let cur = id;
+  for (let i = 0; cur && i < 64; i++) {
+    const g = state.chipEls?.get(cur);
+    if (g) return (g.querySelector('.card') || g).getBoundingClientRect();
+    cur = parentOf.get(cur);
+  }
+  return null;
+}
+/** Classes ({ id: ['hub-blocked', ...] }) kept on those cards across renders until the next call replaces them. */
+const MARK_CLASS = /^hub-[a-z-]{1,40}$/;
+function applyMarks() {
+  for (const [id, g] of state.chipEls || []) {
+    const card = g.querySelector('.card'); if (!card) continue;
+    for (const c of [...card.classList]) if (MARK_CLASS.test(c)) card.classList.remove(c);
+    const m = cardMarks[id];
+    if (Array.isArray(m)) card.classList.add(...m.map(String).filter((c) => MARK_CLASS.test(c)));
+  }
+}
+function markCards(marks) {
+  cardMarks = marks && typeof marks === 'object' ? { ...marks } : {};
+  applyMarks();
+}
 const ext = { sections: { overview: [], item: [] }, listeners: {} };
 const custom = { panel: null };
 function emit(event, data) { for (const fn of ext.listeners[event] || []) { try { fn(data); } catch (e) { console.error('floorplan extension', e); } } }
 window.Floorplan = Object.freeze({
-  version: 1,
+  version: 1, api: API, typingIn,
   graph: G, query: Q, state, agent: AGENT, exported: EXPORTED,
   // model helpers
   info, chain, children: (id) => visibleKids(id), parentOf: (id) => parentOf.get(id), exists: (id) => Q.exists(id),
@@ -2045,6 +2127,7 @@ window.Floorplan = Object.freeze({
   go, reveal, select, open, up, fit, render: (o) => render({ keepTransform: true, ...o }), refreshPanel: () => renderPanel(),
   showBoard, playFlow, startFlow, stopFlow: () => { if (state.flow) stopFlow(); },
   freeArea: () => freeArea(),
+  setStageBox, movePanel, cardRect, markCards,
   closeMenus: () => { closeMenu(); fm.classList.remove('open'); legendEl.classList.remove('open'); },
   // chrome
   addHeaderButton({ id, label = '', icon: ic, svg, title = '', onClick }) {

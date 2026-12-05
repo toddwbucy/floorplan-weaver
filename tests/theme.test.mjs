@@ -7,6 +7,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { shopApp, scanAndBuild, cleanup } from './helpers.mjs';
 
+const tokens = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'design-tokens.json'), 'utf8'));
 let root, html;
 before(() => { root = shopApp(); scanAndBuild(root); html = fs.readFileSync(path.join(root, 'floorplan', 'index.html'), 'utf8'); });
 after(() => cleanup(root));
@@ -43,13 +44,15 @@ test('the page has a dark and a light set of colours, and dark stays the default
   const vars = (block) => new Set([...block.matchAll(/(--[\w-]+):/g)].map((m) => m[1]));
   const dark = vars(html.match(/\n:root \{([\s\S]*?)\n\}/)[1]);
   const light = vars(html.match(/:root\[data-theme="light"\] \{([\s\S]*?)\n\}/)[1]);
-  const sameInBoth = new Set(['--sans', '--mono', '--r-card', '--r-panel', '--r-ctl', '--ease', '--ease-io', '--panel-w', '--pw', '--gutter', '--m-ANY', '--focus']);
+  // the Weaver-Web role names are var() aliases, so they follow the theme without a value of their own
+  const aliases = tokens.color.tokens.filter((t) => /^\{/.test(t.value.dark)).map((t) => `--${t.name}`);
+  const sameInBoth = new Set([...aliases, '--sans', '--mono', '--r-card', '--r-panel', '--r-ctl', '--ease', '--ease-io', '--panel-w', '--pw', '--gutter', '--m-ANY', '--focus']);
   for (const v of dark) assert.ok(light.has(v) || sameInBoth.has(v), `${v} has no light value`);
 });
 
 test('the page no longer paints with fixed white tints that would vanish on light', () => {
-  // the light block itself may use white (white boxes); everywhere else tints go through --ink
-  const outsideLight = html.replace(/:root\[data-theme="light"\] \{[\s\S]*?\n\}/, '');
+  // the two colour blocks hold the design system's values, white ones included; everywhere else tints go through --ink
+  const outsideLight = html.replace(/:root\[data-theme="light"\] \{[\s\S]*?\n\}/, '').replace(/\n:root \{[\s\S]*?\n\}/, '');
   const left = outsideLight.match(/rgba\(255, 255, 255, [.\d]+\)/g) || [];
   assert.equal(left.length, 0, `fixed white tints left: ${left.join(' ')}`);
 });
@@ -107,4 +110,77 @@ test('in Light, text on the red and amber Health chip is readable (4.5:1 or bett
 
 test("the search box gives up the Theme button's room so the project name and buttons fit as before", () => {
   assert.match(html, /@media \(min-width: 701px\) \{ #search-btn \{ width: min\(460px, max\(calc\(36vw - 48px\), 250px\)\); \} \}/);
+});
+
+// ---------- the design system's look: Atkinson Hyperlegible, its colours and its type scale ----------
+const ASSETS = path.join(import.meta.dirname, '..', 'skills', 'floorplan', 'assets');
+const blockOf = (re) => html.match(re)[1];
+const declsOf = (block) => new Map([...block.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
+const norm = (v) => v.replace(/\s+/g, '').toLowerCase().replace(/^#fff$/, '#ffffff');
+
+/** The value a theme gives a variable: its own block first, then dark's, following var(--other) and {other} aliases. */
+function pageValue(name, theme) {
+  const dark = declsOf(blockOf(/\n:root \{([\s\S]*?)\n\}/));
+  const light = declsOf(blockOf(/:root\[data-theme="light"\] \{([\s\S]*?)\n\}/));
+  let v = (theme === 'light' && light.get(`--${name}`)) || dark.get(`--${name}`);
+  const ref = v?.match(/^var\((--[\w-]+)\)$/);
+  return ref ? pageValue(ref[1].slice(2), theme) : v;
+}
+/** The token's value for a theme, following an alias like "{surface}". */
+function tokenValue(t, theme) {
+  const v = t.value[theme], ref = v.match(/^\{([\w-]+)\}$/);
+  return ref ? tokenValue(tokens.color.tokens.find((x) => x.name === ref[1]), theme) : v;
+}
+
+test('the page names Atkinson Hyperlegible Next and Mono, inlines their files, and carries neither Inter nor JetBrains', () => {
+  for (const f of tokens.type.fonts) {
+    assert.ok(html.includes(`@font-face{font-family:"${f.family}"`), `${f.family} is declared`);
+    const b64 = fs.readFileSync(path.join(ASSETS, 'vendor', f.file)).toString('base64');
+    assert.ok(html.includes(b64), `${f.file} is inlined`);
+    assert.ok(html.includes(`unicode-range:${f.unicodeRange.replace(/, /g, ',')}`), `${f.file} keeps its unicode range`);
+  }
+  assert.doesNotMatch(html, /Inter\b|JetBrains/, 'no old font name left');
+  assert.equal(pageValue('sans', 'dark'), tokens.type.families.sans);
+  assert.equal(pageValue('mono', 'dark'), tokens.type.families.mono);
+});
+
+test('every colour in the design system is the page\'s colour, in dark and in light', () => {
+  for (const t of tokens.color.tokens) for (const theme of ['dark', 'light']) {
+    const got = pageValue(t.name, theme);
+    assert.ok(got, `--${t.name} is missing`);
+    assert.equal(norm(got), norm(tokenValue(t, theme)), `--${t.name} in ${theme}`);
+  }
+});
+
+test('the Weaver-Web role names are aliases, so a theme change moves them with the token they name', () => {
+  for (const t of tokens.color.tokens.filter((x) => /^\{/.test(x.value.dark))) {
+    assert.equal(pageValue(t.name, 'dark'), pageValue(t.value.dark.slice(1, -1), 'dark'));
+    assert.match(html.match(/\n:root \{[\s\S]*?\n\}/)[0], new RegExp(`--${t.name}: var\\(--${t.value.dark.slice(1, -1)}\\)`));
+  }
+});
+
+test('type: 17px body, 18px running text, nothing under 14px, no letter spacing, no italics', () => {
+  assert.match(html, /html, body \{[^}]*font-size: 17px;/);
+  assert.match(html, /#context p \{[^}]*font-size: 18px;/);
+  const sources = [path.join(ASSETS, 'viewer.html'), ...fs.readdirSync(path.join(ASSETS, 'ui')).map((f) => path.join(ASSETS, 'ui', f))];
+  for (const f of sources) {
+    const src = fs.readFileSync(f, 'utf8'), name = path.basename(f);
+    for (const m of src.matchAll(/font-size:\s*([\d.]+)px/g)) assert.ok(Number(m[1]) >= 14, `${name}: font-size ${m[1]}px is under 14px`);
+    for (const m of src.matchAll(/font:[^;}"']*?(\d[\d.]*)px/g)) assert.ok(Number(m[1]) >= 14, `${name}: font shorthand ${m[1]}px is under 14px`);
+    for (const m of src.matchAll(/letter-spacing:\s*([^;}]+)/g)) assert.match(m[1].trim(), /^(0|normal)\b/, `${name}: letter-spacing ${m[1]}`);
+    assert.doesNotMatch(src, /font-style:\s*italic/, `${name}: no italics`);
+  }
+});
+
+test('a clamped description has room for its whole line: no px max-height under the line height', () => {
+  const src = fs.readFileSync(path.join(ASSETS, 'viewer.html'), 'utf8');
+  let seen = 0;
+  for (const m of src.matchAll(/([^{}\n]*\.desc[^{}\n]*)\{([^}]*)\}/g)) {
+    const h = m[2].match(/max-height:\s*(\d+(?:\.\d+)?)px/);
+    if (!h) continue;
+    seen++;
+    const lh = m[2].match(/line-height:\s*(\d+(?:\.\d+)?)px/);
+    assert.ok(Number(h[1]) >= (lh ? Number(lh[1]) : 24), `${m[1].trim()}: max-height ${h[1]}px is under its line`);
+  }
+  assert.ok(seen >= 1, 'the mid-zoom rule is checked');
 });

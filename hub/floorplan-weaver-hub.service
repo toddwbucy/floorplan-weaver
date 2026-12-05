@@ -1,0 +1,20 @@
+# A systemd user unit that keeps the hub running. docs/hub.md says how to install it.
+# Before you install it, edit the paths below: the full path to node (run `command -v node`)
+# and the folder of your clone. %h is your home folder.
+# A user service starts with a short PATH, so claude, gh and alacritty are not found if they live in
+# ~/.local/bin or a node version manager's folder. Remove the # on the Environment line and set it
+# to the folders that hold them.
+[Unit]
+Description=Floorplan hub
+
+[Service]
+ExecStart=/usr/bin/node %h/path/to/floorplan-weaver/hub/server.mjs --no-open
+# Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
+Restart=on-failure
+RestartSec=5
+# exit code 3 means another hub already holds the state folder: do not restart, and do not count it as a failure
+RestartPreventExitStatus=3
+SuccessExitStatus=3
+
+[Install]
+WantedBy=default.target

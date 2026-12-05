@@ -83,4 +83,4 @@ Blueprint changes go to the session through the skill's scripts: edit plan.json 
 - endpoints no planned screen or service calls;
 - planned files connected to nothing.
 
-Each has **Resolve on the map** when the map is served (see above), and otherwise **Resolve with Claude/Codex**, a request to paste into the agent.
+Each has **Resolve with Claude/Codex**, a request to paste into the agent.

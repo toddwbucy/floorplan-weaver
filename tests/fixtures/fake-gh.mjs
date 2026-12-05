@@ -1,0 +1,43 @@
+// A stand-in for GitHub's gh in the hub's tests: it records every call's arguments and answers `pr list` with
+// canned JSON. It reaches nothing on the network.
+// The wrapper that runs it sets FAKE_PROGRAMS_DIR, where it writes gh.log (one JSON array per call).
+// What it does comes from FAKE_GH_MODE, or else the file gh-mode in that folder, or else "ok":
+//   ok          prints the list for the -R repository from FAKE_GH_DATA, or else gh-prs.json in that folder
+//               ({ "owner/name": [ ...gh's JSON items ] }); a repository not there gets []. As gh does, it prints
+//               no more than --limit items
+//   signed-out  says to run gh auth login, as gh does when no one is signed in, and exits 4
+//   fail        prints a GitHub error on two lines and exits 1
+//   sleep       writes its pid to gh-sleep.pid and waits 60 seconds
+import fs from 'node:fs';
+import path from 'node:path';
+
+const dir = process.env.FAKE_PROGRAMS_DIR;
+if (!dir) { console.error('fake gh: FAKE_PROGRAMS_DIR is not set'); process.exit(2); }
+const args = process.argv.slice(2);
+fs.appendFileSync(path.join(dir, 'gh.log'), JSON.stringify(args) + '\n');
+
+const read = (f, dflt) => { try { return fs.readFileSync(f, 'utf8').trim(); } catch { return dflt; } };
+const mode = process.env.FAKE_GH_MODE || read(path.join(dir, 'gh-mode'), '') || 'ok';
+
+if (mode === 'signed-out') {
+  process.stderr.write('To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.\n');
+  process.exit(4);
+}
+if (mode === 'fail') {
+  process.stderr.write('GraphQL: Could not resolve to a Repository with the name \'acme/gone\'. (repository)\nsecond line\n');
+  process.exit(1);
+}
+if (mode === 'sleep') {
+  fs.writeFileSync(path.join(dir, 'gh-sleep.pid'), String(process.pid));
+  setTimeout(() => process.exit(0), 60000);
+} else {
+  const i = args.indexOf('-R');
+  const repo = i < 0 ? '' : args[i + 1];
+  let data = {};
+  try { data = JSON.parse(read(process.env.FAKE_GH_DATA || path.join(dir, 'gh-prs.json'), '{}')); } catch { data = {}; }
+  const l = args.indexOf('--limit');
+  const limit = l < 0 ? 30 : Number(args[l + 1]);
+  const items = Object.hasOwn(data, repo) && Array.isArray(data[repo]) ? data[repo] : [];
+  process.stdout.write(JSON.stringify(items.slice(0, limit)) + '\n');
+  process.exit(0);
+}

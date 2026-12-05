@@ -5,10 +5,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeProject, shopApp, scanAndBuild, cleanup } from './helpers.mjs';
+import { makeProject, shopApp, scanAndBuild, cleanup, importFile } from './helpers.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const hubLib = (f) => import(path.join(here, '..', 'hub', 'lib', f));
+const hubLib = (f) => importFile(path.join(here, '..', 'hub', 'lib', f));
 const { loadMap } = await hubLib('maplookup.mjs');
 const { findConflicts } = await hubLib('conflicts.mjs');
 const { findBlockers } = await hubLib('blockers.mjs');
@@ -66,8 +66,9 @@ test('two steps in progress that touch the same module collide, only when they s
     assert.ok(map.resolve(one) && map.resolve(other));
     const owner = (p) => map.ownerChain(map.resolve(p)).at(-1);
     const sibling = [one, other, far].find((p) => p !== one && owner(p) === owner(one));
-    const stranger = [other, far, 'shop-web'].map((p) => p).find((p) => map.resolve(p) && owner(p) !== owner(one));
+    const stranger = [other, far, 'shop-web'].find((p) => map.resolve(p) && owner(p) !== owner(one));
     assert.ok(sibling, 'sample has two files in one module');
+    assert.ok(stranger, 'sample has a file in another module');
     const mk = (b) => plan([step('a', { history: inWork, touches: [one] }), step('b', { history: b.history || inWork, touches: [b.touch] })]);
     const ratified = plan([]);
     const run = (p) => findConflicts({ ratified, draft: p, map, prs: {}, today: TODAY, otherQuestions: [] }).filter((c) => c.kind === 'collision');
@@ -75,7 +76,7 @@ test('two steps in progress that touch the same module collide, only when they s
     assert.equal(hit.length, 1);
     assert.deepEqual([...hit[0].ids].sort(), ['a', 'b']);
     // look-alikes: a different module, or the second step not started
-    if (stranger) assert.deepEqual(run(mk({ touch: stranger })), []);
+    assert.deepEqual(run(mk({ touch: stranger })), []);
     assert.deepEqual(run(mk({ touch: sibling, history: {} })), []);
   } finally { cleanup(root); }
 });
@@ -122,6 +123,29 @@ test('an unresolvable touch is off-map only when a map exists', () => {
   } finally { cleanup(root); }
 });
 
+test('a goal\'s touch that names nothing on the map is off-map too', () => {
+  const root = shopApp();
+  try {
+    scanAndBuild(root);
+    const draft = plan([], [{ id: 'g1', title: 'Goal one', touches: ['GET /api/gone', 'GET /api/orders'] }]);
+    const found = findConflicts({ ratified: plan([]), draft, map: loadMap(root), prs: {}, today: TODAY, otherQuestions: [] });
+    assert.deepEqual(found.map((c) => c.kind), ['off-map']);
+    assert.deepEqual(found[0].ids, ['g1']);
+    assert.match(found[0].message, /Goal g1 points at "GET \/api\/gone"/);
+  } finally { cleanup(root); }
+});
+
+test('loadMap of a graph.json with odd entries never throws', () => {
+  const root = makeProject({ 'a.txt': 'x' });
+  try {
+    fs.mkdirSync(path.join(root, 'floorplan'));
+    fs.writeFileSync(path.join(root, 'floorplan', 'graph.json'), JSON.stringify({ nodes: [null, 7, { id: 'm' }], files: [null, { p: 3 }, { p: 'a.txt', n: 'm' }] }));
+    const map = loadMap(root);
+    assert.doesNotThrow(() => map && map.resolve('a.txt'));
+    assert.doesNotThrow(() => map && map.ownerChain('f:a.txt'));
+  } finally { cleanup(root); }
+});
+
 test('a goal whose steps are all dropped is a goal-left; a goal that keeps one is not', () => {
   const goals = [{ id: 'g1', title: 'Goal one' }, { id: 'g2', title: 'Goal two' }];
   const ratified = plan([step('a'), step('b', { goal: 'g2' })], goals);
@@ -162,6 +186,8 @@ test('blocker: failing checks on a linked pull request', () => {
   const p = plan([step('a'), step('b')]);
   const prs = { a: [{ open: true, checks: 'failing' }], b: [{ open: true, checks: 'passing' }] };
   assert.deepEqual(findBlockers({ plan: p, prs, openQuestions: [], today: TODAY, stuckDays: 3 }).map((b) => [b.step, b.kind]), [['a', 'checks']]);
+  // a merged or closed pull request's failing checks hold nothing up
+  assert.deepEqual(findBlockers({ plan: p, prs: { a: [{ open: false, checks: 'failing' }] }, openQuestions: [], today: TODAY, stuckDays: 3 }), []);
 });
 
 test('blocker: in progress while a step it waits on is not done', () => {

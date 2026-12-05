@@ -1,6 +1,22 @@
+// @ts-check
 // The plan file's shape and the pure functions on it. Nothing here touches the disk.
+/** @typedef {import('../types.js').Plan} Plan */
+/** @typedef {import('../types.js').Goal} Goal */
+/** @typedef {import('../types.js').Step} Step */
+/** @typedef {import('../types.js').Change} Change */
+/** @typedef {import('../types.js').GoalValue} GoalValue */
+/** @typedef {import('../types.js').StepValue} StepValue */
+/** @typedef {import('../types.js').Status} Status */
+/** @typedef {import('../types.js').StatusWord} StatusWord */
+/** @typedef {import('../types.js').Diff} Diff */
+/** @typedef {import('../types.js').Progress} Progress */
 
+/** The version of plan.json and hub.json; a file without one is version 1. @type {1} */
+export const SCHEMA_VERSION = 1;
+
+/** @type {Status[]} */
 export const STATUSES = ['not started', 'in work', 'in review', 'waiting on you', 'done'];
+/** @type {Record<Status, StatusWord>} */
 export const STATUS_WORDS = {
   'not started': 'To do',
   'in work': 'In progress',
@@ -11,16 +27,31 @@ export const STATUS_WORDS = {
 
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+/** @type {{ goal: 'goals', step: 'steps' }} */
 const KINDS = { goal: 'goals', step: 'steps' };
 
+/**
+ * A plan with nothing in it (the version is added when it is written).
+ * @returns {Plan}
+ */
 export function emptyPlan() {
   return { goals: [], steps: [], rulings: [] };
 }
 
+/**
+ * @param {unknown} v
+ * @returns {v is Record<string, unknown>}
+ */
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+/** @param {unknown} kind */
 const noun = (kind) => (kind === 'goal' ? 'Goal' : 'Step');
 
-// A history value is a status, optionally followed by a note in brackets: "in work (waiting on CI)".
+/**
+ * A history value is a status, optionally followed by a note in brackets: "in work (waiting on CI)".
+ * @param {unknown} text
+ * @returns {{ status: Status, note: string } | null}
+ */
 function parseEntry(text) {
   const s = String(text);
   for (const status of STATUSES) {
@@ -30,16 +61,31 @@ function parseEntry(text) {
   return null;
 }
 
-export function validatePlan(plan) {
+/**
+ * validatePlan(input) -> what is wrong with a plan read from a file, in words ([] when nothing). Checked here, as
+ * serde would check it: the plan read is then used as a Plan.
+ * @param {unknown} input
+ * @returns {string[]}
+ */
+export function validatePlan(input) {
+  /** @type {string[]} */
   const problems = [];
-  if (!isObj(plan)) return ['The plan is not an object'];
-  for (const key of ['goals', 'steps', 'rulings']) {
-    if (!Array.isArray(plan[key])) problems.push(`The plan has no list of ${key}`);
+  if (!isObj(input)) return ['The plan is not an object'];
+  if (input.schemaVersion !== undefined && input.schemaVersion !== SCHEMA_VERSION) {
+    return [`The plan is written as schemaVersion ${JSON.stringify(input.schemaVersion)}, and this hub reads schemaVersion ${SCHEMA_VERSION}`];
   }
+  for (const key of ['goals', 'steps', 'rulings']) {
+    if (!Array.isArray(input[key])) problems.push(`The plan has no list of ${key}`);
+  }
+  const plan = /** @type {Partial<Plan>} */ (input);
   const goals = Array.isArray(plan.goals) ? plan.goals : [];
   const steps = Array.isArray(plan.steps) ? plan.steps : [];
   const rulings = Array.isArray(plan.rulings) ? plan.rulings : [];
 
+  /**
+   * @param {Array<Goal | Step>} items
+   * @param {'goal' | 'step'} kind
+   */
   const checkIds = (items, kind) => {
     const seen = new Set();
     for (const it of items) {
@@ -56,6 +102,25 @@ export function validatePlan(plan) {
   const goalIds = checkIds(goals, 'goal');
   const stepIds = checkIds(steps, 'step');
 
+  // the fields both kinds share: words where words go, lists of names where lists go
+  /**
+   * @param {Record<string, unknown>} it
+   * @param {'goal' | 'step'} kind
+   * @param {string[]} wordFields
+   * @param {string[]} listFields
+   */
+  const checkFields = (it, kind, wordFields, listFields) => {
+    for (const k of wordFields) if (it[k] !== undefined && typeof it[k] !== 'string') problems.push(`${noun(kind)} ${it.id}: "${k}" must be words`);
+    for (const k of listFields) {
+      const v = it[k];
+      if (v !== undefined && (!Array.isArray(v) || v.some((t) => typeof t !== 'string'))) {
+        problems.push(`${noun(kind)} ${it.id}: "${k}" must be a list of ${k === 'repos' ? 'repository names' : 'file or folder names'}`);
+      }
+    }
+  };
+  for (const g of goals) if (isObj(g) && typeof g.id === 'string') checkFields(g, 'goal', ['title', 'summary'], ['touches']);
+  for (const s of steps) if (isObj(s) && typeof s.id === 'string') checkFields(s, 'step', ['title'], ['repos']);
+
   for (const s of steps) {
     if (!s || typeof s.id !== 'string') continue;
     if (!goalIds.has(s.goal)) problems.push(`Step ${s.id} belongs to goal ${s.goal}, which does not exist`);
@@ -65,6 +130,10 @@ export function validatePlan(plan) {
     }
     if (s.touches !== undefined) {
       if (!Array.isArray(s.touches) || s.touches.some((t) => typeof t !== 'string')) problems.push(`Step ${s.id}: "touches" must be a list of file or folder names`);
+    }
+    if (s.prs !== undefined) {
+      const ok = Array.isArray(s.prs) && s.prs.every((p) => isObj(p) && typeof p.repo === 'string' && REPO_RE.test(p.repo) && Number.isInteger(p.number) && p.number > 0);
+      if (!ok) problems.push(`Step ${s.id}: "prs" must be a list of pull requests, each { "repo": "owner/name", "number": 12 }`);
     }
     if (s.history !== undefined) {
       if (!isObj(s.history)) problems.push(`Step ${s.id}: the history must be a set of dates and statuses`);
@@ -81,15 +150,33 @@ export function validatePlan(plan) {
   }
   for (const r of rulings) {
     if (!r || typeof r.by !== 'string' || !r.by.trim()) problems.push(`Ruling ${r && r.id} does not say who decided it`);
+    else if (r.byPrincipal !== undefined && !isPrincipal(r.byPrincipal)) problems.push(`Ruling ${r.id}: "byPrincipal" is not a person or the server`);
   }
   return problems;
 }
 
+/**
+ * A principal as a ruling stores it: { kind: 'person', personId, name } or { kind: 'server' }.
+ * @param {unknown} p
+ * @returns {boolean}
+ */
+const isPrincipal = (p) => isObj(p) && (p.kind === 'server' || (p.kind === 'person' && typeof p.personId === 'string' && !!p.personId && typeof p.name === 'string'));
+
+/**
+ * today(timeZone, now) -> the date in the time zone, YYYY-MM-DD.
+ * @param {string | undefined} timeZone
+ * @param {Date} [now]
+ * @returns {string}
+ */
 export function today(timeZone, now = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
 }
 
-// The latest history entry; since is the first date of the unbroken run of the same status ending there.
+/**
+ * The latest history entry; since is the first date of the unbroken run of the same status ending there.
+ * @param {Step | null | undefined} step
+ * @returns {{ status: string, note: string, since: string | null }}
+ */
 export function statusOf(step) {
   const hist = (step && step.history) || {};
   const dates = Object.keys(hist).sort();
@@ -101,7 +188,13 @@ export function statusOf(step) {
   return { status: last.status, note: last.note, since };
 }
 
+/**
+ * progress(plan) -> each goal's steps done and in all.
+ * @param {Partial<Plan>} plan
+ * @returns {Record<string, Progress>}
+ */
 export function progress(plan) {
+  /** @type {Record<string, Progress>} */
   const out = {};
   for (const g of plan.goals || []) out[g.id] = { done: 0, total: 0 };
   for (const s of plan.steps || []) {
@@ -113,7 +206,13 @@ export function progress(plan) {
   return out;
 }
 
-// A proposed block never carries its own who decided: by and at are dropped, then set from the trusted stamp.
+/**
+ * A proposed block never carries its own who decided: by and at are dropped, then set from the trusted stamp.
+ * @template {GoalValue | StepValue | undefined} V
+ * @param {V} value
+ * @param {{ by?: string, at?: string }} [who]
+ * @returns {V}
+ */
 const stamp = (value, { by, at } = {}) => {
   if (!isObj(value) || !isObj(value.block)) return value;
   const { by: _by, at: _at, ...rest } = value.block;
@@ -121,29 +220,49 @@ const stamp = (value, { by, at } = {}) => {
   return { ...value, block };
 };
 
-// Pure: returns a new plan and the problems found. A change that has a problem is skipped.
+/**
+ * Pure: returns a new plan and the problems found. A change that has a problem is skipped. The changes come from
+ * a proposal, so each is checked before it is used.
+ * @param {Plan} plan
+ * @param {Change[] | undefined} changes
+ * @param {{ by?: string, at?: string }} [who]
+ * @returns {{ plan: Plan, problems: string[] }}
+ */
 export function applyChanges(plan, changes, { by, at } = {}) {
   const next = structuredClone(plan);
+  /** @type {string[]} */
   const problems = [];
   for (const c of changes || []) {
-    const list = next[KINDS[c && c.kind]];
+    const key = c && Object.hasOwn(KINDS, c.kind) ? KINDS[c.kind] : null;
+    // goals and steps alike: an item of either kind goes into the list of its kind
+    const list = key ? /** @type {Array<Goal | Step>} */ (next[key]) : null;
     if (!list || !['add', 'update', 'remove'].includes(c.op) || typeof c.id !== 'string') {
       problems.push(`The change "${c && c.op} ${c && c.kind} ${c && c.id}" is not one the plan understands`);
       continue;
     }
     const label = `${noun(c.kind)} ${c.id}`;
     const at0 = list.findIndex((x) => x.id === c.id);
-    const value = stamp(c.value, { by, at });
+    if (c.op !== 'remove' && c.value !== undefined && c.value !== null && !isObj(c.value)) { problems.push(`${label}: the value must be a set of fields`); continue; }
+    // block: null clears a block: the key goes, and nothing is stamped
+    const clear = isObj(c.value) && c.value.block === null;
+    const stamped = stamp(c.value, { by, at });
+    /** @type {Record<string, unknown>} */
+    const value = {};
+    // the change's own id is the item's id: an id inside the value is not taken
+    for (const [k, v] of Object.entries(stamped || {})) if (k !== 'id' && !(k === 'block' && clear)) value[k] = v;
     if (c.op === 'add') {
       if (at0 >= 0) { problems.push(`${label} already exists`); continue; }
-      if (value && value.history !== undefined && c.kind === 'goal') { problems.push(`${label}: a goal has no status history`); continue; }
-      const item = { id: c.id, ...(value || {}) };
-      if (c.kind === 'step' && item.history === undefined) item.history = {};
+      if (value.history !== undefined && c.kind === 'goal') { problems.push(`${label}: a goal has no status history`); continue; }
+      const item = /** @type {Goal | Step} */ ({ id: c.id, ...value });
+      if (c.kind === 'step' && /** @type {Step} */ (item).history === undefined) /** @type {Step} */ (item).history = {};
       list.push(item);
     } else if (c.op === 'update') {
       if (at0 < 0) { problems.push(`${label} does not exist`); continue; }
-      if (value && value.history !== undefined) { problems.push(`${label}: the status history cannot be changed here; change the status through its own action`); continue; }
-      list[at0] = { ...list[at0], ...(value || {}), id: c.id };
+      if (value.history !== undefined) { problems.push(`${label}: the status history cannot be changed here; change the status through its own action`); continue; }
+      /** @type {Goal | Step} */
+      const item = { ...list[at0], ...value, id: c.id };
+      if (clear) delete item.block;
+      list[at0] = item;
     } else {
       if (at0 < 0) { problems.push(`${label} does not exist`); continue; }
       list.splice(at0, 1);
@@ -152,18 +271,27 @@ export function applyChanges(plan, changes, { by, at } = {}) {
   return { plan: next, problems };
 }
 
+/**
+ * diffPlans(before, after) -> the goals and steps added, changed (with the fields) and removed.
+ * @param {Partial<Plan> | null | undefined} before
+ * @param {Partial<Plan> | null | undefined} after
+ * @returns {Diff}
+ */
 export function diffPlans(before, after) {
+  /** @type {Diff} */
   const out = { added: [], changed: [], removed: [] };
-  for (const kind of ['goal', 'step']) {
+  for (const kind of /** @type {const} */ (['goal', 'step'])) {
+    /** @type {Map<string, Record<string, unknown>>} */
     const a = new Map(((before && before[KINDS[kind]]) || []).map((x) => [x.id, x]));
+    /** @type {Map<string, Record<string, unknown>>} */
     const b = new Map(((after && after[KINDS[kind]]) || []).map((x) => [x.id, x]));
     for (const [id, item] of b) {
-      if (!a.has(id)) { out.added.push({ kind, id, title: item.title }); continue; }
       const old = a.get(id);
+      if (!old) { out.added.push({ kind, id, title: /** @type {string | undefined} */ (item.title) }); continue; }
       const fields = [...new Set([...Object.keys(old), ...Object.keys(item)])].filter((k) => JSON.stringify(old[k]) !== JSON.stringify(item[k]));
       if (fields.length) out.changed.push({ kind, id, fields });
     }
-    for (const [id, item] of a) if (!b.has(id)) out.removed.push({ kind, id, title: item.title });
+    for (const [id, item] of a) if (!b.has(id)) out.removed.push({ kind, id, title: /** @type {string | undefined} */ (item.title) });
   }
   return out;
 }

@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hub</title>
+<style>
+  :root { --bg: #0f0f0f; --surface: #191919; --line: #2a2a2a; --text: #ececec; --dim: #a8a8a8; --accent: #8ab4ff; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body { font-family: "Atkinson Hyperlegible Next", system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 17px; line-height: 1.5; letter-spacing: 0; }
+  header { display: flex; align-items: baseline; justify-content: space-between; padding: 16px 24px; border-bottom: 1px solid var(--line); }
+  h1 { margin: 0; font-size: 24px; font-weight: 700; }
+  main { padding: 24px; max-width: 1400px; }
+  #status { color: var(--dim); margin: 0 0 16px; }
+  #projects { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .row { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(240px, 3fr) auto auto auto; gap: 24px; align-items: baseline; padding: 14px 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+  .name { font-weight: 700; color: var(--accent); text-decoration: none; }
+  .name:hover, .name:focus-visible { text-decoration: underline; }
+  .name:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .dir { color: var(--dim); overflow-wrap: anywhere; font-size: 15px; }
+  .waiting, .session { white-space: nowrap; }
+  .waiting.some { font-weight: 700; }
+  .session { color: var(--dim); }
+  .open { color: var(--accent); }
+  button, select, input { font: inherit; font-size: 17px; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; }
+  button { cursor: pointer; }
+  button:disabled { color: var(--dim); cursor: default; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #new { margin: 0 0 24px; padding: 16px 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; max-width: 760px; }
+  #new h2 { margin: 0 0 8px; font-size: 19px; }
+  #new p { margin: 0 0 12px; }
+  #new label { display: block; margin: 12px 0 4px; }
+  #new input { width: 100%; background: var(--bg); }
+  #new select { background: var(--bg); min-width: 50%; }
+  .actions { display: flex; gap: 12px; align-items: baseline; margin-top: 16px; flex-wrap: wrap; }
+  .why, .note { color: var(--dim); }
+  .problem { color: var(--text); font-weight: 700; }
+</style>
+</head>
+<body>
+<header><h1>Hub</h1><button id="new-open" type="button" aria-expanded="false" aria-controls="new">New project</button></header>
+<main>
+  <section id="new" hidden aria-labelledby="new-title">
+    <h2 id="new-title">New project</h2>
+    <p>Choose the project's folder. It can hold code already, or be empty: then the project starts as a blueprint, planned from a conversation.</p>
+    <label for="new-folder">A folder in <span id="new-root">the projects folder</span></label>
+    <select id="new-folder"><option value="">Choose a folder</option></select>
+    <label for="new-path">Or type its path (inside the projects folder)</label>
+    <input id="new-path" type="text" autocomplete="off" spellcheck="false">
+    <div class="actions">
+      <button id="new-make" type="button" disabled>Make the project</button>
+      <button id="new-cancel" type="button">Cancel</button>
+      <span id="new-why" class="why">Choose a folder or type its path.</span>
+    </div>
+    <p id="new-problem" class="problem" hidden></p>
+    <p class="note">Claude Code stays off for a new project until you turn it on in the project's page. Turning it on lets Claude Code read and change the project's files, asking you first as its own settings say.</p>
+  </section>
+  <p id="status">Loading the projects...</p>
+  <ul id="projects" aria-label="Projects"></ul>
+</main>
+<script>
+(() => {
+  const HUB = window.FLOORPLAN_HUB;
+  const list = document.getElementById('projects');
+  const status = document.getElementById('status');
+  const SESSION = { running: 'Session running', stopped: 'Session stopped', terminal: 'Session in a terminal', off: 'Claude Code off' };
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  const $ = (id) => document.getElementById(id);
+
+  function row(p) {
+    const li = el('li', 'row');
+    const href = '/p/' + encodeURIComponent(p.name) + '/';
+    const name = el('a', 'name', p.name);
+    name.href = href;
+    const waiting = p.waiting > 0 ? p.waiting + ' waiting' : 'Nothing waiting';
+    const session = SESSION[p.session] || p.session;
+    const open = el('a', 'open', 'Open');
+    open.href = href;
+    open.setAttribute('aria-label', 'Open ' + p.name);
+    li.append(name, el('span', 'dir', p.root || ''), el('span', 'waiting' + (p.waiting > 0 ? ' some' : ''), waiting), el('span', 'session', p.map ? session : session + ', no map yet'), open);
+    return li;
+  }
+
+  // ---------- a new project ----------
+  const box = $('new'), opener = $('new-open'), folder = $('new-folder'), typed = $('new-path'), make = $('new-make'), why = $('new-why'), problem = $('new-problem');
+  let busy = false;
+  const chosen = () => typed.value.trim() || folder.value;
+  function refreshMake() {
+    const reason = busy ? 'Making the project...' : chosen() ? '' : 'Choose a folder or type its path.';
+    make.disabled = !!reason;
+    why.textContent = reason;
+  }
+  function say(words) { problem.textContent = words; problem.hidden = !words; }
+
+  async function showNew(on) {
+    box.hidden = !on;
+    opener.setAttribute('aria-expanded', String(on));
+    if (!on) return;
+    say('');
+    try {
+      const r = await fetch('/hub/api/folders', { headers: { 'x-hub-token': HUB.token } });
+      if (!r.ok) throw new Error(String(r.status));
+      const { root, folders, error } = await r.json();
+      if (error) say(error);
+      $('new-root').textContent = root || 'the projects folder';
+      const first = el('option', '', folders.length ? 'Choose a folder' : 'No folders there yet');
+      first.value = '';
+      folder.replaceChildren(first, ...folders.map((f) => { const o = el('option', '', f); o.value = root + '/' + f; return o; }));
+    } catch {
+      say('The hub did not list the folders. You can still type a path.');
+    }
+    refreshMake();
+  }
+
+  async function makeProject() {
+    const dir = chosen();
+    if (!dir || busy) return;
+    busy = true; say(''); refreshMake();
+    try {
+      const r = await fetch('/hub/api/projects', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-hub-token': HUB.token, 'x-hub-page': HUB.pageKey },
+        body: JSON.stringify({ dir }),
+      });
+      const answer = await r.json().catch(() => ({}));
+      if (!r.ok || !answer.ok) throw new Error(answer.error || 'The hub could not make the project.');
+      location.href = '/p/' + encodeURIComponent(answer.name) + '/';
+    } catch (e) {
+      say(e.message === 'Failed to fetch' ? 'The hub did not answer. It may have stopped.' : e.message);
+    } finally {
+      busy = false; refreshMake();
+    }
+  }
+
+  opener.addEventListener('click', () => showNew(box.hidden));
+  $('new-cancel').addEventListener('click', () => showNew(false));
+  folder.addEventListener('change', refreshMake);
+  typed.addEventListener('input', refreshMake);
+  make.addEventListener('click', makeProject);
+
+  // the rows are drawn again only when the list changed, so a poll never takes the keyboard's place away
+  let shown = null;
+  async function load() {
+    try {
+      const r = await fetch('/hub/api/projects', { headers: { 'x-hub-token': HUB.token } });
+      if (!r.ok) throw new Error(String(r.status));
+      const projects = await r.json();
+      const key = JSON.stringify(projects);
+      if (key !== shown) { shown = key; list.replaceChildren(...projects.map(row)); }
+      status.textContent = projects.length ? '' : 'No projects yet.';
+      status.hidden = !!projects.length;
+    } catch {
+      status.hidden = false;
+      status.textContent = 'The hub did not answer. It may have stopped; start it again and reload this page.';
+    }
+  }
+
+  load();
+  setInterval(() => { if (!document.hidden) load(); }, 15000);
+})();
+</script>
+</body>
+</html>

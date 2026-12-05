@@ -25,6 +25,10 @@ Claude or Codex reads your codebase and draws an interactive map of it. Every pa
 </div>
 
 
+## This fork
+
+This is a public fork of haydenschmitty/floorplan. It adds the hub, one local page for every project's map, plan, pull requests, documents and Claude Code chat. See [docs/hub.md](docs/hub.md). The rest of this page is the upstream project's, unchanged.
+
 ## Why Floorplan?
 
 You built an app, probably with a lot of help from AI, and it works. But ask "what happens when someone checks out?" or "what breaks if I change this?" and the honest answer is *no idea*.
@@ -116,7 +120,7 @@ Plus guided **flows** you can request in plain words, a one-minute **Start here*
 
 ### Also: blueprints, for apps you haven't built yet
 
-Floorplan is made for mapping code you already have. It can also start from a PRD, a spec or a description of something you want to build, and draw a **blueprint**: the same kind of map, showing every part, file, endpoint and screen you'd need and how they'd fit together. Cards are dashed to show it's a plan. Instead of a Health check you get a review of what the plan still leaves open, each part has a ready request to build it, and you can reshape the plan from the map ("also plan out refunds"). Once the code exists, the blueprint becomes a map of the real thing. See [Plan something you haven't built yet](docs/getting-started.md#plan-something-you-havent-built-yet).
+Floorplan is made for mapping code you already have. It can also start from a PRD, a spec or a description of something you want to build, and draw a **blueprint**: the same kind of map, showing every part, file, endpoint and screen you'd need and how they'd fit together. Cards are dashed to show it's a plan. Instead of a Health check you get a review of what the plan still leaves open, each part has a ready request to build it, and you can reshape the plan by asking your agent session ("also plan out refunds"). Once the code exists, the blueprint becomes a map of the real thing. See [Plan something you haven't built yet](docs/getting-started.md#plan-something-you-havent-built-yet).
 
 ## See it in action
 
@@ -209,7 +213,7 @@ You get a [blueprint](#also-blueprints-for-apps-you-havent-built-yet) of the pla
 - "Fix the important issues from the floorplan's Health check"
 - "Add a flow showing how a new user signs up"
 - "Rewrite the floorplan for developers"
-| "Export the floorplan so I can send it to the team" | |
+- "Export the floorplan so I can send it to the team"
 
 ## How it works
 
@@ -297,7 +301,7 @@ Yes. It's the same plugin, the same map and the same Health check. Each app runs
 <details>
 <summary><b>Can I use it before I've written any code?</b></summary>
 
-Yes, though mapping existing code is what it's mainly for. Share a PRD, a spec or a description of your app and ask for a floorplan, and you get a blueprint: a map of what you'd need to build, marked as a plan, with a review of the decisions still open. You can change it from the map, then switch to a map of the real code once it's built. See [Plan something you haven't built yet](docs/getting-started.md#plan-something-you-havent-built-yet).
+Yes, though mapping existing code is what it's mainly for. Share a PRD, a spec or a description of your app and ask for a floorplan, and you get a blueprint: a map of what you'd need to build, marked as a plan, with a review of the decisions still open. You can change it by asking your agent session, then switch to a map of the real code once it's built. See [Plan something you haven't built yet](docs/getting-started.md#plan-something-you-havent-built-yet).
 </details>
 
 <details>

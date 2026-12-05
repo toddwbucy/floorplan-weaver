@@ -4,9 +4,19 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repository is
 
-Floorplan is a Claude Code and Codex plugin. It has one skill (`skills/floorplan/`) that maps a codebase into a self-contained interactive `floorplan/index.html`. This checkout is a fork (`origin` is `toddwbucy/floorplan-weaver`) of `haydenschmitty/floorplan`. No `upstream` remote is configured. As of 2026-12-04, `main` is the upstream 0.11.0 release commit (`94f81b4`) and the fork has no commits of its own.
+Floorplan is a Claude Code and Codex plugin. It has one skill (`skills/floorplan/`) that maps a codebase into a self-contained interactive `floorplan/index.html`. This checkout is a fork (`origin` is `toddwbucy/floorplan-weaver`) of `haydenschmitty/floorplan`. No `upstream` remote is configured. It began at the upstream 0.11.0 release commit (`94f81b4`). The fork's own work is the hub (below), built on `feat/hub-*` branches that the owner merges to `main`.
 
 `docs/development.md` is the maintainer guide: the repo layout, a table of what each test file covers, how to extend the viewer, how to add an agent, and the release steps. Read it before you make a change that is more than local.
+
+## The hub
+
+`hub/` is this fork's own work: one local server for every project, with each project's map, plan, pull requests, documents and Claude Code chat on one page. It runs from a clone and is not part of the installed plugin. `docs/hub.md` is the guide for running it; `docs/development.md` has its types and tests.
+
+- `hub/server.mjs` the server and its API; `hub/propose.mjs` the terminal commands (`ask`, `status`, `show`); `hub/front.html` the front page; `hub/types.d.ts` every shape.
+- `hub/lib/` holds the record (`record.mjs`, `plan.mjs`, `state.mjs`), the computed strip and blockers, GitHub reads, documents, the map servers, and the chat and terminal (`chat.mjs`, `sessions.mjs`). `hub/lib/programs.mjs` fixes the programs it may start.
+- The page's hub code is `skills/floorplan/assets/ui/7*-hub*.js`.
+- Commands: `npm test`; `node hub/server.mjs [--port 4370] [--no-open]`; `node hub/propose.mjs show|ask|status`. `hub/floorplan-weaver-hub.service` is the systemd user unit.
+- Rules: listen on `127.0.0.1` only. Outside traffic is only Claude Code's own and read-only `gh`. The record lives outside every repository (`~/.local/state/floorplan-weaver/`), and rulings are never edited or removed. Only the page approves and types into the session. Claude Code is optional and enabled per project. Programs start with an argument array, never a shell. The design system governs the look. `docs/hub.md` is checked against the code by `tests/hub-docs.test.mjs`.
 
 ## Commands
 
@@ -45,7 +55,7 @@ The pieces that need several files read together to understand:
 
 ## Constraints that tests enforce
 
-- `tests/supply-chain.test.mjs` pins what the plugin is allowed to do. That covers no hooks, MCP or LSP servers, the exact manifest keys, no dependencies, one outbound request, a fixed list of programs it runs, no code loaded at run time, and the vendored ELK files unchanged. If you add a `child_process` call, a network call or a manifest key, this test fails. An intended change updates this test and `docs/is-it-safe.md` together.
+- `tests/supply-chain.test.mjs` pins what the plugin is allowed to do. That covers no hooks, MCP or LSP servers, the exact manifest keys, no dependencies, no outbound requests, a fixed list of programs it runs, no code loaded at run time, and the vendored ELK files unchanged. If you add a `child_process` call, a network call or a manifest key, this test fails. An intended change updates this test and `docs/is-it-safe.md` together.
 - `tests/release.test.mjs` requires one version in `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, the README badge, `CHANGELOG.md` and `CHECKSUMS.txt`. `CHECKSUMS.txt` is regenerated with `node tools/checksums.mjs` only as a release step, after the version bump.
 - Secrets are never stored or printed. Health records where a secret is and a masked hint. In tests, anything secret-looking is assembled at run time (see `FAKE_PASSWORD` in `tests/helpers.mjs`), so no real-looking key is committed.
 - `tests/plain-language.test.mjs` keeps the build's developer-word list in step with `references/writing-descriptions.md`.

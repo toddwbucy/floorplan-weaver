@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": false,
+    "strict": true,
+    "noEmit": true,
+    "module": "node16",
+    "moduleResolution": "node16",
+    "target": "es2022",
+    // One lib for both kinds of file: the server's .mjs and the page's ui/7*-hub*.js. So a DOM global used in
+    // server code (window, document, localStorage) is not caught by this check.
+    "lib": ["es2022", "dom"],
+    "types": ["node"],
+    "skipLibCheck": true
+  },
+  "include": ["**/*.mjs", "types.d.ts", "../skills/floorplan/assets/ui/7*-hub*.js"]
+}
