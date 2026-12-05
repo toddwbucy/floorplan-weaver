@@ -55,7 +55,7 @@ The pieces that need several files read together to understand:
 
 ## Constraints that tests enforce
 
-- `tests/supply-chain.test.mjs` pins what the plugin is allowed to do. That covers no hooks, MCP or LSP servers, the exact manifest keys, no dependencies, one outbound request, a fixed list of programs it runs, no code loaded at run time, and the vendored ELK files unchanged. If you add a `child_process` call, a network call or a manifest key, this test fails. An intended change updates this test and `docs/is-it-safe.md` together.
+- `tests/supply-chain.test.mjs` pins what the plugin is allowed to do. That covers no hooks, MCP or LSP servers, the exact manifest keys, no dependencies, no outbound requests, a fixed list of programs it runs, no code loaded at run time, and the vendored ELK files unchanged. If you add a `child_process` call, a network call or a manifest key, this test fails. An intended change updates this test and `docs/is-it-safe.md` together.
 - `tests/release.test.mjs` requires one version in `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, the README badge, `CHANGELOG.md` and `CHECKSUMS.txt`. `CHECKSUMS.txt` is regenerated with `node tools/checksums.mjs` only as a release step, after the version bump.
 - Secrets are never stored or printed. Health records where a secret is and a masked hint. In tests, anything secret-looking is assembled at run time (see `FAKE_PASSWORD` in `tests/helpers.mjs`), so no real-looking key is committed.
 - `tests/plain-language.test.mjs` keeps the build's developer-word list in step with `references/writing-descriptions.md`.

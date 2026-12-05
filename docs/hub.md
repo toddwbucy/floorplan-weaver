@@ -11,7 +11,7 @@ node hub/server.mjs            # serves http://127.0.0.1:4370/ and opens it in y
 node hub/server.mjs --port 4400 --no-open
 ```
 
-The hub listens on `127.0.0.1` only, so no other machine can reach it, and it answers only to its own name. The page it serves carries a token that its programs and the page use; nothing else can call it.
+The hub listens on `127.0.0.1` only, so no other machine can reach it, and it answers only to its own name. The page it serves carries a token that its programs and the page use. Approving, declining and talking to Claude Code also need a second value that only the page holds. Both are a guard against mistakes, not a lock: the hub has no sign-in, so any program running as you can load the page and read them.
 
 ### Every day, as a user service
 
@@ -45,7 +45,7 @@ If the project has a map (`floorplan/graph.json`, made as [Getting started](gett
 - **The map**, in the middle, with the project's goals as a row of cards above it.
 - **Goals**, with each goal's steps and their status: To do, In progress, In review, Waiting for approval, Done. A step that is held up shows a "Blocked" chip. Blocked is never a status you set.
 - **Approvals**: what waits for you, with Approve (and an optional note), Review on map and Decline. Each ruling records who decided it ("Decided by" the person named in `hub.json`) and when. Rulings are never edited or removed.
-- **The strip** under the map: pull requests and status changes as dots by day. Buttons choose 1 week, 2 weeks (the default) or 4 weeks ending today, and Custom takes a From day and a To day. A range is 1 to 182 days and ends today at the latest. The choice is remembered for each project. When a range goes back further than the hub has read, it reads GitHub once more, read-only.
+- **The strip** under the map: pull requests as bars by day, and rulings and reports as dots. Buttons choose 1 week, 2 weeks (the default) or 4 weeks ending today, and Custom takes a From day and a To day. A range is 1 to 182 days and ends today at the latest. The choice is remembered for each project. When a range goes back further than the hub has read, it reads GitHub once more, read-only.
 - **Details** for what you select, and **Document**.
 
 ### The Document column
@@ -60,7 +60,7 @@ Enabling it means you trust that folder: what Claude Code reads there goes to An
 
 ### The session column
 
-The column is a chat with the project's own Claude Code, which the hub runs without a terminal in its streaming mode. Replies appear as they are written. Each tool it uses is one short line, with any secret masked. Each permission question is a card that shows exactly what Allow approves, with Allow, Deny and Claude Code's own suggestions. Only the page can answer a card or type into the session; a terminal cannot. Stop ends the turn in progress. **Continue in a terminal** opens the same conversation in a terminal window (`claude --resume`), and the column waits until you finish there.
+The column is a chat with the project's own Claude Code, which the hub runs without a terminal in its streaming mode. Replies appear as they are written. Each tool it uses is one short line, with any secret masked. Each permission question is a card that shows exactly what Allow approves, with Allow, Deny and Claude Code's own suggestions. Only the page is meant to answer a card or type into the session, not a terminal (a guard against mistakes, as above). Stop ends the turn in progress. **Continue in a terminal** opens the same conversation in a terminal window (`claude --resume`), and the column waits until you finish there.
 
 ### Changing a plan from a terminal
 
@@ -72,7 +72,7 @@ node hub/propose.mjs ask --question "..." --recommendation "..." --changes-file 
 node hub/propose.mjs status <step id> "in work" --note "..."
 ```
 
-`show` prints the goals, steps and open approvals. `ask` puts a question in the Approvals column; it changes nothing until you approve it on the page. To clear a step's or goal's block, propose an update that sets `block` to `null`, for example `[{"op":"update","kind":"step","id":"s1","value":{"block":null}}]`. A question carries at most 200 changes. `status` logs a step's status (`not started`, `in work`, `in review`, `waiting on you` or `done`). The same requests go to `/hub/api/projects/<project>/questions` and `/hub/api/projects/<project>/status` with the hub's token. Approving, declining, undoing and enabling Claude Code (`approve`, `decline`, `undo`, `assistant`) also need the page's own key, which a terminal never has. The page reads `/hub/api/projects/<project>`, its `events` stream, `strip`, `history` and `documents`.
+`show` prints the goals, steps and open approvals. `ask` puts a question in the Approvals column; it changes nothing until you approve it on the page. To clear a step's or goal's block, propose an update that sets `block` to `null`, for example `[{"op":"update","kind":"step","id":"s1","value":{"block":null}}]`. A question carries at most 200 changes. `status` logs a step's status (`not started`, `in work`, `in review`, `waiting on you` or `done`). The same requests go to `/hub/api/projects/<project>/questions` and `/hub/api/projects/<project>/status` with the hub's token. Approving, declining, undoing and enabling Claude Code (`approve`, `decline`, `undo`, `assistant`) also need the page's own key, which the hub never writes to disk (a guard against mistakes, not a lock). The page reads `/hub/api/projects/<project>`, its `events` stream, `strip`, `history` and `documents`.
 
 ## Where the record lives
 
