@@ -9,7 +9,7 @@ import path from 'node:path';
 import { cleanup, REPO, importFile } from './helpers.mjs';
 import { withHub, loadUi } from './hub-helpers.mjs';
 
-const { indexDocuments, resolveDocument, parseDocument, splitHeader, openMarkdown, metaOf, TEXT_CAP } = await importFile(path.join(REPO, 'hub', 'lib', 'documents.mjs'));
+const { indexDocuments, resolveDocument, parseDocument, splitHeader, openMarkdown, metaOf, TEXT_CAP, readCounts } = await importFile(path.join(REPO, 'hub', 'lib', 'documents.mjs'));
 
 // text that would be markup if anything put it in as HTML
 const HOSTILE = '<img src=x onerror=alert(1)>';
@@ -174,6 +174,25 @@ test('with more reports than are listed, the newest by their own dates are kept,
     const docs = indexDocuments({ reportsDir: dir, root: null });
     assert.equal(docs.length, 500);
     assert.equal(docs[0].id, 'r:a.md', 'the report dated in its header is listed first');
+  } finally { cleanup(dir); }
+});
+
+test('a second look at more than 2000 unchanged reports reads none of them again', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-many-same-'));
+  try {
+    for (let i = 0; i < 2100; i++) fs.writeFileSync(path.join(dir, `2026-11-01-r${String(i).padStart(4, '0')}.md`), `# Report ${i}\n`);
+    const at0 = readCounts().parsed;
+    assert.equal(indexDocuments({ reportsDir: dir, root: null }).length, 500);
+    assert.equal(readCounts().parsed - at0, 2100, 'each report is read once the first time');
+    const at1 = readCounts().parsed;
+    const again = indexDocuments({ reportsDir: dir, root: null });
+    assert.equal(again.length, 500);
+    assert.equal(readCounts().parsed - at1, 0, 'nothing is read again');
+    fs.writeFileSync(path.join(dir, '2026-11-01-r0005.md'), '---\ndate: 2026-12-01\n---\n# Changed report\n');
+    const at2 = readCounts().parsed;
+    const third = indexDocuments({ reportsDir: dir, root: null });
+    assert.equal(readCounts().parsed - at2, 1, 'only the changed one is read');
+    assert.equal(third[0].title, 'Changed report');
   } finally { cleanup(dir); }
 });
 
