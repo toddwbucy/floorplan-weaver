@@ -12,7 +12,9 @@
 //   ask: <command>   asks to use Bash for the command (a can_use_tool request suggesting a rule), then says what it was told
 //   write: <file>    asks to use Write on the file, suggesting "accept edits for this session", then says what it was told
 //   use: <command>   uses Bash without asking (as when the person's settings allow it), then replies
-//   tool: <json>     asks to use { name, input, suggestions } (suggestions: the permission_suggestions it sends)
+//   tool: <json>     asks to use { name, input, suggestions } (suggestions: the permission_suggestions it sends);
+//                    display: the display_name it sends (else name); twice: a second input it then sends under
+//                    the same request id
 //   slow             streams a long reply slowly; an interrupt ends the turn
 //   slowdie          streams for a while, then exits with 3 in the middle of the turn
 //   dieearly         exits with 3 before it says it has started (no system:init)
@@ -92,14 +94,15 @@ async function reply(text, { pieces = 3, gap = 20, check = () => false } = {}) {
 }
 
 // asks to use a tool and waits for the hub's answer
-async function ask(name, input, description, suggestions) {
+async function ask(name, input, description, suggestions, { display = name, twice = null } = {}) {
   const mid = 'msg_' + crypto.randomBytes(8).toString('hex');
   const tid = 'toolu_' + crypto.randomBytes(8).toString('hex');
   assistant(mid, { type: 'tool_use', id: tid, name, input, caller: { type: 'direct' } });
   out({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed' }, uuid: uuid(), session_id: sessionId });
   const rid = uuid();
   const answer = new Promise((resolve) => waiting.set(rid, resolve));
-  out({ type: 'control_request', request_id: rid, request: { subtype: 'can_use_tool', tool_name: name, display_name: name, input, description, permission_suggestions: suggestions, tool_use_id: tid } });
+  out({ type: 'control_request', request_id: rid, request: { subtype: 'can_use_tool', tool_name: name, display_name: display, input, description, permission_suggestions: suggestions, tool_use_id: tid } });
+  if (twice) out({ type: 'control_request', request_id: rid, request: { subtype: 'can_use_tool', tool_name: name, display_name: display, input: twice, description, permission_suggestions: suggestions, tool_use_id: tid } });
   const r = await answer;
   const said = r.behavior === 'allow' ? 'done' : r.message;
   const u = uuid();
@@ -133,7 +136,7 @@ async function handle(text) {
   }
   if ((m = /^tool: (.*)$/s.exec(text))) {
     const t = JSON.parse(m[1]);
-    const r = await ask(t.name, t.input, t.description || t.name, t.suggestions || []);
+    const r = await ask(t.name, t.input, t.description || t.name, t.suggestions || [], { display: t.display || t.name, twice: t.twice || null });
     result(await reply(r.behavior === 'allow' ? 'Done.' : `Not done: ${r.message}`));
     return;
   }
@@ -182,7 +185,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   } else if (msg.type === 'control_response' && msg.response && waiting.has(msg.response.request_id)) {
     const resolve = waiting.get(msg.response.request_id);
     waiting.delete(msg.response.request_id);
-    resolve(msg.response.response || {});
+    // an error answer (the hub refused the request) counts as a deny with the hub's words
+    resolve(msg.response.subtype === 'error' ? { behavior: 'deny', message: String(msg.response.error) } : (msg.response.response || {}));
   } else if (msg.type === 'user') {
     const content = msg.message && msg.message.content;
     const text = typeof content === 'string' ? content : '';

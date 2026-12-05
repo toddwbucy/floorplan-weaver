@@ -20,6 +20,8 @@ const SERVE = path.join(CLONE, 'skills', 'floorplan', 'assets', 'serve.mjs');
 const FIRST_PORT = 4400;
 const LAST_PORT = 4599;
 const START_WAIT = 20000;
+/** Sent as a header with every HTML page the hub serves, the map page included: only the hub may frame it. */
+export const FRAME_POLICY = "frame-ancestors 'self'";
 
 // name -> { child, ready: Promise<{ port, token }>, port }
 /** @type {Map<string, MapEntry>} */
@@ -199,6 +201,11 @@ export async function forward(req, res, name, subpath, env = process.env) {
   const up = http.request({ host: '127.0.0.1', port, method: req.method, path: subpath + u.search, headers }, (answer) => {
     const out = { ...answer.headers };
     for (const h of HOP) delete out[h];
+    // an HTML page from the map server (the map, an export) may be framed by the hub only
+    if (/^text\/html/i.test(String(out['content-type'] || ''))) {
+      const have = typeof out['content-security-policy'] === 'string' ? out['content-security-policy'] : '';
+      if (!/frame-ancestors/i.test(have)) out['content-security-policy'] = have ? `${have}; ${FRAME_POLICY}` : FRAME_POLICY;
+    }
     res.writeHead(answer.statusCode || 502, out);
     answer.pipe(res);
   });

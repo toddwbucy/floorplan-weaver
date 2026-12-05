@@ -22,7 +22,7 @@ import { statusOf, STATUS_WORDS, today as dateIn } from './lib/plan.mjs';
 import { loadMap } from './lib/maplookup.mjs';
 import { computeProject, pullRequests, prsByStep, stripRange, rangeProblem, addDays, STRIP_MAX_DAYS } from './lib/computed.mjs';
 import { fetchPrs, repoNames, stopGh, DEFAULT_LIMIT, MAX_LIMIT } from './lib/github.mjs';
-import { configureMaps, forward, hasMap, graphFile, stopAll, stopAllNow } from './lib/maps.mjs';
+import { configureMaps, forward, hasMap, graphFile, stopAll, stopAllNow, FRAME_POLICY } from './lib/maps.mjs';
 import { newProject, listFolders } from './lib/projects.mjs';
 import { openChat, chatFor, stopAllChats, stopAllChatsNow } from './lib/chat.mjs';
 import { findTranscript, follow, before } from './lib/transcript.mjs';
@@ -698,7 +698,9 @@ const text = (res, status, words) => { res.writeHead(status, { 'Content-Type': '
  * @param {string} html
  * @returns {void}
  */
-const page = (res, html) => { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(html); };
+// the page's own policy is a <meta> tag, where browsers ignore frame-ancestors: sent as a header too, so no other
+// site can show the hub in a frame and line its own buttons up over Allow or Approve
+const page = (res, html) => { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': FRAME_POLICY }); res.end(html); };
 /** @param {string} name */
 const noProject = (name) => `There is no project named "${name}".`;
 

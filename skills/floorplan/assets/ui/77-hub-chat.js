@@ -97,12 +97,13 @@
     .hub-q .hub-mk { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 11px; border-radius: 999px; font-family: var(--mono); font-size: 14px; white-space: nowrap; background: var(--raise); color: var(--text-2); border: 1px solid var(--hair-2); box-sizing: border-box; }
     .hub-q .hub-mk.hub-hold { background: var(--warn-bg); color: var(--warn-text); border-color: transparent; }
     .hub-q .hub-mk.hub-hold::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
-    .hub-q .hub-q-subject { margin: 0; font-family: var(--mono); font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; background: var(--surface); border: 1px solid var(--hair); border-radius: var(--r-ctl); padding: 8px 12px; }
+    .hub-q .hub-q-subject { unicode-bidi: isolate; margin: 0; font-family: var(--mono); font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; background: var(--surface); border: 1px solid var(--hair); border-radius: var(--r-ctl); padding: 8px 12px; }
     .hub-q .hub-what { margin: 0; font-size: 16px; color: var(--text-2); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
     .hub-q .hub-q-cap { margin: 0; font-size: 15px; color: var(--text-2); }
+    .hub-q .hub-q-long { color: var(--warn-text); font-family: var(--sans, inherit); }
     .hub-q [hidden], .hub-tool[hidden] { display: none; }
     .hub-q .hub-q-block { margin: 0; font-family: var(--mono); font-size: 15px; line-height: 1.5; background: var(--surface); border: 1px solid var(--hair); border-radius: var(--r-ctl); padding: 8px 12px; max-height: 60vh; overflow: auto; }
-    .hub-q .hub-q-line { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.5em; }
+    .hub-q .hub-q-line { unicode-bidi: isolate; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.5em; }
     .hub-q .hub-q-line.hub-del { color: var(--err-text); background: var(--fail-bg, transparent); }
     .hub-q .hub-q-line.hub-add { color: var(--ok-text); background: var(--ok-bg); }
     .hub-q .hub-q-line.hub-note { color: var(--text-2); font-family: var(--sans, inherit); }
@@ -557,6 +558,16 @@
     addLive({ key: entry.id, kind: 'entry', entry, el: entryEl(entry) });
   }
 
+  // Every word on a permission card is shown as it really is: a character that is invisible, or that reorders the
+  // text around it (a right-to-left override), shows as a [U+202E] marker, so the card cannot read differently from
+  // what Allow sends. Allow sends the input the hub holds, never these words.
+  /** @param {unknown} v */
+  const plainly = (v) => SC.revealHidden(v);
+  // Claude Code's own question and plan tools want their answer inside the input, which Allow sends unchanged
+  const ANSWER_BY_REASON = ['AskUserQuestion', 'ExitPlanMode'];
+  // a line longer than this says how long it is, so text pushed out of view by padding is not missed
+  const LONG_LINE = 2000;
+
   // a permission question: a card in the chat, in the Approvals card's style
   /** @param {ChatQuestion} q */
   function questionCard(q) {
@@ -566,7 +577,10 @@
     card.dataset.request = q.requestId;
     const top = make('div', 'hub-q-row');
     top.append(make('span', 'hub-mk', 'permission'), make('span', 'hub-mk hub-hold', 'waiting on you'));
-    card.append(top, make('h3', '', `Claude Code asks to use ${String(q.tool || 'a tool')}`));
+    const shownName = String(q.tool || 'a tool');
+    const ownName = typeof q.toolName === 'string' && q.toolName && q.toolName !== shownName ? q.toolName : '';
+    card.append(top, make('h3', '', plainly(`Claude Code asks to use ${shownName}${ownName ? ` (its tool name is ${ownName})` : ''}`)));
+    if (ANSWER_BY_REASON.includes(String(q.toolName || q.tool))) card.append(make('p', 'hub-what', 'Answer this one with Deny and type your answer as the reason.'));
     card.append(...requestParts(q));
     const label = make('label', '', 'Reason, if you deny it (Claude Code reads it)');
     const reason = make('input');
@@ -589,7 +603,7 @@
     };
     btns.push(button('Allow', 'primary', () => answer({ behavior: 'allow' })));
     for (const s of Array.isArray(q.suggestions) ? q.suggestions : []) {
-      if (s && typeof s.id === 'string') btns.push(button(String(s.label || 'Allow, as Claude Code suggests'), 'soft', () => answer({ behavior: 'allow', suggestion: s.id })));
+      if (s && typeof s.id === 'string') btns.push(button(plainly(s.label || 'Allow, as Claude Code suggests'), 'soft', () => answer({ behavior: 'allow', suggestion: s.id })));
     }
     btns.push(button('Deny', 'soft', () => answer({ behavior: 'deny', ...(reason.value.trim() ? { message: reason.value.trim() } : {}) })));
     acts.append(...btns);
@@ -622,13 +636,19 @@
     const lines = String(text).split('\n');
     const block = make('div', 'hub-q-block');
     /** @param {string} l */
-    const lineEl = (l) => {
-      if (kind !== 'diff') return make('div', 'hub-q-line', l);
-      if (l.startsWith('@ ')) return make('div', 'hub-q-line hub-note', l.slice(2));
-      return make('div', 'hub-q-line' + (l.startsWith('- ') ? ' hub-del' : l.startsWith('+ ') ? ' hub-add' : ''), l);
+    const one = (l) => {
+      if (kind !== 'diff') return make('div', 'hub-q-line', plainly(l));
+      if (l.startsWith('@ ')) return make('div', 'hub-q-line hub-note', plainly(l.slice(2)));
+      return make('div', 'hub-q-line' + (l.startsWith('- ') ? ' hub-del' : l.startsWith('+ ') ? ' hub-add' : ''), plainly(l));
     };
+    /**
+     * @param {string} l
+     * @param {number} i
+     * @returns {HTMLElement[]}
+     */
+    const lineEls = (l, i) => (l.length > LONG_LINE ? [make('div', 'hub-q-line hub-q-long', `Line ${i + 1} is ${l.length} characters long.`), one(l)] : [one(l)]);
     /** @param {number} n */
-    const fill = (n) => block.replaceChildren(...lines.slice(0, n).map(lineEl));
+    const fill = (n) => block.replaceChildren(...lines.slice(0, n).flatMap(lineEls));
     /** @type {HTMLElement[]} */
     const out = [make('p', 'hub-q-cap', caption), block];
     if (lines.length > FOLD_OVER) {
@@ -654,11 +674,11 @@
     /** @type {HTMLElement[]} */
     const out = [];
     if (typeof q.subject === 'string' && q.subject) {
-      out.push(make('p', 'hub-q-cap', SUBJECT_CAP[String(q.subjectKey)] || `The subject (${String(q.subjectKey || '')})`), make('p', 'hub-q-subject', q.subject));
+      out.push(make('p', 'hub-q-cap', plainly(SUBJECT_CAP[String(q.subjectKey)] || `The subject (${String(q.subjectKey || '')})`)), make('p', 'hub-q-subject', plainly(q.subject)));
     }
-    if (typeof q.description === 'string' && q.description && q.description !== q.said) out.push(make('p', 'hub-what', q.description));
+    if (typeof q.description === 'string' && q.description && q.description !== q.said) out.push(make('p', 'hub-what', plainly(q.description)));
     if (typeof q.said === 'string') out.push(...textBlock('What it says it does (description)', q.said, 'text'));
-    if (q.detail && typeof q.detail.text === 'string') out.push(...textBlock(DETAIL_CAP[q.detail.field] || `What it sends (${String(q.detail.field || '')})`, q.detail.text, q.detail.kind));
+    if (q.detail && typeof q.detail.text === 'string') out.push(...textBlock(plainly(DETAIL_CAP[q.detail.field] || `What it sends (${String(q.detail.field || '')})`), q.detail.text, q.detail.kind));
     if (typeof q.other === 'string') out.push(...textBlock('Other settings', q.other, 'json'));
     return out;
   }
@@ -674,7 +694,7 @@
       const q = item.question;
       const lines = q.detail && typeof q.detail.text === 'string' ? q.detail.text.split('\n') : [''];
       const what = q.subject || (lines[0] + (lines.length > 1 ? ` (and ${lines.length - 1} more lines)` : ''));
-      addLive({ key: 'a:' + e.requestId, kind: 'note', el: make('div', 'hub-tool', `Denied: ${q.tool}${what ? ' ' + what : ''}`) });
+      addLive({ key: 'a:' + e.requestId, kind: 'note', el: make('div', 'hub-tool', plainly(`Denied: ${q.tool}${what ? ' ' + what : ''}`)) });
     }
   }
   // a reply being written stops being written when the turn ends, or Claude Code stops: what it wrote stays

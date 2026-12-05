@@ -155,6 +155,17 @@ test('a project with no map gets a page that says so; unknown projects are not f
   }, { projects: projects() });
 });
 
+test('no page the hub sends can be framed by another site (frame-ancestors as a header)', async () => {
+  await withHub(async (hub) => {
+    for (const p of ['/', '/p/shop/', '/p/blank/']) {
+      const r = await fetch(hub.url + p);
+      assert.equal(r.status, 200, p);
+      assert.match(r.headers.get('content-type'), /text\/html/, p);
+      assert.match(r.headers.get('content-security-policy') || '', /frame-ancestors 'self'/, p);
+    }
+  }, { projects: projects() });
+});
+
 test('requests under any other host name are refused (DNS rebinding)', async () => {
   await withHub(async (hub) => {
     const port = new URL(hub.url).port;

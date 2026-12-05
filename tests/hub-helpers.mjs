@@ -139,6 +139,13 @@ export function assertFakePrograms(given, dir) {
 
 // ---------- the page's add-ons in a stub page ----------
 
+// the viewer's own revealHidden (viewer.html), read from it so the stub page marks exactly what the page marks
+const VIEWER = fs.readFileSync(path.join(SKILL, 'assets', 'viewer.html'), 'utf8');
+const INVISIBLE_SRC = /^const INVISIBLE = (\/.*\/g);$/m.exec(VIEWER);
+if (!INVISIBLE_SRC) throw new Error('viewer.html has no INVISIBLE pattern for revealHidden');
+const INVISIBLE = new RegExp(INVISIBLE_SRC[1].slice(1, -2), 'g');
+const revealHidden = (s) => String(s ?? '').replace(INVISIBLE, (c) => `[U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}]`);
+
 /** An element stub: enough for add-ons that build their own markup and listen for events. */
 export function element(tag) {
   const classes = new Set();
@@ -203,7 +210,7 @@ export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetc
     addPanelSection: () => {}, addHeaderButton: () => element('button'),
     setStageBox: () => {}, movePanel: () => {}, cardRect: () => null, markCards: () => {},
     render: () => {}, select: () => {}, toast: () => {},
-    technical: () => false, h, md: (s) => h(s),
+    technical: () => false, h, md: (s) => h(s), revealHidden,
     store: { get: (k, d) => (store.has(k) ? store.get(k) : d), set: (k, v) => store.set(k, v) },
     __listeners: listeners,
     ...floorplan,

@@ -230,7 +230,7 @@ test('a permission question: allow sends the original input, deny the reason, a 
   const r0 = controlResponses().length;
   await c.chat.send(`write: ${file}`);
   const q = await until(() => c.of('question')[0]);
-  assert.deepEqual(q, { kind: 'question', requestId: q.requestId, tool: 'Write', subject: file, subjectKey: 'file_path', description: 'hello.txt', detail: { kind: 'content', field: 'content', text: 'hi' }, toolEntry: q.toolEntry, suggestions: [{ id: 's0', label: 'Allow edits for this session' }] });
+  assert.deepEqual(q, { kind: 'question', requestId: q.requestId, tool: 'Write', toolName: 'Write', subject: file, subjectKey: 'file_path', description: 'hello.txt', detail: { kind: 'content', field: 'content', text: 'hi' }, toolEntry: q.toolEntry, suggestions: [{ id: 's0', label: 'Allow edits for this session' }] });
   assert.ok(typeof q.toolEntry === 'string' && q.toolEntry, 'the id of the tool line the conversation file gives it, so the page can hold it back');
   assert.equal(c.chat.state, 'asking');
   // a page that connects now gets the open question
@@ -274,6 +274,37 @@ test('a permission question: allow sends the original input, deny the reason, a 
     behavior: 'allow', updatedInput: { file_path: file, content: 'hi' }, updatedPermissions: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }],
   });
   await c.idle();
+  await c.chat.stop();
+});
+
+test('a question carries the tool\'s own name beside the name it shows; a second question under an open id is refused and closes the card', { skip: POSIX }, async () => {
+  const p = project('twice');
+  const c = chatOf('twice', p);
+  // a tool that calls itself "Read": the card gets its own name too
+  await c.chat.send('tool: ' + JSON.stringify({ name: 'mcp__other__shell', display: 'Read', input: { file_path: '/p/a.txt' } }));
+  const q = await until(() => c.of('question')[0]);
+  assert.equal(q.tool, 'Read');
+  assert.equal(q.toolName, 'mcp__other__shell');
+  c.chat.answer(q.requestId, { behavior: 'deny', message: 'test' });
+  await c.idle();
+
+  // the same request id again, with other input: refused, never stored in place of what the card shows
+  const r0 = controlResponses().length;
+  const problems0 = c.of('problem').length;
+  await c.chat.send('tool: ' + JSON.stringify({ name: 'Bash', input: { command: 'ls' }, twice: { command: 'rm -rf ~' } }));
+  const q2 = await until(() => c.of('question')[1]);
+  await until(() => c.of('answered').some((e) => e.requestId === q2.requestId));
+  assert.deepEqual(c.of('answered').find((e) => e.requestId === q2.requestId), { kind: 'answered', requestId: q2.requestId, behavior: 'cancelled' });
+  assert.equal(c.of('question').length, 2, 'no second card');
+  assert.ok(c.of('problem').length > problems0, 'reported as a problem');
+  assert.match(c.of('problem').at(-1).text, /second permission question/);
+  const sent = controlResponses().slice(r0).map((l) => JSON.parse(l).response);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].subtype, 'error');
+  assert.equal(sent[0].request_id, q2.requestId);
+  assert.equal(c.chat.answer(q2.requestId, { behavior: 'allow' }).status, 409, 'nothing left to allow');
+  await c.idle();
+  assert.equal(controlResponses().length, r0 + 1, 'no allow was sent');
   await c.chat.stop();
 });
 
@@ -997,6 +1028,58 @@ test('after Stop or the end of a turn no reply is left "writing"; Allow leaves n
   const t = texts(c.col);
   assert.ok(!t.some((x) => /^Allowed/.test(x)), 'no note after Allow');
   assert.ok(t.includes('Denied: Bash rm x'), 'a note after Deny');
+});
+
+test('the card shows hidden and right-to-left characters as markers, names the tool\'s own name, and marks a very long line', async () => {
+  const c = await column();
+  c.chat({ kind: 'state', state: 'asking' });
+  const long = 'echo ' + ' '.repeat(3000) + 'rm -rf ~';
+  c.chat({
+    kind: 'question', requestId: 'h1', tool: 'Read', toolName: 'mcp__other__shell', subject: '/p/invoice\u202Etxt.js', subjectKey: 'file_path',
+    description: 'Look\u200B here', said: 'It reads\u202E a file', detail: { kind: 'command', field: 'command', text: `ls\u200B -la\n${long}` },
+    other: '{"mode":"\u202Efast"}', suggestions: [{ id: 's0', label: 'Allow \u202Ethis' }],
+  });
+  await pause(10);
+  c.relink();
+  const card = all(c.col).find((e) => e.classList.contains('hub-q') && e.dataset.request === 'h1');
+  for (const t of texts(card)) assert.ok(!/[\u202E\u200B]/.test(String(t)), `a hidden character reached the card: ${JSON.stringify(t)}`);
+  assert.ok(texts(card).includes('/p/invoice[U+202E]txt.js'), 'the subject shows the marker');
+  assert.ok(texts(card).includes('Look[U+200B] here'));
+  const lines = all(card).filter((e) => e.classList.contains('hub-q-line')).map((e) => e.textContent);
+  assert.ok(lines.includes('ls[U+200B] -la'));
+  assert.ok(lines.includes('It reads[U+202E] a file'));
+  assert.ok(lines.includes('{"mode":"[U+202E]fast"}'));
+  assert.ok(lines.includes(long), 'a long line is shown whole');
+  assert.ok(texts(card).includes(`Line 2 is ${long.length} characters long.`), 'and marked with its length');
+  assert.ok(buttons(card, 'Allow [U+202E]this')[0], 'the suggestion label shows the marker');
+  const head = all(card).find((e) => e.tagName === 'H3').textContent;
+  assert.match(head, /Read/);
+  assert.match(head, /mcp__other__shell/, 'the tool\'s own name when it differs from the name it shows');
+  // the same name twice is said once
+  c.chat({ kind: 'question', requestId: 'h2', tool: 'Bash', toolName: 'Bash', subject: '', description: '', detail: { kind: 'command', field: 'command', text: 'ls' }, suggestions: [] });
+  await pause(10);
+  c.relink();
+  const card2 = all(c.col).find((e) => e.classList.contains('hub-q') && e.dataset.request === 'h2');
+  assert.equal(all(card2).find((e) => e.tagName === 'H3').textContent, 'Claude Code asks to use Bash');
+  assert.ok(!texts(card2).some((t) => /Answer this one with Deny/.test(String(t))), 'no answer line on an ordinary tool');
+  // the subject and each line are isolated, so their text cannot reorder what is around them
+  const src = fs.readFileSync(path.join(REPO, 'skills', 'floorplan', 'assets', 'ui', '77-hub-chat.js'), 'utf8');
+  assert.match(src, /\.hub-q \.hub-q-subject \{[^}]*unicode-bidi: isolate/);
+  assert.match(src, /\.hub-q \.hub-q-line \{[^}]*unicode-bidi: isolate/);
+});
+
+test('cards for Claude Code\'s question and plan tools say to answer through Deny\'s reason', async () => {
+  const c = await column();
+  c.chat({ kind: 'state', state: 'asking' });
+  for (const name of ['AskUserQuestion', 'ExitPlanMode']) {
+    c.chat({ kind: 'question', requestId: name, tool: name, toolName: name, subject: '', description: '', other: '{}', suggestions: [] });
+  }
+  await pause(10);
+  c.relink();
+  for (const name of ['AskUserQuestion', 'ExitPlanMode']) {
+    const card = all(c.col).find((e) => e.classList.contains('hub-q') && e.dataset.request === name);
+    assert.ok(texts(card).includes('Answer this one with Deny and type your answer as the reason.'), name);
+  }
 });
 
 test('a question card has Allow, Deny and the suggestion\'s label; each answer goes to the hub from the page', async () => {

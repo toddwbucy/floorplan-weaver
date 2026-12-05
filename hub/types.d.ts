@@ -430,7 +430,10 @@ export interface ChatTool { kind: 'tool'; id: string; name: string; subject: str
 export interface ChatQuestion {
   kind: 'question';
   requestId: string;
+  /** The name Claude Code shows for the tool (its display_name, else its tool_name). */
   tool: string;
+  /** The tool's own name (tool_name): the card shows it too when it differs from `tool`. */
+  toolName: string;
   subject: string;
   subjectKey?: string;
   description: string;
@@ -738,6 +741,8 @@ export interface FloorplanPage {
   parentOf?: (id: string) => string | undefined;
   refreshPanel?: () => void;
   reveal?: (id: string) => void;
+  /** Text as shown to people: invisible and reordering characters become visible [U+202E] markers. */
+  revealHidden(text: unknown): string;
   setStageBox(box: Box): void;
 }
 

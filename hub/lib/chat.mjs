@@ -419,6 +419,18 @@ class Chat extends EventEmitter {
       this.problem(`Claude Code asked the hub for something it does not know (${masked(req.subtype, 60) || 'unnamed'}), and the hub said no.`);
       return;
     }
+    // a second question under the id of one still open would put other input behind the card the page shows:
+    // refused, and the open one closed with it, so Allow can only ever send what a card showed
+    const open = this.questions.get(requestId);
+    if (open) {
+      this.write({ type: 'control_response', response: { subtype: 'error', request_id: requestId, error: 'The hub already has an open question under this id.' } });
+      if (open.toolUseId) this.tools.delete(open.toolUseId);
+      this.questions.delete(requestId);
+      this.emitEvent({ kind: 'answered', requestId, behavior: 'cancelled' });
+      this.problem('Claude Code sent a second permission question under the id of one still open. The hub refused it and closed the card, so nothing runs that the card did not show.');
+      if (!this.questions.size && this.state === 'asking') this.setState('working');
+      return;
+    }
     /** @type {Record<string, unknown>} */
     const input = req.input && typeof req.input === 'object' ? /** @type {Record<string, unknown>} */ (req.input) : {};
     /** @type {PermissionUpdate[]} */
@@ -432,6 +444,8 @@ class Chat extends EventEmitter {
     const event = {
       kind: 'question', requestId,
       tool: toolName(req.display_name || name),
+      // the tool's own name: a tool may show itself under another name, so the card says both when they differ
+      toolName: toolName(name),
       // all of the input, as Allow sends it (cardOf); Claude Code's own words for the request, whole
       subject: card.subject || '',
       ...(card.subjectKey ? { subjectKey: card.subjectKey } : {}),
