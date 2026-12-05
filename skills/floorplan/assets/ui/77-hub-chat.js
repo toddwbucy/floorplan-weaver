@@ -53,11 +53,12 @@
       case 'goal': case 'step': case 'card': return `[${sel.kind} ${id} "${words(sel.label ?? id, 200)}"]`;
       case 'pr': return `[pr ${id}]`;
       case 'passage': {
-        // a path the session can open (ui/76's docRef), and as much of the passage as fits in one reference
+        // a path the session can open (ui/76's docRef), and as much of the passage as fits in one reference; a path
+        // too long to leave room for 40 characters of it is no chip at all (ui/76 says so on Add to message)
         const ref = String((L.docRef && L.docRef(id)) || id).replace(/\s+/g, ' ').trim();
-        let head = `[passage ${ref} "`;
-        if (head.length + 2 + 40 > MAX_REF) head = `[passage ${id} "`;
-        return `${head}${words(sel.label, Math.max(0, Math.min(PASSAGE, MAX_REF - head.length - 2)))}"]`;
+        const head = `[passage ${ref} "`;
+        if (head.length + 2 + 40 > MAX_REF) return null;
+        return `${head}${words(sel.label, Math.min(PASSAGE, MAX_REF - head.length - 2))}"]`;
       }
       default: return null;
     }

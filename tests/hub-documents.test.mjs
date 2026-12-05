@@ -9,7 +9,7 @@ import path from 'node:path';
 import { cleanup, REPO } from './helpers.mjs';
 import { withHub, loadUi } from './hub-helpers.mjs';
 
-const { indexDocuments, resolveDocument, parseDocument, TEXT_CAP } = await import(path.join(REPO, 'hub', 'lib', 'documents.mjs'));
+const { indexDocuments, resolveDocument, parseDocument, splitHeader, TEXT_CAP } = await import(path.join(REPO, 'hub', 'lib', 'documents.mjs'));
 
 // text that would be markup if anything put it in as HTML
 const HOSTILE = '<img src=x onerror=alert(1)>';
@@ -170,6 +170,35 @@ test('no pattern stalls on a hostile 1 MB document (each parses within 500 ms)',
   }
 });
 
+test('a header line ending in a lone carriage return or line separator is read in one pass (within 500 ms)', () => {
+  const MB = 1024 * 1024;
+  for (const end of ['\r', String.fromCharCode(0x2028)]) {
+    for (const len of [MB, 60000]) {
+      const text = '---\ntitle:' + ' '.repeat(len) + end + 'x\n---\n# Body\n';
+      const t = process.hrtime.bigint();
+      splitHeader(text);
+      parseDocument(text, 'md', 'x.md');
+      const ms = Number(process.hrtime.bigint() - t) / 1e6;
+      assert.ok(ms < 500, `${len} spaces then ${end === '\r' ? 'CR' : 'U+2028'}: ${ms.toFixed(0)} ms`);
+    }
+  }
+  const { fields, body } = splitHeader('---\ntitle:   A title  \ndate: 2026-12-01\n---\nThe body.\n');
+  assert.equal(fields.title, 'A title', 'the value is trimmed');
+  assert.equal(fields.date, '2026-12-01');
+  assert.equal(body, 'The body.\n');
+});
+
+test('an HTML report\'s title, hub:date and hub:about are found past a long <style>', () => {
+  const html = '<!doctype html><html><head><meta charset="utf-8"><style>' + 'b{}'.repeat(24000)
+    + '</style><title>Late title</title><meta name="hub:date" content="2026-11-29"><meta name="hub:about" content="g1, s2"></head><body><p>Hi.</p></body></html>';
+  assert.ok(html.indexOf('<title>') > 70 * 1024, 'the title comes after 70 KB');
+  const doc = parseDocument(html, 'html', 'late.html');
+  assert.equal(doc.title, 'Late title');
+  assert.equal(doc.date, '2026-11-29');
+  assert.deepEqual(doc.about, ['g1', 's2']);
+  assert.equal(doc.summary, 'Hi.');
+});
+
 // ---------- the hub's routes ----------
 
 /** A hub with project "shop" rooted at the temp project, its reports copied into the project's state folder. */
@@ -199,6 +228,19 @@ test('the hub serves a Markdown document as { title, markdown } and refuses path
     assert.equal((await hub.get(docUrl('d:../outside/secret.md'))).status, 404);
     assert.equal((await hub.get('/hub/api/projects/shop/documents/%E0%A4%A')).status, 404, 'an id that does not decode');
     assert.equal((await fetch(hub.url + docUrl('d:guide.md'))).status, 403, 'it needs the token');
+  });
+});
+
+test('opening a Markdown report with a hostile header line answers at once', async () => {
+  await hubWithDocs(async (hub) => {
+    const file = path.join(hub.stateDir, 'projects', 'shop', 'reports', 'slow.md');
+    fs.writeFileSync(file, '---\ntitle:' + ' '.repeat(60000) + '\rx\n---\n# Slow\n\nBody.\n');
+    const t = Date.now();
+    const r = await hub.get(docUrl('r:slow.md'));
+    const ms = Date.now() - t;
+    assert.equal(r.status, 200);
+    assert.match((await r.json()).markdown, /^# Slow/);
+    assert.ok(ms < 1000, `answered in ${ms} ms`);
   });
 });
 
@@ -287,15 +329,16 @@ const PAYLOAD = {
   documents: DOCS, mapIds: { 'GET /api/orders': 'r:GET /api/orders' },
 };
 
-async function column() {
+async function column({ docs = DOCS } = {}) {
   const sections = { overview: [], item: [] };
   const revealed = [];
+  const payload = { ...PAYLOAD, documents: docs };
   const win = loadUi(FILES, {
-    hub: HUB, payload: PAYLOAD,
+    hub: HUB, payload,
     floorplan: { addPanelSection: (where, fn) => sections[where].push(fn), reveal: (id) => revealed.push(id) },
     fetch: (url) => {
-      let out = PAYLOAD;
-      if (/\/documents$/.test(url)) out = { documents: DOCS.map((d) => ({ ...d, text: TEXTS[d.id] })) };
+      let out = payload;
+      if (/\/documents$/.test(url)) out = { documents: docs.map((d) => ({ ...d, text: TEXTS[d.id] || '' })) };
       else if (/\/documents\//.test(url)) out = { title: 'Refunds', markdown: `# Refunds\n\nThe list of refunds shipped.\n\n${HOSTILE}\n\n\`\`\`\n<b>code</b>\n\`\`\`` };
       return { ok: true, status: 200, json: async () => out, text: async () => JSON.stringify(out) };
     },
@@ -397,4 +440,19 @@ test('the session is told both passage forms: a project doc by its path, a hub r
   const words = args[args.indexOf('--append-system-prompt') + 1];
   assert.match(words, /\[passage docs\/<path> "\.\.\."\]/);
   assert.match(words, /\[passage hub report <file> <full path> "\.\.\."\]/);
+});
+
+test('a passage whose path cannot fit in one reference is not offered: Add to message says why', async () => {
+  const long = { id: 'd:' + 'a'.repeat(390) + '.md', source: 'docs', file: 'docs/' + 'a'.repeat(390) + '.md', path: 'docs/' + 'a'.repeat(390) + '.md', key: 'k9', title: 'Long name', date: '2026-12-04', about: [], summary: '', kind: 'md' };
+  const { win, H, col } = await column({ docs: [...DOCS, long] });
+  assert.equal(H.lib.chipText({ kind: 'passage', id: long.id, label: 'some words' }), null, 'never the raw id in its place');
+  all(col).find((x) => x.dataset && x.dataset.doc === long.id).dispatch('click');
+  await pause();
+  const prose = all(col).find((x) => x.classList.contains('hub-prose'));
+  win.getSelection = () => ({ toString: () => 'The list of refunds shipped.', rangeCount: 1, anchorNode: prose, focusNode: prose });
+  prose.contains = () => true;
+  prose.dispatch('mouseup');
+  const add = buttons(col, 'Add to message')[0];
+  assert.equal(add.disabled, true);
+  assert.match(textOf(col), /This file's path is too long to send as a passage/);
 });

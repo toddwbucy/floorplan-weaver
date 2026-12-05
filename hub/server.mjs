@@ -26,7 +26,7 @@ import { configureMaps, forward, hasMap, graphFile, stopAll, stopAllNow } from '
 import { newProject, listFolders } from './lib/projects.mjs';
 import { openChat, chatFor, stopAllChats, stopAllChatsNow } from './lib/chat.mjs';
 import { findTranscript, follow, before } from './lib/transcript.mjs';
-import { indexDocuments, resolveDocument, documentFor, readDocument, splitHeader, metaOf } from './lib/documents.mjs';
+import { indexDocuments, resolveDocument, openMarkdown, readDocument, metaOf } from './lib/documents.mjs';
 /** @typedef {import('node:http').IncomingMessage} IncomingMessage */
 /** @typedef {import('node:http').ServerResponse} ServerResponse */
 /** A page's event stream: chatReady once it has had the chat as it is. @typedef {ServerResponse & { chatReady?: boolean }} SseResponse */
@@ -428,15 +428,16 @@ function documentsRoute(res, name, rawId, key) {
   try { id = decodeURIComponent(rawId); } catch { id = null; }
   if (key !== null && (id === null || !keyFits(name, id, key))) return json(res, 403, { error: 'That key does not open this document.' });
   const found = id === null ? null : resolveDocument(where, id);
-  const content = found ? readDocument(found.file) : null;
-  if (!found || content === null) return json(res, 404, { error: 'There is no document by that name here, or it is too large to show.' });
+  const missing = 'There is no document by that name here, or it is too large to show.';
+  if (!found) return json(res, 404, { error: missing });
   if (found.kind === 'md') {
-    // the title as indexed (read from at most the file's first megabyte, and cached), not parsed again here
-    const doc = documentFor(where, id);
-    /** @type {MarkdownDocAnswer} */
-    const answer = { title: doc ? doc.title : found.name, markdown: splitHeader(content).body };
-    return json(res, 200, answer);
+    // the title and the header's end as the index found them (cached), not parsed again here
+    /** @type {MarkdownDocAnswer | null} */
+    const answer = openMarkdown(where, id);
+    return answer ? json(res, 200, answer) : json(res, 404, { error: missing });
   }
+  const content = readDocument(found.file);
+  if (content === null) return json(res, 404, { error: missing });
   const html = reportPage(content);
   // the policy as a header too, so it covers anything the report put before the place the page's own policy goes,
   // and seals the page (scripts, but no same-origin) even when it is opened outside the frame

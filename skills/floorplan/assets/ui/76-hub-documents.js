@@ -236,6 +236,8 @@
     const doc = current();
     let reason = '';
     if (doc && doc.kind === 'html') reason = 'Passages can be added from Markdown documents only';
+    // the chat takes one reference of at most 400 characters: a path that leaves no room for the passage cannot go
+    else if (doc && L.chipText && !L.chipText({ kind: 'passage', id: doc.id, label: 'x'.repeat(40) })) reason = 'This file\'s path is too long to send as a passage';
     else if (!prose) reason = 'The document is still loading';
     else {
       const t = selectedText();

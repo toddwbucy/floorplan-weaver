@@ -162,8 +162,8 @@ const oneLine = (s) => s.replace(/\s+/g, ' ').trim();
 const short = (s) => { const t = oneLine(s.slice(0, 4 * SUMMARY_CAP)); return t.length > SUMMARY_CAP ? t.slice(0, SUMMARY_CAP - 3).trimEnd() + '...' : t; };
 
 /**
- * splitHeader(markdown) -> { fields, body }: a leading --- block's key: value lines (looked for in the first 64 KB),
- * and the rest.
+ * splitHeader(markdown) -> { fields, body }: a leading --- block's key: value lines (looked for in the first 64 KB,
+ * each value trimmed), and the rest.
  * @param {string} text
  * @returns {{ fields: Record<string, string>, body: string }}
  */
@@ -173,8 +173,9 @@ export function splitHeader(text) {
   const m = /^---[ \t]{0,40}\r?\n([\s\S]*?)\r?\n---[ \t]{0,40}(?:\r?\n|$)/.exec(text.slice(0, HEAD_CAP));
   if (!m) return { fields, body: text };
   for (const line of m[1].split(/\r?\n/)) {
-    const kv = /^([A-Za-z][\w-]{0,60})[ \t]{0,40}:[ \t]*(.*)$/.exec(line);
-    if (kv) fields[kv[1].toLowerCase()] = kv[2];
+    // the value is everything after the colon, trimmed: [\s\S]* runs to the end in one pass, whatever the line holds
+    const kv = /^([A-Za-z][\w-]{0,60})[ \t]{0,40}:([\s\S]*)$/.exec(line);
+    if (kv) fields[kv[1].toLowerCase()] = kv[2].trim();
   }
   return { fields, body: text.slice(m[0].length) };
 }
@@ -298,21 +299,22 @@ export function parseDocument(text, kind, name) {
     const title = oneLine(unquote(fields.title || '')) || heading || bare(base);
     return { title: short(title), date: dayOf(fields.date) || nameDate, about: aboutOf(fields.about), summary: short(summary), text: mdPlain(body.slice(0, MD_SCAN)).slice(0, TEXT_CAP) };
   }
-  const head = text.slice(0, HEAD_CAP);
-  const headLower = asciiLower(head);
+  // meta tags and the title are found by forward scans over the whole read (a long <style> may come first)
+  const lower = asciiLower(text);
   /** @type {Record<string, string>} */
   const meta = Object.create(null);
   for (let at = 0; ;) {
-    const found = findTag(headLower, 'meta', at);
+    const found = findTag(lower, 'meta', at);
     if (!found) break;
-    if (found.start - found.open <= 2000) {
-      const a = attrsOf(head.slice(found.open, found.start));
+    const tagLower = found.start - found.open <= 2000 ? lower.slice(found.open, found.start) : '';
+    // only a tag that can name one of the fields read here is taken apart
+    if (tagLower.includes('hub:') || tagLower.includes('description')) {
+      const a = attrsOf(text.slice(found.open, found.start));
       if (a.name && a.content !== undefined) meta[a.name.toLowerCase()] = a.content;
     }
     at = found.start;
   }
-  const lower = asciiLower(text);
-  const t = contentOf(head, headLower, 'title');
+  const t = contentOf(text, lower, 'title');
   const bodyTag = findTag(lower, 'body');
   const from = bodyTag ? bodyTag.start : 0;
   const h1 = contentOf(text, lower, 'h1', from);
@@ -325,7 +327,7 @@ export function parseDocument(text, kind, name) {
 
 // ---------- the index ----------
 // a file is read again only when its size or time changes
-/** @type {Map<string, { stamp: string, doc: Doc }>} */
+/** bodyAt: where a Markdown document's body starts, after its header (0 for HTML). @type {Map<string, { stamp: string, doc: Doc, bodyAt: number }>} */
 const cache = new Map();
 
 /**
@@ -334,20 +336,49 @@ const cache = new Map();
  * @returns {Doc | null}
  */
 function docFor(id, found) {
+  const entry = entryFor(id, found);
+  return entry ? entry.doc : null;
+}
+/**
+ * The cache's entry for a document, read and parsed again when its size or time changed.
+ * @param {string} id
+ * @param {{ file: string, kind: 'md' | 'html', source: 'report' | 'docs', name: string }} found
+ * @returns {{ stamp: string, doc: Doc, bodyAt: number } | null}
+ */
+function entryFor(id, found) {
   let st;
   try { st = fs.statSync(found.file); } catch { return null; }
   const key = `${id}\0${found.file}`;
   const stamp = `${st.mtimeMs}:${st.size}`;
   const have = cache.get(key);
-  if (have && have.stamp === stamp) return have.doc;
+  if (have && have.stamp === stamp) return have;
   let text;
   try { text = readHead(found.file); } catch { return null; }
   const parsed = parseDocument(text, found.kind, found.name);
   /** @type {Doc} */
   const doc = { id, source: found.source, file: found.name, title: parsed.title, date: parsed.date, about: parsed.about, summary: parsed.summary, kind: found.kind, text: parsed.text };
-  cache.set(key, { stamp, doc });
+  const bodyAt = found.kind === 'md' ? text.length - splitHeader(text).body.length : 0;
+  const entry = { stamp, doc, bodyAt };
+  cache.set(key, entry);
   if (cache.size > 4 * MAX_DOCS) cache.delete(/** @type {string} */ (cache.keys().next().value));
-  return doc;
+  return entry;
+}
+
+/**
+ * openMarkdown(where, id) -> { title, markdown } for a Markdown document: its title as indexed and its text after
+ * the header, split where the index split it (cached; nothing is parsed again for an unchanged file). Null when
+ * the id names no Markdown document, or it is larger than a document may be served.
+ * @param {{ reportsDir: string | null, root: string | null }} where
+ * @param {unknown} id
+ * @returns {{ title: string, markdown: string } | null}
+ */
+export function openMarkdown(where, id) {
+  const found = resolveDocument(where, id);
+  if (!found || found.kind !== 'md' || typeof id !== 'string') return null;
+  const entry = entryFor(id, found);
+  const content = readDocument(found.file);
+  if (!entry || content === null) return null;
+  return { title: entry.doc.title, markdown: content.slice(entry.bodyAt) };
 }
 
 /**
@@ -406,17 +437,6 @@ export function indexDocuments({ reportsDir, root }) {
     if (a.source !== b.source) return a.source === 'report' ? -1 : 1;
     return a.title.localeCompare(b.title) || (a.id < b.id ? -1 : 1);
   });
-}
-
-/**
- * documentFor(where, id) -> the document as indexed (from the cache when the file has not changed), or null.
- * @param {{ reportsDir: string | null, root: string | null }} where
- * @param {unknown} id
- * @returns {Doc | null}
- */
-export function documentFor(where, id) {
-  const found = resolveDocument(where, id);
-  return found && typeof id === 'string' ? docFor(id, found) : null;
 }
 
 /**
