@@ -122,6 +122,29 @@ test('an unresolvable touch is off-map only when a map exists', () => {
   } finally { cleanup(root); }
 });
 
+test('a goal\'s touch that names nothing on the map is off-map too', () => {
+  const root = shopApp();
+  try {
+    scanAndBuild(root);
+    const draft = plan([], [{ id: 'g1', title: 'Goal one', touches: ['GET /api/gone', 'GET /api/orders'] }]);
+    const found = findConflicts({ ratified: plan([]), draft, map: loadMap(root), prs: {}, today: TODAY, otherQuestions: [] });
+    assert.deepEqual(found.map((c) => c.kind), ['off-map']);
+    assert.deepEqual(found[0].ids, ['g1']);
+    assert.match(found[0].message, /Goal g1 points at "GET \/api\/gone"/);
+  } finally { cleanup(root); }
+});
+
+test('loadMap of a graph.json with odd entries never throws', () => {
+  const root = makeProject({ 'a.txt': 'x' });
+  try {
+    fs.mkdirSync(path.join(root, 'floorplan'));
+    fs.writeFileSync(path.join(root, 'floorplan', 'graph.json'), JSON.stringify({ nodes: [null, 7, { id: 'm' }], files: [null, { p: 3 }, { p: 'a.txt', n: 'm' }] }));
+    const map = loadMap(root);
+    assert.doesNotThrow(() => map && map.resolve('a.txt'));
+    assert.doesNotThrow(() => map && map.ownerChain('f:a.txt'));
+  } finally { cleanup(root); }
+});
+
 test('a goal whose steps are all dropped is a goal-left; a goal that keeps one is not', () => {
   const goals = [{ id: 'g1', title: 'Goal one' }, { id: 'g2', title: 'Goal two' }];
   const ratified = plan([step('a'), step('b', { goal: 'g2' })], goals);

@@ -109,7 +109,9 @@ export function writeJsonAtomic(file, value) {
 }
 
 /**
- * Copy plan.json to .history/<base36 time>/plan.json and keep the newest 50. Returns the snapshot name.
+ * Copy plan.json to .history/<base36 time>-<nn>/plan.json and keep the newest 50. Returns the snapshot name.
+ * Names sort by length, then by letters, oldest first: the two-digit count after the time keeps two snapshots of the
+ * same millisecond apart and in order (names from before 2026-12-04 have no count, are shorter, and sort first).
  * @param {string} name
  * @param {Env} [env]
  * @returns {string}
@@ -117,9 +119,17 @@ export function writeJsonAtomic(file, value) {
 export function snapshot(name, env = process.env) {
   const dir = projectDir(name, env);
   const hist = path.join(dir, '.history');
-  const snap = Date.now().toString(36);
+  fs.mkdirSync(hist, { recursive: true, mode: 0o700 });
+  const time = Date.now().toString(36);
+  let snap = '';
+  for (let n = 0; !snap; n++) {
+    if (n > 99) throw new Error('More than 100 snapshots of the plan were taken in one millisecond.');
+    const tryName = `${time}-${String(n).padStart(2, '0')}`;
+    try { fs.mkdirSync(path.join(hist, tryName), { mode: 0o700 }); snap = tryName; } catch (e) {
+      if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'EEXIST') throw e;
+    }
+  }
   const dest = path.join(hist, snap);
-  fs.mkdirSync(dest, { recursive: true, mode: 0o700 });
   fs.copyFileSync(path.join(dir, 'plan.json'), path.join(dest, 'plan.json'));
   fs.chmodSync(path.join(dest, 'plan.json'), 0o600);
   const all = fs.readdirSync(hist).sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0));

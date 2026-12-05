@@ -107,9 +107,11 @@ export function findConflicts({ ratified, draft, map, prs, today, otherQuestions
 
   // off-map and collision need the map
   if (map) {
-    for (const s of newSteps) {
-      for (const t of s.touches || []) {
-        if (!map.resolve(t)) out.push({ kind: 'off-map', ids: [s.id], message: `Step ${s.id} points at "${t}", and there is nothing on the map by that name.` });
+    for (const [noun, items] of /** @type {const} */ ([['Step', newSteps], ['Goal', draft.goals || []]])) {
+      for (const it of items) {
+        for (const t of Array.isArray(it.touches) ? it.touches : []) {
+          if (!map.resolve(t)) out.push({ kind: 'off-map', ids: [it.id], message: `${noun} ${it.id} points at "${t}", and there is nothing on the map by that name.` });
+        }
       }
     }
     const active = newSteps.filter((s) => ACTIVE.has(statusOf(s).status));

@@ -119,10 +119,10 @@ export type Step = {
   block?: Block;
 };
 
-/** What a change sets on a goal: any of its fields but the id. */
-export type GoalValue = Partial<Omit<Goal, 'id'>>;
-/** What a change sets on a step: any of its fields but the id. */
-export type StepValue = Partial<Omit<Step, 'id'>>;
+/** What a change sets on a goal: any of its fields but the id. `block: null` in an update clears the block. */
+export type GoalValue = Partial<Omit<Goal, 'id' | 'block'>> & { block?: Block | null };
+/** What a change sets on a step: any of its fields but the id. `block: null` in an update clears the block. */
+export type StepValue = Partial<Omit<Step, 'id' | 'block'>> & { block?: Block | null };
 export type ChangeOp = 'add' | 'update' | 'remove';
 
 /** A change to a goal. A ruling's record of an Undo names the fields it changed instead of a value. */
@@ -153,6 +153,8 @@ export interface Ruling {
   before?: string;
   /** For an Undo: the id of the ruling it undid. */
   undoes?: string;
+  /** The question this ruling answered (rulings from Approve, from 2026-12-04): a question is approved once. */
+  questionId?: string;
 }
 
 /** plan.json: the ratified plan. Also .written.json (the plan as the hub last wrote it) and each .history snapshot. */

@@ -12,11 +12,14 @@ const SETTINGS = JSON.stringify({ enabledPlugins: { 'floorplan@floorplan': false
  * @returns {string}
  */
 function instructions(clone) {
-  const propose = `node ${clone}/hub/propose.mjs`;
+  // each path in single quotes, as a shell reads it: a clone under a folder with a space or a quote still works
+  /** @param {string} p */
+  const quoted = (p) => `'${p.replace(/'/g, `'\\''`)}'`;
+  const propose = `node ${quoted(`${clone}/hub/propose.mjs`)}`;
   return [
     'This project is in the hub: its plan (goals, steps and rulings) is kept by the hub and shown on its map in the hub\'s page, where the person reads it and approves changes.',
-    `To draw or update the map, use the Floorplan scripts in ${clone}/skills/floorplan/scripts/ (for example node ${clone}/skills/floorplan/scripts/scan.mjs <folder>), not an installed Floorplan plugin.`,
-    `To change the plan, propose it and let the person decide: ${propose} ask --question <text> --recommendation <text> --changes <json>. Never write the plan file yourself.`,
+    `To draw or update the map, use the Floorplan scripts in ${quoted(`${clone}/skills/floorplan/scripts/`)} (for example node ${quoted(`${clone}/skills/floorplan/scripts/scan.mjs`)} <folder>), not an installed Floorplan plugin.`,
+    `To change the plan, propose it and let the person decide: ${propose} ask --question <text> --recommendation <text> --changes <json>. Never write the plan file yourself. To clear a block, propose an update that sets "block" to null, for example [{"op":"update","kind":"step","id":"s1","value":{"block":null}}].`,
     `To record what happened to a step today, write its status: ${propose} status <step id> "<status>" [--note <text>]. To read the plan: ${propose} show.`,
     'A reference in a message such as [goal g2 "Plan on the map"], [step s3 "..."], [card <id> "..."] or [pr <repo>#<n>] names one of the hub\'s goals, steps, map cards or pull requests.',
     'A passage the person quotes from a document comes as [passage docs/<path> "..."], a passage of one of the project\'s own documents at that path in this folder, or as [passage hub report <file> <full path> "..."], a passage of a report the hub keeps, which you can read at that full path. The quoted words are the start of the passage.',

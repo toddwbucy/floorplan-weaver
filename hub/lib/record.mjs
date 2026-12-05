@@ -75,11 +75,42 @@ const uniqueId = (prefix, taken) => {
   while (taken.has(id)) id = `${base}-${n++}`;
   return id;
 };
+/** Words, or nothing (older questions were written with null). @param {unknown} v */
+const optionalWords = (v) => v === undefined || v === null || typeof v === 'string';
 /**
- * @param {Files} f
- * @returns {Question[]}
+ * Whether an entry of questions.json is a question the hub can show: an object with an id and words, and a list of
+ * changes (each change is checked when it is applied).
+ * @param {unknown} q
+ * @returns {q is Question}
  */
-const readQuestions = (f) => (exists(f.questions) ? readJson(f.questions) : []);
+const isQuestion = (q) => !!q && typeof q === 'object' && !Array.isArray(q)
+  && typeof (/** @type {Record<string, unknown>} */ (q)).id === 'string' && !!(/** @type {Record<string, unknown>} */ (q)).id
+  && typeof (/** @type {Record<string, unknown>} */ (q)).question === 'string'
+  && Array.isArray((/** @type {Record<string, unknown>} */ (q)).changes)
+  && optionalWords((/** @type {Record<string, unknown>} */ (q)).recommendation)
+  && optionalWords((/** @type {Record<string, unknown>} */ (q)).by);
+
+/**
+ * questions.json as read: the questions the hub can show, every entry as written (a write keeps the ones it cannot
+ * show as they were), and what is wrong with the rest. A file that is not a list is never written over.
+ * @param {Files} f
+ * @returns {{ questions: Question[], entries: unknown[], problems: string[], notList: boolean }}
+ */
+function readQuestionFile(f) {
+  if (!exists(f.questions)) return { questions: [], entries: [], problems: [], notList: false };
+  /** @type {unknown} */
+  let read;
+  try { read = readJson(f.questions); } catch (e) {
+    return { questions: [], entries: [], problems: [`questions.json cannot be read, so no question is shown: ${messageOf(e)}`], notList: true };
+  }
+  if (!Array.isArray(read)) return { questions: [], entries: [], problems: ['questions.json is not a list, so no question is shown. Fix or remove the file.'], notList: true };
+  /** @type {string[]} */
+  const problems = [];
+  read.forEach((q, i) => { if (!isQuestion(q)) problems.push(`questions.json: entry ${i + 1} is not a question (each needs an id, the question in words and a list of changes), so it is not shown`); });
+  return { questions: read.filter(isQuestion), entries: read, problems, notList: false };
+}
+/** The most changes one question may carry. */
+export const MAX_CHANGES = 200;
 /** @param {Files} f */
 const lastHash = (f) => (exists(f.written) ? fs.readFileSync(f.written, 'utf8').trim() : null);
 
@@ -219,13 +250,13 @@ export async function readRecord(name, env = process.env) {
   const f = files(name, env);
   const settings = readSettings(f.hub);
   const { plan, problems, bad } = loadPlan(f);
-  const questions = readQuestions(f);
+  const read = readQuestionFile(f);
   let outside = null;
   if (!bad) {
     const summary = pendingOutside(f, plan);
     if (summary) outside = { summary, since: fs.statSync(f.plan).mtime.toISOString() };
   }
-  return { settings, plan, questions, problems, outside };
+  return { settings, plan, questions: read.questions, problems: [...problems, ...read.problems], outside };
 }
 
 /**
@@ -252,7 +283,7 @@ function settingsFor(f) {
 export function askQuestion(name, { question, recommendation, changes, by } = {}, env = process.env) {
   return queued(name, () => {
     const f = files(name, env);
-    const { problem } = settingsFor(f);
+    const { settings, problem } = settingsFor(f);
     if (problem) return { ok: false, problems: [problem] };
     if (typeof question !== 'string' || !question.trim()) return { ok: false, problems: ['The question has no words'] };
     if (recommendation !== undefined && recommendation !== null && typeof recommendation !== 'string') return { ok: false, problems: ['The recommendation must be words'] };
@@ -260,16 +291,22 @@ export function askQuestion(name, { question, recommendation, changes, by } = {}
     if (changes !== undefined && changes !== null && !Array.isArray(changes)) return { ok: false, problems: ['The changes must be a list'] };
     /** @type {Change[]} */
     const list0 = Array.isArray(changes) ? changes : [];
+    if (list0.length > MAX_CHANGES) return { ok: false, problems: [`A question can carry at most ${MAX_CHANGES} changes; this one has ${list0.length}. Split it into smaller questions.`] };
     const { plan, problems: planProblems } = loadPlan(f);
     if (planProblems.length) return { ok: false, problems: planProblems };
-    const checked = applyChanges(plan, list0);
+    // the draft as Approve would write it (a block stamped by the person), checked as the plan is checked: a question
+    // that could never be approved, or would break the page, is refused now. The changes are kept as proposed.
+    const checked = applyChanges(plan, list0, { by: personOf(settings), at: new Date().toISOString() });
     if (checked.problems.length) return { ok: false, problems: checked.problems };
-    const list = readQuestions(f);
-    const id = uniqueId('q', new Set(list.map((q) => q.id)));
+    const invalid = validatePlan(checked.plan);
+    if (invalid.length) return { ok: false, problems: invalid };
+    const read = readQuestionFile(f);
+    if (read.notList) return { ok: false, problems: read.problems };
+    // never the id of a question a ruling answered: a ruling names its question, and an approved id is not approved again
+    const id = uniqueId('q', new Set([...read.questions.map((q) => q.id), ...plan.rulings.map((r) => r && r.questionId).filter((x) => typeof x === 'string')]));
     /** @type {Question} */
     const q = { id, asked: new Date().toISOString(), by: by || 'Claude Code', question, ...(typeof recommendation === 'string' ? { recommendation } : {}), changes: list0 };
-    list.push(q);
-    writeJsonAtomic(f.questions, list);
+    writeJsonAtomic(f.questions, [...read.entries, q]);
     return { ok: true, id };
   });
 }
@@ -308,15 +345,22 @@ export function approve(name, { id, note } = {}, ctx, env = process.env) {
     const f = files(name, env);
     const { settings, problem } = settingsFor(f);
     if (problem) return { ok: false, problems: [problem] };
-    const list = readQuestions(f);
+    const read = readQuestionFile(f);
+    const list = read.questions;
     const q = list.find((x) => x.id === id);
     if (!q) return { ok: false, problems: [`There is no open question ${id}`] };
     const { plan: current, problems: planProblems } = loadPlan(f);
     if (planProblems.length) return { ok: false, problems: planProblems };
+    // one ruling per question: a question left open after its ruling was written (the hub stopped in between)
+    const done = current.rulings.find((r) => r && r.questionId === q.id);
+    if (done) return { ok: false, problems: [`Question ${q.id} was already approved in ruling ${done.id}. Decline it to clear it.`] };
     const at = new Date().toISOString();
     const person = personOf(settings);
     const applied = applyChanges(current, q.changes, { by: person, at });
     if (applied.problems.length) return { ok: false, problems: applied.problems.map((p) => `${p} (question ${q.id})`) };
+    // a question written past askQuestion is checked as a plan before anything else reads its draft
+    const invalid = validatePlan(applied.plan);
+    if (invalid.length) return { ok: false, problems: invalid.map((p) => `${p} (question ${q.id})`) };
     const warnings = findConflicts({
       ratified: current, draft: applied.plan, map, prs, today: today(settings.timeZone),
       otherQuestions: list.filter((x) => x.id !== q.id).map((x) => ({ id: x.id, touchedIds: touchedBy(x) })),
@@ -325,34 +369,19 @@ export function approve(name, { id, note } = {}, ctx, env = process.env) {
     /** @type {Ruling} */
     const ruling = {
       id: uniqueId('r', new Set(current.rulings.map((r) => r.id))), at, by: person, byPrincipal: decider(settings),
-      question: q.question, ...(typeof q.recommendation === 'string' ? { recommendation: q.recommendation } : {}),
+      questionId: q.id, question: q.question, ...(typeof q.recommendation === 'string' ? { recommendation: q.recommendation } : {}),
       answer: (typeof note === 'string' && note.trim()) || 'Approved', changes: stampedChanges(q.changes, applied.plan), warnings, outside,
     };
     const next = { ...applied.plan, rulings: [...applied.plan.rulings, ruling] };
     const bad = validatePlan(next);
     if (bad.length) return { ok: false, problems: bad };
     if (!exists(f.plan)) writePlan(f, emptyPlan());
-    const before = takeSnapshot(name, f, env);
+    const before = snapshot(name, env);
     if (q.changes && q.changes.length) ruling.before = before;
     writePlan(f, next);
-    writeJsonAtomic(f.questions, list.filter((x) => x.id !== q.id));
+    writeJsonAtomic(f.questions, read.entries.filter((x) => x !== q));
     return { ok: true, ruling };
   });
-}
-
-/**
- * Never give two snapshots the same millisecond name: the second would overwrite the first.
- * @param {string} name
- * @param {Files} f
- * @param {Env} env
- * @returns {string}
- */
-function takeSnapshot(name, f, env) {
-  /** @type {string[]} */
-  let names = [];
-  try { names = fs.readdirSync(f.history); } catch { /* none yet */ }
-  while (names.includes(Date.now().toString(36))) { /* wait out the millisecond */ }
-  return snapshot(name, env);
 }
 
 /**
@@ -367,9 +396,10 @@ export function decline(name, { id } = {}, env = process.env) {
     const f = files(name, env);
     const { problem } = settingsFor(f);
     if (problem) return { ok: false, problems: [problem] };
-    const list = readQuestions(f);
-    if (!list.some((x) => x.id === id)) return { ok: false };
-    writeJsonAtomic(f.questions, list.filter((x) => x.id !== id));
+    const read = readQuestionFile(f);
+    const q = read.questions.find((x) => x.id === id);
+    if (!q) return { ok: false, error: `There is no open question ${typeof id === 'string' ? id : ''} to decline: it was approved or declined already.` };
+    writeJsonAtomic(f.questions, read.entries.filter((x) => x !== q));
     return { ok: true };
   });
 }
@@ -384,25 +414,19 @@ const stamp = (iso, timeZone) => {
   return `${today(timeZone, d)} ${time}`;
 };
 
-// An env passed where the options go (the old undoLast(name, env)): its keys are setting names like FLOORPLAN_HUB_STATE.
-/** @param {unknown} v */
-const looksLikeEnv = (v) => !!v && typeof v === 'object' && !Object.hasOwn(v, 'ruling') && Object.keys(v).some((k) => /^[A-Z][A-Z0-9_]*$/.test(k));
-
 export const NEWER_RULING = 'A newer ruling came after this one, so it cannot be undone from here.';
 
 /**
- * undoLast(name, { ruling }?, env): undoes the newest ruling that changed the plan and is not undone yet.
- * With ruling (an id), only when that is the one: otherwise it refuses and writes nothing, so a page undoes only
- * the ruling it names. undoLast(name, env) still works.
+ * undoLast(name, { ruling }, env): undoes the newest ruling that changed the plan and is not undone yet.
+ * With ruling (an id, an empty one included), only when that is the one: otherwise it refuses and writes nothing,
+ * so a page undoes only the ruling it names.
  * @param {string} name
- * @param {UndoBody | Env} [opts]
+ * @param {Partial<UndoBody>} [opts]
  * @param {Env} [env]
  * @returns {Promise<RulingResult>}
  */
-export function undoLast(name, opts = {}, env) {
-  /** @type {Env} */
-  let where = env || process.env;
-  if (env === undefined && looksLikeEnv(opts)) { where = /** @type {Env} */ (opts); opts = {}; }
+export function undoLast(name, opts = {}, env = process.env) {
+  const where = env;
   const want = opts && typeof opts.ruling === 'string' ? opts.ruling : null;
   return queued(name, () => {
     const f = files(name, where);
@@ -412,8 +436,8 @@ export function undoLast(name, opts = {}, env) {
     if (problems.length) return { ok: false, error: problems.join('; ') };
     const undone = new Set(current.rulings.map((r) => r.undoes).filter(Boolean));
     const target = [...current.rulings].reverse().find((r) => r.before && !undone.has(r.id));
-    if (!target || !target.before) return { ok: false, error: want ? NEWER_RULING : 'There is no ruling to undo.' };
-    if (want && target.id !== want) return { ok: false, error: NEWER_RULING };
+    if (!target || !target.before) return { ok: false, error: want !== null ? NEWER_RULING : 'There is no ruling to undo.' };
+    if (want !== null && target.id !== want) return { ok: false, error: NEWER_RULING };
     const snap = snapshotPlan(f, target.before);
     if (!snap) return { ok: false, error: `The saved copy from before that ruling (${target.before}) is gone, so it cannot be undone.` };
     // goals and steps come back; each step still present keeps its daily log
@@ -436,7 +460,7 @@ export function undoLast(name, opts = {}, env) {
     const next = { ...restored, rulings: [...current.rulings, ruling] };
     const bad = validatePlan(next);
     if (bad.length) return { ok: false, error: bad.join('; ') };
-    takeSnapshot(name, f, where); // keep what is being undone
+    snapshot(name, where); // keep what is being undone
     writePlan(f, next);
     return { ok: true, ruling };
   });

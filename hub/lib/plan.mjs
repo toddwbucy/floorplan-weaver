@@ -102,6 +102,25 @@ export function validatePlan(input) {
   const goalIds = checkIds(goals, 'goal');
   const stepIds = checkIds(steps, 'step');
 
+  // the fields both kinds share: words where words go, lists of names where lists go
+  /**
+   * @param {Record<string, unknown>} it
+   * @param {'goal' | 'step'} kind
+   * @param {string[]} wordFields
+   * @param {string[]} listFields
+   */
+  const checkFields = (it, kind, wordFields, listFields) => {
+    for (const k of wordFields) if (it[k] !== undefined && typeof it[k] !== 'string') problems.push(`${noun(kind)} ${it.id}: "${k}" must be words`);
+    for (const k of listFields) {
+      const v = it[k];
+      if (v !== undefined && (!Array.isArray(v) || v.some((t) => typeof t !== 'string'))) {
+        problems.push(`${noun(kind)} ${it.id}: "${k}" must be a list of ${k === 'repos' ? 'repository names' : 'file or folder names'}`);
+      }
+    }
+  };
+  for (const g of goals) if (isObj(g) && typeof g.id === 'string') checkFields(g, 'goal', ['title', 'summary'], ['touches']);
+  for (const s of steps) if (isObj(s) && typeof s.id === 'string') checkFields(s, 'step', ['title'], ['repos']);
+
   for (const s of steps) {
     if (!s || typeof s.id !== 'string') continue;
     if (!goalIds.has(s.goal)) problems.push(`Step ${s.id} belongs to goal ${s.goal}, which does not exist`);
@@ -223,17 +242,27 @@ export function applyChanges(plan, changes, { by, at } = {}) {
     }
     const label = `${noun(c.kind)} ${c.id}`;
     const at0 = list.findIndex((x) => x.id === c.id);
-    const value = stamp(c.value, { by, at });
+    if (c.op !== 'remove' && c.value !== undefined && c.value !== null && !isObj(c.value)) { problems.push(`${label}: the value must be a set of fields`); continue; }
+    // block: null clears a block: the key goes, and nothing is stamped
+    const clear = isObj(c.value) && c.value.block === null;
+    const stamped = stamp(c.value, { by, at });
+    /** @type {Record<string, unknown>} */
+    const value = {};
+    // the change's own id is the item's id: an id inside the value is not taken
+    for (const [k, v] of Object.entries(stamped || {})) if (k !== 'id' && !(k === 'block' && clear)) value[k] = v;
     if (c.op === 'add') {
       if (at0 >= 0) { problems.push(`${label} already exists`); continue; }
-      if (value && /** @type {StepValue} */ (value).history !== undefined && c.kind === 'goal') { problems.push(`${label}: a goal has no status history`); continue; }
-      const item = /** @type {Goal | Step} */ ({ id: c.id, ...(value || {}) });
+      if (value.history !== undefined && c.kind === 'goal') { problems.push(`${label}: a goal has no status history`); continue; }
+      const item = /** @type {Goal | Step} */ ({ id: c.id, ...value });
       if (c.kind === 'step' && /** @type {Step} */ (item).history === undefined) /** @type {Step} */ (item).history = {};
       list.push(item);
     } else if (c.op === 'update') {
       if (at0 < 0) { problems.push(`${label} does not exist`); continue; }
-      if (value && /** @type {StepValue} */ (value).history !== undefined) { problems.push(`${label}: the status history cannot be changed here; change the status through its own action`); continue; }
-      list[at0] = { ...list[at0], ...(value || {}), id: c.id };
+      if (value.history !== undefined) { problems.push(`${label}: the status history cannot be changed here; change the status through its own action`); continue; }
+      /** @type {Goal | Step} */
+      const item = { ...list[at0], ...value, id: c.id };
+      if (clear) delete item.block;
+      list[at0] = item;
     } else {
       if (at0 < 0) { problems.push(`${label} does not exist`); continue; }
       list.splice(at0, 1);

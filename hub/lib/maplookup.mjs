@@ -42,14 +42,33 @@ function createGraphQuery(graph) {
 export function loadMap(root) {
   /** @type {Graph} */
   let graph;
+  /** @type {GraphQuery} */
+  let q;
+  /** @type {Map<string, Graph['nodes'][number]>} */
+  let nodes;
+  /** @type {Map<string, Graph['files'][number]>} */
+  let files;
+  /** @type {Array<{ f: string }>} */
+  let routes;
+  // graph.json is written by the build, but read as anything: entries that are not what the lookup needs are left
+  // out, and a map the lookup cannot read at all is no map
   try {
-    graph = JSON.parse(fs.readFileSync(path.join(root, 'floorplan', 'graph.json'), 'utf8'));
-    if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.files)) return null;
+    /** @type {unknown} */
+    const read = JSON.parse(fs.readFileSync(path.join(root, 'floorplan', 'graph.json'), 'utf8'));
+    const g = /** @type {Partial<Record<keyof Graph, unknown>> | null} */ (read);
+    if (!g || typeof g !== 'object' || !Array.isArray(g.nodes) || !Array.isArray(g.files)) return null;
+    /** @param {unknown} x @returns {x is Record<string, unknown>} */
+    const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+    graph = {
+      nodes: /** @type {Graph['nodes']} */ (g.nodes.filter((n) => isObj(n) && typeof n.id === 'string')),
+      files: /** @type {Graph['files']} */ (g.files.filter((f) => isObj(f) && typeof f.p === 'string')),
+      routes: /** @type {Array<{ f: string }>} */ (Array.isArray(g.routes) ? g.routes.map((r) => (isObj(r) ? r : {})) : []),
+    };
+    q = createGraphQuery(/** @type {Graph} */ ({ ...(/** @type {object} */ (read)), ...graph }));
+    nodes = new Map(graph.nodes.map((n) => [n.id, n]));
+    files = new Map(graph.files.map((f) => [f.p, f]));
+    routes = graph.routes || [];
   } catch { return null; }
-  const q = createGraphQuery(graph);
-  const nodes = new Map(graph.nodes.map((n) => [n.id, n]));
-  const files = new Map(graph.files.map((f) => [f.p, f]));
-  const routes = graph.routes || [];
 
   /**
    * module ids from the outermost down to the one that holds the item

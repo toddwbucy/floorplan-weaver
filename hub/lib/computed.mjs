@@ -4,7 +4,7 @@
 // stacks, a merge approval for each open one into main, the dated events, and the strip under the map for any range
 // of days). Reads only.
 import { readRecord } from './record.mjs';
-import { applyChanges, diffPlans, progress as progressOf, today as dateIn } from './plan.mjs';
+import { applyChanges, diffPlans, validatePlan, progress as progressOf, today as dateIn } from './plan.mjs';
 import { findConflicts } from './conflicts.mjs';
 import { findBlockers } from './blockers.mjs';
 import { repoNames, stacks as stacksOf, sameRepo, DEFAULT_BRANCH } from './github.mjs';
@@ -339,7 +339,8 @@ function mapIdsOf(plans, map, more = []) {
  * about is looked up on the map too, in mapIds.
  * strip: stripRange() for the default range, the 14 days ending today (other ranges come from the hub's strip route).
  * Approvals are first { kind: 'decision', ...question, draft, diff, conflicts, problems } (problems are the changes
- * that no longer apply to the current plan; Approve would refuse them), then { kind: 'merge', id: 'owner/name#12',
+ * that no longer apply to the current plan, or what they would break in it, or why the question cannot be drawn;
+ * Approve would refuse them), then { kind: 'merge', id: 'owner/name#12',
  * repo, number, title, url, checks, review, stackedOn: null, opened, steps, stacked: [{ number, title, url, checks,
  * review, draft, stackedOn, steps }] }.
  * @param {string} name
@@ -360,13 +361,18 @@ export async function computeProject(name, { map = null, prs = {}, documents = [
 
   /** @type {DecisionApproval[]} */
   const decisions = questions.map((q) => {
-    const applied = applyChanges(plan, q.changes, { by: settings.person, at });
-    const draft = applied.plan;
-    const conflicts = findConflicts({
-      ratified: plan, draft, map, prs: linked, today,
-      otherQuestions: questions.filter((x) => x.id !== q.id).map((x) => ({ id: x.id, touchedIds: touchedBy(x) })),
-    });
-    return { kind: 'decision', ...q, draft, diff: diffPlans(plan, draft), conflicts, problems: applied.problems };
+    // one question that cannot be drawn (written past askQuestion) is a card with a problem, and Decline still works
+    try {
+      const applied = applyChanges(plan, q.changes, { by: settings.person, at });
+      const draft = applied.plan;
+      const conflicts = findConflicts({
+        ratified: plan, draft, map, prs: linked, today,
+        otherQuestions: questions.filter((x) => x.id !== q.id).map((x) => ({ id: x.id, touchedIds: touchedBy(x) })),
+      });
+      return /** @type {DecisionApproval} */ ({ kind: 'decision', ...q, draft, diff: diffPlans(plan, draft), conflicts, problems: [...applied.problems, ...validatePlan(draft)] });
+    } catch (e) {
+      return /** @type {DecisionApproval} */ ({ kind: 'decision', ...q, draft: plan, diff: { added: [], changed: [], removed: [] }, conflicts: [], problems: [`This question cannot be shown on the plan: ${e instanceof Error ? e.message : String(e)}`] });
+    }
   });
   const approvals = [...decisions, ...mergeApprovals(pulls)];
   /** @type {StripEvent[]} */

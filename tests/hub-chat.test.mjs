@@ -78,12 +78,21 @@ test('the engine gives the chat\'s argv: stream-json both ways, partial messages
   assert.ok(!first.includes('tui') && !first[10].includes('tui'), 'no terminal renderer');
   const text = first[14];
   assert.match(text, /\/clone\/skills\/floorplan\/scripts\//);
-  assert.match(text, /node \/clone\/hub\/propose\.mjs ask/);
+  assert.match(text, /node '\/clone\/hub\/propose\.mjs' ask/);
+  assert.match(text, /To clear a block, propose an update that sets "block" to null/);
   assert.match(text, /never write the plan file/i);
   assert.match(text, /\[goal g2 "/);
   assert.doesNotMatch(text, /[^\x20-\x7e\n]/, 'ASCII only');
   // Continue in a terminal: the same conversation, settings and instructions, in the terminal renderer
   assert.deepEqual(engine.terminalArgs({ sessionId: 'id-1', clone: '/clone' }), ['--resume', 'id-1', '--settings', SETTINGS, '--append-system-prompt', text]);
+});
+
+test('the instructions quote the clone\'s path, so a path with a space or a quote still gives working commands', () => {
+  const clone = "/home/alex/my clone/it's";
+  const text = ENGINES['claude-code'].args({ sessionId: 'id-1', first: true, clone }).at(-1);
+  assert.ok(text.includes(`node '/home/alex/my clone/it'\\''s/hub/propose.mjs' ask`), text);
+  assert.ok(text.includes(`node '/home/alex/my clone/it'\\''s/skills/floorplan/scripts/scan.mjs' <folder>`), text);
+  assert.ok(!/node \/home\/alex\/my clone/.test(text), 'no unquoted path');
 });
 
 // ---------- the chat ----------
