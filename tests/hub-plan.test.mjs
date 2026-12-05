@@ -31,6 +31,10 @@ test('validatePlan names duplicate ids, unknown goals, bad statuses and an empty
   const problems = validatePlan(p).join('\n');
   for (const re of [/s1.*more than once/, /g9/, /finished/, /r1.*who decided/]) assert.match(problems, re);
 });
+test('validatePlan refuses a step with the same id as a goal', () => {
+  const p = { goals: [{ id: 'x', title: 'G' }], steps: [{ id: 'x', goal: 'x', title: 'S', history: {} }], rulings: [] };
+  assert.match(validatePlan(p).join('\n'), /Step x has the same id as a goal/);
+});
 test('validatePlan accepts a good plan and names a bad id, date, waitsOn, touches and block', () => {
   assert.deepEqual(validatePlan(emptyPlan()), []);
   const good = { goals: [{ id: 'g1', title: 'G' }], steps: [{ id: 's1', goal: 'g1', title: 'S', waitsOn: [], touches: ['a.js'], history: { '2026-12-01': 'done' } }], rulings: [{ id: 'r1', by: 'Todd' }] };

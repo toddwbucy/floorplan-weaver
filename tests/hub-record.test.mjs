@@ -391,6 +391,32 @@ test('a question approve could never write is refused when it is asked, and noth
   });
 });
 
+test('a question that adds a step with a goal\'s id is refused when it is asked', async () => {
+  await withProject(async (env, name, dir) => {
+    await rec.approve(name, { id: (await ask(env, name, [addGoal('x')])).id }, undefined, env);
+    const r = await ask(env, name, [addStep('x', 'x')]);
+    assert.equal(r.ok, false);
+    assert.match(r.problems.join('\n'), /Step x has the same id as a goal/);
+    assert.deepEqual(readJson(path.join(dir, 'questions.json')), []);
+  });
+});
+
+test('a question that sets a block and then clears it records the person in the ruling, not the proposal', async () => {
+  await withProject(async (env, name) => {
+    await rec.approve(name, { id: (await ask(env, name, [addGoal('g1'), addStep('s1')])).id }, undefined, env);
+    const q = await ask(env, name, [
+      { op: 'update', kind: 'step', id: 's1', value: { block: { reason: 'Key', by: 'Mallory', at: '2020-01-01T00:00:00Z' } } },
+      { op: 'update', kind: 'step', id: 's1', value: { block: null } },
+    ]);
+    assert.equal(q.ok, true, JSON.stringify(q));
+    const r = await rec.approve(name, { id: q.id }, undefined, env);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(r.ruling.changes[0].value.block.by, 'Todd');
+    assert.notEqual(r.ruling.changes[0].value.block.at, '2020-01-01T00:00:00Z');
+    assert.equal(r.ruling.changes[1].value.block, null);
+  });
+});
+
 test('a question carries at most 200 changes', async () => {
   await withProject(async (env, name, dir) => {
     const many = Array.from({ length: 201 }, (_, i) => addGoal('g' + i));

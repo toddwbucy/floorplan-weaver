@@ -101,6 +101,8 @@ export function validatePlan(input) {
   };
   const goalIds = checkIds(goals, 'goal');
   const stepIds = checkIds(steps, 'step');
+  // one id names one item: rulings, approvals and conflicts match by bare id, so a step may not share a goal's
+  for (const id of stepIds) if (goalIds.has(id)) problems.push(`Step ${id} has the same id as a goal`);
 
   // the fields both kinds share: words where words go, lists of names where lists go
   /**
@@ -213,7 +215,7 @@ export function progress(plan) {
  * @param {{ by?: string, at?: string }} [who]
  * @returns {V}
  */
-const stamp = (value, { by, at } = {}) => {
+export const stampBlock = (value, { by, at } = {}) => {
   if (!isObj(value) || !isObj(value.block)) return value;
   const { by: _by, at: _at, ...rest } = value.block;
   const block = by ? { ...rest, by, at: at || new Date().toISOString() } : rest;
@@ -245,7 +247,7 @@ export function applyChanges(plan, changes, { by, at } = {}) {
     if (c.op !== 'remove' && c.value !== undefined && c.value !== null && !isObj(c.value)) { problems.push(`${label}: the value must be a set of fields`); continue; }
     // block: null clears a block: the key goes, and nothing is stamped
     const clear = isObj(c.value) && c.value.block === null;
-    const stamped = stamp(c.value, { by, at });
+    const stamped = stampBlock(c.value, { by, at });
     /** @type {Record<string, unknown>} */
     const value = {};
     // the change's own id is the item's id: an id inside the value is not taken

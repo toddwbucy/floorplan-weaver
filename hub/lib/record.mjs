@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { projectDir, readJson, readSettings, settingsProblem, writeJsonAtomic, snapshot, messageOf } from './state.mjs';
-import { emptyPlan, validatePlan, applyChanges, diffPlans, today, STATUSES, SCHEMA_VERSION } from './plan.mjs';
+import { emptyPlan, validatePlan, applyChanges, diffPlans, today, stampBlock, STATUSES, SCHEMA_VERSION } from './plan.mjs';
 import { findConflicts } from './conflicts.mjs';
 
 /** @typedef {import('./state.mjs').Env} Env */
@@ -315,19 +315,14 @@ export function askQuestion(name, { question, recommendation, changes, by } = {}
 const touchedBy = (q) => [...new Set((q.changes || []).map((c) => c && c.id).filter(Boolean))];
 
 /**
- * The changes as they were written to the plan: a block carries the stamped by and at.
+ * The changes as they were approved: each block a change sets carries the person and the time of the approval, even
+ * one a later change in the same question clears (the plan then has no block to read the stamp from).
  * @param {Change[]} changes
- * @param {Plan} plan
+ * @param {{ by: string, at: string }} who
  * @returns {Change[]}
  */
-function stampedChanges(changes, plan) {
-  return (changes || []).map((c) => {
-    if (!c || !c.value || !c.value.block) return c;
-    /** @type {Array<{ id: string, block?: import('../types.js').Block }>} */
-    const items = plan[c.kind === 'goal' ? 'goals' : 'steps'] || [];
-    const item = items.find((x) => x.id === c.id);
-    return item && item.block ? /** @type {Change} */ ({ ...c, value: { ...c.value, block: item.block } }) : c;
-  });
+function stampedChanges(changes, who) {
+  return (changes || []).map((c) => (c && c.value && c.value.block ? /** @type {Change} */ ({ ...c, value: stampBlock(c.value, who) }) : c));
 }
 
 /**
@@ -370,7 +365,7 @@ export function approve(name, { id, note } = {}, ctx, env = process.env) {
     const ruling = {
       id: uniqueId('r', new Set(current.rulings.map((r) => r.id))), at, by: person, byPrincipal: decider(settings),
       questionId: q.id, question: q.question, ...(typeof q.recommendation === 'string' ? { recommendation: q.recommendation } : {}),
-      answer: (typeof note === 'string' && note.trim()) || 'Approved', changes: stampedChanges(q.changes, applied.plan), warnings, outside,
+      answer: (typeof note === 'string' && note.trim()) || 'Approved', changes: stampedChanges(q.changes, { by: person, at }), warnings, outside,
     };
     const next = { ...applied.plan, rulings: [...applied.plan.rulings, ruling] };
     const bad = validatePlan(next);
