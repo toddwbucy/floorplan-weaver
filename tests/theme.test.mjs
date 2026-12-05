@@ -4,10 +4,13 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+// import.meta.dirname arrived in Node 20.11; CI still runs Node 18
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 import vm from 'node:vm';
 import { shopApp, scanAndBuild, cleanup } from './helpers.mjs';
 
-const tokens = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'design-tokens.json'), 'utf8'));
+const tokens = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'design-tokens.json'), 'utf8'));
 let root, html;
 before(() => { root = shopApp(); scanAndBuild(root); html = fs.readFileSync(path.join(root, 'floorplan', 'index.html'), 'utf8'); });
 after(() => cleanup(root));
@@ -113,7 +116,7 @@ test("the search box gives up the Theme button's room so the project name and bu
 });
 
 // ---------- the design system's look: Atkinson Hyperlegible, its colours and its type scale ----------
-const ASSETS = path.join(import.meta.dirname, '..', 'skills', 'floorplan', 'assets');
+const ASSETS = path.join(HERE, '..', 'skills', 'floorplan', 'assets');
 const blockOf = (re) => html.match(re)[1];
 const declsOf = (block) => new Map([...block.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
 const norm = (v) => v.replace(/\s+/g, '').toLowerCase().replace(/^#fff$/, '#ffffff');

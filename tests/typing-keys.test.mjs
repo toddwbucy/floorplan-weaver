@@ -5,9 +5,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+// import.meta.dirname arrived in Node 20.11; CI still runs Node 18
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 import vm from 'node:vm';
 
-const ASSETS = path.join(import.meta.dirname, '..', 'skills', 'floorplan', 'assets');
+const ASSETS = path.join(HERE, '..', 'skills', 'floorplan', 'assets');
 const html = fs.readFileSync(path.join(ASSETS, 'viewer.html'), 'utf8');
 
 function rig() {
