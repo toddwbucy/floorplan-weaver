@@ -25,6 +25,8 @@
 //   deaf             replies and ends the turn, then closes its stdin and stays running, hearing nothing more
 //   stall            replies and ends the turn, then stops reading its stdin and stays running, so a long
 //                    enough write from the hub never completes
+//   lag              replies and ends the turn, then stops reading its stdin for 1.5 s and reads on, so a long
+//                    write from the hub is under way for that long and then completes
 //   anything else    replies "You said: <text>" in three pieces
 import fs from 'node:fs';
 import path from 'node:path';
@@ -153,6 +155,12 @@ async function handle(text) {
     result(await reply('I will stop reading.'));
     setInterval(() => {}, 1000);
     rl.pause();
+    return;
+  }
+  if (text === 'lag') {
+    result(await reply('I will read again soon.'));
+    rl.pause();
+    setTimeout(() => rl.resume(), 1500);
     return;
   }
   if (text === 'deaf') {

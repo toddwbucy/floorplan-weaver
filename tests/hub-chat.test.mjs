@@ -639,7 +639,8 @@ test('Stop ends a process that stopped reading while a message waits to reach it
 test('Continue in a terminal while a message is on its way waits for that turn, then opens the window once', { skip: POSIX }, async () => {
   const p = project('handsend');
   const c = chatOf('handsend', p);
-  await c.chat.send('hi');
+  // the stand-in stops reading for a moment, so the long write below is still under way when the hand-off comes
+  await c.chat.send('lag');
   await c.idle();
   const a0 = fakes.calls('alacritty').length;
   const sending = c.chat.send('y'.repeat(300 * 1024));
