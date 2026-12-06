@@ -42,17 +42,35 @@ function linkedFolderOnWay(file) {
   }
   return null;
 }
-// writeMapFile's few lines (scripts/lib/common.mjs): a fresh temporary file renamed over the target, which
-// replaces a link standing there and never writes through it
+// writeMapFile's way (scripts/lib/common.mjs): a fresh temporary file renamed over the target, which replaces a
+// link standing there and never writes through it. A file it replaces keeps its permissions (with the owner able
+// to write it); a new one is private to its owner (0600), since flows, dismissal reasons and this server's
+// address and token can be private.
 let tempCount = 0;
 function writeFresh(file, data) {
   const tmp = `${file}.${process.pid}-${++tempCount}.tmp`;
+  let was = null;
+  try { was = fs.lstatSync(file); } catch {}
+  const mode = was && was.isFile() ? (was.mode & 0o777) | 0o200 : 0o600;
   try {
-    fs.writeFileSync(tmp, data, { flag: 'wx' });
+    fs.writeFileSync(tmp, data, { flag: 'wx', mode });
+    fs.chmodSync(tmp, mode);
     fs.renameSync(tmp, file);
   } catch (e) {
     try { fs.unlinkSync(tmp); } catch {}
     throw e;
+  }
+}
+/**
+ * Saves a file a request changed, or answers 500 with one plain line when it can't be written (a read-only
+ * map folder, a full disk): the server keeps running either way. Returns whether it was saved.
+ */
+function saved(res, file, data, what) {
+  try { writeFresh(file, data); return true; } catch (e) {
+    console.error(`✗ Couldn't save ${what} in ${path.basename(file)}: ${e.code || e.message}`);
+    res.writeHead(500, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: `Couldn't save ${what}: the map folder could not be written (${e.code || 'error'}).` }));
+    return false;
   }
 }
 if (has('stop')) {
@@ -119,7 +137,14 @@ if (has('export')) {
     const x = exportMap(include);
     const given = dest && !dest.startsWith('--');
     const file = path.resolve(given ? dest : path.join(mapDir, x.name));
-    if (given) fs.writeFileSync(file, x.html); else writeFresh(file, x.html);
+    // inside the map folder, named or not, never through a link; a place outside it is written as asked
+    const rel = path.relative(mapDir, file);
+    const inside = !rel.startsWith('..') && !path.isAbsolute(rel);
+    if (inside) {
+      const linked = linkedFolderOnWay(file);
+      if (linked) throw new Error(`${linked} is a link, and Floorplan never writes through a link inside the map folder`);
+      writeFresh(file, x.html);
+    } else fs.writeFileSync(file, x.html);
     console.log(`Exported the map to ${file}`);
     const label = { flows: 'flows and the tour', notes: 'notes', recent: 'recent work', health: x.plan ? 'the design review' : 'the health check' };
     console.log(`Includes: the map${x.include.map((p) => ', ' + label[p]).join('')}. One file that opens in any browser.`);
@@ -202,7 +227,7 @@ const server = http.createServer((req, res) => {
           let body = {}; try { body = JSON.parse(raw); } catch {}
           let flows = readFlows().filter((x) => x.id !== body.id && x.id !== body.flow?.id);
           if (req.method === 'POST' && body.flow?.id && Array.isArray(body.flow.steps)) flows.push({ ...body.flow, createdAt: new Date().toISOString() });
-          writeFresh(flowsFile, JSON.stringify({ flows }, null, 2) + '\n');
+          if (!saved(res, flowsFile, JSON.stringify({ flows }, null, 2) + '\n', 'the flow')) return;
           res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ flows }));
         });
         return;
@@ -218,7 +243,7 @@ const server = http.createServer((req, res) => {
           if (typeof body.id !== 'string') { res.writeHead(400); return res.end(); }
           const dismissed = readDismissed().filter((x) => x.id !== body.id);
           if (req.method === 'POST') dismissed.push(cleanDismissal(body));
-          writeFresh(dismissedFile, JSON.stringify({ dismissed }, null, 2) + '\n');
+          if (!saved(res, dismissedFile, JSON.stringify({ dismissed }, null, 2) + '\n', 'the dismissal')) return;
           res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ dismissed }));
         });
         return;

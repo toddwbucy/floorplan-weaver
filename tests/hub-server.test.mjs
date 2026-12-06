@@ -197,9 +197,8 @@ test('a project whose map is only in an old floorplan/ folder gets the no-map pa
       const html = await r.text();
       assert.match(html, /no map yet/i);
       assert.doesNotMatch(html, /the original page/, 'the old page is not served');
-      assert.match(html, /an older map in its floorplan\/ folder/);
-      assert.match(html, /build the map again/i);
-      assert.match(html, /floorplan\/ is still here\. Floorplan copies an old map&#39;s files only when it first makes \.floorplan_weaver\//);
+      assert.match(html, /An older Floorplan map may be in floorplan\/\. Floorplan Weaver does not copy it\. To keep its descriptions, copy its files into \.floorplan_weaver\/ yourself before the first build\./);
+      assert.match(html, /Then build the map/);
       assert.match(html, /\.floorplan_weaver\//);
       assert.equal((await fetch(hub.url + '/p/legacy/index.html')).status, 200);
       assert.equal((await fetch(hub.url + '/p/legacy/graph.json')).status, 404, 'nothing from the old folder is served');
@@ -210,32 +209,24 @@ test('a project whose map is only in an old floorplan/ folder gets the no-map pa
   } finally { cleanup(old); }
 });
 
-test('the no-map page promises no copy from a linked old folder, or when .floorplan_weaver/ already holds a .cache/', { skip: process.platform === 'win32' && 'links need extra rights on Windows' }, async () => {
+test('the no-map page gives the same line for a linked old folder, and never says it is copied', { skip: process.platform === 'win32' && 'links need extra rights on Windows' }, async () => {
   const linked = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-oldlink-'));
   const real = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-oldreal-'));
-  const blocked = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-oldblocked-'));
   try {
     fs.writeFileSync(path.join(real, 'architecture.json'), JSON.stringify({ project: { name: 'Old' }, nodes: [] }));
     fs.symlinkSync(real, path.join(linked, 'floorplan'), 'dir');
-    fs.mkdirSync(path.join(blocked, 'floorplan'));
-    fs.writeFileSync(path.join(blocked, 'floorplan', 'architecture.json'), JSON.stringify({ project: { name: 'Old' }, nodes: [] }));
-    fs.mkdirSync(mapPath(blocked, '.cache'), { recursive: true });
     await withHub(async (hub) => {
       const link = await (await fetch(hub.url + '/p/linked/')).text();
-      assert.match(link, /floorplan\/ is a link, so nothing in it was copied into \.floorplan_weaver\//);
-      assert.match(link, /Copy what you need from where it points by hand\. Floorplan never deletes it\. Then build the map again/);
-      assert.doesNotMatch(link, /only when it first makes/);
-      const block = await (await fetch(hub.url + '/p/blocked/')).text();
-      assert.match(block, /Floorplan copies an old map&#39;s files only when it first makes \.floorplan_weaver\//);
-      assert.doesNotMatch(block, /next scan, build or refresh copies|were already copied/);
-    }, { projects: [...projects(), { name: 'linked', root: linked }, { name: 'blocked', root: blocked }] });
-  } finally { cleanup(linked); cleanup(real); cleanup(blocked); }
+      assert.match(link, /An older Floorplan map may be in floorplan\/\. Floorplan Weaver does not copy it\./);
+      assert.doesNotMatch(link, /were copied|copies an old map/);
+    }, { projects: [...projects(), { name: 'linked', root: linked }] });
+  } finally { cleanup(linked); cleanup(real); }
 });
 
 test('a project with graph.json but no page yet gets the no-map page, not a map server that cannot start', async () => {
   const half = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-halfmap-'));
   try {
-    // an old map's graph.json, copied in before the first build wrote index.html
+    // a graph.json someone copied in from an old map before the first build wrote index.html
     fs.mkdirSync(mapPath(half), { recursive: true });
     fs.writeFileSync(mapPath(half, 'graph.json'), JSON.stringify({ nodes: [{ id: 'm' }], files: [] }));
     assert.equal(maps.hasMap(half), false);
