@@ -127,10 +127,13 @@ function emptyPage(name, rootIn) {
   // input (its architecture.json or plan.json: then the copy was not made, and is never made now), and the build's
   // OLD MAP line word for word.
   const old = root ? oldMapState(root) : null;
+  /** @param {string} p */
+  const there = (p) => { try { return !!fs.lstatSync(p, { throwIfNoEntry: false }); } catch { return false; } };
   /** @param {string} dir */
-  const mainInput = (dir) => ['architecture.json', 'plan.json'].some((f) => !!fs.lstatSync(path.join(dir, f), { throwIfNoEntry: false }));
+  const mainInput = (dir) => ['architecture.json', 'plan.json'].some((f) => there(path.join(dir, f)));
   const mapFolder = root ? path.join(root, MAP_DIR) : '';
-  const oldMapMissing = !!old && !old.isLink && !!fs.lstatSync(mapFolder, { throwIfNoEntry: false }) && mainInput(path.join(root, old.name)) && !mainInput(mapFolder);
+  // a folder that cannot be read counts as holding nothing, so the page still loads
+  const oldMapMissing = !!old && !old.isLink && there(mapFolder) && mainInput(path.join(root, old.name)) && !mainInput(mapFolder);
   /** @type {import('./types.js').HubPageConfig} */
   const settings = {
     base: '/hub/', token, project: name, pageKey, mapBase: `/p/${name}/`, empty: true, root, clone: CLONE,
