@@ -5,29 +5,61 @@
   <img src="docs/images/logo-light.png" alt="Floorplan logo" height="88">
 </picture>
 
-# Floorplan
+# Floorplan Weaver
 
-**See how your app actually fits together.**
+**Every project's map, plan, pull requests, documents and Claude Code chat, on one local page.**
 
-Claude or Codex reads your codebase and draws an interactive map of it. Every part, file and web request gets a plain-English name, and every connection between them is shown.
+A fork of [Floorplan](https://github.com/haydenschmitty/floorplan) that adds the hub: one server on your own machine that shows each project's interactive map with its goals, approvals, recent work and its own Claude Code conversation side by side, so you can see the work and talk about it without losing the thread.
 
-[![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-D97757?style=flat-square)](https://code.claude.com/docs/en/overview)
-[![Codex plugin](https://img.shields.io/badge/Codex-plugin-111?style=flat-square)](docs/codex.md)
 [![Version](https://img.shields.io/badge/version-0.11.0-111?style=flat-square)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-111?style=flat-square)](LICENSE)
 [![Node 18+](https://img.shields.io/badge/node-%E2%89%A518-111?style=flat-square)](https://nodejs.org)
 [![Zero dependencies](https://img.shields.io/badge/dependencies-0-111?style=flat-square)](#how-it-works)
 
-<a href="https://trendshift.io/repositories/322616"><img src="https://trendshift.io/api/badge/trendshift/repositories/322616/daily?language=JavaScript" alt="Floorplan on Trendshift" width="250" height="55"></a>
-
-[Install](#install) · [Quick start](#quick-start) · [Compared](#floorplan-archify-or-understand-anything) · [Features](#features) · [See it in action](#see-it-in-action) · [How it works](#how-it-works) · [Docs](docs/README.md) · [FAQ](#faq)
+[The hub](#the-hub) | [Start it](#start-the-hub) | [What differs from Floorplan](#what-differs-from-floorplan) | [The map](#the-map) | [Hub guide](docs/hub.md) | [Docs](docs/README.md)
 
 </div>
 
+## The hub
 
-## This fork
+One page per project, with:
 
-This is a public fork of haydenschmitty/floorplan. It adds the hub, one local page for every project's map, plan, pull requests, documents and Claude Code chat. See [docs/hub.md](docs/hub.md). The rest of this page is the upstream project's, unchanged.
+- **The map** in the middle: the project's code as an interactive map, with its goals as a row of cards above it.
+- **Goals and steps**, each with its status (To do, In progress, In review, Waiting for approval, Done). Statuses are logged as the work moves, and a held-up step shows "Blocked".
+- **Approvals**: what waits for you, with Approve, Review on map and Decline. Every ruling records who decided it and when, and is never edited or removed.
+- **The strip** under the map: pull requests as bars by day, and rulings and reports as dots, over 1, 2 or 4 weeks or a range you choose.
+- **Documents**: the project's reports and its own `docs/`, searchable, one open at a time.
+- **Claude Code**, optional and off until you turn it on for that project: a chat with the project's own session, with each permission question as a card you answer on the page.
+
+A front page lists every project and adds new ones.
+
+## Start the hub
+
+You need Node 18 or newer and nothing else. From a clone of this repository:
+
+```bash
+node hub/server.mjs        # serves http://127.0.0.1:4370/ and opens it
+```
+
+To run it every day as a systemd user service, see [the hub guide](docs/hub.md#every-day-as-a-user-service).
+
+**Your first project:** on the front page choose **New project** and pick a folder. The project's page opens straight away, with an empty map. Turn on Claude Code in its column and ask it to draw the map, or build it by hand with the commands the empty map shows. The page turns into the map by itself once the map is written.
+
+**What it does on your machine:** it listens on `127.0.0.1` only. Its only outside traffic is Claude Code's own, for projects where you turned it on, and read-only `gh` calls for pull requests. Its record lives in `~/.local/state/floorplan-weaver/`, outside every repository, and it never writes in your project's repository. Programs start with an argument list, never a shell. More in [the hub guide](docs/hub.md).
+
+## What differs from Floorplan
+
+- **The hub**, above. It runs from a clone and is not part of the installed plugin.
+- **Maps go into `.floorplan_weaver/`** in place of `floorplan/`. The folder keeps itself out of git. An old `floorplan/` map has its files copied over on the first build, and Floorplan never deletes it. See [What it adds to your project](#what-it-adds-to-your-project).
+- **To use this fork's skill outside the hub**, install the plugin from your clone instead of the upstream marketplace: `claude plugin marketplace add /path/to/clone`, then `claude plugin install floorplan@floorplan`. The hub's own Claude Code sessions already use the clone's skill, so the hub does not need this.
+
+Everything below is Floorplan's own guide to the map, kept from upstream with the map folder updated.
+
+# The map
+
+**See how your app actually fits together.**
+
+Claude or Codex reads your codebase and draws an interactive map of it. Every part, file and web request gets a plain-English name, and every connection between them is shown.
 
 ## Why Floorplan?
 
