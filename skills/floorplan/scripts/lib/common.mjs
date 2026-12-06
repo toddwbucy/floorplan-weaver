@@ -162,7 +162,7 @@ export const oldMapDir = (root) => OLD_MAP_DIRS.find((n) => isOldMapDir(path.joi
  * person decides. Every script and the hub choose the form through oldMapLineFor.
  */
 export const oldMapLine = (name, { started = false } = {}) => (started
-  ? `An older Floorplan map may still be in ${name}/. Floorplan Weaver never reads or copies it. Compare it with ${MAP_DIR}/ and copy by hand anything you still need, without replacing newer files, then build again; otherwise delete or move it.`
+  ? `An older Floorplan map may still be in ${name}/. Floorplan Weaver never reads or copies it. Compare it with ${MAP_DIR}/ and copy by hand anything you still need, without replacing newer files, then build; otherwise delete or move it.`
   : `An older Floorplan map may be in ${name}/. Floorplan Weaver does not copy it. To keep its descriptions, copy its architecture.json and descriptions/ (and custom-flows.json, if it has one) into ${MAP_DIR}/ yourself before the first build.`);
 /**
  * The old-map line for the codebase at `root`, in the form its map folder calls for: the same choice in status,

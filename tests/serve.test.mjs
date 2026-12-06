@@ -232,6 +232,7 @@ test('removing a flow the map folder does not hold works when the folder can\'t 
     assert.equal((await r.json()).held, false);
     const h = await api('/api/flows', { method: 'DELETE', headers: { 'x-floorplan-token': token }, body: JSON.stringify({ id: 'held' }) });
     assert.equal(h.status, 500);
+    assert.match((await h.json()).error, /^Couldn't remove the flow: the map folder could not be written/);
   } finally { fs.chmodSync(dir, 0o755); }
   assert.equal((await api('/api/flows', { method: 'DELETE', headers: { 'x-floorplan-token': token }, body: JSON.stringify({ id: 'held' }) })).status, 200);
 });
@@ -265,7 +266,7 @@ test('an export inside the map folder whose name starts with two dots is inside,
   } finally { fs.rmSync(dest, { force: true }); fs.rmSync(outside, { recursive: true, force: true }); }
 });
 
-test('the page keeps a flow the server holds and says why when it could not remove it, and always removes a flow kept only in this browser', async () => {
+test('the page keeps a flow the server holds, or may hold, and says why when it could not remove it, and removes a flow kept only in this browser', async () => {
   const vm = await import('node:vm');
   const html = fs.readFileSync(path.join(REPO, 'skills', 'floorplan', 'assets', 'viewer.html'), 'utf8');
   const code = /const serverApi = [\s\S]*?\n(?=async function loadCustomFlows)/.exec(html)?.[0];
@@ -280,7 +281,9 @@ test('the page keeps a flow the server holds and says why when it could not remo
     stopFlow() {}, renderFlowMenu() {}, toast: (t) => toasts.push(t),
     fetch: async () => answer,
   };
-  vm.runInNewContext(code + '\nthis.deleteCustomFlow = deleteCustomFlow; this.serverFlowIds = serverFlowIds;', ctx);
+  vm.runInNewContext(code + '\nthis.deleteCustomFlow = deleteCustomFlow; this.serverFlowIds = serverFlowIds; this.listed = (v) => { serverListed = v; };', ctx);
+  // the server's list was read when the page loaded, and holds f1
+  ctx.listed(true);
   ctx.serverFlowIds.add('f1');
   // the server's 500: the flow stays on the page, and the page gives the server's words
   await ctx.deleteCustomFlow('f1');
@@ -303,13 +306,27 @@ test('the page keeps a flow the server holds and says why when it could not remo
   ctx.fetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) });
   await ctx.deleteCustomFlow('f1');
   assert.equal(ctx.G.flows.length, 0);
-  // a flow kept only in this browser goes from the page and from browser storage, even when the server refuses
+  // a flow kept only in this browser goes from the page and from browser storage, even when the server can't be
+  // reached (its list, read at load, did not hold it)
   ctx.G.flows.push({ id: 'b1', title: 'Mine', custom: true });
   saved.flows = [{ id: 'b1', title: 'Mine' }];
-  ctx.fetch = async () => ({ ok: false, status: 500, json: async () => ({ error }) });
+  ctx.fetch = async () => { throw new TypeError('Failed to fetch'); };
   const before = toasts.length;
   await ctx.deleteCustomFlow('b1');
   assert.equal(ctx.G.flows.length, 0);
   assert.equal(saved.flows.length, 0);
   assert.equal(toasts.length, before, 'nothing to report');
+  // the server's list could not be read at load, so whether it holds a flow is not known: a 500 keeps it, with the
+  // server's words, and so does a server not reached
+  ctx.listed(false);
+  ctx.serverFlowIds.clear();
+  ctx.G.flows.push({ id: 'f9', title: 'Maybe held', custom: true });
+  ctx.fetch = async () => ({ ok: false, status: 500, json: async () => ({ error }) });
+  await ctx.deleteCustomFlow('f9');
+  assert.equal(JSON.stringify(ctx.G.flows.map((f) => f.id)), '["f9"]');
+  assert.equal(toasts.at(-1), error);
+  ctx.fetch = async () => { throw new TypeError('Failed to fetch'); };
+  await ctx.deleteCustomFlow('f9');
+  assert.equal(ctx.G.flows.length, 1);
+  assert.equal(toasts.at(-1), 'Couldn\'t reach the map server, so the flow was not removed.');
 });
