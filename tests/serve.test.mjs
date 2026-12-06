@@ -8,14 +8,14 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { shopApp, scanAndBuild, cleanup, REPO, importFile } from './helpers.mjs';
+import { MAP_DIR, shopApp, scanAndBuild, cleanup, REPO, importFile } from './helpers.mjs';
 
 let root, server, base, token;
 before(async () => {
   root = shopApp();
   scanAndBuild(root);
   const port = 20000 + Math.floor(Math.random() * 20000);
-    server = spawn(process.execPath, [path.join(root, 'floorplan', 'serve.mjs'), '--port', String(port), '--no-open'], {
+    server = spawn(process.execPath, [path.join(root, MAP_DIR, 'serve.mjs'), '--port', String(port), '--no-open'], {
     cwd: root, env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   base = await new Promise((resolve, reject) => {
@@ -99,7 +99,7 @@ async function startHubServer(env, extra = []) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-hub-'));
   const stateFile = path.join(tmp, 's.json');
   const port = 20000 + Math.floor(Math.random() * 20000);
-  const child = spawn(process.execPath, [path.join(hubRoot, 'floorplan', 'serve.mjs'), '--map', path.join(hubRoot, 'floorplan'), '--state', stateFile, '--port', String(port), '--no-open', ...extra], {
+  const child = spawn(process.execPath, [path.join(hubRoot, MAP_DIR, 'serve.mjs'), '--map', path.join(hubRoot, MAP_DIR), '--state', stateFile, '--port', String(port), '--no-open', ...extra], {
     cwd: hubRoot, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   const result = await new Promise((resolve) => {
@@ -126,13 +126,13 @@ test('behind the hub: the page carries FLOORPLAN_HUB, a same-origin frame policy
     assert.match(html, /frame-src 'self'/);
     assert.match(html, /connect-src 'self'/);
     // every inline script is allowed by hash, and nothing else is
-    const { scriptBlocks } = await importFile(path.join(s.hubRoot, 'floorplan', 'page-safety.mjs'));
+    const { scriptBlocks } = await importFile(path.join(s.hubRoot, MAP_DIR, 'page-safety.mjs'));
     const want = new Set(scriptBlocks(html).map((b) => `'sha256-${crypto.createHash('sha256').update(b.body.replace(/\r\n?/g, '\n')).digest('base64')}'`));
     const csp = /Content-Security-Policy" [^>]*content="([^"]*)"/.exec(html)[1];
     const got = new Set(/script-src ([^;]*)/.exec(csp)[1].split(/\s+/));
     assert.deepEqual(got, want);
     assert.ok(fs.existsSync(s.stateFile), 'the record is where --state said');
-    assert.ok(!fs.existsSync(path.join(s.hubRoot, 'floorplan', '.cache', 'server.json')), 'nothing in the map folder');
+    assert.ok(!fs.existsSync(path.join(s.hubRoot, MAP_DIR, '.cache', 'server.json')), 'nothing in the map folder');
   } finally { await s.stop(); }
 });
 
@@ -157,7 +157,7 @@ test('behind the hub: settings that do not parse, or lack a part, stop it with a
 });
 
 test('a standalone map still keeps its record in its own .cache and uses the local policy', async () => {
-  assert.ok(fs.existsSync(path.join(root, 'floorplan', '.cache', 'server.json')));
+  assert.ok(fs.existsSync(path.join(root, MAP_DIR, '.cache', 'server.json')));
   const html = await (await fetch(base + '/')).text();
   assert.match(html, /data-floorplan-policy="local"/);
   assert.ok(!html.includes('window.FLOORPLAN_HUB='));
@@ -185,4 +185,136 @@ test('a served map with no flows says so in the Flows menu, as an exported copy 
   const one = [{ id: 'f1', title: 'Refund', steps: [{}, {}], description: '' }];
   assert.doesNotMatch(menu(false, one), /No flows/);
   assert.match(menu(false, one), /Refund/);
+});
+
+// ---------- saving: never through a link, keeping private files private, and never stopping the server ----------
+const POSIX_PERMS = process.platform === 'win32' || process.getuid?.() === 0 ? 'POSIX permissions (not Windows, not root)' : false;
+const mode = (f) => fs.statSync(f).mode & 0o777;
+
+test('a saved dismissal keeps a private file private, and a new flows file is made private', { skip: POSIX_PERMS }, async () => {
+  const dismissed = path.join(root, MAP_DIR, 'health-dismissed.json');
+  fs.writeFileSync(dismissed, JSON.stringify({ dismissed: [] }));
+  fs.chmodSync(dismissed, 0o600);
+  const d = await api('/api/health/dismissed', { method: 'POST', headers: { 'x-floorplan-token': token }, body: JSON.stringify({ id: 'x1', reason: 'a private note' }) });
+  assert.equal(d.status, 200);
+  assert.equal(mode(dismissed), 0o600, 'the replaced file keeps its mode');
+  const flows = path.join(root, MAP_DIR, 'custom-flows.json');
+  fs.rmSync(flows, { force: true });
+  const f = await api('/api/flows', { method: 'POST', headers: { 'x-floorplan-token': token }, body: JSON.stringify({ flow: { id: 'f1', title: 'T', steps: [{ ref: 'a' }, { ref: 'b' }] } }) });
+  assert.equal(f.status, 200);
+  assert.equal(mode(flows), 0o600, 'a new file is private to its owner');
+});
+
+test('a save the map folder refuses gets a 500 with a plain message, and the server keeps running', { skip: POSIX_PERMS }, async () => {
+  const dir = path.join(root, MAP_DIR);
+  fs.chmodSync(dir, 0o555);
+  try {
+    const r = await api('/api/flows', { method: 'POST', headers: { 'x-floorplan-token': token }, body: JSON.stringify({ flow: { id: 'f2', title: 'T', steps: [{ ref: 'a' }, { ref: 'b' }] } }) });
+    assert.equal(r.status, 500);
+    assert.match((await r.json()).error, /^Couldn't save the flow: the map folder could not be written/);
+    const d = await api('/api/health/dismissed', { method: 'POST', headers: { 'x-floorplan-token': token }, body: JSON.stringify({ id: 'x2' }) });
+    assert.equal(d.status, 500);
+  } finally { fs.chmodSync(dir, 0o755); }
+  assert.equal(server.exitCode, null, 'still running');
+  assert.equal((await fetch(base + '/')).status, 200);
+  assert.equal((await api('/api/flows', { headers: { 'x-floorplan-token': token } })).status, 200);
+});
+
+test('removing a flow the map folder does not hold works when the folder can\'t be written; removing one it holds gets a 500', { skip: POSIX_PERMS }, async () => {
+  const dir = path.join(root, MAP_DIR);
+  const held = await api('/api/flows', { method: 'POST', headers: { 'x-floorplan-token': token }, body: JSON.stringify({ flow: { id: 'held', title: 'T', steps: [{ ref: 'a' }, { ref: 'b' }] } }) });
+  assert.equal(held.status, 200);
+  fs.chmodSync(dir, 0o555);
+  try {
+    // a flow kept only in a browser: nothing to write, so the answer is ok
+    const r = await api('/api/flows', { method: 'DELETE', headers: { 'x-floorplan-token': token }, body: JSON.stringify({ id: 'browser-only' }) });
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).held, false);
+    const h = await api('/api/flows', { method: 'DELETE', headers: { 'x-floorplan-token': token }, body: JSON.stringify({ id: 'held' }) });
+    assert.equal(h.status, 500);
+    assert.match((await h.json()).error, /^Couldn't remove the flow: the map folder could not be written/);
+  } finally { fs.chmodSync(dir, 0o755); }
+  assert.equal((await api('/api/flows', { method: 'DELETE', headers: { 'x-floorplan-token': token }, body: JSON.stringify({ id: 'held' }) })).status, 200);
+});
+
+test('an export named inside the map folder replaces a link standing there, and never writes through it', { skip: process.platform === 'win32' && 'making symlinks needs extra rights on Windows' }, async () => {
+  const { execFileSync } = await import('node:child_process');
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-export-outside-'));
+  const target = path.join(outside, 'keep.html');
+  fs.writeFileSync(target, 'mine');
+  const dest = path.join(root, MAP_DIR, 'named-map.html');
+  fs.symlinkSync(target, dest);
+  try {
+    execFileSync(process.execPath, [path.join(root, MAP_DIR, 'serve.mjs'), '--export', dest], { cwd: root, encoding: 'utf8' });
+    assert.equal(fs.readFileSync(target, 'utf8'), 'mine', 'what the link pointed at is unchanged');
+    assert.ok(fs.lstatSync(dest).isFile(), 'the export is a file of its own');
+  } finally { fs.rmSync(dest, { force: true }); fs.rmSync(outside, { recursive: true, force: true }); }
+});
+
+test('an export inside the map folder whose name starts with two dots is inside, and never written through a link', { skip: process.platform === 'win32' && 'making symlinks needs extra rights on Windows' }, async () => {
+  const { execFileSync } = await import('node:child_process');
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-export-dots-'));
+  const target = path.join(outside, 'keep.html');
+  fs.writeFileSync(target, 'mine');
+  // ..shared.html is a file name in the map folder, not a way out of it
+  const dest = path.join(root, MAP_DIR, '..shared.html');
+  fs.symlinkSync(target, dest);
+  try {
+    execFileSync(process.execPath, [path.join(root, MAP_DIR, 'serve.mjs'), '--export', dest], { cwd: root, encoding: 'utf8' });
+    assert.equal(fs.readFileSync(target, 'utf8'), 'mine', 'what the link pointed at is unchanged');
+    assert.ok(fs.lstatSync(dest).isFile(), 'the export is a file of its own');
+  } finally { fs.rmSync(dest, { force: true }); fs.rmSync(outside, { recursive: true, force: true }); }
+});
+
+test('the page removes a flow only when the map\'s server says so, and keeps it with the reason otherwise', async () => {
+  const vm = await import('node:vm');
+  const html = fs.readFileSync(path.join(REPO, 'skills', 'floorplan', 'assets', 'viewer.html'), 'utf8');
+  const code = /const serverApi = [\s\S]*?\n(?=async function loadCustomFlows)/.exec(html)?.[0];
+  assert.ok(code, 'the page removes flows through serverApi and deleteCustomFlow');
+  const toasts = [], saved = {};
+  const error = 'Couldn\'t remove the flow: the map folder could not be written (EACCES).';
+  let answer = { ok: false, status: 500, json: async () => ({ error }) };
+  const ctx = {
+    API: '/', FLOWS_KEY: 'flows', window: { FLOORPLAN_SERVER: { token: 't' } },
+    G: { flows: [{ id: 'f1', title: 'Checkout', custom: true }] }, state: {},
+    store: { get: (k, d) => saved[k] ?? d, set: (k, v) => { saved[k] = v; } },
+    stopFlow() {}, renderFlowMenu() {}, toast: (t) => toasts.push(t),
+    fetch: async () => answer,
+  };
+  vm.runInNewContext(code + '\nthis.deleteCustomFlow = deleteCustomFlow;', ctx);
+  const ids = () => JSON.stringify(ctx.G.flows.map((f) => f.id));
+  // the server's 500: the flow stays on the page and in this browser, with the server's words
+  saved.flows = [{ id: 'f1', title: 'Checkout' }];
+  await ctx.deleteCustomFlow('f1');
+  assert.equal(ids(), '["f1"]', 'the flow stays on the page');
+  assert.equal(saved.flows.length, 1, 'and in this browser');
+  assert.equal(toasts.at(-1), error);
+  // an error status without words says "remove", not "save"
+  answer = { ok: false, status: 502, json: async () => { throw new Error('not JSON'); } };
+  await ctx.deleteCustomFlow('f1');
+  assert.equal(toasts.at(-1), 'The map server could not remove this (status 502).');
+  // a server restarted since the page opened (403): reload
+  answer = { ok: false, status: 403, json: async () => ({}) };
+  await ctx.deleteCustomFlow('f1');
+  assert.equal(toasts.at(-1), 'The map\'s server has restarted since this page opened. Reload the page and try again.');
+  // a server not reached, for a flow the page never saw on the server (another tab may have saved it): it stays
+  ctx.G.flows.push({ id: 'b1', title: 'Mine', custom: true });
+  ctx.fetch = async () => { throw new TypeError('Failed to fetch'); };
+  await ctx.deleteCustomFlow('b1');
+  assert.equal(ids(), '["f1","b1"]');
+  assert.equal(toasts.at(-1), 'Couldn\'t reach the map server, so the flow was not removed.');
+  // the server answers ok (it held the flow or not): it goes from the page and from this browser
+  ctx.fetch = async () => ({ ok: true, status: 200, json: async () => ({ flows: [], held: false }) });
+  await ctx.deleteCustomFlow('b1');
+  await ctx.deleteCustomFlow('f1');
+  assert.equal(ctx.G.flows.length, 0);
+  assert.equal(saved.flows.length, 0);
+  // a map opened as a file has no server: the flow goes from this browser only, and nothing is fetched
+  ctx.window.FLOORPLAN_SERVER = undefined;
+  ctx.fetch = async () => assert.fail('no server to ask');
+  ctx.G.flows.push({ id: 'b2', title: 'Offline', custom: true });
+  saved.flows = [{ id: 'b2', title: 'Offline' }];
+  await ctx.deleteCustomFlow('b2');
+  assert.equal(ctx.G.flows.length, 0);
+  assert.equal(saved.flows.length, 0);
 });

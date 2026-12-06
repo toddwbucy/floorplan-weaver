@@ -8,17 +8,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { parseArgs, mapDir, unattendedMode, readJsonFile } from './lib/common.mjs';
+import { parseArgs, mapDirOrStop, makeMapFolder, unattendedMode, readJsonFile } from './lib/common.mjs';
 import { editorTemplate } from '../assets/page-safety.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 const root = path.resolve(args._[0] || '.');
 // unattended: nobody is there to look, so start nothing and open nothing
 if (unattendedMode(args)) {
-  console.log('Unattended mode: not starting the map\'s server or opening a browser. The map is floorplan/index.html; to look around in it with Ask, run node floorplan/serve.mjs in the codebase.');
+  console.log('Unattended mode: not starting the map\'s server or opening a browser. The map is .floorplan_weaver/index.html; to look around in it with Ask, run node .floorplan_weaver/serve.mjs in the codebase.');
   process.exit(0);
 }
-const dir = mapDir(root);
+const dir = await mapDirOrStop(root);
 const serveFile = path.join(dir, 'serve.mjs');
 const stateFile = path.join(dir, '.cache', 'server.json');
 const rel = path.relative(process.cwd(), dir).replace(/\\/g, '/') || '.';
@@ -65,10 +65,16 @@ if (status && (status.hash !== hash || (editor?.template && status.editor !== ed
 if (!status) {
   const pass = ['port', 'editor'].flatMap((k) => (args[k] ? ['--' + k, String(args[k])] : []));
   if (!args.port && s?.port) pass.push('--port', String(s.port)); // keep the address people have open
-  fs.mkdirSync(path.dirname(stateFile), { recursive: true });
-  const log = fs.openSync(path.join(dir, '.cache', 'server.log'), 'w');
+  makeMapFolder(dir, path.dirname(stateFile));
+  // the log starts fresh, never through a link standing in its place (only the link is removed)
+  const logFile = path.join(dir, '.cache', 'server.log');
+  fs.rmSync(logFile, { force: true });
+  // the log is opened only if no file stands there ('wx'), so nothing is written through a link. A second launch
+  // that finds the log already made (EEXIST) starts nothing and waits below for a server to answer
+  let log = null;
+  try { log = fs.openSync(logFile, 'wx'); } catch (e) { if (e.code !== 'EEXIST') throw e; }
   const prev = s?.pid;
-  spawn(process.execPath, [serveFile, '--no-open', '--idle-exit', String(IDLE_MINUTES), ...pass], {
+  if (log !== null) spawn(process.execPath, [serveFile, '--no-open', '--idle-exit', String(IDLE_MINUTES), ...pass], {
     cwd: root, detached: true, stdio: ['ignore', log, log], windowsHide: true,
   }).unref();
   // the server takes a moment before it listens

@@ -230,6 +230,17 @@ test('the docs walk looks at no more than 5000 entries a pass', () => {
   } finally { cleanup(proj); }
 });
 
+test('the docs walk skips a map folder inside docs/', () => {
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-docs-map-'));
+  try {
+    fs.mkdirSync(path.join(proj, 'docs', '.floorplan_weaver', '.cache', 'worksheets'), { recursive: true });
+    fs.writeFileSync(path.join(proj, 'docs', '.floorplan_weaver', '.cache', 'worksheets', 'api.md'), '# Worksheet\n');
+    fs.writeFileSync(path.join(proj, 'docs', 'guide.md'), '# Guide\n');
+    const ids = indexDocuments({ reportsDir: null, root: proj }).map((d) => d.id);
+    assert.deepEqual(ids, ['d:guide.md']);
+  } finally { cleanup(proj); }
+});
+
 test('no pattern stalls on a hostile 1 MB document (each parses within 500 ms)', () => {
   const MB = 1024 * 1024;
   const fill = (unit) => unit.repeat(Math.ceil(MB / unit.length)).slice(0, MB);

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { shopApp, scanAndBuild, run, readGraph, readJson, writeJson, routeKeys, openEndpoints, allFiles, cleanup, FAKE_PASSWORD } from './helpers.mjs';
+import { MAP_DIR, shopApp, scanAndBuild, run, readGraph, readJson, writeJson, routeKeys, openEndpoints, allFiles, cleanup, FAKE_PASSWORD } from './helpers.mjs';
 
 let root, graph, output;
 before(() => { root = shopApp(); output = scanAndBuild(root); graph = readGraph(root); });
@@ -37,11 +37,11 @@ test('Health flags only the endpoint with no login check, and the hard-coded pas
 
 test('the secret value is never written anywhere Floorplan writes, or printed', () => {
   assert.ok(!output.includes(FAKE_PASSWORD), 'scan/build output');
-  for (const f of allFiles(path.join(root, 'floorplan'))) assert.ok(!f.text.includes(FAKE_PASSWORD), path.relative(root, f.path));
+  for (const f of allFiles(path.join(root, MAP_DIR))) assert.ok(!f.text.includes(FAKE_PASSWORD), path.relative(root, f.path));
 });
 
 test('the map makes no outside requests: scripts, styles and fonts are all inside the file', () => {
-  const html = fs.readFileSync(path.join(root, 'floorplan', 'index.html'), 'utf8');
+  const html = fs.readFileSync(path.join(root, MAP_DIR, 'index.html'), 'utf8');
   assert.doesNotMatch(html, /<script[^>]*\ssrc\s*=\s*["']?(https?:)?\/\//i);
   assert.doesNotMatch(html, /<link[^>]*\shref\s*=\s*["']?(https?:)?\/\//i);
   assert.doesNotMatch(html, /url\(\s*["']?(https?:)?\/\//i);
@@ -49,18 +49,18 @@ test('the map makes no outside requests: scripts, styles and fonts are all insid
   assert.match(html, /@font-face\{font-family:"Atkinson Hyperlegible Next"/);
 });
 
-test('nothing Floorplan makes is committed: floorplan/ ignores itself', () => {
-  assert.equal(fs.readFileSync(path.join(root, 'floorplan', '.gitignore'), 'utf8').trim().split('\n').pop(), '*');
+test('nothing Floorplan makes is committed: .floorplan_weaver/ ignores itself', () => {
+  assert.equal(fs.readFileSync(path.join(root, MAP_DIR, '.gitignore'), 'utf8').trim().split('\n').pop(), '*');
 });
 
 test('query.mjs finds things on the map by plain words', () => {
-  const found = JSON.parse(execFileSync(process.execPath, [path.join(root, 'floorplan', 'query.mjs'), 'find', 'refund'], { encoding: 'utf8' }));
+  const found = JSON.parse(execFileSync(process.execPath, [path.join(root, MAP_DIR, 'query.mjs'), 'find', 'refund'], { encoding: 'utf8' }));
   const ids = JSON.stringify(found);
   assert.ok(ids.includes('r:'), `an endpoint is found: ${ids.slice(0, 300)}`);
 });
 
 test('an update carries descriptions over to a renamed file', () => {
-  const descFile = path.join(root, 'floorplan', 'descriptions', 'api.json');
+  const descFile = path.join(root, MAP_DIR, 'descriptions', 'api.json');
   const desc = { name: 'Customer notes', description: 'Saves a note a customer leaves.' };
   writeJson(descFile, { files: { 'shop-api/routes/notes.js': desc } });
   fs.renameSync(path.join(root, 'shop-api/routes/notes.js'), path.join(root, 'shop-api/routes/feedback.js'));

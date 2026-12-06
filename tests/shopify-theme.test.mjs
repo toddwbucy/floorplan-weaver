@@ -4,7 +4,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { lib, makeProject, run, readJson, readGraph, cleanup } from './helpers.mjs';
+import { MAP_DIR, lib, makeProject, run, readJson, readGraph, cleanup } from './helpers.mjs';
 
 const { extract } = await lib('extract.mjs');
 const { classify, themeRoots } = await lib('common.mjs');
@@ -62,7 +62,7 @@ before(() => {
     ],
   } });
   run('scan.mjs', root);
-  scan = readJson(path.join(root, 'floorplan', '.cache', 'scan.json'));
+  scan = readJson(path.join(root, MAP_DIR, '.cache', 'scan.json'));
   run('build.mjs', root, '--no-claude-md');
   graph = readGraph(root);
 });

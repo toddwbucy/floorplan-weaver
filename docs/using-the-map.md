@@ -103,7 +103,7 @@ Replays the one-minute tour that runs the first time you open a map. The tour do
 ### Flows
 Guided walkthroughs of the app's main jobs, like "Checkout" or "Sign up". A flow moves across the board step by step, with a narration at each stop. Use **←** / **→** or the flow bar's buttons to step through, and **Esc** to stop.
 
-For a new flow, ask your agent session to trace one in plain words ("how does a refund get back to the customer's card?"). Flows saved earlier stay in `floorplan/custom-flows.json`, and every build shows them.
+For a new flow, ask your agent session to trace one in plain words ("how does a refund get back to the customer's card?"). Flows saved earlier stay in `.floorplan_weaver/custom-flows.json`, and every build shows them.
 
 ### Filters
 - **Show connections:** turn kinds of lines on or off (Uses, Web requests, Background jobs and so on).
@@ -112,7 +112,7 @@ For a new flow, ask your agent session to trace one in plain words ("how does a 
 
 ## Questions
 
-The map does not answer questions. Ask the agent session you are working in: it can read your source and look things up in the map with `floorplan/query.mjs`.
+The map does not answer questions. Ask the agent session you are working in: it can read your source and look things up in the map with `.floorplan_weaver/query.mjs`.
 
 ## Blueprints
 
@@ -136,7 +136,7 @@ Everything above describes a map of existing code, which is what most maps are. 
 
 ### Choosing the editor
 
-**Open in editor**, **Open handler** and the right-click **Open in editor** all use the same setting. Set it in `floorplan/architecture.json` (or ask Claude or Codex to: "open files from the map in Cursor"):
+**Open in editor**, **Open handler** and the right-click **Open in editor** all use the same setting. Set it in `.floorplan_weaver/architecture.json` (or ask Claude or Codex to: "open files from the map in Cursor"):
 
 ```json
 { "editor": "cursor" }
@@ -145,7 +145,7 @@ Everything above describes a map of existing code, which is what most maps are. 
 or for one run of the map's server, for every map it shows, which wins over `architecture.json`:
 
 ```bash
-node floorplan/serve.mjs --editor zed
+node .floorplan_weaver/serve.mjs --editor zed
 ```
 
 `open.mjs` passes `--editor` on (and restarts a running server that uses a different one), and `FLOORPLAN_EDITOR=cursor` (in PowerShell, `$env:FLOORPLAN_EDITOR = "cursor"`) sets it for every server you start.
@@ -175,7 +175,7 @@ The easiest way to get one is to go there on the map and copy the address. **Bac
 
 ## Embedding the map and locked-down browsers
 
-A map is one HTML file, so you can show it inside another page with an `<iframe>`, including a sandboxed one such as `<iframe sandbox="allow-scripts" src="floorplan/index.html">`. A sandboxed frame, a private window or strict browser settings can stop the map from saving anything, using the clipboard or opening new windows. The map still works:
+A map is one HTML file, so you can show it inside another page with an `<iframe>`, including a sandboxed one such as `<iframe sandbox="allow-scripts" src=".floorplan_weaver/index.html">`. A sandboxed frame, a private window or strict browser settings can stop the map from saving anything, using the clipboard or opening new windows. The map still works:
 
 - **Settings** (panel width, panel open or closed, connection filters, technical detail, recent-work highlights, the folded description, Health issues marked "Not a problem") hold while the page is open, and start fresh next time.
 - **The tour** doesn't start on its own, because the map can't tell a first visit from the hundredth. **Start here** starts it.
@@ -185,8 +185,8 @@ A map is one HTML file, so you can show it inside another page with an `<iframe>
 To keep the tour from starting on its own wherever the map is shown, add `tour=0` to the address, alone or with a link to a place:
 
 ```
-floorplan/index.html#tour=0
-floorplan/index.html#tour=0&v=n%3Aapi
+.floorplan_weaver/index.html#tour=0
+.floorplan_weaver/index.html#tour=0&v=n%3Aapi
 ```
 
 `tour=0` stays in the address as people move around the map. **Start here** still works.

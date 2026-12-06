@@ -14,19 +14,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { compileGlob, globProblem, parseArgs, mapDir, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
+import { compileGlob, globProblem, parseArgs, mapDirOrStop, oldMapDir, oldMapLineFor, writeMapFile, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const args = parseArgs(process.argv.slice(2));
 const unattended = unattendedMode(args);
 const SCHEMA = 'floorplan/refresh-result@1';
 const root = path.resolve(args._[0] || '.');
-const outDir = mapDir(root);
+const outDir = await mapDirOrStop(root, { json: args.json, shape: (line) => ({ schema: SCHEMA, ok: false, map: false, errors: [line], build: null, next: [], report: `✗ ${line}` }) });
 const graphFile = path.join(outDir, 'graph.json');
 const archFile = path.join(outDir, 'architecture.json');
 if (!fs.existsSync(graphFile) || !fs.existsSync(archFile)) {
-  const msg = 'No existing map here (floorplan/graph.json + architecture.json). Do a full run instead.';
-  if (args.json) await printJson({ schema: SCHEMA, ok: false, map: false, errors: [msg], build: null, next: [{ code: 'first_map', text: msg }], report: msg }, unattended ? 1 : 0);
+  // an older map beside it is never read: its line says so, and a person decides whether to copy its files over
+  const old = oldMapDir(root);
+  const msg = `No existing map here (.floorplan_weaver/graph.json + architecture.json). Do a full run instead.${old ? `\nOLD MAP  ${oldMapLineFor(root, old)}` : ''}`;
+  if (args.json) await printJson({ schema: SCHEMA, ok: false, map: false, oldMap: old ? `${old}/` : null, errors: [msg.split('\n')[0]], build: null, next: [{ code: 'first_map', text: msg }], report: msg }, unattended ? 1 : 0);
   console.log(msg);
   process.exit(unattended ? 1 : 0);
 }
@@ -45,7 +47,7 @@ function runBuild(...extra) {
 // A blueprint is redrawn from plan.json, not from code. --from-code maps the real code instead
 // (plan.json is kept, so the blueprint can be drawn again with plan.mjs + build.mjs).
 if (old.meta?.blueprint && !args['from-code']) {
-  const next = 'This map is a blueprint, redrawn from floorplan/plan.json. Edit plan.json and architecture.json to change the plan. Once the code exists, run refresh.mjs --from-code for a map of the real code; plan.json stays.';
+  const next = 'This map is a blueprint, redrawn from .floorplan_weaver/plan.json. Edit plan.json and architecture.json to change the plan. Once the code exists, run refresh.mjs --from-code for a map of the real code; plan.json stays.';
   let planOut;
   try { planOut = execFileSync(node, [path.join(HERE, 'plan.mjs'), root], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }); }
   catch (e) {
@@ -169,13 +171,13 @@ if (fs.existsSync(descDir)) {
     if (changed) {
       const outObj = { files: filesOut, ...(Object.keys(routesOut).length ? { routes: routesOut } : {}) };
       if (!Object.keys(filesOut).length && !Object.keys(routesOut).length) fs.unlinkSync(fp);
-      else fs.writeFileSync(fp, JSON.stringify(outObj, null, 2) + '\n');
+      else writeMapFile(outDir, fp, JSON.stringify(outObj, null, 2) + '\n');
     }
   }
 }
 
 // what changed since the last build, for recent.mjs (marking recent work on the map)
-fs.writeFileSync(path.join(outDir, '.cache', 'changes.json'), JSON.stringify({
+writeMapFile(outDir, path.join(outDir, '.cache', 'changes.json'), JSON.stringify({
   since: old.meta.generatedAt, at: new Date().toISOString(),
   files: { new: created, edited: edited.filter((p) => !created.includes(p)), moved: [...renames].map(([a, b]) => ({ from: a, to: b })), deleted },
   routes: { new: [...newRoutes], removed: goneRoutes.filter((k) => !routeMoves.has(k)), moved: [...routeMoves].map(([a, b]) => ({ from: a, to: b })) },
@@ -205,6 +207,8 @@ if (byDir.size) {
 L.push('');
 L.push('BUILD');
 L.push(buildOut.split('\n').filter((l) => /^(✗|!|  - |ASSIGNMENT|  unassigned|    |DESCRIPTIONS|  Run describe|✓)/.test(l)).slice(0, 40).join('\n'));
+// where the map stays out of git, and an older map folder that may be beside it: always passed on
+for (const l of buildOut.split('\n')) if (/^(GIT|OLD MAP) {2}/.test(l)) L.push(l);
 L.push('');
 // NEXT, with a stable code per item so a program can act on it (see docs/unattended.md)
 const todo = [];
@@ -234,7 +238,7 @@ else {
       fingerprints: !!before.values().next().value?.h,
     },
     newFilesByDirectory: [...byDir.entries()].sort((a, b) => b[1] - a[1]).map(([dir, files]) => ({ dir, files })),
-    changesFile: 'floorplan/.cache/changes.json',
+    changesFile: '.floorplan_weaver/.cache/changes.json',
     build: B,
     next: todo,
     report: L.join('\n'),

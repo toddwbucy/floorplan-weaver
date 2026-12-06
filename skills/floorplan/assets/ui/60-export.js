@@ -10,7 +10,7 @@
   const { h } = SC;
   const G = SC.graph;
   const PLAN = !!G.meta.blueprint;
-  const CMD = 'node floorplan/serve.mjs --export';
+  const CMD = 'node .floorplan_weaver/serve.mjs --export';
 
   const style = document.createElement('style');
   style.textContent = `

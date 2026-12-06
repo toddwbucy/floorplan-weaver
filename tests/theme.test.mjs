@@ -8,11 +8,11 @@ import { fileURLToPath } from 'node:url';
 // import.meta.dirname arrived in Node 20.11; CI still runs Node 18
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 import vm from 'node:vm';
-import { shopApp, scanAndBuild, cleanup } from './helpers.mjs';
+import { MAP_DIR, shopApp, scanAndBuild, cleanup } from './helpers.mjs';
 
 const tokens = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'design-tokens.json'), 'utf8'));
 let root, html;
-before(() => { root = shopApp(); scanAndBuild(root); html = fs.readFileSync(path.join(root, 'floorplan', 'index.html'), 'utf8'); });
+before(() => { root = shopApp(); scanAndBuild(root); html = fs.readFileSync(path.join(root, MAP_DIR, 'index.html'), 'utf8'); });
 after(() => cleanup(root));
 
 const bootScript = () => {

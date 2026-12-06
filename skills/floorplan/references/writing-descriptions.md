@@ -15,7 +15,7 @@ Use `"developers"` only when the user asks for it, or the map is plainly for an 
 
 ## Where they go
 
-`describe.mjs` writes one worksheet per module (`floorplan/.cache/worksheets/<key>.md`) and a matching skeleton (`floorplan/descriptions/<key>.json`):
+`describe.mjs` writes one worksheet per module (`.floorplan_weaver/.cache/worksheets/<key>.md`) and a matching skeleton (`.floorplan_weaver/descriptions/<key>.json`):
 
 ```json
 {

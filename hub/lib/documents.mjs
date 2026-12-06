@@ -39,7 +39,7 @@ const MD_SCAN = 3 * TEXT_CAP; // Markdown read for its plain text
  * @param {string} dir
  * @param {string} file
  */
-const inside = (dir, file) => { const r = path.relative(dir, file); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
+const inside = (dir, file) => { const r = path.relative(dir, file); return !!r && r !== '..' && !r.startsWith('..' + path.sep) && !path.isAbsolute(r); };
 /** @param {string} p */
 const realOrNull = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
 
@@ -424,8 +424,8 @@ export function openMarkdown(where, id) {
 }
 
 /**
- * The paths of the Markdown files under docs/, relative to it with forward slashes. Hidden folders and
- * node_modules are skipped; folders reached through a link are not followed; at most MAX_ENTRIES files and
+ * The paths of the Markdown files under docs/, relative to it with forward slashes. Hidden folders (a map's
+ * .floorplan_weaver/ among them, when docs/ itself was mapped) and node_modules are skipped; folders reached through a link are not followed; at most MAX_ENTRIES files and
  * folders are looked at (seen.n counts them).
  * @param {string} dir
  * @param {string} rel

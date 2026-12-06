@@ -2,7 +2,7 @@
 
 A blueprint is the same map, drawn from a plan instead of code. Someone has a PRD, a spec or just a long description of what they want to build, and the map shows every piece they'd need, how the pieces connect, what each screen relies on, and what still has to be decided.
 
-You write two files in `floorplan/`:
+You write two files in `.floorplan_weaver/`:
 - `plan.json`: the files, endpoints and connections the system would have (this file).
 - `architecture.json`: the parts, outside services, flows and tour, exactly as for a code map ([schema.md](schema.md)).
 

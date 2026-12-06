@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { lib, makeProject, run, readJson, cleanup } from './helpers.mjs';
+import { MAP_DIR, lib, makeProject, run, readJson, cleanup } from './helpers.mjs';
 
 const { extract, cleanDoc } = await lib('extract.mjs');
 const routes = (src, file = 'Api/Controllers/OrdersController.cs') => extract(src, 'csharp', file).routes.map((r) => `${r.method} ${r.path}`);
@@ -130,7 +130,7 @@ test('ASP.NET Core end to end: using links, test projects skipped, case-insensit
   }, { repos: ['backend', 'frontend'] });
   try {
     run('scan.mjs', root);
-    const scan = readJson(path.join(root, 'floorplan', '.cache', 'scan.json'));
+    const scan = readJson(path.join(root, MAP_DIR, '.cache', 'scan.json'));
     const controller = 'backend/Shop.Api/Controllers/OrdersController.cs';
     const linked = scan.edges.filter((e) => e.from === controller).map((e) => e.to).sort();
     assert.deepEqual(linked, ['backend/Shop.Domain/Orders/IOrderService.cs', 'backend/Shop.Domain/Orders/Order.cs']);
@@ -156,7 +156,7 @@ function scanOf(files, opts) {
   const root = makeProject(files, opts);
   try {
     run('scan.mjs', root);
-    return readJson(path.join(root, 'floorplan', '.cache', 'scan.json'));
+    return readJson(path.join(root, MAP_DIR, '.cache', 'scan.json'));
   } finally {
     cleanup(root);
   }

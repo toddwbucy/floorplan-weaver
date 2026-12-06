@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { SKILL, makeProject, cleanup } from './helpers.mjs';
+import { MAP_DIR, SKILL, makeProject, cleanup } from './helpers.mjs';
 
 // the skill's files the build puts in the map folder
 const PLACED = ['serve.mjs', 'page-safety.mjs'];
@@ -41,7 +41,7 @@ test('a skill installed read-only builds again and again, and what it puts next 
       { id: 'web', label: 'Website', kind: 'ui', summary: 'The shop website.', paths: ['web/**'] },
     ] },
   });
-  const placed = PLACED.map((name) => path.join(root, 'floorplan', name));
+  const placed = PLACED.map((name) => path.join(root, MAP_DIR, name));
   const script = (name, ...args) => execFileSync(process.execPath, [path.join(skill, 'scripts', name), root, ...args], { encoding: 'utf8', stdio: 'pipe' });
   const build = (when) => {
     let out;
@@ -49,9 +49,9 @@ test('a skill installed read-only builds again and again, and what it puts next 
     assert.equal(JSON.parse(out).ok, true, when);
     for (const file of placed) {
       const name = path.basename(file);
-      assert.ok(fs.statSync(file).mode & 0o200, `${when}: floorplan/${name} is writable`);
-      assert.ok(canWrite(file), `${when}: floorplan/${name} can be written to`);
-      assert.deepEqual(fs.readFileSync(file), fs.readFileSync(path.join(skill, 'assets', name)), `${when}: floorplan/${name} is the skill's own file`);
+      assert.ok(fs.statSync(file).mode & 0o200, `${when}: .floorplan_weaver/${name} is writable`);
+      assert.ok(canWrite(file), `${when}: .floorplan_weaver/${name} can be written to`);
+      assert.deepEqual(fs.readFileSync(file), fs.readFileSync(path.join(skill, 'assets', name)), `${when}: .floorplan_weaver/${name} is the skill's own file`);
     }
   };
   try {

@@ -80,6 +80,8 @@ By default everything is written for the app's owner, not an engineer: what each
 
 The map lays itself out in your browser with [ELK](https://eclipse.dev/elk/), so the build itself is fast.
 
+Everything the scripts write goes into one folder, `.floorplan_weaver/`, in the folder you mapped (or elsewhere with `--out`: `build.mjs --out` names a folder, `scan.mjs --out` names the file to write, such as `<folder>/.cache/scan.json`; a file the scan writes elsewhere gets no `.gitignore` and no exclude line, so keep it out of git yourself). It holds its own `.gitignore`, which ignores everything in it. When the folder you mapped is in a git repository, the build also adds `/.floorplan_weaver/` to the clone's private ignore list, `.git/info/exclude`, unless git already ignores it (never in unattended runs, nor when that file is a link or can't be written). Your `.gitignore` is never changed. When git tracks a `.gitignore` of your own in `.floorplan_weaver/` that does not ignore the map, and the `.git/info/exclude` line can't be added (an unattended run, or that file is a link or can't be written), new map files can show in git: check the `GIT` line and add an ignore rule for `.floorplan_weaver/` yourself. A folder that only holds repositories, and is not one, gets no line in any of them. If an older Floorplan may have left a map in a `floorplan/` or `show-code/` folder (one holding an `architecture.json`, `graph.json` or `descriptions/`), status, the scan (also with `--out`) and refresh say so in one line, while `.floorplan_weaver/` holds neither an `architecture.json` nor a `graph.json`, and that you copy its `architecture.json` and `descriptions/` (and `custom-flows.json`, if it has one) into `.floorplan_weaver/` yourself before the first build. Once it holds either (and so always in the build's `OLD MAP` line), the line says instead to compare it with `.floorplan_weaver/` and copy by hand anything you still need, without replacing newer files, then build, or to delete or move it. The scan leaves that folder off the map. Floorplan never reads, copies, moves or deletes it. See [What's in your project](project-files.md).
+
 ## 5. Recent work
 
 After every make or update, the AI records what was just worked on in `recent-work.json`. `recent.mjs` lists the facts: what changed since the last map, uncommitted changes, and recent commits, each matched to its card. The AI adds the *why*: what you asked for, and how each change serves it. The previous highlights are replaced every time.
@@ -104,7 +106,7 @@ Then it rebuilds. The AI only has to describe what's new or flagged, and check t
 
 ## Blueprints
 
-Everything above is how Floorplan maps existing code, its main job. A blueprint is the other way in: a map of something that isn't built yet. The AI reads a PRD or a description and writes `floorplan/plan.json`: every file and endpoint the system would need, which screen calls which endpoint, which parts use outside services and the database, and who may use each endpoint. It also lists the stack it chose, its assumptions and the questions the PRD leaves open.
+Everything above is how Floorplan maps existing code, its main job. A blueprint is the other way in: a map of something that isn't built yet. The AI reads a PRD or a description and writes `.floorplan_weaver/plan.json`: every file and endpoint the system would need, which screen calls which endpoint, which parts use outside services and the database, and who may use each endpoint. It also lists the stack it chose, its assumptions and the questions the PRD leaves open.
 
 `plan.mjs` turns the plan into the same scan `scan.mjs` makes from code, so the build, Screens, flows and the tour all work the same way. The differences:
 
@@ -121,6 +123,6 @@ The same pipeline runs without Claude Code or Codex: in CI, in a script, or from
 
 ## Asking questions
 
-The map does not answer questions. Questions about the code go to the agent session you are already in, which can read the source and use `floorplan/query.mjs`, which looks things up in the map.
+The map does not answer questions. Questions about the code go to the agent session you are already in, which can read the source and use `.floorplan_weaver/query.mjs`, which looks things up in the map.
 
 The same lookups help ordinary Claude Code sessions. If you say yes after your first map, the short section Floorplan adds to `CLAUDE.local.md` tells them to check the map (`query.mjs find`, `show`, `path`, `overview`) before searching the code from scratch.

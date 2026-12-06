@@ -3,7 +3,7 @@
 // folders, and a framework's front controller (an index.php loading Composer's autoloader) are not.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeProject, run, readJson, cleanup } from './helpers.mjs';
+import { MAP_DIR, makeProject, run, readJson, cleanup } from './helpers.mjs';
 import path from 'node:path';
 
 const roots = [];
@@ -12,7 +12,7 @@ const scan = (files) => {
   const root = makeProject(files);
   roots.push(root);
   run('scan.mjs', root);
-  return readJson(path.join(root, 'floorplan', '.cache', 'scan.json'));
+  return readJson(path.join(root, MAP_DIR, '.cache', 'scan.json'));
 };
 const keys = (s) => s.routes.map((r) => `${r.method} ${r.path} ${r.file}:${r.line}`).sort();
 

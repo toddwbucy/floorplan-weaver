@@ -79,15 +79,15 @@ Once the code exists, ask Claude or Codex to "map the real code now", and the bl
 The map is a folder in your project. Either:
 
 ```bash
-node floorplan/serve.mjs
+node .floorplan_weaver/serve.mjs
 ```
 
-serves it at http://127.0.0.1:4378 or double-click `floorplan/index.html`, where everything works except live reload, saved flows and Export.
+serves it at http://127.0.0.1:4378 or double-click `.floorplan_weaver/index.html`, where everything works except live reload, saved flows and Export.
 
 When the map is opened for you, the server runs in the background and stops by itself two hours after you close the last tab. To stop it sooner:
 
 ```bash
-node floorplan/serve.mjs --stop
+node .floorplan_weaver/serve.mjs --stop
 ```
 
 ## Update the plugin
@@ -108,4 +108,4 @@ Or turn on automatic updates: in a Claude Code session, run `/plugin`, open **Ma
 claude plugin uninstall floorplan@floorplan
 ```
 
-In Codex, see [Update or remove it](codex.md#update-or-remove-it). Then delete the `floorplan/` folder (and, if you used Claude Code, the Floorplan section of `CLAUDE.local.md`) from any project you used it in.
+In Codex, see [Update or remove it](codex.md#update-or-remove-it). Then delete the `.floorplan_weaver/` folder (and any old `floorplan/` or `show-code/` folder an older version left, which Floorplan never deletes itself, and, if you used Claude Code, the Floorplan section of `CLAUDE.local.md`) from any project you used it in. The line `/.floorplan_weaver/` in your clone's `.git/info/exclude` can stay or go.

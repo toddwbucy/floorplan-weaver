@@ -5,10 +5,10 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { lib, shopApp, makeProject, run, writeJson, cleanup, FAKE_PASSWORD } from './helpers.mjs';
+import { MAP_DIR, lib, shopApp, makeProject, run, writeJson, cleanup, FAKE_PASSWORD } from './helpers.mjs';
 
 const worksheets = (root) => {
-  const dir = path.join(root, 'floorplan', '.cache', 'worksheets');
+  const dir = path.join(root, MAP_DIR, '.cache', 'worksheets');
   return Object.fromEntries(fs.readdirSync(dir).map((f) => [f.replace(/\.md$/, ''), fs.readFileSync(path.join(dir, f), 'utf8')]));
 };
 /** One file's entry in a worksheet: from its "## path" heading to the next one. */
@@ -20,7 +20,7 @@ const entry = (ws, file) => {
 };
 /** Lines inside ``` fences, across the whole worksheet. */
 const quotedLines = (ws) => [...ws.matchAll(/^(```|~~~)\n([\s\S]*?)\n\1$/gm)].flatMap((m) => m[2].split('\n'));
-const mapIt = (root, arch) => { if (arch) writeJson(path.join(root, 'floorplan', 'architecture.json'), arch); run('scan.mjs', root); run('build.mjs', root, '--no-claude-md'); return run('describe.mjs', root); };
+const mapIt = (root, arch) => { if (arch) writeJson(path.join(root, MAP_DIR, 'architecture.json'), arch); run('scan.mjs', root); run('build.mjs', root, '--no-claude-md'); return run('describe.mjs', root); };
 const ONE = (paths = ['**']) => ({ project: { name: 'App' }, nodes: [{ id: 'app', label: 'App', kind: 'service', summary: 'The app.', paths }] });
 
 let shop, ws;
@@ -45,7 +45,7 @@ test('each file says which files import it, send it web requests or name it, and
 test("the sample shop's password never reaches a worksheet; its line is quoted masked", () => {
   for (const [k, text] of Object.entries(worksheets(shop))) assert.ok(!text.includes(FAKE_PASSWORD), k);
   assert.match(entry(ws.api, 'shop-api/config.js'), /export const DB_PASSWORD = "«hidden»";/);
-  for (const f of fs.readdirSync(path.join(shop, 'floorplan', 'descriptions'))) assert.ok(!fs.readFileSync(path.join(shop, 'floorplan', 'descriptions', f), 'utf8').includes(FAKE_PASSWORD));
+  for (const f of fs.readdirSync(path.join(shop, MAP_DIR, 'descriptions'))) assert.ok(!fs.readFileSync(path.join(shop, MAP_DIR, 'descriptions', f), 'utf8').includes(FAKE_PASSWORD));
 });
 
 test('worksheets stay small: the sample shop needs under 7 KB for both', () => {

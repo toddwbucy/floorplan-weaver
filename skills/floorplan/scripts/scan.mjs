@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // floorplan scanner: discover every repo under a codebase root, list files, extract imports,
-// symbols and HTTP routes/calls, resolve them, and write floorplan/.cache/scan.json.
+// symbols and HTTP routes/calls, resolve them, and write .floorplan_weaver/.cache/scan.json.
 // Prints a compact summary meant to be read by Claude (the JSON itself can be large).
 //
 // usage: node scan.mjs [root] [--out <file>] [--include-worktrees] [--max-file-kb 2048] [--json] [--unattended]
@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { discover, listGitFiles, explainGitError, gitInfo, classify, themeRoots, toPosix, parseArgs, fmtNum, HARD_IGNORE_DIRS, MAP_DIR, LEGACY_MAP_DIR, isMapDir, mapDir, keepOutOfGit, unattendedMode, printJson, skippedConfigs, MAX_CONFIG_BYTES, readJsonFile, notMapped } from './lib/common.mjs';
+import { discover, listGitFiles, explainGitError, gitInfo, classify, themeRoots, toPosix, parseArgs, fmtNum, HARD_IGNORE_DIRS, MAP_DIR, OLD_MAP_DIRS, isMapDir, isOldMapDir, oldMapDir, mapDirOrStop, writeMapFile, keepOutOfGit, gitignoreTracked, excludeMapDir, ignoresItself, oldMapLineFor, unattendedMode, printJson, skippedConfigs, MAX_CONFIG_BYTES, readJsonFile, notMapped } from './lib/common.mjs';
 import { extract, callableCallsVia, phpPages } from './lib/extract.mjs';
 import { findIssues } from './lib/health.mjs';
 import { findScreens } from './lib/screens.mjs';
@@ -24,8 +24,12 @@ import { edgeFunctionRoutes } from './lib/supabase-functions.mjs';
 const args = parseArgs(process.argv.slice(2));
 const unattended = unattendedMode(args);
 const root = path.resolve(args._[0] || '.');
-const outDir = args.out ? path.dirname(path.dirname(path.resolve(args.out))) : mapDir(root);
-const outFile = path.resolve(args.out || path.join(outDir, '.cache', 'scan.json'));
+// --out naming the usual file is the usual run: the map folder is checked as always
+const defaultFile = path.join(root, MAP_DIR, '.cache', 'scan.json');
+const defaultOut = !args.out || path.resolve(args.out) === defaultFile;
+const scanStop = (line) => ({ schema: 'floorplan/scan-result@1', ok: false, root: toPosix(root), errors: [line], problems: [], warnings: [] });
+const outDir = defaultOut ? await mapDirOrStop(root, { json: args.json, shape: scanStop }) : path.dirname(path.dirname(path.resolve(args.out)));
+const outFile = defaultOut ? defaultFile : path.resolve(args.out);
 const maxBytes = (Number(args['max-file-kb']) || 2048) * 1024;
 const t0 = Date.now();
 const hash = (s) => createHash('sha1').update(s).digest('hex').slice(0, 12);
@@ -35,14 +39,21 @@ const found = discover(root, { includeWorktrees: !!args['include-worktrees'] });
 const repos = [];
 const fileList = []; // { path, repo }
 const seen = new Set();
-// map folders (ours, or an old show-code/ one) are output, not code
+// map folders (ours, or an old floorplan/ or show-code/ one) are output, not code
 const mapDirs = new Map();
+/** Folders left out because they may be an older Floorplan map (by name only): named in skipped and the summary. */
+const oldMaps = [];
 const inMap = (p) => {
   const segs = p.split('/');
   for (let i = 0; i < segs.length - 1; i++) {
-    if (segs[i] !== MAP_DIR && segs[i] !== LEGACY_MAP_DIR) continue;
+    if (segs[i] !== MAP_DIR && !OLD_MAP_DIRS.includes(segs[i])) continue;
     const d = segs.slice(0, i + 1).join('/');
-    if (!mapDirs.has(d)) mapDirs.set(d, isMapDir(path.join(root, d)));
+    // an older map's floorplan/ or show-code/, known by name only (isOldMapDir): its old page and helpers are not code
+    if (!mapDirs.has(d)) {
+      const old = segs[i] !== MAP_DIR && isOldMapDir(path.join(root, d));
+      mapDirs.set(d, segs[i] === MAP_DIR ? isMapDir(path.join(root, d)) : old);
+      if (old) oldMaps.push(d);
+    }
     if (mapDirs.get(d)) return true;
   }
   return false;
@@ -199,6 +210,9 @@ for (const f of files) for (const h of f.hosts || []) hosts.push({ from: f.path,
 
 // ---------- 5. write scan.json ----------
 // config files too big to be real ones (a tsconfig.json padded to megabytes) are noted, not read
+// an older map's page and helper scripts are not code; a project's own folder that matches comes back once the
+// old map folder is renamed
+for (const d of oldMaps) found.skipped.push({ path: d, reason: 'may be an older Floorplan map' });
 for (const c of skippedConfigs) found.skipped.push({ path: toPosix(path.relative(root, c.path)), reason: `config file over ${MAX_CONFIG_BYTES / 1024 / 1024} MB, not read (${Math.round(c.bytes / 1024)} KB)` });
 const scan = {
   version: 1,
@@ -224,9 +238,12 @@ const scan = {
   http,
   hosts,
 };
-fs.mkdirSync(path.dirname(outFile), { recursive: true });
-fs.writeFileSync(outFile, JSON.stringify(scan));
-if (!args.out) keepOutOfGit(outDir);
+// never through a link: one standing where the file goes is replaced (see writeMapFile)
+writeMapFile(defaultOut ? outDir : path.dirname(outFile), outFile, JSON.stringify(scan));
+const gitWarning = defaultOut ? keepOutOfGit(outDir) : null;
+// a tracked .floorplan_weaver/.gitignore is left as it is: the exclude line then keeps .cache/scan.json and the
+// rest out of git before the first build, as the build does (not in unattended runs)
+const gitNote = defaultOut && gitignoreTracked(outDir) ? excludeMapDir(root, { selfIgnored: ignoresItself(outDir), gitignoreTracked: true }) : null;
 
 function dedupeExt(list) {
   const m = new Map();
@@ -249,6 +266,14 @@ if (wts.length) line(`  skipped ${wts.length} duplicate worktree(s), e.g. ${wts.
 const dumps = found.skipped.filter((s) => s.reason.includes('data dump'));
 if (dumps.length) line(`  skipped ${dumps.length} large non-git dir(s), e.g. ${dumps.slice(0, 2).map((s) => s.path).join(', ')}`);
 const bigConfigs = found.skipped.filter((s) => s.reason.startsWith('config file over'));
+for (const d of oldMaps) line(`  left out ${d}/, which may be an older Floorplan map. If it is your own code, not an old map, rename that folder and scan again.`);
+// the line comes from the folder itself, not from what the scan met: an old map that ignores itself in git (its own
+// .gitignore of *) lists no files, so the scan never meets it. Its form follows .floorplan_weaver/, wherever --out
+// sends this scan.
+const rootOld = oldMapDir(root); // said with --out too: it is only a hint
+if (rootOld) line(`  OLD MAP  ${oldMapLineFor(root, rootOld)}`);
+// a warning is said whenever there is one (files committed there before, or a .gitignore Floorplan can't write)
+if (gitWarning || gitNote) line(`  GIT  ${gitWarning ? `! ${gitWarning}.` : ''}${gitWarning && gitNote ? ' ' : ''}${gitNote || ''}`);
 if (bigConfigs.length) line(`  didn't read ${bigConfigs.length} config file(s) over ${MAX_CONFIG_BYTES / 1024 / 1024} MB (import aliases in them aren't followed): ${bigConfigs.slice(0, 3).map((s) => s.path).join(', ')}`);
 line();
 if (problems.length) {
@@ -405,7 +430,7 @@ if (unread.length) {
   if (unread.length > 15) line(`  … ${unread.length - 15} more`);
   line();
 }
-line('Next: read references/schema.md, explore entrypoints, then write floorplan/architecture.json and run build.mjs.');
+line('Next: read references/schema.md, explore entrypoints, then write .floorplan_weaver/architecture.json and run build.mjs.');
 if (!args.json) console.log(out.join('\n'));
 else {
   await printJson({

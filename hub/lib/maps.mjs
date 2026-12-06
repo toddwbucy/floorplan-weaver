@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { MAP_DIR } from '../../skills/floorplan/scripts/lib/common.mjs';
 import { stateDir, projectDir, readJson, readSettings } from './state.mjs';
 /** @typedef {import('./state.mjs').Env} Env */
 /** @typedef {import('../types.js').Settings} Settings */
@@ -80,17 +81,20 @@ export function configureMaps({ token, pageKey }) {
  */
 const rootOf = (name, env) => readSettings(path.join(projectDir(name, env), 'hub.json')).root;
 /**
- * graphFile(root) -> the map's graph.json in the project's folder.
+ * graphFile(root) -> the map's graph.json in the project's map folder (.floorplan_weaver/). An older map in a
+ * floorplan/ folder is not read: the project shows the no-map page until its map is built again.
  * @param {string} root
  * @returns {string}
  */
-export const graphFile = (root) => path.join(root, 'floorplan', 'graph.json');
+export const graphFile = (root) => path.join(root, MAP_DIR, 'graph.json');
 /**
- * hasMap(root): whether the project's map has been drawn.
+ * hasMap(root): whether the project's map has been drawn: its graph.json and its page. Only the page the build
+ * writes counts: the old-map line says to copy an old map's architecture.json and descriptions/, never its page,
+ * and a graph.json alone (from a build that stopped, or copied by hand) is not a map the server can show.
  * @param {unknown} root
  * @returns {boolean}
  */
-export const hasMap = (root) => typeof root === 'string' && fs.existsSync(graphFile(root));
+export const hasMap = (root) => typeof root === 'string' && fs.existsSync(graphFile(root)) && fs.existsSync(path.join(root, MAP_DIR, 'index.html'));
 
 /**
  * A port nothing on 127.0.0.1 is listening on, from FIRST_PORT up.
@@ -138,7 +142,7 @@ export function startMap(name, env = process.env) {
     /** @type {import('node:child_process').ChildProcessByStdio<null, import('node:stream').Readable, import('node:stream').Readable>} */
     let child;
     try {
-      child = spawn(process.execPath, [SERVE, '--map', path.join(root, 'floorplan'), '--state', state, '--no-open', '--port', String(port)], {
+      child = spawn(process.execPath, [SERVE, '--map', path.join(root, MAP_DIR), '--state', state, '--no-open', '--port', String(port)], {
         cwd: root, env: { ...process.env, FLOORPLAN_HUB: JSON.stringify(hub) }, stdio: ['ignore', 'pipe', 'pipe'],
       });
     } catch (e) { handedOut.delete(held); throw e; }

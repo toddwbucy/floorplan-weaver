@@ -4,7 +4,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { makeProject, run, readGraph, readJson, cleanup } from './helpers.mjs';
+import { MAP_DIR, makeProject, run, readGraph, readJson, cleanup } from './helpers.mjs';
 
 const BIG_LINES = 1500;
 let root, scanOut, graph;
@@ -21,7 +21,7 @@ before(() => {
 after(() => cleanup(root));
 
 test('a file over the limit stays on the map with its line count', () => {
-  const scan = readJson(path.join(root, 'floorplan', '.cache', 'scan.json'));
+  const scan = readJson(path.join(root, MAP_DIR, '.cache', 'scan.json'));
   const f = scan.files.find((x) => x.path === 'app/rules.py');
   assert.equal(f.tooLarge, true);
   assert.equal(f.loc, BIG_LINES);
@@ -48,7 +48,7 @@ test('the default limit reads a file over the old 512 KB limit', () => {
   try {
     assert.ok(fs.statSync(path.join(r, 'app', 'main.py')).size > 512 * 1024);
     run('scan.mjs', r);
-    const f = readJson(path.join(r, 'floorplan', '.cache', 'scan.json')).files.find((x) => x.path === 'app/main.py');
+    const f = readJson(path.join(r, MAP_DIR, '.cache', 'scan.json')).files.find((x) => x.path === 'app/main.py');
     assert.equal(f.tooLarge, undefined);
     assert.equal(f.loc, 110000);
   } finally { cleanup(r); }

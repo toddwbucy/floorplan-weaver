@@ -1,10 +1,10 @@
-// Blueprints: a map planned from a PRD before any code exists. plan.mjs turns floorplan/plan.json
+// Blueprints: a map planned from a PRD before any code exists. plan.mjs turns .floorplan_weaver/plan.json
 // into a scan, and build.mjs draws it like a code map, with a design review instead of the code checks.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { REPO, makeProject, run, readGraph, readJson, writeJson, routeKeys, cleanup } from './helpers.mjs';
+import { MAP_DIR, REPO, makeProject, run, readGraph, readJson, writeJson, routeKeys, cleanup } from './helpers.mjs';
 
 const FIXTURE = path.join(REPO, 'tests', 'fixtures', 'blueprint');
 let root, graph, planOut, buildOut;
@@ -21,7 +21,7 @@ after(() => cleanup(root));
 function withPlan(change) {
   const r = makeProject({});
   fs.cpSync(FIXTURE, r, { recursive: true });
-  const file = path.join(r, 'floorplan', 'plan.json');
+  const file = path.join(r, MAP_DIR, 'plan.json');
   const plan = readJson(file);
   change(plan);
   writeJson(file, plan);
@@ -97,7 +97,7 @@ test('Health is a design review of the plan', () => {
   assert.deepEqual(issues[2].items.sort(), ['f:web/app/bookings/page.tsx', `r:${graph.routes.findIndex((r) => r.p === '/api/bookings/:id/cancel')}`].sort());
   assert.deepEqual(routesOf(issues[3]), ['DELETE /api/walkers/:id']);
   assert.deepEqual(issues[4].items, ['f:api/src/lib/geo.ts']);
-  assert.match(issues[0].fix, /floorplan\/plan\.json/);
+  assert.match(issues[0].fix, /\.floorplan_weaver\/plan\.json/);
   // each item also has a request to settle it from the map, for the person to finish or edit
   assert.deepEqual(issues.map((i) => i.change), [
     'Review who may use POST /api/auth/signup: anyone can change data through it now. ',
@@ -110,10 +110,10 @@ test('Health is a design review of the plan', () => {
 });
 
 test('the map page marks it as a blueprint', () => {
-  const html = fs.readFileSync(path.join(root, 'floorplan', 'index.html'), 'utf8');
+  const html = fs.readFileSync(path.join(root, MAP_DIR, 'index.html'), 'utf8');
   assert.ok(html.includes('/* ui/06-blueprint.js */'));
   assert.ok(html.includes('"blueprint":{"source":"docs/prd.md"'));
-  const query = fs.readFileSync(path.join(root, 'floorplan', 'query.mjs'), 'utf8');
+  const query = fs.readFileSync(path.join(root, MAP_DIR, 'query.mjs'), 'utf8');
   assert.ok(query.includes('This map is a blueprint'));
   assert.ok(!fs.existsSync(path.join(root, 'CLAUDE.local.md')));
 });
@@ -128,10 +128,10 @@ test('an endpoint says which signed-in people may use it', () => {
 test('a project holding only plan.json can be planned before architecture.json exists', () => {
   const r = makeProject({ 'PRD.md': '# A plan' });
   try {
-    fs.mkdirSync(path.join(r, 'floorplan'));
-    fs.copyFileSync(path.join(FIXTURE, 'floorplan', 'plan.json'), path.join(r, 'floorplan', 'plan.json'));
+    fs.mkdirSync(path.join(r, MAP_DIR));
+    fs.copyFileSync(path.join(FIXTURE, MAP_DIR, 'plan.json'), path.join(r, MAP_DIR, 'plan.json'));
     assert.match(run('status.mjs', r), /a blueprint was started \(plan\.json\) but never drawn/);
-    assert.match(run('plan.mjs', r), /run build\.mjs once floorplan\/architecture\.json is written/);
+    assert.match(run('plan.mjs', r), /run build\.mjs once \.floorplan_weaver\/architecture\.json is written/);
   } finally { cleanup(r); }
 });
 
@@ -161,12 +161,12 @@ test('build.mjs catches a service that is not a node', () => {
   const r = withPlan((p) => { p.files.find((f) => f.services).services = ['strpe']; });
   try {
     // plan.mjs checks this when architecture.json exists; without it, the build is the safety net
-    const arch = path.join(r, 'floorplan', 'architecture.json'), saved = fs.readFileSync(arch);
+    const arch = path.join(r, MAP_DIR, 'architecture.json'), saved = fs.readFileSync(arch);
     fs.rmSync(arch);
     run('plan.mjs', r);
     fs.writeFileSync(arch, saved);
     const out = fails(() => run('build.mjs', r, '--no-claude-md'));
-    assert.match(out, /error\(s\) in floorplan.architecture\.json or plan\.json/);
+    assert.match(out, /error\(s\) in \.floorplan_weaver.architecture\.json or plan\.json/);
     assert.match(out, /names "strpe" in its services, which is not a node id in architecture\.json — did you mean "stripe"\?/);
   } finally { cleanup(r); }
 });
@@ -177,20 +177,20 @@ test('refresh redraws a blueprint from plan.json, and --from-code maps the real 
     run('plan.mjs', r);
     run('build.mjs', r, '--no-claude-md');
     assert.match(run('status.mjs', r), /a blueprint \(planned, not built, from docs\/prd\.md\)/);
-    const plan = readJson(path.join(r, 'floorplan', 'plan.json'));
+    const plan = readJson(path.join(r, MAP_DIR, 'plan.json'));
     plan.endpoints.push({ method: 'GET', path: '/api/health', file: 'api/src/server.ts', name: 'Health check', access: 'public' });
-    writeJson(path.join(r, 'floorplan', 'plan.json'), plan);
-    assert.match(run('refresh.mjs', r, '--no-claude-md'), /redrawn from floorplan\/plan\.json/);
+    writeJson(path.join(r, MAP_DIR, 'plan.json'), plan);
+    assert.match(run('refresh.mjs', r, '--no-claude-md'), /redrawn from \.floorplan_weaver\/plan\.json/);
     assert.ok(routeKeys(readGraph(r)).includes('GET /api/health'));
 
     fs.mkdirSync(path.join(r, 'api', 'src'), { recursive: true });
     fs.writeFileSync(path.join(r, 'api', 'src', 'server.ts'), `import express from 'express';\nconst app = express();\napp.get('/api/health', (req, res) => res.send('ok'));\napp.listen(3000);\n`);
     // the blueprint's flows point at files that aren't written yet, so the map of the code gets its own
-    writeJson(path.join(r, 'floorplan', 'architecture.json'), { project: { name: 'Pawprint', summary: 'Being built.' }, nodes: [{ id: 'api', label: 'Main server', kind: 'service', summary: 'The server.', paths: ['api/**'] }] });
+    writeJson(path.join(r, MAP_DIR, 'architecture.json'), { project: { name: 'Pawprint', summary: 'Being built.' }, nodes: [{ id: 'api', label: 'Main server', kind: 'service', summary: 'The server.', paths: ['api/**'] }] });
     run('refresh.mjs', r, '--from-code', '--no-claude-md');
     const g = readGraph(r);
     assert.equal(g.meta.blueprint, undefined);
     assert.deepEqual(routeKeys(g), ['GET /api/health']);
-    assert.ok(fs.existsSync(path.join(r, 'floorplan', 'plan.json')), 'the plan is kept');
+    assert.ok(fs.existsSync(path.join(r, MAP_DIR, 'plan.json')), 'the plan is kept');
   } finally { cleanup(r); }
 });

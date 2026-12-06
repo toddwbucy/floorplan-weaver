@@ -6,9 +6,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { SKILL, lib, shopApp, makeProject, run, readJson, writeJson, cleanup } from './helpers.mjs';
+import { MAP_DIR, SKILL, lib, shopApp, makeProject, run, readJson, writeJson, cleanup } from './helpers.mjs';
 
-const ARCH_FILE = (root) => path.join(root, 'floorplan', 'architecture.json');
+const ARCH_FILE = (root) => path.join(root, MAP_DIR, 'architecture.json');
 /** build.mjs --json on a project: { code, json }. */
 function build(root) {
   try { return { code: 0, json: JSON.parse(execFileSync(process.execPath, [path.join(SKILL, 'scripts', 'build.mjs'), root, '--json', '--no-claude-md'], { encoding: 'utf8', stdio: 'pipe' })) }; }

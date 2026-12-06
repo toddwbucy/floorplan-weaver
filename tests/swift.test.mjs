@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { lib, makeProject, run, SKILL } from './helpers.mjs';
+import { MAP_DIR, lib, makeProject, run, SKILL } from './helpers.mjs';
 
 const { extract } = await lib('extract.mjs');
 
@@ -12,7 +12,7 @@ const scanOf = (files) => {
   const root = makeProject(files);
   try {
     run('scan.mjs', root);
-    return JSON.parse(fs.readFileSync(path.join(root, 'floorplan', '.cache', 'scan.json'), 'utf8'));
+    return JSON.parse(fs.readFileSync(path.join(root, MAP_DIR, '.cache', 'scan.json'), 'utf8'));
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 };
 const linksOf = (scan) => scan.edges.map((e) => `${e.from} -> ${e.to}`).sort();

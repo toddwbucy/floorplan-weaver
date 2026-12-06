@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { MAP_DIR } from './helpers.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const scripts = path.join(here, '..', 'skills', 'floorplan', 'scripts');
@@ -15,13 +16,13 @@ const scripts = path.join(here, '..', 'skills', 'floorplan', 'scripts');
 function buildFixture(name) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), `floorplan-${name}-`));
   fs.cpSync(path.join(here, 'fixtures', name), root, { recursive: true });
-  fs.mkdirSync(path.join(root, 'floorplan'));
-  fs.writeFileSync(path.join(root, 'floorplan', 'architecture.json'), JSON.stringify({
+  fs.mkdirSync(path.join(root, MAP_DIR));
+  fs.writeFileSync(path.join(root, MAP_DIR, 'architecture.json'), JSON.stringify({
     project: { name, summary: 'Test fixture.' },
     nodes: [{ id: 'api', label: 'Server', kind: 'service', summary: 'The sample server.', paths: ['**'] }],
   }));
   for (const s of ['scan.mjs', 'build.mjs']) execFileSync(process.execPath, [path.join(scripts, s), root, '--no-claude-md'], { stdio: 'pipe' });
-  const graph = JSON.parse(fs.readFileSync(path.join(root, 'floorplan', 'graph.json'), 'utf8'));
+  const graph = JSON.parse(fs.readFileSync(path.join(root, MAP_DIR, 'graph.json'), 'utf8'));
   fs.rmSync(root, { recursive: true, force: true });
   return graph;
 }

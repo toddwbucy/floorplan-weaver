@@ -1,18 +1,18 @@
 #!/usr/bin/env node
-// floorplan blueprint: turn floorplan/plan.json (the files, endpoints and connections a system would
-// have, planned from a PRD or a description) into floorplan/.cache/scan.json, the same shape scan.mjs
+// floorplan blueprint: turn .floorplan_weaver/plan.json (the files, endpoints and connections a system would
+// have, planned from a PRD or a description) into .floorplan_weaver/.cache/scan.json, the same shape scan.mjs
 // writes for real code. build.mjs then draws it as a blueprint: the same map, marked as planned.
 //
 // usage: node plan.mjs [root] [--plan <file>]
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseArgs, toPosix, mapDir, keepOutOfGit, readJsonFile } from './lib/common.mjs';
+import { parseArgs, toPosix, mapDirOrStop, writeMapFile, keepOutOfGit, readJsonFile } from './lib/common.mjs';
 import { planToScan } from './lib/blueprint.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 const root = path.resolve(args._[0] || '.');
-const outDir = mapDir(root);
+const outDir = await mapDirOrStop(root);
 const planFile = path.resolve(args.plan || path.join(outDir, 'plan.json'));
 const outFile = path.join(outDir, '.cache', 'scan.json');
 
@@ -37,8 +37,7 @@ if (errors.length) { out.push(`✗ ${errors.length} error(s) in ${toPosix(path.r
 if (warnings.length) { out.push(`! ${warnings.length} warning(s):`); for (const w of warnings.slice(0, 40)) out.push(`  - ${w}`); }
 if (errors.length) { console.log(out.join('\n')); console.log('\nFix the errors above and run plan.mjs again.'); process.exit(1); }
 
-fs.mkdirSync(path.dirname(outFile), { recursive: true });
-fs.writeFileSync(outFile, JSON.stringify(scan));
+writeMapFile(outDir, outFile, JSON.stringify(scan));
 keepOutOfGit(outDir);
 
 const bp = scan.blueprint;
@@ -51,5 +50,5 @@ const screens = scan.files.filter((f) => f.screens).length;
 if (screens) out.push(`SCREENS  ${screens} planned`);
 if (bp.questions.length) out.push(`OPEN QUESTIONS  ${bp.questions.length} (shown in Health until answered)`);
 out.push('');
-out.push(`✓ wrote ${toPosix(path.relative(root, outFile))}. Next: run build.mjs${fs.existsSync(archFile) ? '' : ' once floorplan/architecture.json is written'}.`);
+out.push(`✓ wrote ${toPosix(path.relative(root, outFile))}. Next: run build.mjs${fs.existsSync(archFile) ? '' : ' once .floorplan_weaver/architecture.json is written'}.`);
 console.log(out.join('\n'));

@@ -36,7 +36,7 @@ To call the skill by name, type `$floorplan`. Everything after that is the same 
 When Codex opens the map, it asks to run the map's server outside its sandbox. The server has to keep running after the command ends. If you'd rather not allow it, run the server yourself from the project folder:
 
 ```bash
-node floorplan/serve.mjs
+node .floorplan_weaver/serve.mjs
 ```
 
 ## What's different from Claude Code
@@ -59,7 +59,7 @@ codex plugin remove floorplan@floorplan
 codex plugin marketplace remove floorplan
 ```
 
-Your maps stay in each project's `floorplan/` folder until you delete them.
+Your maps stay in each project's `.floorplan_weaver/` folder until you delete them.
 
 ## Trying a working copy
 

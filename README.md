@@ -90,7 +90,7 @@ Pick a page you know and see everything behind it: its parts, the requests it ma
 <td valign="top">
 
 **🧭 Query the map**<br>
-Your agent session can look things up in the map (`floorplan/query.mjs`) before it searches the code from scratch.
+Your agent session can look things up in the map (`.floorplan_weaver/query.mjs`) before it searches the code from scratch.
 
 </td>
 <td valign="top">
@@ -222,7 +222,7 @@ flowchart LR
     code["Your codebase<br/>one repo or several"] --> scan["Scan<br/>files, imports, routes, requests"]
     scan --> agent["Claude or Codex<br/>names the parts, describes every file"]
     agent --> build["Build<br/>map, health, screens, recent work"]
-    build --> map["floorplan/index.html<br/>opens in your browser"]
+    build --> map[".floorplan_weaver/index.html<br/>opens in your browser"]
     map -. "update the floorplan" .-> scan
 ```
 
@@ -234,7 +234,7 @@ Scripts do the mechanical work: finding repos, parsing code in a dozen languages
 
 ## What it adds to your project
 
-A `floorplan/` folder holding the map. In Claude Code, if you say yes, it also adds a short section to `CLAUDE.local.md` so future sessions know the map is there. **Neither is committed:** the folder ignores itself in git, and `CLAUDE.local.md` goes in your clone's private ignore list. In Codex, only the `floorplan/` folder is added. Your `.gitignore` and other tracked files are never touched. See [What's in your project](docs/project-files.md).
+A `.floorplan_weaver/` folder holding the map. In Claude Code, if you say yes, it also adds a short section to `CLAUDE.local.md` so future sessions know the map is there. **Neither is committed:** the folder ignores itself in git, and in a git repository the build also lists the folder in your clone's private ignore list, `.git/info/exclude` (not in unattended runs, nor when that file is a link or can't be written). If git tracks a `.gitignore` of your own in that folder, Floorplan leaves it as it is; when it does not ignore the map and the exclude line can't be added, new map files can be committed, so check the build's `GIT` line and add an ignore rule yourself. `CLAUDE.local.md` goes there too, but only when Floorplan writes or refreshes its section (a Claude Code build with the note turned on). Ignoring does not untrack files git already tracks: if `.floorplan_weaver/` or `CLAUDE.local.md` was committed before, they stay tracked, and the build warns you (for the folder, with the command that untracks it). A map an older version left in `floorplan/` is never copied, moved or deleted: while that folder is there, status, the scan and refresh (and the hub, on a project's page while it has no map yet) say "An older Floorplan map may be in floorplan/. Floorplan Weaver does not copy it. To keep its descriptions, copy its architecture.json and descriptions/ (and custom-flows.json, if it has one) into .floorplan_weaver/ yourself before the first build." Once `.floorplan_weaver/` holds an `architecture.json` or a `graph.json` (and so always in the build's own line), it says instead to compare the old folder with `.floorplan_weaver/` and copy by hand anything you still need, without replacing newer files, then build, or to delete or move it. In Codex, the `CLAUDE.local.md` section is never added. Your `.gitignore` and other tracked files outside `.floorplan_weaver/` are never touched, except that a Claude Code build takes an old Floorplan section out of `CLAUDE.md`; map files there that git already tracks, such as a committed `graph.json`, change when the map is rebuilt. See [What's in your project](docs/project-files.md).
 
 ## Privacy
 
@@ -283,13 +283,13 @@ A first map takes a few minutes for a small app and longer for a big one, becaus
 <details>
 <summary><b>Will it change or commit my files?</b></summary>
 
-It only writes its own `floorplan/` folder (and, in Claude Code if you say yes, a section in `CLAUDE.local.md`), and neither is committed. It never changes your code, your `.gitignore` or your `CLAUDE.md`.
+It only writes its own `.floorplan_weaver/` folder (and, in Claude Code if you say yes, a section in `CLAUDE.local.md`), and neither is committed unless git already tracked it, which the build warns about. In a git repository it also lists them in your clone's private ignore list, `.git/info/exclude`, which is never committed (not in unattended runs, nor when that file is a link or can't be written). It never changes your code, your `.gitignore` or your `CLAUDE.md`.
 </details>
 
 <details>
 <summary><b>The names it picked aren't how we talk about it. Can I change them?</b></summary>
 
-Yes. Just ask ("rename 'Main server' to 'Shop API' on the floorplan"), or edit `floorplan/architecture.json` and `floorplan/descriptions/` yourself. Your edits are kept on every update.
+Yes. Just ask ("rename 'Main server' to 'Shop API' on the floorplan"), or edit `.floorplan_weaver/architecture.json` and `.floorplan_weaver/descriptions/` yourself. Your edits are kept on every update.
 </details>
 
 <details>

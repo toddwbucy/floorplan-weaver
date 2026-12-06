@@ -5,21 +5,30 @@
 // blueprint | map, plus the text as "text".
 import fs from 'node:fs';
 import path from 'node:path';
-import { git, mapDir, LEGACY_MAP_DIR, isMapDir, parseArgs, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
+import { git, MAP_DIR, mapDirProblem, mapDirNotAMap, oldMapDir, oldMapLineFor, parseArgs, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 unattendedMode(args);
 const SCHEMA = 'floorplan/status-result@1';
-const data = { schema: SCHEMA, ok: true, state: 'none', legacy: false };
+// legacy: always false now (status reads only .floorplan_weaver/); kept for drivers that read it
+// architecture: whether .floorplan_weaver/architecture.json is there (null until known)
+const data = { schema: SCHEMA, ok: true, state: 'none', legacy: false, oldMap: null, architecture: null };
 const lines = [];
 try {
   const root = path.resolve(args._[0] || '.');
-  const legacy = !fs.existsSync(path.join(root, 'floorplan')) && isMapDir(path.join(root, LEGACY_MAP_DIR));
-  data.legacy = legacy;
-  if (legacy) lines.push(`(a map from before the rename is in ${LEGACY_MAP_DIR}/; the next scan, build or refresh moves it to floorplan/)`);
-  const dir = legacy ? path.join(root, LEGACY_MAP_DIR) : mapDir(root, { migrate: false });
+  // a link or a file where the map folder goes: every other script stops on it, so status says so too
+  const problem = mapDirProblem(path.join(root, MAP_DIR)) || mapDirNotAMap(path.join(root, MAP_DIR));
+  if (problem) throw Object.assign(new Error(problem), { plain: true });
+  // the state comes only from .floorplan_weaver/. An older map beside it (floorplan/ or show-code/, known by
+  // name only) is a hint: its line is passed on, and a person decides whether to copy its files over
+  const oldName = oldMapDir(root);
+  data.oldMap = oldName ? `${oldName}/` : null;
+  const shown = MAP_DIR;
+  const dir = path.join(root, MAP_DIR);
+  if (oldName) lines.push(`(${oldMapLineFor(root, oldName)})`);
   const graphFile = path.join(dir, 'graph.json');
   const hasArch = fs.existsSync(path.join(dir, 'architecture.json'));
+  data.architecture = hasArch;
   if (!fs.existsSync(graphFile)) {
     const hasPlan = fs.existsSync(path.join(dir, 'plan.json'));
     data.state = hasPlan ? 'blueprint-started' : hasArch ? 'unbuilt' : 'none';
@@ -29,7 +38,7 @@ try {
     Object.assign(data, { builtAt: g.meta.generatedAt, files: g.meta.counts.files, nodes: g.nodes.length, agent: g.meta.agent || null });
     if (g.meta.blueprint) {
       data.state = 'blueprint';
-      lines.push(`a blueprint (planned, not built${g.meta.blueprint.source ? `, from ${g.meta.blueprint.source}` : ''}) built ${g.meta.generatedAt}: ${g.meta.counts.files} planned files, ${g.nodes.length} nodes.\nTo change the plan, edit floorplan/plan.json and architecture.json, then run refresh.mjs (it redraws from plan.json). If the code now exists and the user wants a map of it, run refresh.mjs --from-code.`);
+      lines.push(`a blueprint (planned, not built${g.meta.blueprint.source ? `, from ${g.meta.blueprint.source}` : ''}) built ${g.meta.generatedAt}: ${g.meta.counts.files} planned files, ${g.nodes.length} nodes.\nTo change the plan, edit ${shown}/plan.json and architecture.json, then run refresh.mjs (it redraws from plan.json). If the code now exists and the user wants a map of it, run refresh.mjs --from-code.`);
     } else {
       data.state = 'map';
       data.repos = [];
@@ -51,7 +60,7 @@ try {
 } catch (e) {
   data.state = 'unknown';
   data.error = e.message;
-  lines.push(`status unavailable (${e.message})`);
+  lines.push(e.plain ? e.message : `status unavailable (${e.message})`);
 }
 if (args.json) await printJson({ ...data, text: lines.join('\n') });
 else console.log(lines.join('\n'));

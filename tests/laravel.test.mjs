@@ -6,7 +6,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { REPO, lib, makeProject, run, readGraph, routeKeys, openEndpoints, cleanup } from './helpers.mjs';
+import { MAP_DIR, REPO, lib, makeProject, run, readGraph, routeKeys, openEndpoints, cleanup } from './helpers.mjs';
 
 const { extract, stripPhp } = await lib('extract.mjs');
 const php = (src, file = 'routes/web.php') => extract(src, 'php', file);
@@ -176,7 +176,7 @@ test("PHP files link to the classes they use, through composer's PSR-4 folders; 
     'bootstrap/app.php -> routes/web.php',
     'routes/api.php -> routes/v1/orders.php',
   ]) assert.ok(imports.has(want), want);
-  const scan = JSON.parse(fs.readFileSync(path.join(root, 'floorplan', '.cache', 'scan.json'), 'utf8'));
+  const scan = JSON.parse(fs.readFileSync(path.join(root, MAP_DIR, '.cache', 'scan.json'), 'utf8'));
   assert.deepEqual(scan.externals.filter((e) => e.eco === 'composer').map((e) => e.name).sort(), ['Illuminate', 'Inertia']);
 });
 

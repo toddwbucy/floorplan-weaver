@@ -4,7 +4,7 @@
   "about": [
     "This file describes, as data, the steps SKILL.md describes in prose: which scripts to run, which jobs need a model, what each job is given, what it must answer and when it's done.",
     "It's for running Floorplan without an agent session: in CI, in scripts, or from your own tooling, with any model that can read files and return JSON. A small program (a driver) reads this file and follows it.",
-    "The scripts do everything mechanical and never call a model. A model only ever writes JSON files: floorplan/architecture.json, floorplan/descriptions/<key>.json and floorplan/recent-work.json.",
+    "The scripts do everything mechanical and never call a model. A model only ever writes JSON files: .floorplan_weaver/architecture.json, .floorplan_weaver/descriptions/<key>.json and .floorplan_weaver/recent-work.json.",
     "docs/unattended.md explains the format with a worked example. tests/unattended.test.mjs contains a small driver that follows this file."
   ],
 
@@ -44,22 +44,25 @@
   },
 
   "start": {
-    "about": "Pick the workflow from status.mjs. A map that already exists is refreshed, which re-reads only what changed.",
+    "about": "Pick the workflow from status.mjs. A map that already exists is refreshed, which re-reads only what changed. When status names an old map (status.oldMap) while .floorplan_weaver/ holds no architecture.json (status.architecture false), whatever the state, the run stops before drawing a first map: Floorplan never copies it, so a person decides whether to copy its files over first (SKILL.md asks the person instead, because an agent can ask and a driver cannot). Once architecture.json is there, copied or written, the run goes on without asking. Whenever status can't read the map (state unknown), the run stops too, with status.text passed on.",
     "run": "status.mjs",
     "args": ["--json"],
     "save": "status",
     "choose": [
+      { "when": [{ "path": "status.oldMap", "op": "notEquals", "value": null }, { "path": "status.architecture", "op": "equals", "value": false }], "fail": "An older Floorplan map may be in status.oldMap, and .floorplan_weaver/ holds no architecture.json yet. Floorplan never copies it. Pass status.text on to a person. To go on, they copy the old folder's architecture.json and descriptions/ (and custom-flows.json, if it has one) into .floorplan_weaver/, or move the old folder aside to draw a new map (and must, if it has no architecture.json). Then run again. Draw no first map until then." },
       { "when": [{ "path": "status.state", "op": "in", "value": ["map", "blueprint"] }], "workflow": "refresh" },
       { "when": [{ "path": "status.state", "op": "in", "value": ["none", "unbuilt"] }], "workflow": "first_map" },
-      { "when": [{ "path": "status.state", "op": "in", "value": ["blueprint-started", "unknown"] }], "fail": "This folder holds a blueprint that was never drawn, or its map couldn't be read. That needs a person: see SKILL.md." }
+      { "when": [{ "path": "status.state", "op": "equals", "value": "blueprint-started" }], "fail": "This folder holds a blueprint that was never drawn. That needs a person: pass status.text on to them, and see SKILL.md." },
+      { "when": [{ "path": "status.state", "op": "equals", "value": "unknown" }], "fail": "Floorplan can't use this folder's map: the map folder is a link, a file or a folder holding something else, or the map couldn't be read. Pass status.text on to a person: it says what is wrong and what to do. Draw no new map until it is fixed." }
     ]
   },
 
   "workflows": {
     "first_map": {
-      "about": "A first map: scan, have the model write architecture.json until the build is clean, give it a chance to reword only the labels and summaries the build says use developer words (build.plainLanguage, a warning, never a failure: an optional step that puts the earlier architecture.json back if the rewording doesn't build), describe every file and endpoint, then mark recent work.",
+      "about": "A first map: scan; when architecture.json is already there (state unbuilt: copied from an older map, or written before), keep it and build it, and have the model write it only if that build is not clean (given the file and the build's report, to fix), so it is kept except for any wording the plain-language pass rewords; otherwise have the model write architecture.json until the build is clean; give it a chance to reword only the labels and summaries the build says use developer words (build.plainLanguage, a warning, never a failure: an optional step that puts the earlier architecture.json back if the rewording doesn't build), describe every file and endpoint, then mark recent work.",
       "steps": [
         { "id": "scan", "run": "scan.mjs", "args": ["--json"], "save": "scan" },
+        { "id": "build-existing", "when": [{ "path": "status.state", "op": "equals", "value": "unbuilt" }], "run": "build.mjs", "args": ["--json"], "save": "build", "allowFailure": true },
         {
           "id": "architecture",
           "repeat": [
@@ -78,7 +81,7 @@
           "about": "Only wording: a warning is never worth failing the map over, so if the reworded architecture.json doesn't build cleanly, the one that did is put back.",
           "when": [{ "path": "build.plainLanguage.count", "op": "greaterThan", "value": 0 }],
           "optional": true,
-          "restore": ["floorplan/architecture.json"],
+          "restore": [".floorplan_weaver/architecture.json"],
           "repeat": [
             { "id": "reword-labels", "job": "plain_language" },
             { "id": "plain-language-build", "run": "build.mjs", "args": ["--json"], "save": "build", "allowFailure": true }
@@ -147,7 +150,7 @@
 
     "recent_work": [
       { "id": "recent-facts", "run": "recent.mjs", "args": ["--json"], "save": "recent" },
-      { "id": "clear-recent-work", "write": "floorplan/recent-work.json", "value": { "updatedAt": "{now}", "tasks": [] }, "when": [{ "path": "recent.nothingRecent", "op": "equals", "value": true }] },
+      { "id": "clear-recent-work", "write": ".floorplan_weaver/recent-work.json", "value": { "updatedAt": "{now}", "tasks": [] }, "when": [{ "path": "recent.nothingRecent", "op": "equals", "value": true }] },
       { "id": "write-recent-work", "job": "recent_work", "when": [{ "path": "recent.nothingRecent", "op": "equals", "value": false }] },
       { "id": "build", "run": "build.mjs", "args": ["--json"], "save": "build" }
     ],
@@ -196,7 +199,7 @@
       "read": ["references/schema.md", "references/choosing-boundaries.md", "references/writing-descriptions.md"],
       "input": [
         { "name": "Scan summary", "from": "scan.summary" },
-        { "name": "Your last architecture.json", "file": "floorplan/architecture.json", "optional": true },
+        { "name": "Your last architecture.json", "file": ".floorplan_weaver/architecture.json", "optional": true },
         { "name": "What the last build said about it", "from": "build.report", "optional": true }
       ],
       "instructions": [
@@ -213,7 +216,7 @@
         "If you were given your last architecture.json and what the build said about it, fix every error the build names, and give each sizeable directory under \"unassigned, by directory\" a home (or an `ignore` entry for things that aren't the system: generated code, vendored copies, fixtures). Reword every label and summary a \"plain language:\" warning names, using the plain phrase it suggests, and split a part the build says holds many files in folders of their own into children by feature area. Keep the rest as it was.",
         "Submit the complete architecture.json."
       ],
-      "writes": "floorplan/architecture.json",
+      "writes": ".floorplan_weaver/architecture.json",
       "schema": "architecture",
       "toolCalls": 40
     },
@@ -222,7 +225,7 @@
       "about": "Reword the part labels and summaries the build's \"plain language:\" warnings name, and change nothing else.",
       "read": ["references/writing-descriptions.md"],
       "input": [
-        { "name": "The current architecture.json", "file": "floorplan/architecture.json" },
+        { "name": "The current architecture.json", "file": ".floorplan_weaver/architecture.json" },
         { "name": "What the build said about it", "from": "build.report" }
       ],
       "instructions": [
@@ -231,9 +234,9 @@
         "Say the same thing in plain words, as accurately as before. If a word names something that really is called that in this app (a product name, or the business's own word for it), keep it.",
         "You don't need to read any code. Submit the complete architecture.json."
       ],
-      "writes": "floorplan/architecture.json",
+      "writes": ".floorplan_weaver/architecture.json",
       "schema": "architecture",
-      "onlyChange": { "file": "floorplan/architecture.json", "fields": ["nodes[].label", "nodes[].summary"] },
+      "onlyChange": { "file": ".floorplan_weaver/architecture.json", "fields": ["nodes[].label", "nodes[].summary"] },
       "toolCalls": 3
     },
 
@@ -244,7 +247,7 @@
         { "name": "What to do (from the refresh's NEXT list)", "from": "item.text" },
         { "name": "What the refresh found", "from": "refresh.report" },
         { "name": "What the last build said", "from": "build.report", "optional": true },
-        { "name": "The current architecture.json", "file": "floorplan/architecture.json" }
+        { "name": "The current architecture.json", "file": ".floorplan_weaver/architecture.json" }
       ],
       "instructions": [
         "You keep a map of a codebase up to date after its code changed. Its structure is in architecture.json (format: schema.md). You can't ask anyone anything, so decide.",
@@ -253,7 +256,7 @@
         "Write anything new in the same style as the rest: plain language unless `audience` is \"developers\" (writing-descriptions.md), saying what the code does today. If the last build gave \"plain language:\" warnings for parts you add or change, reword those.",
         "Submit the complete updated architecture.json."
       ],
-      "writes": "floorplan/architecture.json",
+      "writes": ".floorplan_weaver/architecture.json",
       "schema": "architecture",
       "toolCalls": 40
     },
@@ -294,7 +297,7 @@
         "Keep the code's words out unless the map's audience is developers. Never put secrets in notes. Say what the change does today, including when it's a placeholder, and never invent example values: use only values you can see in the facts or the code.",
         "Submit recent-work.json."
       ],
-      "writes": "floorplan/recent-work.json",
+      "writes": ".floorplan_weaver/recent-work.json",
       "set": { "updatedAt": "{now}" },
       "schema": "recent_work",
       "toolCalls": 15
@@ -304,7 +307,7 @@
   "schemas": {
     "architecture": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "floorplan/architecture.json. The full format and its meaning: references/schema.md. build.mjs checks it against the scan and names every problem.",
+      "description": ".floorplan_weaver/architecture.json. The full format and its meaning: references/schema.md. build.mjs checks it against the scan and names every problem.",
       "type": "object",
       "required": ["project", "nodes"],
       "additionalProperties": false,
@@ -417,7 +420,7 @@
 
     "descriptions": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "floorplan/descriptions/<key>.json: a name and description for each file (keyed by path) and endpoint (keyed by \"METHOD /path\"). Guide: references/writing-descriptions.md. `review` is only ever left by refresh.mjs, for entries whose code changed; drop it once the entry is right.",
+      "description": ".floorplan_weaver/descriptions/<key>.json: a name and description for each file (keyed by path) and endpoint (keyed by \"METHOD /path\"). Guide: references/writing-descriptions.md. `review` is only ever left by refresh.mjs, for entries whose code changed; drop it once the entry is right.",
       "type": "object",
       "required": ["files"],
       "additionalProperties": false,
@@ -453,7 +456,7 @@
 
     "recent_work": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "floorplan/recent-work.json. Format: the \"Recent work\" section of references/schema.md. { \"tasks\": [] } clears the highlights.",
+      "description": ".floorplan_weaver/recent-work.json. Format: the \"Recent work\" section of references/schema.md. { \"tasks\": [] } clears the highlights.",
       "type": "object",
       "required": ["tasks"],
       "additionalProperties": false,

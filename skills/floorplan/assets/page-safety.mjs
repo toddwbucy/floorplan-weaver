@@ -1,5 +1,5 @@
 // How text gets into a map page safely. Used by build.mjs, and by the map's server (serve.mjs, which finds a
-// copy of this file next to it in floorplan/). Plain Node: no dependencies, nothing from the network.
+// copy of this file next to it in .floorplan_weaver/). Plain Node: no dependencies, nothing from the network.
 //
 // A map shows text Floorplan didn't write: file names, route paths and comments from the code, and
 // descriptions written by an agent or a person. A page must never treat any of it as markup, so:
@@ -77,7 +77,7 @@ export const scriptHash = (body) => `'sha256-${btoa(String.fromCharCode(...crypt
 const POLICIES = {
   // an exported copy, to share: talks to nothing
   export: { 'connect-src': "'none'" },
-  // the map in floorplan/index.html, and the page serve.mjs serves: may talk to its own local server
+  // the map in .floorplan_weaver/index.html, and the page serve.mjs serves: may talk to its own local server
   // (Ask, live reload, flows, Export, Change and Undo) and nothing else
   local: { 'connect-src': "'self'" },
   // the page behind the hub (same origin, under /p/<project>/): the same, and it may frame the hub's own pages (documents)

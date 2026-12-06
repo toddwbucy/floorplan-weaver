@@ -82,6 +82,9 @@ test('the engine gives the chat\'s argv: stream-json both ways, partial messages
   assert.match(text, /To clear a block, propose an update that sets "block" to null/);
   assert.match(text, /never write the plan file/i);
   assert.match(text, /\[goal g2 "/);
+  // the map is in the project's .floorplan_weaver/ folder, and its lookup tool is named there
+  assert.match(text, /node \.floorplan_weaver\/query\.mjs/);
+  assert.doesNotMatch(text, /(^|[\s'"(])floorplan\//m, 'never the old floorplan/ folder');
   assert.doesNotMatch(text, /[^\x20-\x7e\n]/, 'ASCII only');
   // Continue in a terminal: the same conversation, settings and instructions, in the terminal renderer
   assert.deepEqual(engine.terminalArgs({ sessionId: 'id-1', clone: '/clone' }), ['--resume', 'id-1', '--settings', SETTINGS, '--append-system-prompt', text]);

@@ -17,6 +17,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/page-safety.mjs';
+import { MAP_DIR, oldMapDir, oldMapLineFor } from '../skills/floorplan/scripts/lib/common.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
 import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setAssistant } from './lib/record.mjs';
 import { statusOf, STATUS_WORDS, today as dateIn } from './lib/plan.mjs';
@@ -108,6 +109,19 @@ const PAGE_STYLE = `body{margin:0;background:#0f0f0f;color:#ececec;font-family:"
 main{padding:24px;max-width:760px}h1{font-size:24px;margin:0 0 4px}h2{font-size:19px;margin:24px 0 8px}a{color:#8ab4ff}
 .dim{color:#a8a8a8}.goal{background:#191919;border:1px solid #2a2a2a;border-radius:8px;padding:12px 16px;margin:8px 0}ul{margin:4px 0 0;padding-left:20px}`;
 
+/**
+ * What the page without a map says when an older map may be beside it (floorplan/ or show-code/, by name only):
+ * the old-map line in the form status and the scan give (oldMapLineFor), word for word, then how to build the map.
+ * The hub never shows or copies the old map.
+ * @param {string} root the project's folder
+ * @param {string} old the old folder's name
+ * @returns {string}
+ */
+function oldMapWords(root, old) {
+  const build = 'open a terminal in the project\'s folder and ask an agent session there, such as Claude Code, for a Floorplan map, built with the scripts in the hub\'s own clone.';
+  return `This project has no map yet in ${MAP_DIR}/. ${oldMapLineFor(root, old)} Then build the map: ${build} This page shows the map once it is written.`;
+}
+
 // A project without a map yet: its plan as plain text, and no script at all.
 /**
  * @param {string} name
@@ -124,8 +138,13 @@ async function noMapPage(name) {
         .map((s) => `<li>${esc(s.title || s.id)}: ${esc(words[statusOf(s).status] || statusOf(s).status)}</li>`).join('');
       return `<div class="goal"><strong>${esc(g.title || g.id)}</strong>${steps ? `<ul>${steps}</ul>` : '<p class="dim">No steps yet.</p>'}</div>`;
     }).join('');
+    // a map an older Floorplan wrote (floorplan/ or show-code/) is not shown: the hub reads only MAP_DIR
+    const old = typeof settings.root === 'string' ? oldMapDir(settings.root) : null;
+    const how = old
+      ? oldMapWords(settings.root, old)
+      : 'This project has no map yet. To make one, open a terminal in the project\'s folder and ask an agent session there, such as Claude Code, for a Floorplan map, or for a blueprint if the folder is still empty. Build it with the scripts in the hub\'s own clone, so the map carries the hub\'s columns. This page shows the map once it is written.';
     body = `<p class="dim">${esc(settings.root)}</p>
-<p>This project has no map yet. To make one, open a terminal in the project's folder and ask an agent session there, such as Claude Code, for a Floorplan map, or for a blueprint if the folder is still empty. Build it with the scripts in the hub's own clone, so the map carries the hub's columns. This page shows the map once it is written.</p>
+<p>${esc(how)}</p>
 ${problems.length ? `<p>${problems.map(esc).join('<br>')}</p>` : ''}
 <h2>The plan</h2>${goals || '<p class="dim">No goals yet.</p>'}`;
   } catch (e) {
@@ -519,7 +538,7 @@ function armGraph(s, name) {
   if (typeof root !== 'string') return;
   const file = graphFile(root);
   /** @type {Array<[string, string | null]>} */
-  const chain = [[file, null], [path.dirname(file), 'graph.json'], [root, 'floorplan']];
+  const chain = [[file, null], [path.dirname(file), 'graph.json'], [root, MAP_DIR]];
   for (const [target, child] of chain) {
     if (!fs.existsSync(target)) continue;
     s.graph = watch(target, (_ev, f) => { if (!child || !f || String(f) === child) changed(s, name); });

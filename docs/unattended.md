@@ -6,7 +6,7 @@ Floorplan is made to run inside Claude Code or Codex, with you there. It can als
 - **`--json`**, which gives each script's result as data instead of a report;
 - **the workflow file**, `skills/floorplan/workflow.json`, which describes every step as data so a small program can follow it.
 
-The scripts never call a model, here or anywhere else. They do everything mechanical. A model only ever writes three kinds of JSON file: `floorplan/architecture.json`, `floorplan/descriptions/<key>.json` and `floorplan/recent-work.json`. In an agent session the agent does that; without one, your program asks a model and writes its answer.
+The scripts never call a model, here or anywhere else. They do everything mechanical. A model only ever writes three kinds of JSON file: `.floorplan_weaver/architecture.json`, `.floorplan_weaver/descriptions/<key>.json` and `.floorplan_weaver/recent-work.json`. In an agent session the agent does that; without one, your program asks a model and writes its answer.
 
 ## Unattended mode
 
@@ -18,7 +18,7 @@ export FLOORPLAN_UNATTENDED=1
 
 (in Windows PowerShell: `$env:FLOORPLAN_UNATTENDED = "1"`), or pass `--unattended` to a script, which sets the same thing for it and for the scripts it runs (`refresh.mjs` runs `scan.mjs` and `build.mjs`). In unattended mode:
 
-- **Nothing is written outside `floorplan/`.** No `CLAUDE.local.md`, no line in `.git/info/exclude`, no moving an old Floorplan section out of `CLAUDE.md`, and an old `show-code/` map is left where it is. Git is run with `--no-optional-locks`, so even `git status` leaves the repo's own files alone.
+- **Nothing is written outside `.floorplan_weaver/`.** No `CLAUDE.local.md`, no line in `.git/info/exclude` (the folder's own `.gitignore` keeps it out of git; but if git tracks a `.gitignore` of your own there that does not ignore the map, new map files can be staged: check the build's `GIT` line and add an ignore rule yourself), no moving an old Floorplan section out of `CLAUDE.md`, and an old `floorplan/` or `show-code/` map is left where it is (Floorplan never copies it, in any mode). Git is run with `--no-optional-locks`, so even `git status` leaves the repo's own files alone.
 - **The map names no agent.** It records `"agent": "none"`, so its Health and blueprint buttons say "Fix with AI" and "paste it into your AI coding agent" instead of naming Claude or Codex. You can also set `FLOORPLAN_AGENT=none` on its own. Naming an agent (`--agent claude`, `FLOORPLAN_AGENT=codex`) still wins. If the map's server is running, it names the CLI it found, as it always has.
 - **`open.mjs` starts nothing.** Nobody is there to look, so it starts no server and opens no browser.
 - **Failures fail.** See [Exit codes](#exit-codes).
@@ -56,7 +56,7 @@ Most also carry the human report as text (`report`, `summary` or `text`), which 
 | `problems[]` | `{ code, message }`: `git_failed` (with `repo` and git's own `error`) or `no_files` |
 | `warnings[]` | the problems' messages, when they aren't errors |
 | `summary` | the summary a model maps from: the same text the scan prints |
-| `scanFile` | where the scan was saved (`floorplan/.cache/scan.json`) |
+| `scanFile` | where the scan was saved (`.floorplan_weaver/.cache/scan.json`) |
 
 ### build.mjs: `floorplan/build-result@1`
 
@@ -76,7 +76,7 @@ Most also carry the human report as text (`report`, `summary` or `text`), which 
 | `screens` | how many screens were found |
 | `recentWork` | `cards` and `tasks` highlighted, and whether `recent-work.json` exists |
 | `agent`, `audience`, `blueprint`, `unattended`, `check` | how it was built |
-| `notes` | `claudeLocalMd`: what happened to `CLAUDE.local.md`, if anything (never anything in unattended mode); `git`: a warning when git already tracks files in `floorplan/` |
+| `notes` | `claudeLocalMd`: what happened to `CLAUDE.local.md`, if anything (never anything in unattended mode); `git`: a warning when git already tracks files in `.floorplan_weaver/` (its own `.gitignore` among them: that one is left as it is, and `gitExclude` says whether the `.git/info/exclude` line now keeps the map's new files out of git, or, in unattended mode, to add it by hand), or when the folder's own `.gitignore` is not a file Floorplan can write; `gitExclude`: whole sentences in plain words, first whether the folder ignores itself through its own `.gitignore` (`.floorplan_weaver/ ignores itself in git through its own .gitignore.`, or `... does not ignore itself in git, because its own .gitignore could not be written.` when `git` warns about that file), then what happened in `.git/info/exclude`: `It is also ignored locally via .git/info/exclude.`, `Git already ignores it, ...`, `It is not in a git repository, ...`, `Unattended runs leave .git/info/exclude alone.`, `The line could not be added to .git/info/exclude (<error code>). ...` (which never stops the build), or why it was left alone; or `null` with `--out` naming another folder; `oldMap`: a folder beside it that may hold an older map (`"floorplan/"` or `"show-code/"`, known by name only), or `null`. Floorplan never copies it: the report's `OLD MAP` line says to compare it with `.floorplan_weaver/` and copy by hand anything still needed, without replacing newer files, then build, or to delete or move it (the build always finds an `architecture.json` there) |
 | `wrote[]` | the files written in the map folder; empty when there were errors or with `--check` |
 | `report` | the build's report |
 
@@ -96,6 +96,7 @@ If the build stops on something it didn't expect (a file it can't write, say), i
 | Field | What it is |
 |---|---|
 | `map` | false when there's no map to refresh |
+| `oldMap` | only when `map` is false: a folder beside it that may hold an older map (`"floorplan/"` or `"show-code/"`, by name only), or `null`. The report then has its `OLD MAP` line |
 | `changes` | `files` ({ new, deleted, moved, edited, digestChanged }), `routes` ({ new, removed, repathed }), `descriptions` ({ carried, removed, flagged }), `large`, and `fingerprints` (false for a map too old to compare edits) |
 | `newFilesByDirectory[]` | `{ dir, files }` |
 | `build` | the build's own `--json` result, in full |
@@ -121,7 +122,7 @@ The NEXT codes are stable, so a program can act on them:
 
 ### status.mjs: `floorplan/status-result@1`
 
-`state` is `none`, `unbuilt` (architecture.json but no map), `map`, `blueprint`, `blueprint-started` or `unknown` (the map couldn't be read). For a map: `builtAt`, `files`, `nodes`, `agent`, and `repos[]` with `sameCommit`, `changedFiles` and `uncommitted` (or `compared: false` when there's no commit to compare). `status.mjs` never fails.
+`state` is `none`, `unbuilt` (architecture.json but no map), `map`, `blueprint`, `blueprint-started` or `unknown`: Floorplan can't use the map folder, because `.floorplan_weaver` is a link, a file or a folder holding something else, or a folder inside it that Floorplan writes into (`.cache/`, `.cache/worksheets/`, `descriptions/`) is a link or a file; or the map couldn't be read. `text` (and `error`) say which, in plain words, and workflow.json stops and passes `text` on. For a map: `builtAt`, `files`, `nodes`, `agent`, and `repos[]` with `sameCommit`, `changedFiles` and `uncommitted` (or `compared: false` when there's no commit to compare). The state comes only from `.floorplan_weaver/` (`legacy` is always false). `oldMap` names a folder beside it that may hold an older map (`"floorplan/"` or `"show-code/"`, one holding an `architecture.json`, `graph.json` or `descriptions/`, by name only), or is `null`; `text` then says the one line about it. `architecture` is whether `.floorplan_weaver/architecture.json` is there (`null` when status stopped before it could look). workflow.json stops when `oldMap` is set and `architecture` is false, whatever the state, so a person decides whether to copy the old files over before a first map. `status.mjs` never fails.
 
 ## Exit codes
 
@@ -136,6 +137,8 @@ The NEXT codes are stable, so a program can act on them:
 | `recent.mjs` | 1 without a map | the same |
 | `status.mjs` | always 0 | the same |
 
+Every script in the table above except `status.mjs` also exits 1 when it can't use the map folder: `.floorplan_weaver` is a link, a file or a folder holding something else, or a folder inside it that Floorplan writes into is a link or a file. With `--json` it still prints one object in its own shape, with `ok` false and the plain line in `errors`. `open.mjs` prints no JSON, and in unattended runs it exits 0 without opening anything or looking at the map folder.
+
 `--json` changes only what's printed, never the exit code.
 
 ## The workflow file
@@ -144,7 +147,7 @@ The NEXT codes are stable, so a program can act on them:
 
 - **`conventions`**: how to run a script, what exit codes mean, how results are saved and read, how answers are checked and written, and the four tools a model gets: `read_file`, `list_files`, `grep` (all read-only, inside the codebase) and `submit` (its answer).
 - **`format`**: what each kind of step means. A step runs a script, runs a model job (once, or once per item, possibly in parallel), writes a fixed file, repeats some steps until a check passes (at least `minAttempts` times when given), or follows refresh's NEXT list. A job or repeat step marked `optional: true` may fail without failing the run: the driver puts the files in its `restore` list back as they were, runs its `onFail` steps, records `{ step, reason }` in the run's notes and carries on. A job with `onlyChange: { file, fields }` may change only those fields of that file (`nodes[].label` means every node's label); any other difference is sent back to the model like a schema problem.
-- **`start`**: run `status.mjs --json` and pick `first_map` or `refresh`.
+- **`start`**: run `status.mjs --json` and pick `first_map` or `refresh`. It stops instead when status reports `unknown`, or when status names an old map (`oldMap`) while `.floorplan_weaver/` holds no `architecture.json` (`architecture` is false), whatever the state: Floorplan never copies an older map, so a person decides first (SKILL.md asks the person instead, because an agent can ask and a driver cannot). To go on, they copy the old folder's `architecture.json` and `descriptions/` (and `custom-flows.json`, if it has one) into `.floorplan_weaver/` and run again. To draw a new map instead, they move the old folder aside. If the old folder has no `architecture.json`, copying the rest does not let the run go on: they move the old folder aside after copying what they need. Once `architecture.json` is there, copied or written, the run goes on without asking. In `first_map`, an `architecture.json` already there (state `unbuilt`) is kept and built, and the model writes it only when that build is not clean, given the file and the build's report to fix; apart from that, only the plain-language pass may reword its labels and summaries.
 - **`workflows`** and **`procedures`**: the steps.
 - **`jobs`**: one per kind of model work: `architecture`, `plain_language`, `update_architecture`, `descriptions` and `recent_work`. Each lists the reference files to give the model, its instructions (written for a model with only those tools and nobody to ask), its inputs, the file its answer becomes, and the name of its answer's schema.
 - **`schemas`**: a JSON Schema for each kind of answer.
@@ -172,7 +175,7 @@ S=/path/to/floorplan/skills/floorplan
 
 node $S/scripts/status.mjs /work/shop --json      # "state": "none", so first_map
 node $S/scripts/scan.mjs /work/shop --json        # hand "summary" to the architecture job
-# ... write the model's answer to /work/shop/floorplan/architecture.json ...
+# ... write the model's answer to /work/shop/.floorplan_weaver/architecture.json ...
 node $S/scripts/build.mjs /work/shop --json
 ```
 
@@ -203,13 +206,13 @@ node $S/scripts/describe.mjs /work/shop --json
   "ok": true,
   "nothingToDo": false,
   "worksheets": [
-    { "key": "api", "node": "Main server", "files": 6, "routes": 4, "worksheet": "floorplan/.cache/worksheets/api.md", "descriptions": "floorplan/descriptions/api.json" },
-    { "key": "web", "node": "Website", "files": 2, "routes": 0, "worksheet": "floorplan/.cache/worksheets/web.md", "descriptions": "floorplan/descriptions/web.json" }
+    { "key": "api", "node": "Main server", "files": 6, "routes": 4, "worksheet": ".floorplan_weaver/.cache/worksheets/api.md", "descriptions": ".floorplan_weaver/descriptions/api.json" },
+    { "key": "web", "node": "Website", "files": 2, "routes": 0, "worksheet": ".floorplan_weaver/.cache/worksheets/web.md", "descriptions": ".floorplan_weaver/descriptions/web.json" }
   ]
 }
 ```
 
-Two `descriptions` jobs, one per worksheet, each writing its `descriptions` file. Build again until `descriptions.complete`, then recent work, and the map is `floorplan/index.html`.
+Two `descriptions` jobs, one per worksheet, each writing its `descriptions` file. Build again until `descriptions.complete`, then recent work, and the map is `.floorplan_weaver/index.html`.
 
 [`tests/unattended.test.mjs`](../tests/unattended.test.mjs) has a complete driver in about a hundred lines, following the file with canned answers in place of a model. It's a good place to start your own.
 
@@ -227,7 +230,7 @@ Two `descriptions` jobs, one per worksheet, each writing its `descriptions` file
   `maskSecrets(text)` returns the text with every value that is or might be a secret replaced with `«hidden»`, and the same text when there's none. It's a stable export, checked by the tests. (With a second argument, `{ path, lang, category }`, it treats the text as that file's source code instead.)
 - Patterns in architecture.json (`paths`, `exclude`, `ignore`, `packages`, `hosts`) that aren't valid, are over 300 characters, have more than 12 wildcards or 8 `{…}` groups, or number over 500 in one list, are build errors that name them (`nodes[3] ("web").paths[0] "[evil" is not a valid pattern: …`), so they go back to the model like any other.
 - Limits: time, cost and how many tool calls a job may make (each job suggests a `toolCalls` budget).
-- What happens to the map afterwards. `floorplan/.cache/` holds digests of the code (the scan, the worksheets, which quote short pieces of it with secrets masked), so don't publish it. `graph.json` includes this machine's folder path and the repos' remotes. To share a map, make an export, which leaves those out: `node floorplan/serve.mjs --export [file] [--include flows,notes,recent,health]`.
+- What happens to the map afterwards. `.floorplan_weaver/.cache/` holds digests of the code (the scan, the worksheets, which quote short pieces of it with secrets masked), so don't publish it. `graph.json` includes this machine's folder path and the repos' remotes. To share a map, make an export, which leaves those out: `node .floorplan_weaver/serve.mjs --export [file] [--include flows,notes,recent,health]`.
 
 ## What isn't covered
 
@@ -235,4 +238,4 @@ Two `descriptions` jobs, one per worksheet, each writing its `descriptions` file
 
 ## Keeping it working
 
-[`tests/unattended.test.mjs`](../tests/unattended.test.mjs) runs a whole first map and a refresh by following `workflow.json`, using only `--json` output and exit codes, and checks that unattended mode writes nothing outside `floorplan/`, that the map names no agent, and that git failures fail loudly. When you change how SKILL.md makes a map, change `workflow.json` to match. A new NEXT code in `refresh.mjs` needs a handler in `workflow.json` and a line in the table above; the test fails until it has one.
+[`tests/unattended.test.mjs`](../tests/unattended.test.mjs) runs a whole first map and a refresh by following `workflow.json`, using only `--json` output and exit codes, and checks that unattended mode writes nothing outside `.floorplan_weaver/`, that the map names no agent, and that git failures fail loudly. When you change how SKILL.md makes a map, change `workflow.json` to match. A new NEXT code in `refresh.mjs` needs a handler in `workflow.json` and a line in the table above; the test fails until it has one.

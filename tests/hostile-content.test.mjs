@@ -9,7 +9,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import crypto from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
-import { makeProject, run, readJson, writeJson, readGraph, cleanup, SKILL, lib } from './helpers.mjs';
+import { MAP_DIR, makeProject, run, readJson, writeJson, readGraph, cleanup, SKILL, lib } from './helpers.mjs';
 
 const pageSafety = () => import(new URL('../skills/floorplan/assets/page-safety.mjs', import.meta.url));
 const LS = String.fromCharCode(0x2028), PS = String.fromCharCode(0x2029), RLO = String.fromCharCode(0x202e), ZWSP = String.fromCharCode(0x200b);
@@ -46,7 +46,7 @@ async function assertHashesMatch(html) {
 
 async function startServer(root) {
   const port = 20000 + Math.floor(Math.random() * 20000);
-  const server = spawn(process.execPath, [path.join(root, 'floorplan', 'serve.mjs'), '--port', String(port), '--no-open'], {
+  const server = spawn(process.execPath, [path.join(root, MAP_DIR, 'serve.mjs'), '--port', String(port), '--no-open'], {
     cwd: root, env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   const base = await new Promise((resolve, reject) => {
@@ -93,12 +93,12 @@ describe('hostile text in every field leaves a page whose data parses and round-
         tour: [{ node: 'api', title: `Stop ${H}`, note: `Look ${H}` }],
       },
     });
-    writeJson(path.join(root, 'floorplan', 'descriptions', 'api.json'), {
+    writeJson(path.join(root, MAP_DIR, 'descriptions', 'api.json'), {
       files: { 'api/server.js': { name: `Server file ${H}`, description: `Runs it. ${H}` } },
       routes: { 'GET /x<!--<script>': { name: `Odd route ${H}`, description: `Answers ${H}` } },
     });
-    writeJson(path.join(root, 'floorplan', 'recent-work.json'), { tasks: [{ title: `Task ${H}`, request: `asked ${H}`, summary: `did ${H}`, status: `done ${H}`, items: [{ ref: 'api/server.js', change: 'changed', note: `changed ${H}` }] }] });
-    writeJson(path.join(root, 'floorplan', 'custom-flows.json'), { flows: [{ id: 'c1', title: `Asked ${H}`, description: `d ${H}`, steps: [{ ref: 'n:web', note: `one ${H}` }, { ref: 'n:api', note: `two ${H}` }] }] });
+    writeJson(path.join(root, MAP_DIR, 'recent-work.json'), { tasks: [{ title: `Task ${H}`, request: `asked ${H}`, summary: `did ${H}`, status: `done ${H}`, items: [{ ref: 'api/server.js', change: 'changed', note: `changed ${H}` }] }] });
+    writeJson(path.join(root, MAP_DIR, 'custom-flows.json'), { flows: [{ id: 'c1', title: `Asked ${H}`, description: `d ${H}`, steps: [{ ref: 'n:web', note: `one ${H}` }, { ref: 'n:api', note: `two ${H}` }] }] });
     run('scan.mjs', root);
     run('build.mjs', root, '--no-claude-md', '--artifact');
   });
@@ -122,7 +122,7 @@ describe('hostile text in every field leaves a page whose data parses and round-
   });
 
   test('index.html: the data block ends where it should and holds exactly graph.json', async () => {
-    const html = fs.readFileSync(path.join(root, 'floorplan', 'index.html'), 'utf8');
+    const html = fs.readFileSync(path.join(root, MAP_DIR, 'index.html'), 'utf8');
     const { graph, blocks } = await dataOf(html);
     assert.deepEqual(graph, readGraph(root));
     assert.ok(blocks.at(-1).end < html.length, 'the last script ends before the page does');
@@ -132,14 +132,14 @@ describe('hostile text in every field leaves a page whose data parses and round-
   });
 
   test('the copy for the Claude app (--artifact) round-trips too', async () => {
-    const { graph } = await dataOf(fs.readFileSync(path.join(root, 'floorplan', 'artifact.html'), 'utf8'));
+    const { graph } = await dataOf(fs.readFileSync(path.join(root, MAP_DIR, 'artifact.html'), 'utf8'));
     assert.deepEqual(graph.nodes, readGraph(root).nodes);
     assert.deepEqual(graph.routes, readGraph(root).routes);
   });
 
   test('an exported copy round-trips, with the flows asked for', async () => {
     const file = path.join(root, 'shared.html');
-    execFileSync(process.execPath, [path.join(root, 'floorplan', 'serve.mjs'), '--export', file, '--include', 'flows,notes,recent,health'], { cwd: root });
+    execFileSync(process.execPath, [path.join(root, MAP_DIR, 'serve.mjs'), '--export', file, '--include', 'flows,notes,recent,health'], { cwd: root });
     const { graph } = await dataOf(fs.readFileSync(file, 'utf8'));
     const built = readGraph(root);
     for (const k of ['project', 'nodes', 'files', 'routes', 'links', 'flows', 'tour', 'recent']) assert.deepEqual(graph[k], built[k], k);
@@ -198,15 +198,15 @@ describe('a secret written into a description, label or note never reaches the m
       },
     });
     const pw = ['correct', 'horse', 'battery', 'staple', '42'].join('-');
-    writeJson(path.join(root, 'floorplan', 'descriptions', 'api.json'), {
+    writeJson(path.join(root, MAP_DIR, 'descriptions', 'api.json'), {
       files: {
         'api/server.js': { name: 'Server', description: `Connects with postgres://app:${pw}@db.example.net/shop and calls Stripe.` },
         'web/components/UserProfileSettingsPanel2024.js': { name: 'Profile settings', description: `Shows web/components/UserProfileSettingsPanel2024.js; changed in ${HASH}.` },
       },
       routes: { [`GET /orders/${UUID}`]: { name: 'One order', description: `Order ${UUID}, see commit ${HASH}.` } },
     });
-    writeJson(path.join(root, 'floorplan', 'recent-work.json'), { tasks: [{ title: 'Payments', summary: `Set STRIPE_KEY=${key}`, items: [] }] });
-    before0 = Object.fromEntries(['architecture.json', 'recent-work.json', 'descriptions/api.json'].map((f) => [f, fs.readFileSync(path.join(root, 'floorplan', f), 'utf8')]));
+    writeJson(path.join(root, MAP_DIR, 'recent-work.json'), { tasks: [{ title: 'Payments', summary: `Set STRIPE_KEY=${key}`, items: [] }] });
+    before0 = Object.fromEntries(['architecture.json', 'recent-work.json', 'descriptions/api.json'].map((f) => [f, fs.readFileSync(path.join(root, MAP_DIR, f), 'utf8')]));
     run('scan.mjs', root);
     try { json = JSON.parse(run('build.mjs', root, '--no-claude-md', '--json')); } catch (e) { json = JSON.parse(e.stdout); }
   });
@@ -215,11 +215,11 @@ describe('a secret written into a description, label or note never reaches the m
   test('the value is in no file the build writes, and in no export', () => {
     const pw = ['correct', 'horse', 'battery', 'staple', '42'].join('-');
     for (const f of ['graph.json', 'index.html']) {
-      const text = fs.readFileSync(path.join(root, 'floorplan', f), 'utf8');
+      const text = fs.readFileSync(path.join(root, MAP_DIR, f), 'utf8');
       assert.ok(!text.includes(key), `${f} holds the key`);
       assert.ok(!text.includes(pw), `${f} holds the database password`);
     }
-    const out = execFileSync(process.execPath, [path.join(root, 'floorplan', 'serve.mjs'), '--export', path.join(root, 'x.html'), '--include', 'flows,notes,recent,health'], { cwd: root, encoding: 'utf8' });
+    const out = execFileSync(process.execPath, [path.join(root, MAP_DIR, 'serve.mjs'), '--export', path.join(root, 'x.html'), '--include', 'flows,notes,recent,health'], { cwd: root, encoding: 'utf8' });
     assert.match(out, /Exported/);
     assert.ok(!fs.readFileSync(path.join(root, 'x.html'), 'utf8').includes(key));
     const g = readGraph(root);
@@ -242,7 +242,7 @@ describe('a secret written into a description, label or note never reaches the m
   });
 
   test('the files people wrote are left as they were', () => {
-    for (const [f, text] of Object.entries(before0)) assert.equal(fs.readFileSync(path.join(root, 'floorplan', f), 'utf8'), text, f);
+    for (const [f, text] of Object.entries(before0)) assert.equal(fs.readFileSync(path.join(root, MAP_DIR, f), 'utf8'), text, f);
   });
 
   test('ordinary prose, commit hashes, UUIDs in route paths and long file names are left alone', () => {
@@ -278,7 +278,7 @@ describe('Content-Security-Policy', () => {
 
   test('an exported copy may run only its own scripts, and talk to nothing', async () => {
     const file = path.join(root, 'shared.html');
-    execFileSync(process.execPath, [path.join(root, 'floorplan', 'serve.mjs'), '--export', file], { cwd: root });
+    execFileSync(process.execPath, [path.join(root, MAP_DIR, 'serve.mjs'), '--export', file], { cwd: root });
     const html = fs.readFileSync(file, 'utf8');
     await assertHashesMatch(html);
     const { directives: d } = policyOf(html);
@@ -294,7 +294,7 @@ describe('Content-Security-Policy', () => {
   });
 
   test('the map on disk and the served page may also talk to their own local server, and nothing else', async () => {
-    const html = fs.readFileSync(path.join(root, 'floorplan', 'index.html'), 'utf8');
+    const html = fs.readFileSync(path.join(root, MAP_DIR, 'index.html'), 'utf8');
     await assertHashesMatch(html);
     assert.deepEqual(policyOf(html).directives['connect-src'], ["'self'"]);
     const s = await startServer(root);
@@ -316,7 +316,7 @@ describe('Content-Security-Policy', () => {
   });
 
   test('the copy for the Claude app carries no policy: the app runs its own code in that page', () => {
-    assert.equal(policyOf(fs.readFileSync(path.join(root, 'floorplan', 'artifact.html'), 'utf8')), null);
+    assert.equal(policyOf(fs.readFileSync(path.join(root, MAP_DIR, 'artifact.html'), 'utf8')), null);
   });
 
   test('scriptBlocks finds what a browser finds, including a script a stray "<!--<script>" would swallow', async () => {
@@ -371,7 +371,7 @@ test('a description file that isn\'t an object is a build error naming the file,
   const root = makeProject({ 'api/a.js': 'export const a = 1;\n' }, {
     arch: { project: { name: 'Shop' }, nodes: [{ id: 'api', label: 'Server', kind: 'service', summary: 'The shop server.', paths: ['api/**'] }] },
   });
-  const file = path.join(root, 'floorplan', 'descriptions', 'api.json');
+  const file = path.join(root, MAP_DIR, 'descriptions', 'api.json');
   /** A script's --json result and exit code; it must print one JSON object and no stack trace. */
   const json = (script, ...args) => {
     let out, code = 0;
@@ -443,7 +443,7 @@ test('config files: comments stripped in one pass, and oversized ones skipped wi
       const out = run('scan.mjs', root);
       assert.ok(Date.now() - t < 15000);
       assert.match(out, /didn't read 1 config file\(s\) over 1 MB .*tsconfig\.json/);
-      assert.ok(readJson(path.join(root, 'floorplan', '.cache', 'scan.json')).skipped.some((s) => s.path === 'tsconfig.json' && /not read/.test(s.reason)));
+      assert.ok(readJson(path.join(root, MAP_DIR, '.cache', 'scan.json')).skipped.some((s) => s.path === 'tsconfig.json' && /not read/.test(s.reason)));
     } finally { cleanup(root); }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
@@ -462,7 +462,7 @@ test('a tsconfig whose "extends" leads back to itself doesn\'t crash the scan', 
   try {
     const out = run('scan.mjs', root);
     assert.match(out, /Floorplan scan of/);
-    const scan = readJson(path.join(root, 'floorplan', '.cache', 'scan.json'));
+    const scan = readJson(path.join(root, MAP_DIR, '.cache', 'scan.json'));
     assert.ok(scan.edges.some((e) => e.from === 'src/a.ts' && e.to === 'src/b.ts'), 'ordinary imports are still linked');
   } finally { cleanup(root); }
 });
@@ -513,7 +513,7 @@ describe('long lists of names keep their links, however long', () => {
       'api/main.py': `from api.models import (\n    ${list(300, 'Model', ',\n    ')},\n)\n`,
     });
     run('scan.mjs', root);
-    edges = readJson(path.join(root, 'floorplan', '.cache', 'scan.json')).edges;
+    edges = readJson(path.join(root, MAP_DIR, '.cache', 'scan.json')).edges;
   });
   after(() => cleanup(root));
   const edge = (from, to) => edges.find((e) => e.from === from && e.to === to);
@@ -657,7 +657,7 @@ test('the map shows invisible and reordering characters as a visible marker, and
   try {
     run('scan.mjs', root);
     run('build.mjs', root, '--no-claude-md');
-    const html = fs.readFileSync(path.join(root, 'floorplan', 'index.html'), 'utf8');
+    const html = fs.readFileSync(path.join(root, MAP_DIR, 'index.html'), 'utf8');
     const a = html.indexOf('const h = (s) =>'), b = html.indexOf('// ---------- when the browser says no');
     const { h, hk } = vm.runInNewContext(html.slice(a, b) + '\n;({ h, hk })');
     assert.equal(h(`invoice${RLO}sj.js`), 'invoice[U+202E]sj.js');

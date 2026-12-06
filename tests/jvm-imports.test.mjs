@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
-import { lib, makeProject, run, readJson, cleanup } from './helpers.mjs';
+import { MAP_DIR, lib, makeProject, run, readJson, cleanup } from './helpers.mjs';
 
 const { extract } = await lib('extract.mjs');
 const { createResolver } = await lib('resolve.mjs');
@@ -18,7 +18,7 @@ function scan(files) {
   const root = makeProject(files, { repos: ['.'] });
   try {
     run('scan.mjs', root);
-    const s = readJson(path.join(root, 'floorplan', '.cache', 'scan.json'));
+    const s = readJson(path.join(root, MAP_DIR, '.cache', 'scan.json'));
     const short = (p) => p.replace(M, 'main/').replace(T, 'test/');
     return { edges: s.edges.map((e) => `${short(e.from)} -> ${short(e.to)}`).sort(), externals: s.externals.map((e) => e.id).sort() };
   } finally { cleanup(root); }

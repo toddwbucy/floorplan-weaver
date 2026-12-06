@@ -2,7 +2,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { makeProject, run, readJson, cleanup } from './helpers.mjs';
+import { MAP_DIR, makeProject, run, readJson, cleanup } from './helpers.mjs';
 
 const root = makeProject({
   'manage.py': '',
@@ -26,7 +26,7 @@ after(() => cleanup(root));
 
 test('urls included under a prefix get it, and the include line is not an endpoint itself', () => {
   run('scan.mjs', root);
-  const scan = readJson(path.join(root, 'floorplan', '.cache', 'scan.json'));
+  const scan = readJson(path.join(root, MAP_DIR, '.cache', 'scan.json'));
   assert.deepEqual(scan.routes.map((r) => `${r.file} ${r.path}`).sort(), [
     'orders/urls.py /api/orders',
     'orders/urls.py /api/orders/<int:pk>',
@@ -58,7 +58,7 @@ test('absolute imports between apps reach the other app, not the importing app\'
   });
   try {
     run('scan.mjs', root2);
-    const scan = readJson(path.join(root2, 'floorplan', '.cache', 'scan.json'));
+    const scan = readJson(path.join(root2, MAP_DIR, '.cache', 'scan.json'));
     const from = (f) => [...new Set(scan.edges.filter((e) => e.from === p + f).map((e) => e.to.slice(p.length)))].sort();
     assert.deepEqual(from('apps/orders/admin.py'), ['apps/core/__init__.py', 'apps/core/utils.py', 'apps/orders/models.py']);
     assert.deepEqual(from('apps/orders/signals.py'), ['apps/orders/apps.py']);

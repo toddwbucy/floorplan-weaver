@@ -1,7 +1,7 @@
 // Unattended mode and the workflow file: running Floorplan without an agent session (in CI, in scripts, or
 // from your own tooling). A tiny driver below follows skills/floorplan/workflow.json with canned model
 // answers, using only the scripts' --json output and exit codes, the way a real driver would. The other tests
-// check what such a driver relies on: nothing written outside floorplan/, a map that names no agent, loud
+// check what such a driver relies on: nothing written outside .floorplan_weaver/, a map that names no agent, loud
 // failures when git can't list files, and that people using Floorplan in Claude Code or Codex see no change.
 // If one of these fails, a program that runs Floorplan this way would break too: see docs/unattended.md.
 import { test, before, after } from 'node:test';
@@ -12,7 +12,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { SKILL, lib, shopApp, makeProject, run, readJson, writeJson, readGraph, cleanup } from './helpers.mjs';
+import { MAP_DIR, SKILL, lib, shopApp, makeProject, run, readJson, writeJson, readGraph, cleanup } from './helpers.mjs';
 
 const WORKFLOW = readJson(path.join(SKILL, 'workflow.json'));
 const UNATTENDED = { ...WORKFLOW.conventions.environment };
@@ -256,7 +256,7 @@ const model = {
 let root;
 before(() => {
   root = shopApp();
-  fs.rmSync(path.join(root, 'floorplan'), { recursive: true }); // a fresh codebase: no map yet
+  fs.rmSync(path.join(root, MAP_DIR), { recursive: true }); // a fresh codebase: no map yet
   commitAll(path.join(root, 'shop-api'), 'Add the shop server');
 });
 after(() => cleanup(root));
@@ -280,7 +280,7 @@ test('a whole first map, following workflow.json with canned model answers', () 
   const g = readGraph(root);
   assert.equal(g.meta.agent, 'none');
   assert.ok(g.files.every((f) => !f.auto), 'every file has a description');
-  assert.match(readJson(path.join(root, 'floorplan', 'recent-work.json')).updatedAt, /^\d{4}-\d\d-\d\dT/);
+  assert.match(readJson(path.join(root, MAP_DIR, 'recent-work.json')).updatedAt, /^\d{4}-\d\d-\d\dT/);
 });
 
 test('a refresh, following workflow.json: run refresh, then only what NEXT asks', () => {
@@ -382,7 +382,7 @@ test('a first map hands developer words in labels back to the model once, and ne
   for (const [kind, reword] of Object.entries(KINDS)) {
     const p = shopApp();
     try {
-      fs.rmSync(path.join(p, 'floorplan'), { recursive: true });
+      fs.rmSync(path.join(p, MAP_DIR), { recursive: true });
       const seen = [], asked = [];
       const m = {
         ...model,
@@ -398,7 +398,7 @@ test('a first map hands developer words in labels back to the model once, and ne
       assert.match(asked[0].report, /plain language: node "api" uses developer words: "Express backend" in its label[\s\S]*plain language: node "web"/);
       assert.equal(results.build.ok, true);
       assert.equal(results.build.descriptions.complete, true, `the map was finished either way (${kind})`);
-      const arch = readJson(path.join(p, 'floorplan', 'architecture.json'));
+      const arch = readJson(path.join(p, MAP_DIR, 'architecture.json'));
       if (kind === 'rewords' || kind === 'keeps') {
         assert.equal(asked.length, 1, 'asked once');
         assert.deepEqual(notes, []);
@@ -426,7 +426,7 @@ function snapshot(dir) {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const p = path.join(d, e.name);
       const rel = path.relative(dir, p).replace(/\\/g, '/');
-      if (rel === 'floorplan') continue;
+      if (rel === MAP_DIR) continue;
       if (e.isDirectory()) { out[rel + '/'] = 'dir'; walk(p); }
       else out[rel] = crypto.createHash('sha1').update(fs.readFileSync(p)).digest('hex');
     }
@@ -436,7 +436,7 @@ function snapshot(dir) {
 }
 const OLD_BLOCK = 'Team notes.\n\n<!-- floorplan:start -->\nan old Floorplan section\n<!-- floorplan:end -->\n';
 
-test('unattended mode writes nothing outside floorplan/, even with an old Floorplan section in CLAUDE.md', () => {
+test('unattended mode writes nothing outside .floorplan_weaver/, even with an old Floorplan section in CLAUDE.md', () => {
   const p = shopApp();
   try {
     fs.writeFileSync(path.join(p, 'CLAUDE.md'), OLD_BLOCK);
@@ -447,7 +447,7 @@ test('unattended mode writes nothing outside floorplan/, even with an old Floorp
     const b = unattended('build.mjs', p);
     assert.equal(b.code, 0);
     assert.match(b.json.notes.claudeLocalMd, /left alone/);
-    assert.ok(b.json.wrote.every((f) => f.startsWith('floorplan/')), b.json.wrote.join(', '));
+    assert.ok(b.json.wrote.every((f) => f.startsWith('.floorplan_weaver/')), b.json.wrote.join(', '));
     assert.equal(unattended('describe.mjs', p).code, 0);
     assert.equal(unattended('recent.mjs', p).code, 0);
     // --unattended on the command line reaches the build that refresh runs
@@ -455,8 +455,8 @@ test('unattended mode writes nothing outside floorplan/, even with an old Floorp
     assert.equal(r.code, 0, r.err);
     assert.match(r.out, /^NEXT/m);
     assert.match(exec('open.mjs', p, [], { env: UNATTENDED }).out, /not starting the map's server/);
-    assert.deepEqual(snapshot(p), before, 'nothing outside floorplan/ changed: no CLAUDE.local.md, no .git/info/exclude, CLAUDE.md as it was');
-    assert.ok(!fs.existsSync(path.join(p, 'floorplan', '.cache', 'server.json')), 'open.mjs started no server');
+    assert.deepEqual(snapshot(p), before, 'nothing outside .floorplan_weaver/ changed: no CLAUDE.local.md, no .git/info/exclude, CLAUDE.md as it was');
+    assert.ok(!fs.existsSync(path.join(p, MAP_DIR, '.cache', 'server.json')), 'open.mjs started no server');
   } finally { cleanup(p); }
 });
 
@@ -468,24 +468,20 @@ test('without unattended mode the same project behaves as before: the old sectio
     const out = run('build.mjs', p, '--agent', 'claude');
     assert.match(out, /CLAUDE\.LOCAL\.MD {2}created CLAUDE\.local\.md; moved the Floorplan section out of CLAUDE\.md/);
     assert.equal(fs.readFileSync(path.join(p, 'CLAUDE.md'), 'utf8'), 'Team notes.\n');
-    assert.match(fs.readFileSync(path.join(p, 'CLAUDE.local.md'), 'utf8'), /floorplan\/query\.mjs/);
+    assert.match(fs.readFileSync(path.join(p, 'CLAUDE.local.md'), 'utf8'), /\.floorplan_weaver\/query\.mjs/);
     assert.equal(readGraph(p).meta.agent, 'claude');
   } finally { cleanup(p); }
 });
 
-test('unattended mode leaves a map from before the rename (show-code/) where it is', () => {
-  const make = () => {
-    const p = makeProject({ 'app/index.js': 'export const x = 1;\n' }, { repos: ['app'] });
-    writeJson(path.join(p, 'show-code', 'architecture.json'), { project: { name: 'Old' }, nodes: [{ id: 'app', label: 'App', kind: 'service', paths: ['app/**'] }] });
-    return p;
-  };
-  const p = make(), q = make();
+test('a map from before the rename (show-code/) is left where it is and never copied, also in unattended mode', () => {
+  const p = makeProject({ 'app/index.js': 'export const x = 1;\n' }, { repos: ['app'] });
   try {
+    writeJson(path.join(p, 'show-code', 'architecture.json'), { project: { name: 'Old' }, nodes: [{ id: 'app', label: 'App', kind: 'service', paths: ['app/**'] }] });
     assert.equal(unattended('scan.mjs', p).code, 0);
-    assert.ok(fs.existsSync(path.join(p, 'show-code', 'architecture.json')), 'show-code/ untouched');
-    run('scan.mjs', q);
-    assert.ok(!fs.existsSync(path.join(q, 'show-code')) && fs.existsSync(path.join(q, 'floorplan', 'architecture.json')), 'without unattended mode it is still moved');
-  } finally { cleanup(p); cleanup(q); }
+    assert.deepEqual(fs.readdirSync(path.join(p, 'show-code')), ['architecture.json'], 'show-code/ untouched');
+    assert.ok(!fs.existsSync(path.join(p, MAP_DIR, 'architecture.json')), 'nothing is copied into the map folder');
+    assert.match(JSON.parse(exec('status.mjs', p, ['--json']).out).text, /An older Floorplan map may be in show-code\/\./);
+  } finally { cleanup(p); }
 });
 
 // ---------- a map that names no agent ----------
@@ -496,6 +492,65 @@ function agentLabels(html, { server, agent }) {
   return vm.runInNewContext(code + '\nAGENT', { window: { FLOORPLAN_SERVER: server }, G: { meta: { agent } } });
 }
 
+test('an older map while .floorplan_weaver/ holds no architecture.json stops the workflow before a first map, and status says why', () => {
+  const p = makeProject({ 'app/index.js': 'export const x = 1;\n' });
+  const arch = { project: { name: 'Tiny' }, nodes: [{ id: 'app', label: 'App', kind: 'service', paths: ['app/**'] }] };
+  try {
+    writeJson(path.join(p, 'floorplan', 'architecture.json'), arch);
+    const status = JSON.parse(exec('status.mjs', p, ['--json'], { env: WORKFLOW.conventions.environment }).out);
+    assert.equal(status.state, 'none', 'status reads only .floorplan_weaver/');
+    assert.equal(status.oldMap, 'floorplan/');
+    assert.match(status.text, /An older Floorplan map may be in floorplan\/\. Floorplan Weaver does not copy it\./);
+    const never = new Proxy({}, { get: () => () => assert.fail('no model job may run before a person decides about the old map') });
+    assert.throws(() => drive(p, never), /An older Floorplan map may be in status\.oldMap[\s\S]*Draw no first map/);
+    assert.ok(!fs.existsSync(path.join(p, MAP_DIR)), 'nothing was drawn or scanned');
+    assert.equal(status.architecture, false);
+    // the stop is about architecture.json, whatever the state: a plan.json alone still stops on the old map
+    writeJson(path.join(p, MAP_DIR, 'plan.json'), { name: 'Tiny' });
+    assert.throws(() => drive(p, never), /An older Floorplan map may be in status\.oldMap[\s\S]*Draw no first map/);
+    fs.rmSync(path.join(p, MAP_DIR, 'plan.json'));
+    // look-alike: once a person has copied the old work into .floorplan_weaver/, the run goes on
+    writeJson(path.join(p, MAP_DIR, 'architecture.json'), arch);
+    const after = JSON.parse(exec('status.mjs', p, ['--json'], { env: WORKFLOW.conventions.environment }).out);
+    assert.equal(after.state, 'unbuilt');
+    assert.equal(after.architecture, true);
+    assert.equal(after.oldMap, 'floorplan/', 'the hint stays while the old folder is there');
+  } finally { cleanup(p); }
+});
+
+test('an architecture.json already in .floorplan_weaver/ (state unbuilt, copied from an old map) is kept, except for any wording the plain-language pass rewords', () => {
+  const p = shopApp();
+  try {
+    fs.rmSync(path.join(p, MAP_DIR), { recursive: true });
+    commitAll(path.join(p, 'shop-api'), 'Add the shop server');
+    // the old map stays beside it; a person copied its architecture.json over
+    writeJson(path.join(p, 'floorplan', 'architecture.json'), SHOP_ARCH);
+    writeJson(path.join(p, MAP_DIR, 'architecture.json'), SHOP_ARCH);
+    const before = fs.readFileSync(path.join(p, MAP_DIR, 'architecture.json'), 'utf8');
+    const status = JSON.parse(exec('status.mjs', p, ['--json'], { env: WORKFLOW.conventions.environment }).out);
+    assert.equal(status.state, 'unbuilt');
+    assert.equal(status.oldMap, 'floorplan/');
+    assert.equal(status.architecture, true);
+    const keep = { ...model, architecture: () => assert.fail('the architecture job must not run: the copied architecture.json builds') };
+    const { results, log } = drive(p, keep);
+    assert.ok(log.includes('workflow first_map'), log.join('\n'));
+    assert.equal(results.build.ok, true);
+    assert.equal(fs.readFileSync(path.join(p, MAP_DIR, 'architecture.json'), 'utf8'), before, 'architecture.json is unchanged');
+  } finally { cleanup(p); }
+});
+
+test('status stops on anything it cannot read: a broken graph.json is unknown, and the workflow stops', () => {
+  const p = makeProject({ 'app/index.js': 'export const x = 1;\n' });
+  try {
+    fs.mkdirSync(path.join(p, MAP_DIR));
+    fs.writeFileSync(path.join(p, MAP_DIR, 'graph.json'), '{ not json');
+    const status = JSON.parse(exec('status.mjs', p, ['--json'], { env: WORKFLOW.conventions.environment }).out);
+    assert.equal(status.state, 'unknown');
+    const never = new Proxy({}, { get: () => () => assert.fail('no model job may run when status cannot read the map') });
+    assert.throws(() => drive(p, never), /Floorplan can't use this folder's map/);
+  } finally { cleanup(p); }
+});
+
 test('a map made in unattended mode records agent "none", and its page names no agent', () => {
   const p = shopApp();
   try {
@@ -504,7 +559,7 @@ test('a map made in unattended mode records agent "none", and its page names no 
     assert.equal(b.json.agent, 'none');
     assert.match(b.json.report, /AGENT {2}none/);
     assert.equal(readGraph(p).meta.agent, 'none');
-    const html = fs.readFileSync(path.join(p, 'floorplan', 'index.html'), 'utf8');
+    const html = fs.readFileSync(path.join(p, MAP_DIR, 'index.html'), 'utf8');
     assert.match(html, /"agent":"none"/);
     const A = agentLabels(html, { agent: 'none' });
     // what Health's and the blueprint's buttons and hints say: "Fix with …", "paste it into …"
@@ -547,14 +602,14 @@ test('a repo git cannot list: the scan says so for everyone, and fails in unatte
     assert.equal(plain.code, 0, 'without unattended mode the scan still finishes');
     assert.match(plain.out, /! PROBLEMS \(1\)[\s\S]*shop-web adds no files to the map: git could not read this repo/);
     assert.match(plain.out, /shop-web +0 files .*! git could not list its files/);
-    fs.rmSync(path.join(p, 'floorplan', '.cache'), { recursive: true });
+    fs.rmSync(path.join(p, MAP_DIR, '.cache'), { recursive: true });
 
     const r = unattended('scan.mjs', p);
     assert.equal(r.code, 1, 'unattended mode fails instead of making a map without shop-web');
     assert.equal(r.json.ok, false);
     assert.deepEqual(r.json.problems.map((x) => [x.code, x.repo]), [['git_failed', 'shop-web']]);
     assert.match(r.json.errors[0], /^shop-web adds no files to the map: git could not read this repo \(fatal: /);
-    assert.ok(!fs.existsSync(path.join(p, 'floorplan', '.cache', 'scan.json')), 'no scan written');
+    assert.ok(!fs.existsSync(path.join(p, MAP_DIR, '.cache', 'scan.json')), 'no scan written');
     const text = exec('scan.mjs', p, [], { env: UNATTENDED });
     assert.equal(text.code, 1);
     assert.match(text.err, /✗ shop-web adds no files to the map: git could not read this repo/);
@@ -613,8 +668,8 @@ test('refresh exit codes: unattended mode fails on no map and on a failed build;
     assert.deepEqual(none.json.next.map((n) => n.code), ['first_map']);
 
     // a map whose build will fail: a flow points at a file that's then deleted
-    const arch = readJson(path.join(p, 'floorplan', 'architecture.json'));
-    writeJson(path.join(p, 'floorplan', 'architecture.json'), { ...arch, flows: [{ id: 'f', title: 'Notes', steps: [{ node: 'web', note: 'a' }, { node: 'shop-api/routes/notes.js', note: 'b' }] }] });
+    const arch = readJson(path.join(p, MAP_DIR, 'architecture.json'));
+    writeJson(path.join(p, MAP_DIR, 'architecture.json'), { ...arch, flows: [{ id: 'f', title: 'Notes', steps: [{ node: 'web', note: 'a' }, { node: 'shop-api/routes/notes.js', note: 'b' }] }] });
     run('scan.mjs', p); run('build.mjs', p, '--no-claude-md');
     fs.rmSync(path.join(p, 'shop-api/routes/notes.js'));
     const plain = exec('refresh.mjs', p);
@@ -634,14 +689,14 @@ test('build --json reports errors as data, and exits 1 like the plain build', ()
   const p = shopApp();
   try {
     run('scan.mjs', p);
-    writeJson(path.join(p, 'floorplan', 'architecture.json'), { project: { name: 'Shop' }, nodes: [{ id: 'api', label: 'Server', kind: 'server', paths: ['shop-api/**'] }] });
+    writeJson(path.join(p, MAP_DIR, 'architecture.json'), { project: { name: 'Shop' }, nodes: [{ id: 'api', label: 'Server', kind: 'server', paths: ['shop-api/**'] }] });
     const r = unattended('build.mjs', p);
     assert.equal(r.code, 1);
     assert.equal(r.json.ok, false);
     assert.match(r.json.errors[0], /kind "server" must be one of ui, service/);
     assert.deepEqual(r.json.wrote, []);
     assert.match(r.json.report, /Fix the errors above and run build again\.$/);
-    fs.writeFileSync(path.join(p, 'floorplan', 'architecture.json'), '{ not json');
+    fs.writeFileSync(path.join(p, MAP_DIR, 'architecture.json'), '{ not json');
     const bad = unattended('build.mjs', p);
     assert.equal(bad.code, 1);
     assert.match(bad.json.errors[0], /architecture\.json is not valid JSON/);
@@ -663,7 +718,7 @@ test('build --json still prints its one object when the build stops on something
     run('scan.mjs', p);
     assert.equal(unattended('build.mjs', p).code, 0);
     // a folder where graph.json goes: the build can't write its map, which nothing in it plans for
-    const graphFile = path.join(p, 'floorplan', 'graph.json');
+    const graphFile = path.join(p, MAP_DIR, 'graph.json');
     fs.rmSync(graphFile);
     fs.mkdirSync(graphFile);
     const r = unattended('build.mjs', p);
@@ -672,7 +727,7 @@ test('build --json still prints its one object when the build stops on something
     assert.match(r.err, /graph\.json/, 'the whole error is on stderr');
     fs.rmdirSync(graphFile);
     // a scan file that isn't JSON: the error's message can quote the file, so the object gives only its kind
-    fs.writeFileSync(path.join(p, 'floorplan', '.cache', 'scan.json'), 'do-not-quote-this {');
+    fs.writeFileSync(path.join(p, MAP_DIR, '.cache', 'scan.json'), 'do-not-quote-this {');
     const s = unattended('build.mjs', p);
     stoppedOn(s, /^build stopped unexpectedly \(SyntaxError\); see stderr$/);
     assert.ok(!s.out.includes('do-not-quote-this'));
@@ -696,9 +751,9 @@ test('maskSecrets is a stable export a driver can call on text before writing it
   // and a build that finds one says where, as data, never the value
   const p = shopApp();
   try {
-    const arch = readJson(path.join(p, 'floorplan', 'architecture.json'));
+    const arch = readJson(path.join(p, MAP_DIR, 'architecture.json'));
     arch.nodes[0].summary = text;
-    writeJson(path.join(p, 'floorplan', 'architecture.json'), arch);
+    writeJson(path.join(p, MAP_DIR, 'architecture.json'), arch);
     run('scan.mjs', p);
     const r = unattended('build.mjs', p);
     assert.equal(r.code, 0, 'a warning, never an error');
@@ -756,7 +811,7 @@ test('workflow.json handles every NEXT code refresh.mjs can print, and every sta
   assert.deepEqual(Object.keys(handlers).sort(), codes, 'a new NEXT code in refresh.mjs needs a handler in workflow.json (and a line in docs/unattended.md)');
   const status = fs.readFileSync(path.join(SKILL, 'scripts', 'status.mjs'), 'utf8');
   const states = [...new Set([...status.matchAll(/'(none|unbuilt|blueprint-started|blueprint|map|unknown)'/g)].map((m) => m[1]))].sort();
-  const covered = WORKFLOW.start.choose.flatMap((c) => c.when[0].value).sort();
+  const covered = [...new Set(WORKFLOW.start.choose.flatMap((c) => c.when.filter((w) => w.path === 'status.state').flatMap((w) => w.value)))].sort();
   assert.deepEqual(covered, states);
 });
 
@@ -778,14 +833,14 @@ test("workflow.json's answer schemas use only the keywords it promises, and acce
   // the sample shop's architecture, and the full example in references/schema.md
   ok('architecture', SHOP_ARCH, 'the sample architecture');
   const p = shopApp();
-  try { ok('architecture', readJson(path.join(p, 'floorplan', 'architecture.json')), "the test helpers' sample architecture"); } finally { cleanup(p); }
+  try { ok('architecture', readJson(path.join(p, MAP_DIR, 'architecture.json')), "the test helpers' sample architecture"); } finally { cleanup(p); }
   const ref = fs.readFileSync(path.join(SKILL, 'references', 'schema.md'), 'utf8');
   ok('architecture', JSON.parse(/## Full example[\s\S]*?```json\n([\s\S]*?)```/.exec(ref)[1]), 'the full example in schema.md');
   ok('recent_work', JSON.parse(/## recent work[\s\S]*?```json\n([\s\S]*?)```/i.exec(ref)[1]), 'the recent-work example in schema.md');
   const guide = fs.readFileSync(path.join(SKILL, 'references', 'writing-descriptions.md'), 'utf8');
   ok('descriptions', JSON.parse(/```json\n([\s\S]*?)```/.exec(guide)[1]), 'the example in writing-descriptions.md');
   // the files the workflow run above wrote, and a description refresh.mjs flagged for review
-  const map = path.join(root, 'floorplan');
+  const map = path.join(root, MAP_DIR);
   ok('architecture', readJson(path.join(map, 'architecture.json')), 'the architecture.json the run wrote');
   for (const f of fs.readdirSync(path.join(map, 'descriptions'))) ok('descriptions', readJson(path.join(map, 'descriptions', f)), `descriptions/${f}`);
   ok('recent_work', readJson(path.join(map, 'recent-work.json')), 'the recent-work.json the run wrote');

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeProject, shopApp, scanAndBuild, cleanup, importFile } from './helpers.mjs';
+import { makeProject, shopApp, scanAndBuild, cleanup, importFile, mapPath } from './helpers.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const hubLib = (f) => importFile(path.join(here, '..', 'hub', 'lib', f));
@@ -103,22 +103,35 @@ test('loadMap is null with no map, or a map that cannot be read', () => {
   const root = makeProject({ 'a.txt': 'x' });
   try {
     assert.equal(loadMap(root), null);
-    fs.mkdirSync(path.join(root, 'floorplan'));
-    fs.writeFileSync(path.join(root, 'floorplan', 'graph.json'), '{ half');
+    fs.mkdirSync(mapPath(root));
+    fs.writeFileSync(mapPath(root, 'graph.json'), '{ half');
     assert.equal(loadMap(root), null);
+  } finally { cleanup(root); }
+});
+
+test('loadMap reads .floorplan_weaver/graph.json, never an old floorplan/ one', () => {
+  const root = makeProject({ 'a.txt': 'x' });
+  try {
+    const graph = JSON.stringify({ nodes: [{ id: 'm' }], files: [{ p: 'a.txt', n: 'm' }], routes: [] });
+    fs.mkdirSync(path.join(root, 'floorplan'));
+    fs.writeFileSync(path.join(root, 'floorplan', 'graph.json'), graph);
+    assert.equal(loadMap(root), null, 'an old floorplan/ map is not read');
+    fs.mkdirSync(mapPath(root));
+    fs.writeFileSync(mapPath(root, 'graph.json'), graph);
+    assert.notEqual(loadMap(root), null);
   } finally { cleanup(root); }
 });
 
 test('loadMap is null for a map whose modules are their own parents, so a lookup cannot loop', () => {
   const root = makeProject({ 'a.txt': 'x' });
   try {
-    fs.mkdirSync(path.join(root, 'floorplan'));
+    fs.mkdirSync(mapPath(root));
     const graph = { nodes: [{ id: 'a', parent: 'b' }, { id: 'b', parent: 'a' }, { id: 'c' }], files: [{ p: 'x.js', n: 'a' }], routes: [] };
-    fs.writeFileSync(path.join(root, 'floorplan', 'graph.json'), JSON.stringify(graph));
+    fs.writeFileSync(mapPath(root, 'graph.json'), JSON.stringify(graph));
     assert.equal(loadMap(root), null);
     // look-alike: a chain that ends is a map
     graph.nodes = [{ id: 'a', parent: 'b' }, { id: 'b' }, { id: 'c', parent: 'c2' }];
-    fs.writeFileSync(path.join(root, 'floorplan', 'graph.json'), JSON.stringify(graph));
+    fs.writeFileSync(mapPath(root, 'graph.json'), JSON.stringify(graph));
     assert.notEqual(loadMap(root), null);
   } finally { cleanup(root); }
 });
@@ -152,8 +165,8 @@ test('a goal\'s touch that names nothing on the map is off-map too', () => {
 test('loadMap of a graph.json with odd entries never throws', () => {
   const root = makeProject({ 'a.txt': 'x' });
   try {
-    fs.mkdirSync(path.join(root, 'floorplan'));
-    fs.writeFileSync(path.join(root, 'floorplan', 'graph.json'), JSON.stringify({ nodes: [null, 7, { id: 'm' }], files: [null, { p: 3 }, { p: 'a.txt', n: 'm' }] }));
+    fs.mkdirSync(mapPath(root));
+    fs.writeFileSync(mapPath(root, 'graph.json'), JSON.stringify({ nodes: [null, 7, { id: 'm' }], files: [null, { p: 3 }, { p: 'a.txt', n: 'm' }] }));
     const map = loadMap(root);
     assert.doesNotThrow(() => map && map.resolve('a.txt'));
     assert.doesNotThrow(() => map && map.ownerChain('f:a.txt'));
