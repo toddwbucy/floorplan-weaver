@@ -1802,16 +1802,14 @@ function renderFlowMenu() {
   fm.querySelectorAll('[data-flow]').forEach((r) => r.onclick = () => { fm.classList.remove('open'); startFlow(r.dataset.flow); });
   fm.querySelectorAll('[data-del]').forEach((b) => b.onclick = (ev) => { ev.stopPropagation(); deleteCustomFlow(b.dataset.del); });
 }
-// Custom flows persist next to the map when served (custom-flows.json, folded in by build.mjs),
-// otherwise in this browser. Steps are saved with stable refs so they survive rebuilds.
+// Custom flows persist next to the map when served (custom-flows.json, folded in by build.mjs), or in this
+// browser from earlier versions. Steps are stored with stable refs so they survive rebuilds; liveRef reads them.
 const FLOWS_KEY = `flows:${G.project.name}`;
-const stableRef = (id) => id.startsWith('r:') ? `route:${routes[+id.slice(2)].m} ${routes[+id.slice(2)].p}` : id.startsWith('s:') ? `sym:${symOf(id).f.p}#${symOf(id).s[0]}` : id;
 function liveRef(ref) {
   if (ref.startsWith('route:')) { const i = routes.findIndex((r) => `${r.m} ${r.p}` === ref.slice(6)); return i < 0 ? null : 'r:' + i; }
   if (ref.startsWith('sym:')) { const p = ref.slice(4, ref.lastIndexOf('#')), nm = ref.slice(ref.lastIndexOf('#') + 1); const i = files.get(p)?.s?.findIndex((s) => s[0] === nm) ?? -1; return i < 0 ? null : `s:${p}#${i}`; }
   return Q.exists(ref) ? ref : null;
 }
-const toStored = (fl) => ({ id: fl.id, title: fl.title, description: fl.description, steps: fl.steps.map((s) => ({ ref: stableRef(s.ref), note: s.note })) });
 function addFlow(stored) {
   if (G.flows.some((x) => x.id === stored.id)) return null;
   const steps = (stored.steps || []).map((s) => ({ ref: liveRef(s.ref), note: s.note || '' })).filter((s) => s.ref);
@@ -1822,22 +1820,15 @@ function addFlow(stored) {
 }
 // where this map's server is: '/' on its own, the project's path under the hub when the hub forwards to it
 const API = window.FLOORPLAN_HUB?.mapBase ?? '/';
-// The map's server answers with JSON once saved, or with an error status and { error } in plain words when the
-// map folder could not be written: that is thrown with the server's words (answered), as is a server not reached.
+// The map's server answers with JSON once done, or with an error status and { error } in plain words when the
+// map folder could not be written (403: this page's token is from before the server restarted). That is thrown
+// with plain words (answered), as is a server not reached.
 const serverApi = (method, body) => fetch(API + 'api/flows', { method, headers: { 'content-type': 'application/json', 'x-floorplan-token': window.FLOORPLAN_SERVER.token }, ...(body ? { body: JSON.stringify(body) } : {}) }).then(async (r) => {
   const answer = await r.json().catch(() => null);
-  if (!r.ok) throw Object.assign(new Error(answer && typeof answer.error === 'string' && answer.error ? answer.error : `The map server could not save this (status ${r.status}).`), { answered: true });
+  if (r.status === 403) throw Object.assign(new Error('The map\'s server has restarted since this page opened. Reload the page and try again.'), { answered: true });
+  if (!r.ok) throw Object.assign(new Error(answer && typeof answer.error === 'string' && answer.error ? answer.error : `The map server could not ${method === 'DELETE' ? 'remove' : 'save'} this (status ${r.status}).`), { answered: true });
   return answer;
 });
-async function saveCustomFlow(fl) {
-  if (window.FLOORPLAN_SERVER) {
-    try { await serverApi('POST', { flow: toStored(fl) }); return; } catch (e) {
-      // kept in this browser instead, so it is not lost; a refused save says why
-      if (e.answered) toast(`${e.message} The flow is kept in this browser for now.`);
-    }
-  }
-  store.set(FLOWS_KEY, [...store.get(FLOWS_KEY, []).filter((x) => x.id !== fl.id), toStored(fl)]);
-}
 async function deleteCustomFlow(id) {
   // the map's server first: a flow it could not remove stays on the page, and the page says why
   if (window.FLOORPLAN_SERVER) {
