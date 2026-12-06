@@ -136,7 +136,7 @@ export const UPSTREAM_MAP_DIR = 'floorplan';
 export const LEGACY_MAP_DIR = 'show-code';
 /** Folders older maps lived in, newest first. They are read from once and never written, moved or deleted. */
 export const OLD_MAP_DIRS = [UPSTREAM_MAP_DIR, LEGACY_MAP_DIR];
-/** The files that make the map folder a map. Any one of them, a .cache/ from a scan included, stops the old-map copy. */
+/** The files that make the map folder a map: any one of them, a .cache/ from a scan included. */
 const MAP_MARKERS = ['architecture.json', 'plan.json', 'graph.json', '.cache'];
 /** True when the map folder (.floorplan_weaver/, or the one --out names) holds a map. Only for Floorplan's own folder: an old one is judged by isOldMapDir. */
 export const isMapDir = (d) => MAP_MARKERS.some((f) => fs.existsSync(path.join(d, f)));
@@ -181,14 +181,16 @@ export function isOldMapDir(d) {
 /** The first old map folder (floorplan/, then show-code/) at root, by name, or null. */
 export const oldMapDir = (root) => OLD_MAP_DIRS.find((n) => isOldMapDir(path.join(root, n))) || null;
 /**
- * What an old map holds that someone or a model wrote, so no description work is lost: the descriptions, flows,
- * recent work and dismissed Health issues, then the worksheets, a blueprint's plan, graph.json (so an update,
- * refresh.mjs, can compare against the last build) and the architecture. The files that make a folder a map
- * come last: a copy that stops part way leaves the map folder not yet a map, and the next run copies the rest.
+ * What an old map holds that someone or a model wrote, so no description work is lost: the architecture, a
+ * blueprint's plan, the descriptions and their worksheets, flows, recent work and dismissed Health issues.
+ * graph.json comes too, so an update (refresh.mjs) can compare against the last build.
  */
-const OLD_MAP_INPUTS = ['descriptions', 'custom-flows.json', 'recent-work.json', 'health-dismissed.json', path.join('.cache', 'worksheets'), 'plan.json', 'graph.json', 'architecture.json'];
-/** Where the copy notes what it did, for the build's OLD MAP line (often in another run): .cache/old-map-copy.json. */
-const COPY_RECORD = path.join('.cache', 'old-map-copy.json');
+const OLD_MAP_INPUTS = ['architecture.json', 'plan.json', 'descriptions', path.join('.cache', 'worksheets'), 'custom-flows.json', 'recent-work.json', 'health-dismissed.json', 'graph.json'];
+/**
+ * The temporary folder the old-map copy is made in, beside the map folder (.floorplan_weaver.copying-<pid>), and
+ * renamed into place in one step. One left by an interrupted run is removed and the copy made again. Never mapped.
+ */
+export const COPYING_PREFIX = `${MAP_DIR}.copying-`;
 /**
  * Names a map folder may hold and still be Floorplan's: what the old-map copy brings over, the folder's own
  * .gitignore, and what the build writes (the page, its helpers, the copy for the Claude app and exported maps).
@@ -350,7 +352,7 @@ function copyMissing(from, to, base, notCopied) {
     return;
   }
   if (!st.isFile()) return;
-  const blocked = () => notCopied.push({ path: relTo, why: `a link or a file stands in the way inside ${path.basename(base)}/` });
+  const blocked = () => notCopied.push({ path: relTo, why: 'a link or a file stands in the way' });
   const segs = path.relative(base, to).split(path.sep).slice(0, -1);
   for (let i = 1; i <= segs.length; i++) {
     const s = lstat(path.join(base, ...segs.slice(0, i)));
@@ -386,40 +388,24 @@ export function mapDirProblem(dir) {
 
 /** True when the old map folder `name` at root is a link. Its files are never copied: the copy never follows a link. */
 export const oldMapIsLink = (root, name) => !!lstat(path.join(root, name))?.isSymbolicLink();
-/**
- * The old map beside the map folder, and what became of its copy, or null when there is none:
- * { name, isLink, copied, copyBlocked, notCopied }. copied: its files were copied in (notCopied lists what
- * could not be). copyBlocked: the map folder already held a map (a .cache/ counts) when the old one was
- * found, so nothing was copied. Neither: the next scan, build or refresh copies it.
- */
+/** The old map beside the map folder, or null when there is none: { name, isLink }. */
 export function oldMapState(root) {
   const name = oldMapDir(root);
-  if (!name) return null;
-  const dir = path.join(root, MAP_DIR);
-  const isLink = oldMapIsLink(root, name);
-  const rec = isLink ? undefined : smallJson(path.join(dir, COPY_RECORD));
-  const copied = isObj(rec);
-  const notCopied = copied && Array.isArray(rec.notCopied)
-    ? rec.notCopied.filter((x) => isObj(x) && typeof x.path === 'string' && typeof x.why === 'string').map((x) => ({ path: x.path, why: x.why }))
-    : [];
-  return { name, isLink, copied, copyBlocked: !isLink && !copied && isMapDir(dir), notCopied };
+  return name ? { name, isLink: oldMapIsLink(root, name) } : null;
 }
-/** The old map's copy in one word: link, blocked, copied or pending (no run has copied it yet). */
-export const oldMapCopyOf = (s) => (s.isLink ? 'link' : s.copyBlocked ? 'blocked' : s.copied ? 'copied' : 'pending');
 /** What could not be copied, in plain words: "a (why), b (why)", at most five named. */
 const listNotCopied = (list) => list.slice(0, 5).map((x) => `${x.path} (${x.why})`).join(', ') + (list.length > 5 ? `, and ${list.length - 5} more` : '');
 /**
- * The build's OLD MAP line for an old map (without the "OLD MAP  " label), the same on every build. It starts
- * with "! " when something was not copied. Floorplan never deletes the old folder and does not judge when it may go.
+ * The build's OLD MAP line for an old map (without the "OLD MAP  " label), also said by status and the hub's
+ * empty page: one sentence that is always true, or, starting with "! ", that the old folder is a link. On the
+ * run that copied, `notCopied` adds what that copy could not bring over. Floorplan never deletes the old folder
+ * and does not judge when it may go.
  */
-export function oldMapLine(s) {
+export function oldMapLine(s, notCopied = []) {
   const n = `${s.name}/`;
   if (s.isLink) return `! ${n} is a link, so nothing in it was copied into ${MAP_DIR}/ (the copy never follows a link). Copy what you need from where it points by hand. Floorplan never deletes it.`;
-  if (s.copyBlocked) return `! ${n} is still here, and its files were not copied: ${MAP_DIR}/ already held a map (a .cache/ from a scan counts) when Floorplan first found ${n}. Copy its architecture.json, descriptions/ and other files into ${MAP_DIR}/ by hand to keep them. Floorplan never deletes it.`;
-  const keep = 'Floorplan never deletes it: compare the two and delete it yourself when you no longer need it.';
-  if (s.copied && s.notCopied.length) return `! ${n} is still here. Its files were copied into ${MAP_DIR}/ on the first run that found no map there, except ${listNotCopied(s.notCopied)}. Copy those into ${MAP_DIR}/ by hand to keep them. ${keep}`;
-  if (s.copied) return `${n} is still here. Its files were copied into ${MAP_DIR}/ on the first run that found no map there, keeping any file already there. ${keep}`;
-  return `${n} is still here. The next scan, build or refresh copies its files into ${MAP_DIR}/, keeping any file already there. ${keep}`;
+  const line = `${n} is still here. Floorplan copies an old map's files only when it first makes ${MAP_DIR}/, keeping nothing it cannot read. Compare the two and delete it yourself when you no longer need it.`;
+  return notCopied.length ? `! ${line} This run could not copy ${listNotCopied(notCopied)}: copy those into ${MAP_DIR}/ by hand to keep them.` : line;
 }
 /**
  * The plain line when the map folder holds something other than a map, else null: a folder that ignores
@@ -434,33 +420,60 @@ export function mapDirNotAMap(dir) {
   return `${path.basename(dir)}/ already exists here and isn't a map, so Floorplan never writes into it. Move or rename that folder, then run again.`;
 }
 
+let copiedThisRun = null;
+/** What this run's copy of an old map could not bring over, as { name, notCopied }, or null when this run copied nothing. */
+export const thisRunsCopy = () => copiedThisRun;
+/** The names in a folder, or none when it can't be read. */
+const namesIn = (dir) => { try { return fs.readdirSync(dir); } catch { return []; } };
 /**
- * The map folder for a codebase root. On the first run into it, an old map's inputs (floorplan/, or an
- * older show-code/) are copied over; the old folder is left as it is. The copy writes only inside the map
- * folder, so unattended runs make it too. Throws a plain line (an Error with plainLine set) when the map folder
- * is a link, a file, or holds something other than a map; mapDirOrStop prints it. status.mjs, which writes
- * nothing, checks these itself.
+ * Copies an old map's inputs into a fresh temporary folder beside the map folder, then renames it into place in
+ * one step, so the map folder either holds the whole copy or does not exist. Never follows a link (copyMissing).
+ * A copy left part way by an interrupted run is removed first, if it is a real folder (never through a link).
+ */
+function copyOldMap(root, oldName, dir) {
+  for (const n of namesIn(root)) {
+    if (!n.startsWith(COPYING_PREFIX)) continue;
+    const p = path.join(root, n);
+    if (lstat(p)?.isDirectory()) try { fs.rmSync(p, { recursive: true, force: true }); } catch {}
+  }
+  const tmp = path.join(root, `${COPYING_PREFIX}${process.pid}`);
+  try {
+    fs.mkdirSync(tmp);
+    // ignored in git while it is made, and the map folder's own .gitignore once it is renamed
+    fs.writeFileSync(path.join(tmp, '.gitignore'), SELF_IGNORE, { flag: 'wx' });
+  } catch (e) {
+    console.error(`! the files of ${oldName}/ were not copied: ${path.basename(tmp)} could not be made (${e.code || 'error'}).`);
+    return;
+  }
+  const notCopied = [];
+  for (const f of OLD_MAP_INPUTS) copyMissing(path.join(root, oldName, f), path.join(tmp, f), tmp, notCopied);
+  try { fs.renameSync(tmp, dir); } catch (e) {
+    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
+    if (lstat(dir)) return; // another run made the map folder meanwhile: its copy stands
+    throw e;
+  }
+  copiedThisRun = { name: oldName, notCopied };
+  console.error(`(copied the existing map's own files from ${oldName}/ to ${MAP_DIR}/; ${oldName}/ is left as it is)`);
+  if (notCopied.length) console.error(`! not copied from ${oldName}/: ${listNotCopied(notCopied)}. Copy those into ${MAP_DIR}/ by hand to keep them.`);
+}
+
+/**
+ * The map folder for a codebase root. When it does not exist yet, an old map's inputs (floorplan/, or an older
+ * show-code/) are copied into it in one step (copyOldMap); once it exists, nothing is copied. The old folder is
+ * left as it is. The copy writes only beside and inside the map folder, so unattended runs make it too. Throws a
+ * plain line (an Error with plainLine set) when the map folder is a link, a file, or holds something other than
+ * a map; mapDirOrStop prints it. status.mjs, which writes nothing, checks these itself.
  */
 export function mapDir(root) {
   const dir = path.join(root, MAP_DIR);
   const problem = mapDirProblem(dir);
   if (problem) throw plainStop(problem);
-  // checked before anything is copied in, so a folder that holds something else never gains a map's files
   const notMap = mapDirNotAMap(dir);
   if (notMap) throw plainStop(notMap);
-  const oldName = !isMapDir(dir) ? oldMapDir(root) : null;
+  const oldName = !lstat(dir) ? oldMapDir(root) : null;
   if (oldName && oldMapIsLink(root, oldName)) {
     console.error(`! ${oldName}/ is a link, so its files were not copied into ${MAP_DIR}/ (the copy never follows a link). Copy its architecture.json, descriptions/ and other files into ${MAP_DIR}/ by hand to keep them.`);
-  } else if (oldName && lstat(path.join(root, oldName)).isDirectory()) {
-    const old = path.join(root, oldName);
-    fs.mkdirSync(dir, { recursive: true });
-    const notCopied = [];
-    for (const f of OLD_MAP_INPUTS) copyMissing(path.join(old, f), path.join(dir, f), dir, notCopied);
-    // noted last, for the build's OLD MAP line; a note that can't be written leaves only this run's own line
-    try { writeMapFile(dir, path.join(dir, COPY_RECORD), JSON.stringify({ from: `${oldName}/`, at: new Date().toISOString(), notCopied }, null, 2) + '\n'); } catch {}
-    console.error(`(copied the existing map's own files from ${oldName}/ to ${MAP_DIR}/; ${oldName}/ is left as it is)`);
-    if (notCopied.length) console.error(`! not copied from ${oldName}/: ${listNotCopied(notCopied)}. Copy those into ${MAP_DIR}/ by hand to keep them.`);
-  }
+  } else if (oldName && lstat(path.join(root, oldName))?.isDirectory()) copyOldMap(root, oldName, dir);
   return dir;
 }
 /**

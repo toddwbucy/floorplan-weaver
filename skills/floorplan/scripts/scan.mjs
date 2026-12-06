@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { discover, listGitFiles, explainGitError, gitInfo, classify, themeRoots, toPosix, parseArgs, fmtNum, HARD_IGNORE_DIRS, MAP_DIR, OLD_MAP_DIRS, isMapDir, isOldMapDir, mapDirOrStop, writeMapFile, keepOutOfGit, unattendedMode, printJson, skippedConfigs, MAX_CONFIG_BYTES, readJsonFile, notMapped } from './lib/common.mjs';
+import { discover, listGitFiles, explainGitError, gitInfo, classify, themeRoots, toPosix, parseArgs, fmtNum, HARD_IGNORE_DIRS, MAP_DIR, OLD_MAP_DIRS, COPYING_PREFIX, isMapDir, isOldMapDir, mapDirOrStop, writeMapFile, keepOutOfGit, unattendedMode, printJson, skippedConfigs, MAX_CONFIG_BYTES, readJsonFile, notMapped } from './lib/common.mjs';
 import { extract, callableCallsVia, phpPages } from './lib/extract.mjs';
 import { findIssues } from './lib/health.mjs';
 import { findScreens } from './lib/screens.mjs';
@@ -44,6 +44,8 @@ const mapDirs = new Map();
 const inMap = (p) => {
   const segs = p.split('/');
   for (let i = 0; i < segs.length - 1; i++) {
+    // a copy of an old map still being made (or left by an interrupted run) is never code
+    if (segs[i].startsWith(COPYING_PREFIX)) return true;
     if (segs[i] !== MAP_DIR && !OLD_MAP_DIRS.includes(segs[i])) continue;
     const d = segs.slice(0, i + 1).join('/');
     // an old floorplan/ or show-code/ only on Floorplan's own evidence: a project's own folder of that name is code

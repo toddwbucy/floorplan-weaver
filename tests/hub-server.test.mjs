@@ -296,8 +296,7 @@ test('a project whose map is only in an old floorplan/ folder gets the empty pag
       assert.equal(settings.empty, true);
       assert.equal(settings.oldMap, 'floorplan');
       assert.equal(settings.oldMapIsLink, false);
-      assert.equal(settings.oldMapCopy, 'pending');
-      assert.match(settings.oldMapLine, /^floorplan\/ is still here\. The next scan, build or refresh copies its files into \.floorplan_weaver\//);
+      assert.match(settings.oldMapLine, /^floorplan\/ is still here\. Floorplan copies an old map's files only when it first makes \.floorplan_weaver\//);
       assert.equal((await fetch(hub.url + '/p/legacy/index.html')).status, 200);
       assert.equal((await fetch(hub.url + '/p/legacy/graph.json')).status, 404, 'nothing from the old folder is served');
       // a project with no map at all has no old map
@@ -318,11 +317,11 @@ test('the empty page knows a linked old folder is never copied, and that a .cach
     fs.mkdirSync(mapPath(blocked, '.cache'), { recursive: true });
     await withHub(async (hub) => {
       const link = hubSettings(await (await fetch(hub.url + '/p/linked/')).text()).settings;
-      assert.deepEqual([link.oldMap, link.oldMapIsLink, link.oldMapCopy], ['floorplan', true, 'link']);
+      assert.deepEqual([link.oldMap, link.oldMapIsLink], ['floorplan', true]);
       assert.match(link.oldMapLine, /^floorplan\/ is a link, so nothing in it was copied into \.floorplan_weaver\//);
       const block = hubSettings(await (await fetch(hub.url + '/p/blocked/')).text()).settings;
-      assert.deepEqual([block.oldMap, block.oldMapIsLink, block.oldMapCopy], ['floorplan', false, 'blocked']);
-      assert.match(block.oldMapLine, /its files were not copied: \.floorplan_weaver\/ already held a map/);
+      assert.deepEqual([block.oldMap, block.oldMapIsLink], ['floorplan', false]);
+      assert.match(block.oldMapLine, /^floorplan\/ is still here\. Floorplan copies an old map's files only when it first makes \.floorplan_weaver\//);
     }, { projects: [...projects(), { name: 'linked', root: linked }, { name: 'blocked', root: blocked }] });
   } finally { cleanup(linked); cleanup(real); cleanup(blocked); }
 });
