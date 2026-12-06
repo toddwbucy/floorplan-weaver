@@ -157,11 +157,12 @@ export const oldMapDir = (root) => OLD_MAP_DIRS.find((n) => isOldMapDir(path.joi
 /**
  * The one line about an older map, the same in status, refresh, the scan, the hub's empty page and the build's
  * OLD MAP line. It names only the files worth keeping (an old page is not one). Once a map is built here (`built`:
- * graph.json is there, or this build writes it), the second form, which still gives the copy step. Floorplan
+ * graph.json is there, or this build writes it), the second form: the map folder now holds newer files, so it says
+ * to compare and copy by hand without replacing them, never to copy the old files over. Floorplan
  * never copies, moves or deletes the old folder: the person decides.
  */
 export const oldMapLine = (name, { built = false } = {}) => (built
-  ? `An older Floorplan map may still be in ${name}/. Floorplan Weaver never reads or copies it. If you still need its descriptions, copy its architecture.json and descriptions/ (and custom-flows.json, if it has one) into ${MAP_DIR}/ yourself, then build again; otherwise delete or move it.`
+  ? `An older Floorplan map may still be in ${name}/. Floorplan Weaver never reads or copies it. Compare it with ${MAP_DIR}/ and copy by hand anything you still need, without replacing newer files; otherwise delete or move it.`
   : `An older Floorplan map may be in ${name}/. Floorplan Weaver does not copy it. To keep its descriptions, copy its architecture.json and descriptions/ (and custom-flows.json, if it has one) into ${MAP_DIR}/ yourself before the first build.`);
 /**
  * Names a map folder may hold and still be Floorplan's: the inputs someone or a model wrote (the architecture, a

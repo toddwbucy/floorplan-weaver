@@ -248,3 +248,32 @@ test('an export inside the map folder whose name starts with two dots is inside,
     assert.ok(fs.lstatSync(dest).isFile(), 'the export is a file of its own');
   } finally { fs.rmSync(dest, { force: true }); fs.rmSync(outside, { recursive: true, force: true }); }
 });
+
+test('the page keeps a flow and says why when the map\'s server could not remove or save it', async () => {
+  const vm = await import('node:vm');
+  const html = fs.readFileSync(path.join(REPO, 'skills', 'floorplan', 'assets', 'viewer.html'), 'utf8');
+  const code = /const serverApi = [\s\S]*?\n(?=async function loadCustomFlows)/.exec(html)?.[0];
+  assert.ok(code, 'the page saves flows through serverApi, saveCustomFlow and deleteCustomFlow');
+  const toasts = [], saved = {};
+  const error = 'Couldn\'t save the flows: the map folder could not be written (EACCES).';
+  const ctx = {
+    API: '/', FLOWS_KEY: 'flows', window: { FLOORPLAN_SERVER: { token: 't' } },
+    G: { flows: [{ id: 'f1', title: 'Checkout', custom: true }] }, state: {},
+    store: { get: (k, d) => saved[k] ?? d, set: (k, v) => { saved[k] = v; } },
+    toStored: (f) => ({ id: f.id, title: f.title }), stopFlow() {}, renderFlowMenu() {}, toast: (t) => toasts.push(t),
+    // every save is refused with the server's 500
+    fetch: async () => ({ ok: false, status: 500, json: async () => ({ error }) }),
+  };
+  vm.runInNewContext(code + '\nthis.deleteCustomFlow = deleteCustomFlow; this.saveCustomFlow = saveCustomFlow;', ctx);
+  await ctx.deleteCustomFlow('f1');
+  assert.equal(JSON.stringify(ctx.G.flows.map((f) => f.id)), '["f1"]', 'the flow stays on the page');
+  assert.deepEqual(toasts, [error]);
+  // a refused save is kept in this browser, and the page says so
+  await ctx.saveCustomFlow({ id: 'f2', title: 'Refund' });
+  assert.equal(JSON.stringify(saved.flows), JSON.stringify([{ id: 'f2', title: 'Refund' }]));
+  assert.match(toasts[1], /could not be written \(EACCES\)\. The flow is kept in this browser for now\./);
+  // a server that answers 200 removes it
+  ctx.fetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) });
+  await ctx.deleteCustomFlow('f1');
+  assert.equal(ctx.G.flows.length, 0);
+});

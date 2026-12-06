@@ -160,7 +160,7 @@ test('in a linked git worktree the line goes into the shared exclude file, once'
 /** The one line about an older map, as build, status and refresh say it. */
 const OLD_LINE = /^(OLD MAP {2}|\()?An older Floorplan map may be in floorplan\/\. Floorplan Weaver does not copy it\. To keep its descriptions, copy its architecture\.json and descriptions\/ \(and custom-flows\.json, if it has one\) into \.floorplan_weaver\/ yourself before the first build\.\)?$/m;
 /** The second form, once a map has been built here. */
-const BUILT_LINE = /^(OLD MAP {2}|\()?An older Floorplan map may still be in floorplan\/\. Floorplan Weaver never reads or copies it\. If you still need its descriptions, copy its architecture\.json and descriptions\/ \(and custom-flows\.json, if it has one\) into \.floorplan_weaver\/ yourself, then build again; otherwise delete or move it\.\)?$/m;
+const BUILT_LINE = /^(OLD MAP {2}|\()?An older Floorplan map may still be in floorplan\/\. Floorplan Weaver never reads or copies it\. Compare it with \.floorplan_weaver\/ and copy by hand anything you still need, without replacing newer files; otherwise delete or move it\.\)?$/m;
 const NO_LINKS = process.platform === 'win32' ? 'making symlinks needs extra rights on Windows' : false;
 /** A sample with an old floorplan/ map and an outside folder that must stay untouched. */
 function oldMapSample() {
@@ -656,8 +656,8 @@ test('an old floorplan/ map is never copied, moved or read, and status, the scan
     assert.match(s.text, OLD_LINE);
     writeJson(path.join(p, MAP, 'architecture.json'), { ...ARCH, project: { name: 'New' } });
     const out = scanAndBuildEnv(p);
-    // the first build has written the map: the line gives the copy step followed by building again, and the
-    // choice to delete or move the old folder
+    // the first build has written the map: the line says to compare and copy by hand without replacing the new
+    // files, or to delete or move the old folder
     assert.match(out, BUILT_LINE, out);
     assert.doesNotMatch(out, /before the first build/, out);
     assert.ok(!fs.existsSync(path.join(p, MAP, 'descriptions')), 'nothing is copied');
