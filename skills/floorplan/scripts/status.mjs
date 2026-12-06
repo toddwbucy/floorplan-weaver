@@ -22,9 +22,9 @@ try {
   // name only) is a hint: its line is passed on, and a person decides whether to copy its files over
   const oldName = oldMapDir(root);
   data.oldMap = oldName ? `${oldName}/` : null;
-  if (oldName) lines.push(`(${oldMapLine(oldName)})`);
   const shown = MAP_DIR;
   const dir = path.join(root, MAP_DIR);
+  if (oldName) lines.push(`(${oldMapLine(oldName, { built: fs.existsSync(path.join(dir, 'graph.json')) })})`);
   const graphFile = path.join(dir, 'graph.json');
   const hasArch = fs.existsSync(path.join(dir, 'architecture.json'));
   if (!fs.existsSync(graphFile)) {

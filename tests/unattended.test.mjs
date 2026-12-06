@@ -492,7 +492,7 @@ function agentLabels(html, { server, agent }) {
   return vm.runInNewContext(code + '\nAGENT', { window: { FLOORPLAN_SERVER: server }, G: { meta: { agent } } });
 }
 
-test('an older map beside an empty .floorplan_weaver/ stops the workflow before a first map, and status says why', () => {
+test('an older map while .floorplan_weaver/ holds no map yet (state none) stops the workflow before a first map, and status says why', () => {
   const p = makeProject({ 'app/index.js': 'export const x = 1;\n' });
   const arch = { project: { name: 'Tiny' }, nodes: [{ id: 'app', label: 'App', kind: 'service', paths: ['app/**'] }] };
   try {

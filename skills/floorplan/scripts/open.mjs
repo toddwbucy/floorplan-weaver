@@ -69,8 +69,8 @@ if (!status) {
   // the log starts fresh, never through a link standing in its place (only the link is removed)
   const logFile = path.join(dir, '.cache', 'server.log');
   fs.rmSync(logFile, { force: true });
-  // a second launch at the same moment finds the log already made (EEXIST): the first one is starting the
-  // server, so this one starts none and waits for that server below
+  // the log is opened only if no file stands there ('wx'), so nothing is written through a link. A second launch
+  // that finds the log already made (EEXIST) starts nothing and waits below for a server to answer
   let log = null;
   try { log = fs.openSync(logFile, 'wx'); } catch (e) { if (e.code !== 'EEXIST') throw e; }
   const prev = s?.pid;
