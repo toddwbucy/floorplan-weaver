@@ -473,20 +473,15 @@ test('without unattended mode the same project behaves as before: the old sectio
   } finally { cleanup(p); }
 });
 
-test('a map from before the rename (show-code/) is left where it is, its files copied into the map folder, also in unattended mode', () => {
-  const make = () => {
-    const p = makeProject({ 'app/index.js': 'export const x = 1;\n' }, { repos: ['app'] });
-    writeJson(path.join(p, 'show-code', 'architecture.json'), { project: { name: 'Old' }, nodes: [{ id: 'app', label: 'App', kind: 'service', paths: ['app/**'] }] });
-    return p;
-  };
-  const p = make(), q = make();
+test('a map from before the rename (show-code/) is left where it is and never copied, also in unattended mode', () => {
+  const p = makeProject({ 'app/index.js': 'export const x = 1;\n' }, { repos: ['app'] });
   try {
+    writeJson(path.join(p, 'show-code', 'architecture.json'), { project: { name: 'Old' }, nodes: [{ id: 'app', label: 'App', kind: 'service', paths: ['app/**'] }] });
     assert.equal(unattended('scan.mjs', p).code, 0);
-    assert.ok(fs.existsSync(path.join(p, 'show-code', 'architecture.json')), 'show-code/ untouched');
-    assert.equal(readJson(path.join(p, MAP_DIR, 'architecture.json')).project.name, 'Old', 'the copy is written inside the map folder');
-    run('scan.mjs', q);
-    assert.ok(fs.existsSync(path.join(q, 'show-code', 'architecture.json')) && fs.existsSync(path.join(q, MAP_DIR, 'architecture.json')), 'without unattended mode it is copied too, never moved');
-  } finally { cleanup(p); cleanup(q); }
+    assert.deepEqual(fs.readdirSync(path.join(p, 'show-code')), ['architecture.json'], 'show-code/ untouched');
+    assert.ok(!fs.existsSync(path.join(p, MAP_DIR, 'architecture.json')), 'nothing is copied into the map folder');
+    assert.match(JSON.parse(exec('status.mjs', p, ['--json']).out).text, /An older Floorplan map may be in show-code\/\./);
+  } finally { cleanup(p); }
 });
 
 // ---------- a map that names no agent ----------
@@ -497,59 +492,35 @@ function agentLabels(html, { server, agent }) {
   return vm.runInNewContext(code + '\nAGENT', { window: { FLOORPLAN_SERVER: server }, G: { meta: { agent } } });
 }
 
-test('an old map folder that is a link stops the workflow before a new map is drawn, and status says why', { skip: process.platform === 'win32' && 'making symlinks needs extra rights on Windows' }, () => {
+test('an older map beside an empty .floorplan_weaver/ stops the workflow before a first map, and status says why', () => {
   const p = makeProject({ 'app/index.js': 'export const x = 1;\n' });
-  const real = `${p}-oldmap`;
+  const arch = { project: { name: 'Tiny' }, nodes: [{ id: 'app', label: 'App', kind: 'service', paths: ['app/**'] }] };
   try {
-    writeJson(path.join(real, 'architecture.json'), { project: { name: 'Tiny' }, nodes: [{ id: 'app', label: 'App', kind: 'service', paths: ['app/**'] }] });
-    fs.symlinkSync(real, path.join(p, 'floorplan'), 'dir');
+    writeJson(path.join(p, 'floorplan', 'architecture.json'), arch);
     const status = JSON.parse(exec('status.mjs', p, ['--json'], { env: WORKFLOW.conventions.environment }).out);
-    assert.equal(status.oldMapIsLink, true);
+    assert.equal(status.state, 'none', 'status reads only .floorplan_weaver/');
     assert.equal(status.oldMap, 'floorplan/');
-    assert.match(status.text, /floorplan\/ is a link, so its files are not copied/);
-    const never = new Proxy({}, { get: () => () => assert.fail('no model job may run while the old map folder is a link') });
-    assert.throws(() => drive(p, never), /old map folder \(status\.oldMap\) is a link[\s\S]*Draw no new map/);
+    assert.match(status.text, /An older Floorplan map may be in floorplan\/\. Floorplan Weaver does not copy it\./);
+    const never = new Proxy({}, { get: () => () => assert.fail('no model job may run before a person decides about the old map') });
+    assert.throws(() => drive(p, never), /An older Floorplan map may be in status\.oldMap[\s\S]*Draw no first map/);
     assert.ok(!fs.existsSync(path.join(p, MAP_DIR)), 'nothing was drawn or scanned');
-    // look-alike: a real old folder is not stopped (the run goes on to refresh or a first map)
-    fs.unlinkSync(path.join(p, 'floorplan'));
-    fs.cpSync(real, path.join(p, 'floorplan'), { recursive: true });
-    const plain = JSON.parse(exec('status.mjs', p, ['--json'], { env: WORKFLOW.conventions.environment }).out);
-    assert.equal(plain.oldMapIsLink, false);
-    assert.equal(plain.state, 'unbuilt', 'status reads the old folder, and the run would go on to a first map that copies it');
-  } finally { cleanup(p); cleanup(real); }
-});
-
-test('a linked old map folder still stops the workflow when .floorplan_weaver/ holds only a .cache/', { skip: process.platform === 'win32' && 'making symlinks needs extra rights on Windows' }, () => {
-  const p = makeProject({ 'app/index.js': 'export const x = 1;\n' });
-  const real = `${p}-oldmap`;
-  try {
-    writeJson(path.join(real, 'architecture.json'), { project: { name: 'Tiny' }, nodes: [{ id: 'app', label: 'App', kind: 'service', paths: ['app/**'] }] });
-    fs.symlinkSync(real, path.join(p, 'floorplan'), 'dir');
-    fs.mkdirSync(path.join(p, MAP_DIR, '.cache'), { recursive: true });
-    const status = JSON.parse(exec('status.mjs', p, ['--json'], { env: WORKFLOW.conventions.environment }).out);
-    assert.equal(status.oldMapIsLink, true);
-    assert.equal(status.oldMap, 'floorplan/');
-    assert.match(status.text, /floorplan\/ is a link, so its files are not copied/);
-    const never = new Proxy({}, { get: () => () => assert.fail('no model job may run while the old map folder is a link') });
-    assert.throws(() => drive(p, never), /old map folder \(status\.oldMap\) is a link/);
-    // look-alike: once the old work is in .floorplan_weaver/ (architecture.json copied by hand), the run goes on
-    writeJson(path.join(p, MAP_DIR, 'architecture.json'), readJson(path.join(real, 'architecture.json')));
+    // look-alike: once a person has copied the old work into .floorplan_weaver/, the run goes on
+    writeJson(path.join(p, MAP_DIR, 'architecture.json'), arch);
     const after = JSON.parse(exec('status.mjs', p, ['--json'], { env: WORKFLOW.conventions.environment }).out);
-    assert.equal(after.oldMapIsLink, false);
     assert.equal(after.state, 'unbuilt');
-  } finally { cleanup(p); cleanup(real); }
+    assert.equal(after.oldMap, 'floorplan/', 'the hint stays while the old folder is there');
+  } finally { cleanup(p); }
 });
 
-test('an old folder that is not a link, beside a .floorplan_weaver/ holding only a .cache/, is not promised a copy', () => {
+test('status stops on anything it cannot read: a broken graph.json is unknown, and the workflow stops', () => {
   const p = makeProject({ 'app/index.js': 'export const x = 1;\n' });
   try {
-    writeJson(path.join(p, 'floorplan', 'architecture.json'), { project: { name: 'Tiny' }, nodes: [] });
-    fs.mkdirSync(path.join(p, MAP_DIR, '.cache'), { recursive: true });
+    fs.mkdirSync(path.join(p, MAP_DIR));
+    fs.writeFileSync(path.join(p, MAP_DIR, 'graph.json'), '{ not json');
     const status = JSON.parse(exec('status.mjs', p, ['--json'], { env: WORKFLOW.conventions.environment }).out);
-    assert.equal(status.oldMap, 'floorplan/');
-    assert.equal(status.oldMapIsLink, false);
-    assert.match(status.text, /Floorplan copies an old map's files only when it first makes \.floorplan_weaver\//);
-    assert.doesNotMatch(status.text, /the next scan, build or refresh copies/);
+    assert.equal(status.state, 'unknown');
+    const never = new Proxy({}, { get: () => () => assert.fail('no model job may run when status cannot read the map') });
+    assert.throws(() => drive(p, never), /Floorplan can't use this folder's map/);
   } finally { cleanup(p); }
 });
 

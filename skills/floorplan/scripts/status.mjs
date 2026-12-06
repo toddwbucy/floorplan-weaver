@@ -5,35 +5,26 @@
 // blueprint | map, plus the text as "text".
 import fs from 'node:fs';
 import path from 'node:path';
-import { git, MAP_DIR, mapDirProblem, mapDirNotAMap, oldMapState, oldMapLine, parseArgs, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
+import { git, MAP_DIR, mapDirProblem, mapDirNotAMap, oldMapDir, oldMapLine, parseArgs, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 unattendedMode(args);
 const SCHEMA = 'floorplan/status-result@1';
-const data = { schema: SCHEMA, ok: true, state: 'none', legacy: false };
+// legacy: always false now (status reads only .floorplan_weaver/); kept for drivers that read it
+const data = { schema: SCHEMA, ok: true, state: 'none', legacy: false, oldMap: null };
 const lines = [];
 try {
   const root = path.resolve(args._[0] || '.');
   // a link or a file where the map folder goes: every other script stops on it, so status says so too
   const problem = mapDirProblem(path.join(root, MAP_DIR)) || mapDirNotAMap(path.join(root, MAP_DIR));
   if (problem) throw Object.assign(new Error(problem), { plain: true });
-  // the old map is the one that counts until .floorplan_weaver/ holds work of its own: a .cache/ alone (from a
-  // scan) is not that, though it does stop the copy
-  const newDir = path.join(root, MAP_DIR);
-  const ownWork = ['architecture.json', 'plan.json', 'graph.json'].some((f) => fs.existsSync(path.join(newDir, f)));
-  const old = ownWork ? null : oldMapState(root);
-  const oldName = old?.name || null;
-  const legacy = !!old;
-  data.legacy = legacy;
-  // a linked old map can't be copied: a driver stops on oldMapIsLink rather than draw a new map without its work
-  data.oldMap = legacy ? `${oldName}/` : null;
-  data.oldMapIsLink = legacy && old.isLink;
-  if (legacy) lines.push(old.isLink
-    ? `(a map from before the move is in ${oldName}/, but ${oldName}/ is a link, so its files are not copied into ${MAP_DIR}/: the copy never follows a link. Copy its architecture.json, descriptions/ and other files into ${MAP_DIR}/ by hand to keep them)`
-    : `(a map from before the move: ${oldMapLine(old)})`);
-  // the folder this status read: an old blueprint is edited where it is until the next run copies it over
-  const shown = legacy ? oldName : MAP_DIR;
-  const dir = path.join(root, legacy ? oldName : MAP_DIR);
+  // the state comes only from .floorplan_weaver/. An older map beside it (floorplan/ or show-code/, known by
+  // name only) is a hint: its line is passed on, and a person decides whether to copy its files over
+  const oldName = oldMapDir(root);
+  data.oldMap = oldName ? `${oldName}/` : null;
+  if (oldName) lines.push(`(${oldMapLine(oldName)})`);
+  const shown = MAP_DIR;
+  const dir = path.join(root, MAP_DIR);
   const graphFile = path.join(dir, 'graph.json');
   const hasArch = fs.existsSync(path.join(dir, 'architecture.json'));
   if (!fs.existsSync(graphFile)) {
