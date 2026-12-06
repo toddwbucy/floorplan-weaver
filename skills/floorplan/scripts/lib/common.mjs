@@ -155,10 +155,13 @@ export function isOldMapDir(d) {
 /** The first folder at root that may hold an older map (floorplan/, then show-code/), by name, or null. */
 export const oldMapDir = (root) => OLD_MAP_DIRS.find((n) => isOldMapDir(path.join(root, n))) || null;
 /**
- * The one line about an older map, the same in the build's OLD MAP line, status, refresh and the hub's empty
- * page. Floorplan never copies, moves or deletes the old folder: the person decides.
+ * The one line about an older map, the same in the build's OLD MAP line, status, refresh, the scan and the hub's
+ * empty page. It names only the files worth keeping (an old page is not one). Once a map has been built here
+ * (`built`), the second form. Floorplan never copies, moves or deletes the old folder: the person decides.
  */
-export const oldMapLine = (name) => `An older Floorplan map may be in ${name}/. Floorplan Weaver does not copy it. To keep its descriptions, copy its files into ${MAP_DIR}/ yourself before the first build.`;
+export const oldMapLine = (name, { built = false } = {}) => (built
+  ? `An older Floorplan map may still be in ${name}/. Floorplan Weaver never reads or copies it; delete or move it when you no longer need it.`
+  : `An older Floorplan map may be in ${name}/. Floorplan Weaver does not copy it. To keep its descriptions, copy its architecture.json and descriptions/ (and custom-flows.json, if it has one) into ${MAP_DIR}/ yourself before the first build.`);
 /**
  * Names a map folder may hold and still be Floorplan's: the inputs someone or a model wrote (the architecture, a
  * blueprint's plan, descriptions, flows, recent work, dismissed Health issues), the .cache/, the folder's own
@@ -270,7 +273,7 @@ export function excludeMapDir(root, { selfIgnored = true, gitignoreTracked = fal
   const also = selfIgnored && !tracked ? 'also ' : '';
   switch (r.code) {
     case 'added': return tracked ? `${own}. It is ignored locally via .git/info/exclude, which keeps the map's new files out of git.` : `${own}. It is ${also}ignored locally via .git/info/exclude.`;
-    case 'already-ignored': return `${own}. Git already ignores it, so .git/info/exclude was left as it is.`;
+    case 'already-ignored': return tracked ? `${own}. Git already ignores it (a line in .git/info/exclude or another ignore rule), which keeps the map's new files out of git.` : `${own}. Git already ignores it, so .git/info/exclude was left as it is.`;
     case 'not-git': return `${own}. It is not in a git repository, so there is no .git/info/exclude to add it to.${nothing}`;
     case 'committed': return `${own}. ${r.text[0].toUpperCase()}${r.text.slice(1)}, so no line was added to .git/info/exclude.${nothing}`;
     case 'no-exclude': return `${own}. Floorplan could not find .git/info/exclude, so no line was added there.${nothing}`;

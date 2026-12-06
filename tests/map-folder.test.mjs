@@ -158,7 +158,9 @@ test('in a linked git worktree the line goes into the shared exclude file, once'
 
 // ---------- links: a repository that commits .floorplan_weaver/ holding links never gets a write outside it ----------
 /** The one line about an older map, as build, status and refresh say it. */
-const OLD_LINE = /^(OLD MAP {2}|\()?An older Floorplan map may be in floorplan\/\. Floorplan Weaver does not copy it\. To keep its descriptions, copy its files into \.floorplan_weaver\/ yourself before the first build\.\)?$/m;
+const OLD_LINE = /^(OLD MAP {2}|\()?An older Floorplan map may be in floorplan\/\. Floorplan Weaver does not copy it\. To keep its descriptions, copy its architecture\.json and descriptions\/ \(and custom-flows\.json, if it has one\) into \.floorplan_weaver\/ yourself before the first build\.\)?$/m;
+/** The second form, once a map has been built here. */
+const BUILT_LINE = /^(OLD MAP {2}|\()?An older Floorplan map may still be in floorplan\/\. Floorplan Weaver never reads or copies it; delete or move it when you no longer need it\.\)?$/m;
 const NO_LINKS = process.platform === 'win32' ? 'making symlinks needs extra rights on Windows' : false;
 /** A sample with an old floorplan/ map and an outside folder that must stay untouched. */
 function oldMapSample() {
@@ -496,6 +498,32 @@ test('four scans at once of a 300-file project all finish, again and again, and 
   } finally { cleanup(p); }
 });
 
+/** A describe.mjs --json run that does not wait, for runs at once. */
+const describeAsync = (p) => new Promise((done) => {
+  const c = spawn(process.execPath, [path.join(SKILL, 'scripts', 'describe.mjs'), p, '--json', '--max-files', '5'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '', err = '';
+  c.stdout.on('data', (d) => { out += d; });
+  c.stderr.on('data', (d) => { err += d; });
+  c.on('close', (code) => done({ code, out, err }));
+});
+
+test('eight describe runs at once all finish and leave a whole set of worksheets', async () => {
+  const files = {};
+  for (let i = 0; i < 400; i++) files[`app/f${i}.js`] = `import { f${(i + 1) % 400} } from './f${(i + 1) % 400}.js';\nexport function f${i}(a) { return f${(i + 1) % 400}(a) + ${i}; }\n`;
+  const p = makeProject(files);
+  try {
+    writeJson(path.join(p, MAP, 'architecture.json'), ARCH);
+    scanAndBuildEnv(p);
+    // each run first clears the worksheets the others are writing
+    for (let round = 0; round < 6; round++) {
+      const runs = await Promise.all(Array.from({ length: 8 }, () => describeAsync(p)));
+      for (const r of runs) assert.equal(r.code, 0, r.err);
+      const ws = fs.readdirSync(path.join(p, MAP, '.cache', 'worksheets'));
+      assert.ok(ws.length > 0 && ws.every((n) => n.endsWith('.md')), ws.join(', '));
+    }
+  } finally { cleanup(p); }
+});
+
 test('a project\'s own floorplan/ folder with a plan.json of its own is code, not an old map', () => {
   const p = makeProject({ ...TINY, 'floorplan/rooms.js': 'export const rooms = [];\n', 'floorplan/plan.json': JSON.stringify({ floors: 2, rooms: ['kitchen'] }) });
   try {
@@ -599,6 +627,13 @@ test('an old floorplan/ map is never copied, moved or read, and status, build an
     writeJson(path.join(old, 'descriptions', 'app.json'), { files: { 'app/index.js': { name: 'Start', description: 'Starts the app.' } } });
     writeJson(path.join(old, 'graph.json'), { schema: 'floorplan/graph@1', meta: { generatedAt: '2026-12-01T00:00:00Z', counts: { files: 1 } }, nodes: [] });
     const before = fs.readdirSync(old).sort();
+    // refresh with no map here yet names the old map too, in its text and its JSON
+    const noMap = run('refresh.mjs', p, '--no-claude-md');
+    assert.match(noMap, /^No existing map here/, noMap);
+    assert.match(noMap, OLD_LINE, noMap);
+    const noMapJson = JSON.parse(run('refresh.mjs', p, '--no-claude-md', '--json'));
+    assert.equal(noMapJson.oldMap, 'floorplan/');
+    assert.match(noMapJson.report, OLD_LINE);
     // status reads only .floorplan_weaver/: the old graph.json does not make a map here
     const s = statusOf(p);
     assert.equal(s.state, 'none');
@@ -609,13 +644,21 @@ test('an old floorplan/ map is never copied, moved or read, and status, build an
     const out = scanAndBuildEnv(p);
     assert.match(out, OLD_LINE, out);
     assert.ok(!fs.existsSync(path.join(p, MAP, 'descriptions')), 'nothing is copied');
+    // once a map is built here, the line says the old folder may be deleted or moved
+    assert.match(statusOf(p).text, BUILT_LINE);
+    assert.match(run('build.mjs', p, '--no-claude-md'), BUILT_LINE);
     assert.deepEqual(fs.readdirSync(old).sort(), before, 'the old folder is left as it was');
     const notes = JSON.parse(run('build.mjs', p, '--no-claude-md', '--json')).notes;
     assert.equal(notes.oldMap, 'floorplan/');
     assert.ok(!('oldMapIsLink' in notes) && !('oldMapNotCopied' in notes));
     const scanJson = JSON.parse(run('scan.mjs', p, '--json'));
     assert.ok(!('oldMapNotCopied' in scanJson));
-    assert.match(run('refresh.mjs', p, '--no-claude-md'), OLD_LINE);
+    // the scan leaves the old folder off the map, names it in skipped, and says the line
+    const scan = readJson(path.join(p, MAP, '.cache', 'scan.json'));
+    assert.deepEqual(scan.skipped.filter((k) => k.path === 'floorplan'), [{ path: 'floorplan', reason: 'may be an older Floorplan map' }]);
+    assert.ok(!scan.files.some((f) => f.path.startsWith('floorplan/')), 'none of its files are mapped');
+    assert.match(run('scan.mjs', p), /^ {2}left out floorplan\/: An older Floorplan map may be in floorplan\/\..* If it is your own code, not an old map, rename that folder and scan again\.$/m);
+    assert.match(run('refresh.mjs', p, '--no-claude-md'), BUILT_LINE);
   } finally { cleanup(p); }
 });
 
@@ -683,11 +726,16 @@ test('a tracked .floorplan_weaver/.gitignore is left as it is, and the exclude l
     const own = '# the project\'s own rules\n*.tmp\n';
     fs.writeFileSync(path.join(p, MAP, '.gitignore'), own);
     commitAll(p);
+    // the scan adds the exclude line too, so its .cache/scan.json is out of git before the first build
+    const sc = run('scan.mjs', p);
+    assert.match(sc, /^ {2}GIT {2}! 2 file\(s\) in \.floorplan_weaver\/.*It is ignored locally via \.git\/info\/exclude, which keeps the map's new files out of git\./m, sc);
+    assert.equal(countLine(readExclude(p)), 1, 'the exclude line is added, though files there are tracked');
+    assert.deepEqual(git(p, 'status', '--porcelain', '--untracked-files=all').split('\n').filter((l) => l.startsWith('??') && l.includes(MAP)), [], 'scan.json is out of git');
     const out = scanAndBuildEnv(p);
     assert.equal(fs.readFileSync(path.join(p, MAP, '.gitignore'), 'utf8'), own, 'never replaced');
-    assert.equal(countLine(readExclude(p)), 1, 'the exclude line is added, though files there are tracked');
+    assert.equal(countLine(readExclude(p)), 1, 'the exclude line is there once, though files there are tracked');
     assert.match(out, /^GIT {2}! 2 file\(s\) in \.floorplan_weaver\/, its own \.gitignore among them, were committed to git before; they stay tracked until you run: git rm -r --cached \.floorplan_weaver/m, out);
-    assert.match(out, /\.floorplan_weaver\/'s own \.gitignore is tracked in git, so Floorplan left it as it is, and it may not ignore the map's files\. It is ignored locally via \.git\/info\/exclude, which keeps the map's new files out of git\./, out);
+    assert.match(out, /\.floorplan_weaver\/'s own \.gitignore is tracked in git, so Floorplan left it as it is, and it may not ignore the map's files\. Git already ignores it \(a line in \.git\/info\/exclude or another ignore rule\), which keeps the map's new files out of git\./, out);
     // what the build and the server write later (the page, the graph, the server's address) stays out of git
     fs.mkdirSync(path.join(p, MAP, '.cache'), { recursive: true });
     fs.writeFileSync(path.join(p, MAP, '.cache', 'server.json'), '{}');

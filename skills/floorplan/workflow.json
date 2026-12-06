@@ -44,12 +44,12 @@
   },
 
   "start": {
-    "about": "Pick the workflow from status.mjs. A map that already exists is refreshed, which re-reads only what changed. When an older map may be beside an empty .floorplan_weaver/ (status.oldMap), the run stops before drawing a first map, as SKILL.md does: Floorplan never copies it, so a person decides whether to copy its files over first. Whenever status can't read the map (state unknown), the run stops too, with status.text passed on.",
+    "about": "Pick the workflow from status.mjs. A map that already exists is refreshed, which re-reads only what changed. When status reports state none and names an old map (status.oldMap), the run stops before drawing a first map, as SKILL.md does: Floorplan never copies it, so a person decides whether to copy its files over first. Whenever status can't read the map (state unknown), the run stops too, with status.text passed on.",
     "run": "status.mjs",
     "args": ["--json"],
     "save": "status",
     "choose": [
-      { "when": [{ "path": "status.state", "op": "equals", "value": "none" }, { "path": "status.oldMap", "op": "notEquals", "value": null }], "fail": "An older Floorplan map may be in status.oldMap, and .floorplan_weaver/ holds nothing yet. Floorplan never copies it. Pass status.text on to a person: they decide whether to copy its files into .floorplan_weaver/ first. Draw no first map until then." },
+      { "when": [{ "path": "status.state", "op": "equals", "value": "none" }, { "path": "status.oldMap", "op": "notEquals", "value": null }], "fail": "An older Floorplan map may be in status.oldMap, and .floorplan_weaver/ holds no map yet (state none). Floorplan never copies it. Pass status.text on to a person. To go on, they copy the old folder's architecture.json and descriptions/ (and custom-flows.json, if it has one) into .floorplan_weaver/, or move the old folder away; then run again. Draw no first map until then." },
       { "when": [{ "path": "status.state", "op": "in", "value": ["map", "blueprint"] }], "workflow": "refresh" },
       { "when": [{ "path": "status.state", "op": "in", "value": ["none", "unbuilt"] }], "workflow": "first_map" },
       { "when": [{ "path": "status.state", "op": "equals", "value": "blueprint-started" }], "fail": "This folder holds a blueprint that was never drawn. That needs a person: pass status.text on to them, and see SKILL.md." },

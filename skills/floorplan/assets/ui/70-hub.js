@@ -129,19 +129,19 @@
       // the scripts by the clone's full path, quoted as a whole, as the session's instructions name them
       /** @param {string} script */
       const run = (script) => `node ${clone ? quote(inClone(`skills/floorplan/scripts/${script}`)) : `skills/floorplan/scripts/${script}`} ${arg}`;
+      // an older map may be beside it: the build's OLD MAP line, word for word (Floorplan never copies it), before
+      // the steps, since a person decides about it before the first build
+      const old = typeof HUB.oldMap === 'string' && HUB.oldMap && typeof HUB.oldMapLine === 'string' && HUB.oldMapLine ? HUB.oldMapLine : '';
       const box = make('div', 'hub-nomap-box',
         make('h2', '', 'No map yet'),
         ...(root ? [make('p', 'hub-nomap-dir', root)] : []),
+        ...(old ? [make('p', '', old)] : []),
         make('p', '', 'Turn on Claude Code in its column and ask it to draw the map of this folder. It is told to follow the hub\'s own Floorplan skill.'),
         make('p', '', 'Or build it by hand with the hub\'s own scripts', ...(clone ? [', in ', code(clone)] : []), windows ? ' (in PowerShell):' : ':'),
         make('ol', '',
           make('li', '', 'Run ', code(run('scan.mjs'))),
           make('li', '', 'Write ', code('architecture.json'), ' in the project\'s ', code('.floorplan_weaver/'), ' folder, as the skill describes (', code(inClone('skills/floorplan/SKILL.md')), ').'),
           make('li', '', 'Run ', code(run('build.mjs')))));
-      // an older map may be beside it: the build's OLD MAP line, word for word (Floorplan never copies it)
-      if (typeof HUB.oldMap === 'string' && HUB.oldMap && typeof HUB.oldMapLine === 'string' && HUB.oldMapLine) {
-        box.appendChild(make('p', '', HUB.oldMapLine));
-      }
       box.appendChild(make('p', 'hub-nomap-note', 'This page turns into the map once it is written.'));
       const holder = make('div', 'hub-nomap', box);
       stage.appendChild(holder);

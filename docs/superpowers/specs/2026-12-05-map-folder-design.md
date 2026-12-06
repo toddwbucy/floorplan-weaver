@@ -1,5 +1,7 @@
 # The map folder becomes .floorplan_weaver/
 
+> Superseded 2026-12-06: Floorplan no longer copies an old map; it only says one may be there.
+
 Written 2026-12-05 from a design session with the owner. Short design: a small change.
 
 ## Why

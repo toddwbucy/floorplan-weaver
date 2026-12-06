@@ -1,5 +1,7 @@
 # The map folder becomes .floorplan_weaver/ Implementation Plan
 
+> Superseded 2026-12-06: Floorplan no longer copies an old map; it only says one may be there.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Every map this fork makes is written to `<chosen folder>/.floorplan_weaver/`, kept out of git without touching tracked files.
