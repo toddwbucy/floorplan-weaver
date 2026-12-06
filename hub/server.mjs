@@ -123,7 +123,8 @@ function emptyPage(name, rootIn) {
     emptyPages.set(name, have);
   }
   // an older map (floorplan/ or show-code/, known by name only) is never shown or copied: the hub reads only
-  // MAP_DIR. The page gets the build's OLD MAP line, word for word.
+  // MAP_DIR. The page gets oldMapLine's first form, word for word, as status and the scan say it before any map
+  // is built.
   const old = root ? oldMapDir(root) : null;
   /** @type {import('./types.js').HubPageConfig} */
   const settings = {
