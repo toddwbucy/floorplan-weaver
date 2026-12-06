@@ -137,7 +137,7 @@ The NEXT codes are stable, so a program can act on them:
 | `recent.mjs` | 1 without a map | the same |
 | `status.mjs` | always 0 | the same |
 
-Every script except `status.mjs` and `open.mjs` also exits 1 when it can't use the map folder: `.floorplan_weaver` is a link, a file or a folder holding something else, or a folder inside it that Floorplan writes into is a link or a file. With `--json` it still prints one object in its own shape, with `ok` false and the plain line in `errors`. `open.mjs` prints no JSON, and in unattended runs it exits 0 without opening anything or looking at the map folder.
+Every script in the table above except `status.mjs` also exits 1 when it can't use the map folder: `.floorplan_weaver` is a link, a file or a folder holding something else, or a folder inside it that Floorplan writes into is a link or a file. With `--json` it still prints one object in its own shape, with `ok` false and the plain line in `errors`. `open.mjs` prints no JSON, and in unattended runs it exits 0 without opening anything or looking at the map folder.
 
 `--json` changes only what's printed, never the exit code.
 

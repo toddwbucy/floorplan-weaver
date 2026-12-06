@@ -524,6 +524,18 @@ test('eight describe runs at once all finish and leave a whole set of worksheets
   } finally { cleanup(p); }
 });
 
+test('a scan with --out elsewhere on a project with a built map gives the old-map line\'s second form', () => {
+  const p = makeProject(TINY);
+  const elsewhere = `${p}-scan`;
+  try {
+    writeJson(path.join(p, 'floorplan', 'architecture.json'), ARCH);
+    writeJson(path.join(p, MAP, 'architecture.json'), ARCH);
+    scanAndBuildEnv(p);
+    const out = run('scan.mjs', p, '--out', path.join(elsewhere, '.cache', 'scan.json'));
+    assert.match(out, /^ {2}OLD MAP {2}An older Floorplan map may still be in floorplan\/\./m, out);
+  } finally { cleanup(p); cleanup(elsewhere); }
+});
+
 test('an old floorplan/ map that ignores itself in git still gets the line from the scan', () => {
   const p = gitSample();
   try {
