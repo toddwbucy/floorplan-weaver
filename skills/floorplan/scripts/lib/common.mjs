@@ -340,10 +340,10 @@ export function writeMapFile(base, file, data) {
     // the rename replaces the link itself.
     for (let tries = 1; ; tries++) {
       try { fs.renameSync(tmp, file); return; } catch (e) {
-        if (!['EPERM', 'EBUSY', 'EACCES'].includes(e.code) || tries >= 5) throw e;
+        if (!['EPERM', 'EBUSY', 'EACCES'].includes(e.code) || tries >= 10) throw e;
         const st = lstat(file);
         if (st && st.isFile() && !(st.mode & 0o200)) { try { fs.chmodSync(file, st.mode | 0o200); continue; } catch {} }
-        pause(50);
+        pause(25 * tries);
       }
     }
   } catch (e) {
