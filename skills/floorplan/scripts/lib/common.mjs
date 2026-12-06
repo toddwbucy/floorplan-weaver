@@ -343,10 +343,14 @@ export function writeMapFile(base, file, data) {
   const tmp = `${file}.${process.pid}-${++tempCount}.tmp`;
   try {
     fs.writeFileSync(tmp, data, { flag: 'wx' });
-    // Windows: a reader or a virus scanner can hold the target for a moment
+    // Windows: a reader or a virus scanner can hold the target for a moment, and a read-only target (an
+    // earlier version left some) cannot be replaced until it is made writable. A link there is never touched:
+    // the rename replaces the link itself.
     for (let tries = 1; ; tries++) {
       try { fs.renameSync(tmp, file); return; } catch (e) {
         if (!['EPERM', 'EBUSY', 'EACCES'].includes(e.code) || tries >= 5) throw e;
+        const st = lstat(file);
+        if (st && st.isFile() && !(st.mode & 0o200)) { try { fs.chmodSync(file, st.mode | 0o200); continue; } catch {} }
         pause(50);
       }
     }
