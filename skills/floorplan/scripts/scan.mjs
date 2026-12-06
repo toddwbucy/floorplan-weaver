@@ -269,7 +269,7 @@ const bigConfigs = found.skipped.filter((s) => s.reason.startsWith('config file 
 for (const d of oldMaps) line(`  left out ${d}/, which may be an older Floorplan map. If it is your own code, not an old map, rename that folder and scan again.`);
 // the line comes from the folder itself, not from what the scan met: an old map that ignores itself in git (its own
 // .gitignore of *) lists no files, so the scan never meets it. The second form once a map was built here.
-const rootOld = defaultOut ? oldMapDir(root) : null;
+const rootOld = oldMapDir(root); // said with --out too: it is only a hint
 if (rootOld) line(`  OLD MAP  ${oldMapLine(rootOld, { built: fs.existsSync(path.join(outDir, 'graph.json')) })}`);
 // a warning is said whenever there is one (files committed there before, or a .gitignore Floorplan can't write)
 if (gitWarning || gitNote) line(`  GIT  ${gitWarning ? `! ${gitWarning}.` : ''}${gitWarning && gitNote ? ' ' : ''}${gitNote || ''}`);

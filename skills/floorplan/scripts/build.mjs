@@ -681,8 +681,8 @@ const outRel = `${toPosix(path.relative(root, outDir)) || '.'}/`;
 const ownState = ignoresItself(outDir) ? `${outRel} ignores itself in git through its own .gitignore.` : `${outRel} does not ignore itself in git, because its own .gitignore could not be written.`;
 report.push(`GIT  ${trackedWarning ? `! ${trackedWarning}. ` : ''}${gitExclude || ownState}`);
 // an older map (the original plugin's floorplan/, or show-code/) may be beside this one: said on every build while
-// it is there, in its second form, since this build has written the map (the copy step is then followed by
-// building again). Floorplan never copies, moves or deletes it.
+// it is there, in its second form, since this build has written the map (so it says to compare and copy by hand,
+// never to copy the old files over the new ones). Floorplan never copies, moves or deletes it.
 const old = defaultOut ? oldMapDir(root) : null;
 if (old) report.push(`OLD MAP  ${oldMapLine(old, { built: true })}`);
 report.push('');
