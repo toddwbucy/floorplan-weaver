@@ -11,16 +11,16 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseArgs, fmtNum, mapDir, toPosix, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
+import { parseArgs, fmtNum, mapDirOrStop, makeMapFolder, writeMapFile, toPosix, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
 import { fallbackFileName, fallbackRouteName, routeKey } from './lib/names.mjs';
 import { maskSecrets, lineIndex } from './lib/health.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 unattendedMode(args);
 const root = path.resolve(args._[0] || '.');
-const outDir = mapDir(root);
-const graphFile = path.join(outDir, 'graph.json');
 const SCHEMA = 'floorplan/describe-result@1';
+const outDir = await mapDirOrStop(root, { json: args.json, schema: SCHEMA });
+const graphFile = path.join(outDir, 'graph.json');
 if (!fs.existsSync(graphFile)) {
   if (args.json) await printJson({ schema: SCHEMA, ok: false, errors: ['No .floorplan_weaver/graph.json. Run build.mjs first.'] }, 1);
   console.error('✗ No .floorplan_weaver/graph.json. Run build.mjs first.'); process.exit(1);
@@ -29,8 +29,8 @@ const g = readJsonFile(graphFile);
 const maxFiles = Number(args['max-files']) || 40;
 const wsDir = path.join(outDir, '.cache', 'worksheets');
 const descDir = path.join(outDir, 'descriptions');
-fs.mkdirSync(wsDir, { recursive: true });
-fs.mkdirSync(descDir, { recursive: true });
+makeMapFolder(outDir, wsDir);
+makeMapFolder(outDir, descDir);
 for (const f of fs.readdirSync(wsDir)) fs.unlinkSync(path.join(wsDir, f));
 
 const nodes = new Map(g.nodes.map((n) => [n.id, n]));
@@ -282,7 +282,7 @@ changed: ${f.review}`);
       if (skipped.has(f.p)) out.push('  (code not quoted: this worksheet already quotes as much as it holds. Open the file if the digest leaves it unclear.)');
       out.push('');
     }
-    fs.writeFileSync(path.join(wsDir, `${key}.md`), out.join('\n'));
+    writeMapFile(outDir, path.join(wsDir, `${key}.md`), out.join('\n'));
 
     // skeleton: keep anything already written, add missing keys
     // (a file that holds something other than an object, or whose files or routes do, counts as empty)
@@ -298,7 +298,7 @@ changed: ${f.review}`);
       }
     }
     if (!Object.keys(skel.routes).length) delete skel.routes;
-    fs.writeFileSync(descFile, JSON.stringify(skel, null, 2) + '\n');
+    writeMapFile(outDir, descFile, JSON.stringify(skel, null, 2) + '\n');
     index.push({ key, node: n?.label || nid, nodeId: nid, part: parts > 1 ? i + 1 : null, parts, files: chunk.length, routes: routeCount, loc: chunk.reduce((s, f) => s + f.loc, 0),
       worksheet: toPosix(path.relative(root, path.join(wsDir, `${key}.md`))), descriptions: toPosix(path.relative(root, descFile)) });
   }

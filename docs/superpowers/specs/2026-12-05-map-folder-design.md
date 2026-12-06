@@ -1,24 +1,24 @@
 # The map folder becomes .floorplan_weaver/
 
-Written 2026-12-05 from the conversation with Todd in this repository's session. Short design: a small change.
+Written 2026-12-05 from a design session with the owner. Short design: a small change.
 
 ## Why
 
-Todd will track WeaverTools development from the hub from 2026-12-07. A WeaverTools project's folder is the workspace that holds the suite's repositories side by side, chosen by the person when the project is added. The maps belong in that workspace, in a folder named for this fork, and never in a repository's tracked files or anything pushed upstream.
+The owner will track a multi-repository project from the hub. Such a project's folder is a workspace that holds several repositories side by side, chosen by the person when the project is added. The maps belong in that workspace, in a folder named for this fork, and never in a repository's tracked files or anything pushed upstream.
 
-Todd, 2026-12-05: "it would probably be better if we did a .floorplan_weaver folder for now, and then put them in there inside the workspace, the directory workspace that's chosen by the end user". On git: the folder must never be pushed; "if there's a git directory in there, that directory should be put in as a git ignore".
+The owner asked, on 2026-12-05, for a .floorplan_weaver folder inside the workspace the person chooses. On git: the folder must never be pushed, and when it sits in a git repository, that repository should ignore it.
 
 ## Decided
 
-- **Every map this fork makes goes into `<chosen folder>/.floorplan_weaver/`**, whether built by the skill or for a hub project. `floorplan/` is no longer written. One name everywhere (Todd agreed to "every map").
+- **Every map this fork makes goes into `<chosen folder>/.floorplan_weaver/`**, whether built by the skill or for a hub project. `floorplan/` is no longer written. One name everywhere (the owner agreed to "every map").
 - **Kept out of git two ways**, both leaving tracked files alone:
   - the folder holds its own `.gitignore` that ignores everything in it, itself included (as `floorplan/` did);
-  - when the chosen folder is inside a git repository, `.floorplan_weaver/` is also added to that clone's `.git/info/exclude`, unless git already ignores it. Never the repository's own `.gitignore`. Todd, on this: "That is perfect. That's exactly what we need."
+  - when the chosen folder is inside a git repository, `.floorplan_weaver/` is also added to that clone's `.git/info/exclude`, unless git already ignores it. Never the repository's own `.gitignore`. The owner agreed to this.
 - **Unattended runs** (`FLOORPLAN_UNATTENDED=1`) still write nothing outside the map folder, so they skip the `.git/info/exclude` line; the folder's own `.gitignore` covers them.
 
 ## Approaches
 
-- **Every map in `.floorplan_weaver/` (chosen).** One name to keep straight; the fork is Todd's and need not match the original plugin. Cost: running the original Floorplan on the same folder would write its own `floorplan/` beside it.
+- **Every map in `.floorplan_weaver/` (chosen).** One name to keep straight; the fork is the owner's and need not match the original plugin. Cost: running the original Floorplan on the same folder would write its own `floorplan/` beside it.
 - **Only hub projects in `.floorplan_weaver/`.** Keeps the skill identical to upstream, but two names for one thing. Dropped.
 - **A line in the repository's `.gitignore`.** Changes a tracked file that someone then has to commit; breaks the unattended promise; not needed for safety. Dropped.
 

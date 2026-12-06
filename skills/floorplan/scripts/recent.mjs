@@ -6,14 +6,14 @@
 // --json prints one JSON object (floorplan/recent-result@1): the same facts as data, plus the text as "text".
 import fs from 'node:fs';
 import path from 'node:path';
-import { git, parseArgs, mapDir, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
+import { git, parseArgs, mapDirOrStop, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 unattendedMode(args);
 const root = path.resolve(args._[0] || '.');
-const dir = mapDir(root);
-const graphFile = path.join(dir, 'graph.json');
 const SCHEMA = 'floorplan/recent-result@1';
+const dir = await mapDirOrStop(root, { json: args.json, schema: SCHEMA });
+const graphFile = path.join(dir, 'graph.json');
 if (!fs.existsSync(graphFile)) {
   if (args.json) await printJson({ schema: SCHEMA, ok: false, errors: ['No .floorplan_weaver/graph.json. Run build.mjs first.'] }, 1);
   console.error('✗ No .floorplan_weaver/graph.json. Run build.mjs first.'); process.exit(1);

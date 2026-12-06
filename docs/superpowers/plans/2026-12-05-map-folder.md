@@ -23,7 +23,7 @@
 
 ## Review Focus
 
-- A chosen folder that is not a git repository but holds several (the WeaverTools workspace): no exclude line in any inner repository, and the inner repositories' scans do not list `.floorplan_weaver/`.
+- A chosen folder that is not a git repository but holds several (a workspace that holds several repositories): no exclude line in any inner repository, and the inner repositories' scans do not list `.floorplan_weaver/`.
 - A chosen folder inside a git worktree: `--git-path info/exclude` gives the common exclude file; the line is added once.
 - A repository whose `.gitignore` already ignores the folder: nothing added.
 - Re-running the build: no duplicate exclude line, no second copy over an edited `architecture.json`.

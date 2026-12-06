@@ -28,6 +28,13 @@ const mapDir = path.resolve(opt('map', here));
 const root = path.resolve(mapDir, '..');
 const stateFile = path.resolve(opt('state', path.join(mapDir, '.cache', 'server.json')));
 const readState = () => { try { return readJson(stateFile); } catch { return null; } };
+// Writes a file fresh, never through a link: a link (only the link, never what it points at) or the old file
+// standing there is removed first, and the new one is made only where nothing stands. The same rule as
+// writeMapFile in the skill's scripts/lib/common.mjs, which this file can't import: it runs on its own.
+function writeFresh(file, data) {
+  try { if (!fs.lstatSync(file).isDirectory()) fs.unlinkSync(file); } catch {}
+  fs.writeFileSync(file, data, { flag: 'wx' });
+}
 if (has('stop')) {
   const s = readState();
   let stopped = false;
@@ -90,8 +97,9 @@ if (has('export')) {
   const include = String(opt('include', EXPORT_DEFAULT.join(','))).split(',').map((s) => s.trim().toLowerCase());
   try {
     const x = exportMap(include);
-    const file = path.resolve(dest && !dest.startsWith('--') ? dest : path.join(mapDir, x.name));
-    fs.writeFileSync(file, x.html);
+    const given = dest && !dest.startsWith('--');
+    const file = path.resolve(given ? dest : path.join(mapDir, x.name));
+    if (given) fs.writeFileSync(file, x.html); else writeFresh(file, x.html);
     console.log(`Exported the map to ${file}`);
     const label = { flows: 'flows and the tour', notes: 'notes', recent: 'recent work', health: x.plan ? 'the design review' : 'the health check' };
     console.log(`Includes: the map${x.include.map((p) => ', ' + label[p]).join('')}. One file that opens in any browser.`);
@@ -174,7 +182,7 @@ const server = http.createServer((req, res) => {
           let body = {}; try { body = JSON.parse(raw); } catch {}
           let flows = readFlows().filter((x) => x.id !== body.id && x.id !== body.flow?.id);
           if (req.method === 'POST' && body.flow?.id && Array.isArray(body.flow.steps)) flows.push({ ...body.flow, createdAt: new Date().toISOString() });
-          fs.writeFileSync(flowsFile, JSON.stringify({ flows }, null, 2) + '\n');
+          writeFresh(flowsFile, JSON.stringify({ flows }, null, 2) + '\n');
           res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ flows }));
         });
         return;
@@ -190,7 +198,7 @@ const server = http.createServer((req, res) => {
           if (typeof body.id !== 'string') { res.writeHead(400); return res.end(); }
           const dismissed = readDismissed().filter((x) => x.id !== body.id);
           if (req.method === 'POST') dismissed.push(cleanDismissal(body));
-          fs.writeFileSync(dismissedFile, JSON.stringify({ dismissed }, null, 2) + '\n');
+          writeFresh(dismissedFile, JSON.stringify({ dismissed }, null, 2) + '\n');
           res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ dismissed }));
         });
         return;
@@ -235,7 +243,7 @@ server.on('listening', () => {
   const u = `http://127.0.0.1:${port}`;
   try {
     fs.mkdirSync(path.dirname(stateFile), { recursive: true });
-    fs.writeFileSync(stateFile, JSON.stringify({ pid: process.pid, port, url: u, token, hash: selfHash, startedAt: new Date().toISOString() }, null, 2));
+    writeFresh(stateFile, JSON.stringify({ pid: process.pid, port, url: u, token, hash: selfHash, startedAt: new Date().toISOString() }, null, 2));
   } catch {}
   const forget = () => { try { if (readState()?.pid === process.pid) fs.unlinkSync(stateFile); } catch {} };
   process.on('exit', forget);
