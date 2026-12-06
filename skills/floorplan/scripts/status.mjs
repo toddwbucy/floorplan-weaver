@@ -11,7 +11,8 @@ const args = parseArgs(process.argv.slice(2));
 unattendedMode(args);
 const SCHEMA = 'floorplan/status-result@1';
 // legacy: always false now (status reads only .floorplan_weaver/); kept for drivers that read it
-const data = { schema: SCHEMA, ok: true, state: 'none', legacy: false, oldMap: null };
+// architecture: whether .floorplan_weaver/architecture.json is there (null until known)
+const data = { schema: SCHEMA, ok: true, state: 'none', legacy: false, oldMap: null, architecture: null };
 const lines = [];
 try {
   const root = path.resolve(args._[0] || '.');
@@ -27,6 +28,7 @@ try {
   if (oldName) lines.push(`(${oldMapLine(oldName, { built: fs.existsSync(path.join(dir, 'graph.json')) })})`);
   const graphFile = path.join(dir, 'graph.json');
   const hasArch = fs.existsSync(path.join(dir, 'architecture.json'));
+  data.architecture = hasArch;
   if (!fs.existsSync(graphFile)) {
     const hasPlan = fs.existsSync(path.join(dir, 'plan.json'));
     data.state = hasPlan ? 'blueprint-started' : hasArch ? 'unbuilt' : 'none';

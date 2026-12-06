@@ -271,7 +271,8 @@ for (const d of oldMaps) line(`  left out ${d}/, which may be an older Floorplan
 // .gitignore of *) lists no files, so the scan never meets it. The second form once a map was built here.
 const rootOld = defaultOut ? oldMapDir(root) : null;
 if (rootOld) line(`  OLD MAP  ${oldMapLine(rootOld, { built: fs.existsSync(path.join(outDir, 'graph.json')) })}`);
-if (gitNote) line(`  GIT  ${gitWarning ? `! ${gitWarning}. ` : ''}${gitNote}`);
+// a warning is said whenever there is one (files committed there before, or a .gitignore Floorplan can't write)
+if (gitWarning || gitNote) line(`  GIT  ${gitWarning ? `! ${gitWarning}.` : ''}${gitWarning && gitNote ? ' ' : ''}${gitNote || ''}`);
 if (bigConfigs.length) line(`  didn't read ${bigConfigs.length} config file(s) over ${MAX_CONFIG_BYTES / 1024 / 1024} MB (import aliases in them aren't followed): ${bigConfigs.slice(0, 3).map((s) => s.path).join(', ')}`);
 line();
 if (problems.length) {

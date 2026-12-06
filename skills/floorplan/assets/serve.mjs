@@ -31,10 +31,16 @@ const readState = () => { try { return readJson(stateFile); } catch { return nul
 // Writes a file fresh, never through a link: a link (only the link, never what it points at) or the old file
 // standing there is removed first, and the new one is made only where nothing stands. The same rule as
 // writeMapFile in the skill's scripts/lib/common.mjs, which this file can't import: it runs on its own.
+/**
+ * Whether a path relative to a folder leaves it: '..' as a whole segment, or another drive. A name that only
+ * starts with two dots (..shared.html, ..exports) is inside.
+ * @param {string} r
+ */
+const leaves = (r) => r === '..' || r.startsWith('..' + path.sep) || path.isAbsolute(r);
 /** The first folder on the way to `file`, inside the map folder, that is a link (relative to the map folder), or null. */
 function linkedFolderOnWay(file) {
   const r = path.relative(mapDir, path.dirname(file));
-  if (!r || r.startsWith('..') || path.isAbsolute(r)) return null;
+  if (!r || leaves(r)) return null;
   let cur = mapDir;
   for (const seg of r.split(path.sep)) {
     cur = path.join(cur, seg);
@@ -139,7 +145,7 @@ if (has('export')) {
     const file = path.resolve(given ? dest : path.join(mapDir, x.name));
     // inside the map folder, named or not, never through a link; a place outside it is written as asked
     const rel = path.relative(mapDir, file);
-    const inside = !rel.startsWith('..') && !path.isAbsolute(rel);
+    const inside = !leaves(rel);
     if (inside) {
       const linked = linkedFolderOnWay(file);
       if (linked) throw new Error(`${linked} is a link, and Floorplan never writes through a link inside the map folder`);

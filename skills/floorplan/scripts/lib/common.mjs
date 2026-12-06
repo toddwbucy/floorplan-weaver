@@ -156,11 +156,12 @@ export function isOldMapDir(d) {
 export const oldMapDir = (root) => OLD_MAP_DIRS.find((n) => isOldMapDir(path.join(root, n))) || null;
 /**
  * The one line about an older map, the same in the build's OLD MAP line, status, refresh, the scan and the hub's
- * empty page. It names only the files worth keeping (an old page is not one). Once a map has been built here
- * (`built`), the second form. Floorplan never copies, moves or deletes the old folder: the person decides.
+ * empty page. It names only the files worth keeping (an old page is not one). Once a map is built here (`built`:
+ * graph.json is there, or this build writes it), the second form, which still gives the copy step. Floorplan
+ * never copies, moves or deletes the old folder: the person decides.
  */
 export const oldMapLine = (name, { built = false } = {}) => (built
-  ? `An older Floorplan map may still be in ${name}/. Floorplan Weaver never reads or copies it; delete or move it when you no longer need it.`
+  ? `An older Floorplan map may still be in ${name}/. Floorplan Weaver never reads or copies it. If you still need its descriptions, copy its architecture.json and descriptions/ (and custom-flows.json, if it has one) into ${MAP_DIR}/ yourself, then build again; otherwise delete or move it.`
   : `An older Floorplan map may be in ${name}/. Floorplan Weaver does not copy it. To keep its descriptions, copy its architecture.json and descriptions/ (and custom-flows.json, if it has one) into ${MAP_DIR}/ yourself before the first build.`);
 /**
  * Names a map folder may hold and still be Floorplan's: the inputs someone or a model wrote (the architecture, a
@@ -301,7 +302,8 @@ function notAFolder(p, shown) {
  */
 export function makeMapFolder(base, dir) {
   const r = path.relative(base, dir);
-  if (r.startsWith('..') || path.isAbsolute(r)) throw plainStop(`${dir} is outside the map folder ${base}`);
+  // '..' as a whole segment: a folder named ..x is inside
+  if (r === '..' || r.startsWith('..' + path.sep) || path.isAbsolute(r)) throw plainStop(`${dir} is outside the map folder ${base}`);
   if (!lstat(base)) fs.mkdirSync(base, { recursive: true });
   let cur = base;
   for (const seg of r ? r.split(path.sep) : []) {

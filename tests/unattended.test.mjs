@@ -492,7 +492,7 @@ function agentLabels(html, { server, agent }) {
   return vm.runInNewContext(code + '\nAGENT', { window: { FLOORPLAN_SERVER: server }, G: { meta: { agent } } });
 }
 
-test('an older map while .floorplan_weaver/ holds no map yet (state none) stops the workflow before a first map, and status says why', () => {
+test('an older map while .floorplan_weaver/ holds no architecture.json stops the workflow before a first map, and status says why', () => {
   const p = makeProject({ 'app/index.js': 'export const x = 1;\n' });
   const arch = { project: { name: 'Tiny' }, nodes: [{ id: 'app', label: 'App', kind: 'service', paths: ['app/**'] }] };
   try {
@@ -504,11 +504,38 @@ test('an older map while .floorplan_weaver/ holds no map yet (state none) stops 
     const never = new Proxy({}, { get: () => () => assert.fail('no model job may run before a person decides about the old map') });
     assert.throws(() => drive(p, never), /An older Floorplan map may be in status\.oldMap[\s\S]*Draw no first map/);
     assert.ok(!fs.existsSync(path.join(p, MAP_DIR)), 'nothing was drawn or scanned');
+    assert.equal(status.architecture, false);
+    // the stop is about architecture.json, whatever the state: a plan.json alone still stops on the old map
+    writeJson(path.join(p, MAP_DIR, 'plan.json'), { name: 'Tiny' });
+    assert.throws(() => drive(p, never), /An older Floorplan map may be in status\.oldMap[\s\S]*Draw no first map/);
+    fs.rmSync(path.join(p, MAP_DIR, 'plan.json'));
     // look-alike: once a person has copied the old work into .floorplan_weaver/, the run goes on
     writeJson(path.join(p, MAP_DIR, 'architecture.json'), arch);
     const after = JSON.parse(exec('status.mjs', p, ['--json'], { env: WORKFLOW.conventions.environment }).out);
     assert.equal(after.state, 'unbuilt');
+    assert.equal(after.architecture, true);
     assert.equal(after.oldMap, 'floorplan/', 'the hint stays while the old folder is there');
+  } finally { cleanup(p); }
+});
+
+test('an architecture.json already in .floorplan_weaver/ (state unbuilt, copied from an old map) is built as it is, never written over', () => {
+  const p = shopApp();
+  try {
+    fs.rmSync(path.join(p, MAP_DIR), { recursive: true });
+    commitAll(path.join(p, 'shop-api'), 'Add the shop server');
+    // the old map stays beside it; a person copied its architecture.json over
+    writeJson(path.join(p, 'floorplan', 'architecture.json'), SHOP_ARCH);
+    writeJson(path.join(p, MAP_DIR, 'architecture.json'), SHOP_ARCH);
+    const before = fs.readFileSync(path.join(p, MAP_DIR, 'architecture.json'), 'utf8');
+    const status = JSON.parse(exec('status.mjs', p, ['--json'], { env: WORKFLOW.conventions.environment }).out);
+    assert.equal(status.state, 'unbuilt');
+    assert.equal(status.oldMap, 'floorplan/');
+    assert.equal(status.architecture, true);
+    const keep = { ...model, architecture: () => assert.fail('the architecture job must not run: the copied architecture.json builds') };
+    const { results, log } = drive(p, keep);
+    assert.ok(log.includes('workflow first_map'), log.join('\n'));
+    assert.equal(results.build.ok, true);
+    assert.equal(fs.readFileSync(path.join(p, MAP_DIR, 'architecture.json'), 'utf8'), before, 'architecture.json is unchanged');
   } finally { cleanup(p); }
 });
 
