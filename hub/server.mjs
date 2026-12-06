@@ -111,7 +111,8 @@ main{padding:24px;max-width:760px}h1{font-size:24px;margin:0 0 4px}h2{font-size:
 
 /**
  * What the page without a map says when an older map may be beside it (floorplan/ or show-code/, by name only):
- * the build's OLD MAP line, word for word, then how to build the map. The hub never shows or copies the old map.
+ * oldMapLine's first form, word for word, as status and the scan say it before any map is built, then how to build
+ * the map. The hub never shows or copies the old map.
  * @param {string} old the old folder's name
  * @returns {string}
  */
