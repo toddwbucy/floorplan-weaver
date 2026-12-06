@@ -354,6 +354,34 @@
     if (h) input.style.height = Math.min(240, h) + 'px';
   }
   input.addEventListener('input', grow);
+
+  // An unsent message across the empty page's switch to the map page: its text and chips are kept in this tab's
+  // storage for the project just before the reload, and put back once when the next page opens.
+  const DRAFT_KEY = 'floorplan-hub-draft:' + HUB.project;
+  H.on('leaving', () => {
+    const text = String(input.value || '');
+    if (!text && !chips.length) return;
+    try { window.sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ text, chips })); } catch { /* no storage here: the reload goes on */ }
+  });
+  (() => {
+    /** @type {string | null} */
+    let saved = null;
+    try { saved = window.sessionStorage.getItem(DRAFT_KEY); if (saved !== null) window.sessionStorage.removeItem(DRAFT_KEY); } catch { return; }
+    if (!saved) return;
+    /** @type {unknown} */
+    let read;
+    try { read = JSON.parse(saved); } catch { return; }
+    if (!read || typeof read !== 'object') return;
+    // kept by this page's own code, but read back like anything stored: each field checked
+    const draft = /** @type {{ text?: unknown, chips?: unknown }} */ (read);
+    if (typeof draft.text === 'string' && draft.text) { input.value = input.value ? draft.text + '\n\n' + input.value : draft.text; grow(); }
+    for (const c of Array.isArray(draft.chips) ? draft.chips : []) {
+      if (!c || typeof c !== 'object') continue;
+      const chip = /** @type {{ kind?: unknown, id?: unknown, label?: unknown, fromMap?: unknown }} */ (c);
+      if (typeof chip.kind !== 'string' || typeof chip.id !== 'string') continue;
+      addChip({ kind: /** @type {SelectionKind} */ (chip.kind), id: chip.id, label: String(chip.label ?? chip.id) }, chip.fromMap === true);
+    }
+  })();
   input.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing) return;
     ev.preventDefault();

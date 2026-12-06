@@ -148,7 +148,8 @@
     hub.payload = /** @type {Payload} */ (p); // the payload as the hub sent it
     const payload = hub.payload;
     // the map was written: the hub now serves the map page at this address
-    if (EMPTY && payload.map === true && !reloading) { reloading = true; window.location.reload(); return; }
+    // (the parts keep what would be lost first: the session column its unsent message)
+    if (EMPTY && payload.map === true && !reloading) { reloading = true; emit('leaving', null); window.location.reload(); return; }
     hub.problem = null;
     emit('payload', payload);
   };

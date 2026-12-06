@@ -461,3 +461,39 @@ test('an empty map has no Health check and no tour: no button, and no tour that 
   assert.deepEqual(ready, [], 'nothing waits to start the tour');
   assert.deepEqual(timers, []);
 });
+
+test('the switch to the map keeps an unsent message: its text and chips come back once on the map page', async () => {
+  const CHAT_FILES = ['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '77-hub-chat.js'];
+  const session = new Map();
+  const open = (hubExtra) => loadUi(CHAT_FILES, {
+    hub: { ...HUB, ...hubExtra }, session,
+    fetch: () => ({ ok: true, status: 200, json: async () => ({ ...plain(payload), map: false }) }),
+  });
+  const inputOf = (win) => all(win.FloorplanHub.slots.session).find((x) => x.tagName === 'TEXTAREA');
+  const chipsOf = (win) => all(win.FloorplanHub.slots.session).filter((x) => x.classList && x.classList.contains('hub-chip')).map(textOf);
+  const before = open({ empty: true, root: ROOT_SHOWN, oldMap: null, clone: CLONE_SHOWN });
+  await tick();
+  inputOf(before).value = 'Draw the map, starting with the orders';
+  before.FloorplanHub.select({ kind: 'goal', id: 'g1', label: 'Customers see their refunds' });
+  assert.equal(chipsOf(before).length, 1);
+  before.__events[0].emit('plan', { ...plain(payload), map: true });
+  await tick();
+  assert.equal(before.__reloads, 1, 'the page still reloads');
+  // the map page, as the reload opens it
+  const after = open({});
+  await tick();
+  assert.equal(inputOf(after).value, 'Draw the map, starting with the orders');
+  assert.equal(chipsOf(after).length, 1);
+  assert.match(chipsOf(after)[0], /Customers see their refunds/);
+  assert.equal(session.size, 0, 'restored once, then forgotten');
+  const again = open({});
+  await tick();
+  assert.equal(inputOf(again).value, '', 'a later page starts empty');
+  // with no draft, nothing is kept and the reload is the same
+  const quiet = open({ empty: true, root: ROOT_SHOWN, oldMap: null });
+  await tick();
+  quiet.__events[0].emit('plan', { ...plain(payload), map: true });
+  await tick();
+  assert.equal(quiet.__reloads, 1);
+  assert.equal(session.size, 0);
+});

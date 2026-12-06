@@ -721,6 +721,8 @@ export interface HubPageEvents {
   layout: LayoutEvent;
   chat: ChatEvent;
   history: HistoryEvent;
+  /** The empty page is about to reload into the map page: each part keeps what would be lost. */
+  leaving: null;
 }
 
 /** window.FloorplanHub: the page's link to the hub (ui/70-hub.js), only on a map page the hub serves. */
