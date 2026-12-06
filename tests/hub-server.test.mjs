@@ -335,6 +335,23 @@ test('the empty page knows a linked old folder is never copied, and whether .flo
   } finally { cleanup(linked); cleanup(real); cleanup(blocked); cleanup(copied); }
 });
 
+test('an unreadable .floorplan_weaver/ beside an old map still gives the empty page', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && 'needs file modes and a non-root user' }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-unreadable-'));
+  try {
+    fs.mkdirSync(path.join(root, 'floorplan'));
+    fs.writeFileSync(path.join(root, 'floorplan', 'architecture.json'), JSON.stringify({ project: { name: 'Old' }, nodes: [] }));
+    fs.mkdirSync(path.join(root, '.floorplan_weaver'));
+    fs.chmodSync(path.join(root, '.floorplan_weaver'), 0o000);
+    await withHub(async (hub) => {
+      const res = await fetch(hub.url + '/p/locked/');
+      assert.equal(res.status, 200);
+      const { settings } = hubSettings(await res.text());
+      assert.equal(settings.empty, true);
+      assert.equal(settings.oldMap, 'floorplan');
+    }, { projects: [...projects(), { name: 'locked', root }] });
+  } finally { fs.chmodSync(path.join(root, '.floorplan_weaver'), 0o700); cleanup(root); }
+});
+
 test('a project with graph.json but no page yet gets the empty page, not a map server that cannot start', async () => {
   const half = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-halfmap-'));
   try {
