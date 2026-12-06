@@ -234,7 +234,7 @@ Scripts do the mechanical work: finding repos, parsing code in a dozen languages
 
 ## What it adds to your project
 
-A `.floorplan_weaver/` folder holding the map. In Claude Code, if you say yes, it also adds a short section to `CLAUDE.local.md` so future sessions know the map is there. **Neither is committed:** the folder ignores itself in git, and in a git repository both the folder and `CLAUDE.local.md` go in your clone's private ignore list, `.git/info/exclude`. A map an older version left in `floorplan/` is copied over on the first build, and the old folder is left as it is. In Codex, the `CLAUDE.local.md` section is never added. Your `.gitignore` and other tracked files are never touched. See [What's in your project](docs/project-files.md).
+A `.floorplan_weaver/` folder holding the map. In Claude Code, if you say yes, it also adds a short section to `CLAUDE.local.md` so future sessions know the map is there. **Neither is committed:** the folder ignores itself in git, and in a git repository both the folder and `CLAUDE.local.md` go in your clone's private ignore list, `.git/info/exclude`. Ignoring does not untrack files git already tracks: if `.floorplan_weaver/` or `CLAUDE.local.md` was committed before, they stay tracked, and the build warns you (for the folder, with the command that untracks it). The files of a map an older version left in `floorplan/` are copied over on the first build (not with `--out`), keeping any file already in `.floorplan_weaver/`. Floorplan never deletes the old folder: compare the two and delete it yourself when you no longer need it. In Codex, the `CLAUDE.local.md` section is never added. Your `.gitignore` and other tracked files are never touched. See [What's in your project](docs/project-files.md).
 
 ## Privacy
 
@@ -283,7 +283,7 @@ A first map takes a few minutes for a small app and longer for a big one, becaus
 <details>
 <summary><b>Will it change or commit my files?</b></summary>
 
-It only writes its own `.floorplan_weaver/` folder (and, in Claude Code if you say yes, a section in `CLAUDE.local.md`), and neither is committed. In a git repository it also lists them in your clone's private ignore list, `.git/info/exclude`, which is never committed. It never changes your code, your `.gitignore` or your `CLAUDE.md`.
+It only writes its own `.floorplan_weaver/` folder (and, in Claude Code if you say yes, a section in `CLAUDE.local.md`), and neither is committed unless git already tracked it, which the build warns about. In a git repository it also lists them in your clone's private ignore list, `.git/info/exclude`, which is never committed. It never changes your code, your `.gitignore` or your `CLAUDE.md`.
 </details>
 
 <details>

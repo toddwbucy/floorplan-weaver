@@ -132,7 +132,7 @@
           make('li', '', 'Write ', code('architecture.json'), ' in the project\'s ', code('.floorplan_weaver/'), ' folder, as the skill describes (', code(inClone('skills/floorplan/SKILL.md')), ').'),
           make('li', '', 'Run ', code(run('build.mjs')))));
       if (typeof HUB.oldMap === 'string' && HUB.oldMap) {
-        box.appendChild(make('p', '', `This project has an older map in its ${HUB.oldMap}/ folder, which the hub does not show. Build the map again: the old descriptions carry over, and the old folder is left as it is.`));
+        box.appendChild(make('p', '', `This project has an older map in its ${HUB.oldMap}/ folder, which the hub does not show. Build the map again: its files are copied into .floorplan_weaver/, keeping any file already there, and the old folder is left as it is.`));
       }
       box.appendChild(make('p', 'hub-nomap-note', 'This page turns into the map once it is written.'));
       const holder = make('div', 'hub-nomap', box);

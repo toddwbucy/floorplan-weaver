@@ -397,13 +397,13 @@ test('the empty page: the map area shows the folder, says to turn on Claude Code
   assert.equal(win.__reloads, 0);
 });
 
-test('the empty page with an old map says to build it again, and that the old descriptions carry over', async () => {
+test('the empty page with an old map says to build it again, and that its files are copied in', async () => {
   const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: 'floorplan', clone: CLONE_SHOWN });
   await tick();
   const text = textOf(stage);
   assert.match(text, /older map in its floorplan\/ folder/);
   assert.match(text, /build the map again/i);
-  assert.match(text, /descriptions carry over/);
+  assert.match(text, /files are copied into \.floorplan_weaver\//);
   assert.match(text, /old folder is left as it is/);
 });
 

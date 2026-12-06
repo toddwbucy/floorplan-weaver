@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compileGlob, globProblem, parseArgs, fmtNum, mapDir, MAP_DIR, oldMapDir, copiedOldMap, keepOutOfGit, excludeMapDir, toPosix, unattendedMode, printJson, readJsonFile, notMapped } from './lib/common.mjs';
+import { compileGlob, globProblem, parseArgs, fmtNum, mapDir, MAP_DIR, oldMapDir, oldMapIsLink, keepOutOfGit, ignoresItself, excludeMapDir, toPosix, unattendedMode, printJson, readJsonFile, notMapped } from './lib/common.mjs';
 import { fallbackFileName, fallbackRouteName, routeKey, jargonIn } from './lib/names.mjs';
 import { buildHealth, withDismissed, dismissalFor, maskSecrets } from './lib/health.mjs';
 import { withPolicy, editorTemplate } from '../assets/page-safety.mjs';
@@ -619,7 +619,7 @@ if (graph.health?.issues && fs.existsSync(dismissedFile)) {
 fs.mkdirSync(outDir, { recursive: true });
 const trackedWarning = keepOutOfGit(outDir);
 // a second guard for the usual folder: a line in the clone's private .git/info/exclude (never in unattended runs)
-const gitExclude = defaultOut ? excludeMapDir(root) : null;
+const gitExclude = defaultOut ? excludeMapDir(root, { selfIgnored: ignoresItself(outDir) }) : null;
 fs.writeFileSync(path.join(outDir, 'graph.json'), JSON.stringify(graph, null, 0));
 
 // the page itself (template, layout engine, fonts, logo, ui extensions) is put together in lib/page.mjs, which the
@@ -675,11 +675,13 @@ if (scan.blueprint) report.push(`BLUEPRINT  planned, not built yet: drawn from $
 else if (unattended) report.push(`CLAUDE.LOCAL.MD  ${claudeNote = 'left alone (unattended mode writes only inside the map folder)'}`);
 else if (agent === 'claude' && !args['no-claude-md']) report.push(`CLAUDE.LOCAL.MD  ${claudeNote = writeClaudeMd(root, outDir, { add: !!args['claude-md'] })}`);
 report.push(trackedWarning ? `GIT  ! ${trackedWarning}` : `GIT  ${toPosix(path.relative(root, outDir)) || '.'}/ ${gitExclude || 'is kept out of git (it ignores itself)'}`);
-// an old map (the original plugin's floorplan/, or show-code/) was copied over and is no longer used
+// an old map (the original plugin's floorplan/, or show-code/) beside this one: the same plain line on every
+// build. Floorplan never deletes it, and does not judge whether it may be deleted.
 const oldName = defaultOut ? oldMapDir(root) : null;
-if (oldName) report.push(copiedOldMap() === oldName
-  ? `OLD MAP  ${oldName}/ is from before maps moved to ${MAP_DIR}/; its own files were copied here, so ${oldName}/ is no longer used and can be deleted`
-  : `OLD MAP  an older ${oldName}/ map is still here; it can be deleted`);
+const oldLinked = !!oldName && oldMapIsLink(root, oldName);
+if (oldName) report.push(oldLinked
+  ? `OLD MAP  ! ${oldName}/ is a link, so nothing in it was copied into ${MAP_DIR}/ (the copy never follows a link). Copy what you need from where it points by hand. Floorplan never deletes it.`
+  : `OLD MAP  ${oldName}/ is still here. Its files were copied into ${MAP_DIR}/ on the first build, keeping any file already there. Floorplan never deletes it: compare the two and delete it yourself when you no longer need it.`);
 report.push('');
 report.push(`✓ wrote ${path.relative(root, path.join(outDir, 'index.html'))} (${fmtNum(Math.round(html.length / 1024))} KB) and graph.json`);
 if (pct > 10) report.push(`  Unassigned is ${pct.toFixed(0)}%: add nodes or globs for the directories above (or "ignore" them) and rebuild.`);
@@ -694,7 +696,7 @@ else {
     } : null,
     screens: graph.screens?.length || 0,
     recentWork: { cards: graph.recent?.items.length || 0, tasks: graph.recent?.tasks.length || 0, file: fs.existsSync(recentFile) },
-    notes: { claudeLocalMd: claudeNote, git: trackedWarning || null, gitExclude, oldMap: oldName ? `${oldName}/` : null },
+    notes: { claudeLocalMd: claudeNote, git: trackedWarning || null, gitExclude, oldMap: oldName ? `${oldName}/` : null, oldMapIsLink: oldLinked },
     // files written in the map folder; anything outside it is described in notes.claudeLocalMd (never in unattended mode)
     wrote: [
       path.join(outDir, '.gitignore'), path.join(outDir, 'graph.json'), path.join(outDir, 'index.html'),

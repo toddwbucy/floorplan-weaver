@@ -205,7 +205,7 @@ if (byDir.size) {
 L.push('');
 L.push('BUILD');
 L.push(buildOut.split('\n').filter((l) => /^(✗|!|  - |ASSIGNMENT|  unassigned|    |DESCRIPTIONS|  Run describe|✓)/.test(l)).slice(0, 40).join('\n'));
-// where the map stays out of git, and an old map folder that can be deleted: always passed on
+// where the map stays out of git, and an old map folder still beside it: always passed on
 for (const l of buildOut.split('\n')) if (/^(GIT|OLD MAP) {2}/.test(l)) L.push(l);
 L.push('');
 // NEXT, with a stable code per item so a program can act on it (see docs/unattended.md)
