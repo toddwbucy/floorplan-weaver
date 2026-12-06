@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync, spawn } from 'node:child_process';
 import { SKILL, lib, makeProject, shopApp, run, readJson, writeJson, cleanup } from './helpers.mjs';
 
 const MAP = '.floorplan_weaver';
@@ -627,13 +627,16 @@ test('an unreadable file in the old map is called unreadable, not "a link or a f
   } finally { try { fs.chmodSync(flows, 0o644); } catch {} cleanup(p); }
 });
 
+/** The pid of a process that has ended: a run that was interrupted. */
+const deadPid = () => spawnSync(process.execPath, ['-e', '']).pid;
+
 test('a copy left part way by an interrupted run is removed and made again, in one step', () => {
   const p = makeProject(TINY);
   try {
     writeJson(path.join(p, 'floorplan', 'architecture.json'), ARCH);
     writeJson(path.join(p, 'floorplan', 'descriptions', 'app.json'), { files: {} });
-    // what an interrupted run leaves: a temporary folder with half the copy, and no .floorplan_weaver/
-    const left = path.join(p, `${MAP}.copying-99999`);
+    // what an interrupted run leaves: a temporary folder with half the copy, named for a process that has ended
+    const left = path.join(p, `${MAP}.copying-${deadPid()}`);
     writeJson(path.join(left, 'descriptions', 'app.json'), { files: { stale: true } });
     const r = runMay('scan.mjs', p);
     assert.equal(r.code, 0, r.stderr);
@@ -642,6 +645,76 @@ test('a copy left part way by an interrupted run is removed and made again, in o
     assert.deepEqual(readJson(path.join(p, MAP, 'architecture.json')), ARCH, 'the copy is made again');
     assert.deepEqual(readJson(path.join(p, MAP, 'descriptions', 'app.json')), { files: {} });
   } finally { cleanup(p); }
+});
+
+test('the copy a run still making it is never removed by a second run', () => {
+  const p = makeProject(TINY);
+  try {
+    writeJson(path.join(p, 'floorplan', 'architecture.json'), ARCH);
+    // a run still copying: its temporary folder is named for a process that is running (this test's own)
+    const live = path.join(p, `${MAP}.copying-${process.pid}`);
+    writeJson(path.join(live, 'architecture.json'), ARCH);
+    const r = runMay('scan.mjs', p);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(readJson(path.join(live, 'architecture.json')), ARCH, 'the running copy is left alone');
+    assert.deepEqual(readJson(path.join(p, MAP, 'architecture.json')), ARCH, 'the second run makes its own copy');
+  } finally { cleanup(p); }
+});
+
+test('two runs at once both finish, and the map folder holds one whole copy', async () => {
+  const files = { ...TINY };
+  for (let i = 0; i < 300; i++) files[`floorplan/descriptions/d${i}.json`] = JSON.stringify({ files: { [`app/f${i}.js`]: { summary: 'x'.repeat(200) } } });
+  const p = makeProject(files);
+  try {
+    writeJson(path.join(p, 'floorplan', 'architecture.json'), ARCH);
+    const once = () => new Promise((done) => {
+      const c = spawn(process.execPath, [path.join(SKILL, 'scripts', 'scan.mjs'), p, '--json'], { stdio: ['ignore', 'pipe', 'pipe'] });
+      let out = '', err = '';
+      c.stdout.on('data', (d) => { out += d; });
+      c.stderr.on('data', (d) => { err += d; });
+      c.on('close', (code) => done({ code, out, err }));
+    });
+    const runs = await Promise.all([once(), once()]);
+    for (const r of runs) {
+      assert.equal(r.code, 0, r.err);
+      assert.equal(JSON.parse(r.out).ok, true, r.err);
+    }
+    assert.equal(fs.readdirSync(path.join(p, MAP, 'descriptions')).length, 300, 'every description, from one copy');
+    assert.deepEqual(readJson(path.join(p, MAP, 'architecture.json')), ARCH);
+    assert.deepEqual(fs.readdirSync(p).filter((n) => n.startsWith(`${MAP}.copying-`)), [], 'no temporary folder stays');
+    // at most one run copied; one that lost says so, or found the map folder already made
+    const copied = runs.filter((r) => /copied the existing map's own files/.test(r.err)).length;
+    assert.ok(copied <= 1, runs.map((r) => r.err).join('\n---\n'));
+    for (const r of runs) if (!/copied the existing map's own files/.test(r.err)) assert.ok(!('oldMap' in JSON.parse(r.out)), 'only the run that copied reports it');
+  } finally { cleanup(p); }
+});
+
+test('the scan and the refresh that copy an old map say what they could not copy in their JSON, and only then', { skip: NO_CHMOD }, () => {
+  const p = makeProject(TINY);
+  const flows = path.join(p, 'floorplan', 'custom-flows.json');
+  try {
+    writeJson(path.join(p, 'floorplan', 'architecture.json'), ARCH);
+    writeJson(flows, { flows: [] });
+    fs.chmodSync(flows, 0o000);
+    const first = JSON.parse(runMay('scan.mjs', p, '--json').stdout);
+    assert.equal(first.oldMap, 'floorplan/');
+    assert.deepEqual(first.oldMapNotCopied, [{ path: 'custom-flows.json', why: 'could not be read' }]);
+    const again = JSON.parse(runMay('scan.mjs', p, '--json').stdout);
+    assert.ok(!('oldMapNotCopied' in again) && !('oldMap' in again), 'a run that copied nothing says nothing of it');
+    // a refresh that makes the copy: a built map moved back into floorplan/, as an older version kept it
+    run('build.mjs', p, '--no-claude-md');
+    fs.chmodSync(flows, 0o644);
+    fs.rmSync(path.join(p, 'floorplan'), { recursive: true });
+    fs.renameSync(path.join(p, MAP), path.join(p, 'floorplan'));
+    fs.rmSync(path.join(p, 'floorplan', '.cache'), { recursive: true });
+    writeJson(flows, { flows: [] });
+    fs.chmodSync(flows, 0o000);
+    const r = runMay('refresh.mjs', p, '--json');
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.oldMap, 'floorplan/', r.stderr);
+    assert.deepEqual(out.oldMapNotCopied, [{ path: 'custom-flows.json', why: 'could not be read' }]);
+    assert.match(out.report, /^OLD MAP {2}! floorplan\/ is still here\..* This run could not copy custom-flows\.json \(could not be read\)/m, out.report);
+  } finally { try { fs.chmodSync(flows, 0o644); } catch {} cleanup(p); }
 });
 
 test('a leftover copy that is a link is never removed through, and a temporary copy is never mapped', { skip: NO_LINKS }, () => {

@@ -57,6 +57,7 @@ Most also carry the human report as text (`report`, `summary` or `text`), which 
 | `warnings[]` | the problems' messages, when they aren't errors |
 | `summary` | the summary a model maps from: the same text the scan prints |
 | `scanFile` | where the scan was saved (`.floorplan_weaver/.cache/scan.json`) |
+| `oldMap`, `oldMapNotCopied` | only on the scan that copied an old map into `.floorplan_weaver/`: the old folder (`"floorplan/"` or `"show-code/"`) and the files that could not be copied, as `{ path, why }`. A driver passes the list on to a person, who copies those files by hand |
 
 ### build.mjs: `floorplan/build-result@1`
 
@@ -100,6 +101,7 @@ If the build stops on something it didn't expect (a file it can't write, say), i
 | `newFilesByDirectory[]` | `{ dir, files }` |
 | `build` | the build's own `--json` result, in full |
 | `next[]` | what's left to do, in order, each `{ code, text }` plus details |
+| `oldMap`, `oldMapNotCopied` | only on the refresh that copied an old map into `.floorplan_weaver/`, as for scan.mjs; its report's `OLD MAP` line names the same files. A driver passes the list on to a person |
 | `report` | the refresh's report |
 
 The NEXT codes are stable, so a program can act on them:
