@@ -45,13 +45,13 @@ To run it every day as a systemd user service, see [the hub guide](docs/hub.md#e
 
 **Your first project:** on the front page choose **New project** and pick a folder. The project's page opens straight away, with an empty map. Turn on Claude Code in its column and ask it to draw the map, or build it by hand with the commands the empty map shows. The page turns into the map by itself once the map is written.
 
-**What it does on your machine:** it listens on `127.0.0.1` only. Its only outside traffic is Claude Code's own, for projects where you turned it on, and read-only `gh` calls for pull requests. Its record lives in `~/.local/state/floorplan-weaver/`, outside every repository, and it never writes in your project's repository. Programs start with an argument list, never a shell. More in [the hub guide](docs/hub.md).
+**What it does on your machine:** it listens on `127.0.0.1` only. Its only outside traffic is Claude Code's own, for projects where you turned it on, and read-only `gh` calls for pull requests. Its record lives in `~/.local/state/floorplan-weaver/`, outside every repository. The hub itself never writes in your project's repository. Claude Code, once you turn it on, can change files as its own permission settings allow, and a map build writes only `.floorplan_weaver/` and the clone's private `.git/info/exclude`. Programs start with an argument list, never a shell. More in [the hub guide](docs/hub.md).
 
 ## What differs from Floorplan
 
 - **The hub**, above. It runs from a clone and is not part of the installed plugin.
-- **Maps go into `.floorplan_weaver/`** in place of `floorplan/`. The folder keeps itself out of git. An old `floorplan/` map has its files copied over on the first build, and Floorplan never deletes it. See [What it adds to your project](#what-it-adds-to-your-project).
-- **To use this fork's skill outside the hub**, install the plugin from your clone instead of the upstream marketplace: `claude plugin marketplace add /path/to/clone`, then `claude plugin install floorplan@floorplan`. The hub's own Claude Code sessions already use the clone's skill, so the hub does not need this.
+- **Maps go into `.floorplan_weaver/`** in place of `floorplan/`. The folder keeps itself out of git. An old `floorplan/` map has its files copied over on the first scan, build or refresh that finds no map in `.floorplan_weaver/`, never from a linked old folder or with `--out`, and Floorplan never deletes it. See [What it adds to your project](#what-it-adds-to-your-project).
+- **To use this fork's skill outside the hub**, install the plugin from your clone instead of the upstream marketplace, as [Install](#install) shows. The hub's own Claude Code sessions already use the clone's skill, so the hub does not need this.
 
 Everything below is Floorplan's own guide to the map, kept from upstream with the map folder updated.
 
@@ -191,29 +191,29 @@ You need [Node.js 18+](https://nodejs.org) and either Claude Code or Codex. Floo
 
 ### Claude Code
 
-In the desktop app's Code tab or the CLI:
+Install this fork's plugin from your clone, in any terminal:
 
 ```bash
-claude plugin marketplace add haydenschmitty/floorplan
+claude plugin marketplace remove floorplan   # only if you added upstream Floorplan's marketplace before
+claude plugin marketplace add /path/to/clone
 claude plugin install floorplan@floorplan
 ```
 
-Start a new session and it's ready. More in [Getting started](docs/getting-started.md).
+Both marketplaces are named `floorplan`, so upstream's is removed first. Start a new session and it's ready; the desktop app and the CLI share the same plugins. More in [Getting started](docs/getting-started.md).
+
+Upstream Floorplan (`claude plugin marketplace add haydenschmitty/floorplan`) is a different plugin: it writes its map into `floorplan/`, not `.floorplan_weaver/`, and has no hub.
 
 ### Codex
 
-Signed in with ChatGPT. No terminal needed:
-
-1. In the Codex app, open **Plugins** and choose **Add a marketplace**.
-2. For **Source**, enter `haydenschmitty/floorplan` and click **Add marketplace**.
-3. Find **Floorplan** and click **+** to install it.
-
-Or, from a terminal:
+Signed in with ChatGPT, install this fork from your clone with the [Codex CLI](https://developers.openai.com/codex/cli):
 
 ```bash
-codex plugin marketplace add haydenschmitty/floorplan
+codex plugin marketplace remove floorplan   # only if you added upstream Floorplan's marketplace before
+codex plugin marketplace add /path/to/clone
 codex plugin add floorplan@floorplan
 ```
+
+Codex copies the plugin into its cache, so after you update the clone, run `codex plugin add floorplan@floorplan` again. The app's **Plugins > Add a marketplace** with the source `haydenschmitty/floorplan` installs upstream Floorplan instead, which writes its map into `floorplan/`, not `.floorplan_weaver/`, and has no hub.
 
 Start a new chat and ask for a floorplan, or type `$floorplan`. More in [Floorplan in Codex](docs/codex.md).
 
