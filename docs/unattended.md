@@ -121,7 +121,7 @@ The NEXT codes are stable, so a program can act on them:
 
 ### status.mjs: `floorplan/status-result@1`
 
-`state` is `none`, `unbuilt` (architecture.json but no map), `map`, `blueprint`, `blueprint-started` or `unknown` (the map couldn't be read). For a map: `builtAt`, `files`, `nodes`, `agent`, and `repos[]` with `sameCommit`, `changedFiles` and `uncommitted` (or `compared: false` when there's no commit to compare). When the map is still only in an old `floorplan/` or `show-code/` folder, `legacy` is true, `oldMap` names it and `oldMapIsLink` says whether it is a link; workflow.json stops on a link, because its files can't be copied. `status.mjs` never fails.
+`state` is `none`, `unbuilt` (architecture.json but no map), `map`, `blueprint`, `blueprint-started` or `unknown` (the map couldn't be read). For a map: `builtAt`, `files`, `nodes`, `agent`, and `repos[]` with `sameCommit`, `changedFiles` and `uncommitted` (or `compared: false` when there's no commit to compare). When the map is still only in an old `floorplan/` or `show-code/` folder (`.floorplan_weaver/` holds no architecture.json, plan.json or graph.json, only perhaps a `.cache/`), `legacy` is true, `oldMap` names it and `oldMapIsLink` says whether it is a link; workflow.json stops on a link, because its files can't be copied. `status.mjs` never fails.
 
 ## Exit codes
 

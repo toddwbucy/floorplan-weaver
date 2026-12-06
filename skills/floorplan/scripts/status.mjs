@@ -17,15 +17,22 @@ try {
   // a link or a file where the map folder goes: every other script stops on it, so status says so too
   const problem = mapDirProblem(path.join(root, MAP_DIR)) || mapDirNotAMap(path.join(root, MAP_DIR));
   if (problem) throw Object.assign(new Error(problem), { plain: true });
-  const oldName = isMapDir(path.join(root, MAP_DIR)) ? null : oldMapDir(root);
+  // the old map is the one that counts until .floorplan_weaver/ holds work of its own: a .cache/ alone (from a
+  // scan) is not that, though it does stop the copy
+  const newDir = path.join(root, MAP_DIR);
+  const ownWork = ['architecture.json', 'plan.json', 'graph.json'].some((f) => fs.existsSync(path.join(newDir, f)));
+  const oldName = ownWork ? null : oldMapDir(root);
   const legacy = !!oldName;
+  const copyBlocked = legacy && isMapDir(newDir);
   data.legacy = legacy;
   // a linked old map can't be copied: a driver stops on oldMapIsLink rather than draw a new map without its work
   data.oldMap = legacy ? `${oldName}/` : null;
   data.oldMapIsLink = legacy && oldMapIsLink(root, oldName);
   if (legacy) lines.push(data.oldMapIsLink
     ? `(a map from before the move is in ${oldName}/, but ${oldName}/ is a link, so its files are not copied into ${MAP_DIR}/: the copy never follows a link. Copy its architecture.json, descriptions/ and other files into ${MAP_DIR}/ by hand to keep them)`
-    : `(a map from before the move is in ${oldName}/; the next scan, build or refresh copies its own files into ${MAP_DIR}/ and leaves ${oldName}/ as it is)`);
+    : copyBlocked
+      ? `(a map from before the move is in ${oldName}/, but ${MAP_DIR}/ already holds a .cache/, so its files are not copied. Copy its architecture.json, descriptions/ and other files into ${MAP_DIR}/ by hand to keep them)`
+      : `(a map from before the move is in ${oldName}/; the next scan, build or refresh copies its own files into ${MAP_DIR}/ and leaves ${oldName}/ as it is)`);
   // the folder this status read: an old blueprint is edited where it is until the next run copies it over
   const shown = legacy ? oldName : MAP_DIR;
   const dir = path.join(root, legacy ? oldName : MAP_DIR);

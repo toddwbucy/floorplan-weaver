@@ -519,6 +519,40 @@ test('an old map folder that is a link stops the workflow before a new map is dr
   } finally { cleanup(p); cleanup(real); }
 });
 
+test('a linked old map folder still stops the workflow when .floorplan_weaver/ holds only a .cache/', { skip: process.platform === 'win32' && 'making symlinks needs extra rights on Windows' }, () => {
+  const p = makeProject({ 'app/index.js': 'export const x = 1;\n' });
+  const real = `${p}-oldmap`;
+  try {
+    writeJson(path.join(real, 'architecture.json'), { project: { name: 'Tiny' }, nodes: [{ id: 'app', label: 'App', kind: 'service', paths: ['app/**'] }] });
+    fs.symlinkSync(real, path.join(p, 'floorplan'), 'dir');
+    fs.mkdirSync(path.join(p, MAP_DIR, '.cache'), { recursive: true });
+    const status = JSON.parse(exec('status.mjs', p, ['--json'], { env: WORKFLOW.conventions.environment }).out);
+    assert.equal(status.oldMapIsLink, true);
+    assert.equal(status.oldMap, 'floorplan/');
+    assert.match(status.text, /floorplan\/ is a link, so its files are not copied/);
+    const never = new Proxy({}, { get: () => () => assert.fail('no model job may run while the old map folder is a link') });
+    assert.throws(() => drive(p, never), /old map folder \(status\.oldMap\) is a link/);
+    // look-alike: once the old work is in .floorplan_weaver/ (architecture.json copied by hand), the run goes on
+    writeJson(path.join(p, MAP_DIR, 'architecture.json'), readJson(path.join(real, 'architecture.json')));
+    const after = JSON.parse(exec('status.mjs', p, ['--json'], { env: WORKFLOW.conventions.environment }).out);
+    assert.equal(after.oldMapIsLink, false);
+    assert.equal(after.state, 'unbuilt');
+  } finally { cleanup(p); cleanup(real); }
+});
+
+test('an old folder that is not a link, beside a .floorplan_weaver/ holding only a .cache/, is not promised a copy', () => {
+  const p = makeProject({ 'app/index.js': 'export const x = 1;\n' });
+  try {
+    writeJson(path.join(p, 'floorplan', 'architecture.json'), { project: { name: 'Tiny' }, nodes: [] });
+    fs.mkdirSync(path.join(p, MAP_DIR, '.cache'), { recursive: true });
+    const status = JSON.parse(exec('status.mjs', p, ['--json'], { env: WORKFLOW.conventions.environment }).out);
+    assert.equal(status.oldMap, 'floorplan/');
+    assert.equal(status.oldMapIsLink, false);
+    assert.match(status.text, /already holds a \.cache\/, so its files are not copied/);
+    assert.doesNotMatch(status.text, /copies its own files/);
+  } finally { cleanup(p); }
+});
+
 test('a map made in unattended mode records agent "none", and its page names no agent', () => {
   const p = shopApp();
   try {
