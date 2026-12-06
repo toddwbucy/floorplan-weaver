@@ -5,7 +5,7 @@
 // blueprint | map, plus the text as "text".
 import fs from 'node:fs';
 import path from 'node:path';
-import { git, MAP_DIR, mapDirProblem, mapDirNotAMap, oldMapDir, oldMapLine, parseArgs, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
+import { git, MAP_DIR, mapDirProblem, mapDirNotAMap, oldMapDir, oldMapLineFor, parseArgs, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 unattendedMode(args);
@@ -25,7 +25,7 @@ try {
   data.oldMap = oldName ? `${oldName}/` : null;
   const shown = MAP_DIR;
   const dir = path.join(root, MAP_DIR);
-  if (oldName) lines.push(`(${oldMapLine(oldName, { built: fs.existsSync(path.join(dir, 'graph.json')) })})`);
+  if (oldName) lines.push(`(${oldMapLineFor(root, oldName)})`);
   const graphFile = path.join(dir, 'graph.json');
   const hasArch = fs.existsSync(path.join(dir, 'architecture.json'));
   data.architecture = hasArch;

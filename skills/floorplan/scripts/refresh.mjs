@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { compileGlob, globProblem, parseArgs, mapDirOrStop, oldMapDir, oldMapLine, writeMapFile, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
+import { compileGlob, globProblem, parseArgs, mapDirOrStop, oldMapDir, oldMapLineFor, writeMapFile, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const args = parseArgs(process.argv.slice(2));
@@ -27,7 +27,7 @@ const archFile = path.join(outDir, 'architecture.json');
 if (!fs.existsSync(graphFile) || !fs.existsSync(archFile)) {
   // an older map beside it is never read: its line says so, and a person decides whether to copy its files over
   const old = oldMapDir(root);
-  const msg = `No existing map here (.floorplan_weaver/graph.json + architecture.json). Do a full run instead.${old ? `\nOLD MAP  ${oldMapLine(old, { built: fs.existsSync(graphFile) })}` : ''}`;
+  const msg = `No existing map here (.floorplan_weaver/graph.json + architecture.json). Do a full run instead.${old ? `\nOLD MAP  ${oldMapLineFor(root, old)}` : ''}`;
   if (args.json) await printJson({ schema: SCHEMA, ok: false, map: false, oldMap: old ? `${old}/` : null, errors: [msg.split('\n')[0]], build: null, next: [{ code: 'first_map', text: msg }], report: msg }, unattended ? 1 : 0);
   console.log(msg);
   process.exit(unattended ? 1 : 0);

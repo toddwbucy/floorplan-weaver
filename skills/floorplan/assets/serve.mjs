@@ -231,7 +231,11 @@ const server = http.createServer((req, res) => {
         req.on('data', (d) => { raw += d; if (raw.length > 50000) req.destroy(); });
         req.on('end', () => {
           let body = {}; try { body = JSON.parse(raw); } catch {}
-          let flows = readFlows().filter((x) => x.id !== body.id && x.id !== body.flow?.id);
+          const held = readFlows();
+          let flows = held.filter((x) => x.id !== body.id && x.id !== body.flow?.id);
+          // removing a flow this file does not hold (one kept only in a browser) writes nothing, so it works even
+          // when the map folder can't be written
+          if (req.method === 'DELETE' && flows.length === held.length) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ flows, held: false })); }
           if (req.method === 'POST' && body.flow?.id && Array.isArray(body.flow.steps)) flows.push({ ...body.flow, createdAt: new Date().toISOString() });
           if (!saved(res, flowsFile, JSON.stringify({ flows }, null, 2) + '\n', 'the flow')) return;
           res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ flows }));

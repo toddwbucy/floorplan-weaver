@@ -155,15 +155,22 @@ export function isOldMapDir(d) {
 /** The first folder at root that may hold an older map (floorplan/, then show-code/), by name, or null. */
 export const oldMapDir = (root) => OLD_MAP_DIRS.find((n) => isOldMapDir(path.join(root, n))) || null;
 /**
- * The one line about an older map, the same in status, refresh, the scan, the hub's empty page and the build's
- * OLD MAP line. It names only the files worth keeping (an old page is not one). Once a map is built here (`built`:
- * graph.json is there, or this build writes it), the second form: the map folder now holds newer files, so it says
- * to compare and copy by hand without replacing them, never to copy the old files over. Floorplan
- * never copies, moves or deletes the old folder: the person decides.
+ * The one line about an older map. The first form, with its copy step, only while the map folder holds neither an
+ * architecture.json nor a graph.json; otherwise (`started`) the second: the map folder holds newer files, so it
+ * says to compare and copy by hand without replacing them, never to copy the old files over. It names only the
+ * files worth keeping (an old page is not one). Floorplan never copies, moves or deletes the old folder: the
+ * person decides. Every script and the hub choose the form through oldMapLineFor.
  */
-export const oldMapLine = (name, { built = false } = {}) => (built
-  ? `An older Floorplan map may still be in ${name}/. Floorplan Weaver never reads or copies it. Compare it with ${MAP_DIR}/ and copy by hand anything you still need, without replacing newer files; otherwise delete or move it.`
+export const oldMapLine = (name, { started = false } = {}) => (started
+  ? `An older Floorplan map may still be in ${name}/. Floorplan Weaver never reads or copies it. Compare it with ${MAP_DIR}/ and copy by hand anything you still need, without replacing newer files, then build again; otherwise delete or move it.`
   : `An older Floorplan map may be in ${name}/. Floorplan Weaver does not copy it. To keep its descriptions, copy its architecture.json and descriptions/ (and custom-flows.json, if it has one) into ${MAP_DIR}/ yourself before the first build.`);
+/**
+ * The old-map line for the codebase at `root`, in the form its map folder calls for: the same choice in status,
+ * the scan (whatever --out names), refresh, the build and the hub's empty page.
+ * @param {string} root
+ * @param {string} name the old folder's name
+ */
+export const oldMapLineFor = (root, name) => oldMapLine(name, { started: ['architecture.json', 'graph.json'].some((f) => fs.existsSync(path.join(root, MAP_DIR, f))) });
 /**
  * Names a map folder may hold and still be Floorplan's: the inputs someone or a model wrote (the architecture, a
  * blueprint's plan, descriptions, flows, recent work, dismissed Health issues), the .cache/, the folder's own
