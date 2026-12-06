@@ -121,7 +121,7 @@ The NEXT codes are stable, so a program can act on them:
 
 ### status.mjs: `floorplan/status-result@1`
 
-`state` is `none`, `unbuilt` (architecture.json but no map), `map`, `blueprint`, `blueprint-started` or `unknown` (the map couldn't be read). For a map: `builtAt`, `files`, `nodes`, `agent`, and `repos[]` with `sameCommit`, `changedFiles` and `uncommitted` (or `compared: false` when there's no commit to compare). `status.mjs` never fails.
+`state` is `none`, `unbuilt` (architecture.json but no map), `map`, `blueprint`, `blueprint-started` or `unknown` (the map couldn't be read). For a map: `builtAt`, `files`, `nodes`, `agent`, and `repos[]` with `sameCommit`, `changedFiles` and `uncommitted` (or `compared: false` when there's no commit to compare). When the map is still only in an old `floorplan/` or `show-code/` folder, `legacy` is true, `oldMap` names it and `oldMapIsLink` says whether it is a link; workflow.json stops on a link, because its files can't be copied. `status.mjs` never fails.
 
 ## Exit codes
 
@@ -144,7 +144,7 @@ The NEXT codes are stable, so a program can act on them:
 
 - **`conventions`**: how to run a script, what exit codes mean, how results are saved and read, how answers are checked and written, and the four tools a model gets: `read_file`, `list_files`, `grep` (all read-only, inside the codebase) and `submit` (its answer).
 - **`format`**: what each kind of step means. A step runs a script, runs a model job (once, or once per item, possibly in parallel), writes a fixed file, repeats some steps until a check passes (at least `minAttempts` times when given), or follows refresh's NEXT list. A job or repeat step marked `optional: true` may fail without failing the run: the driver puts the files in its `restore` list back as they were, runs its `onFail` steps, records `{ step, reason }` in the run's notes and carries on. A job with `onlyChange: { file, fields }` may change only those fields of that file (`nodes[].label` means every node's label); any other difference is sent back to the model like a schema problem.
-- **`start`**: run `status.mjs --json` and pick `first_map` or `refresh`.
+- **`start`**: run `status.mjs --json` and pick `first_map` or `refresh`. It stops instead when `oldMapIsLink` is true: an old map folder that is a link can't be copied, so a person copies its files by hand before a new map is drawn.
 - **`workflows`** and **`procedures`**: the steps.
 - **`jobs`**: one per kind of model work: `architecture`, `plain_language`, `update_architecture`, `descriptions` and `recent_work`. Each lists the reference files to give the model, its instructions (written for a model with only those tools and nobody to ask), its inputs, the file its answer becomes, and the name of its answer's schema.
 - **`schemas`**: a JSON Schema for each kind of answer.

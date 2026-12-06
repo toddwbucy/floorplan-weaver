@@ -259,7 +259,7 @@ test('the OLD MAP line is the same plain line on every build, and never says the
   const p = makeProject(TINY);
   try {
     writeJson(path.join(p, 'floorplan', 'architecture.json'), ARCH);
-    const want = /^OLD MAP {2}floorplan\/ is still here\. Its files were copied into \.floorplan_weaver\/ on the first build, keeping any file already there\. Floorplan never deletes it: compare the two and delete it yourself when you no longer need it\.$/m;
+    const want = /^OLD MAP {2}floorplan\/ is still here\. Its files are copied into \.floorplan_weaver\/ only on a build that finds no map there yet, keeping any file already there\. Floorplan never deletes it: compare the two and delete it yourself when you no longer need it\.$/m;
     const first = scanAndBuildEnv(p);
     assert.match(first, want);
     const second = scanAndBuildEnv(p);

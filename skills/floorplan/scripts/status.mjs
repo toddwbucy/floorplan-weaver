@@ -20,7 +20,10 @@ try {
   const oldName = isMapDir(path.join(root, MAP_DIR)) ? null : oldMapDir(root);
   const legacy = !!oldName;
   data.legacy = legacy;
-  if (legacy) lines.push(oldMapIsLink(root, oldName)
+  // a linked old map can't be copied: a driver stops on oldMapIsLink rather than draw a new map without its work
+  data.oldMap = legacy ? `${oldName}/` : null;
+  data.oldMapIsLink = legacy && oldMapIsLink(root, oldName);
+  if (legacy) lines.push(data.oldMapIsLink
     ? `(a map from before the move is in ${oldName}/, but ${oldName}/ is a link, so its files are not copied into ${MAP_DIR}/: the copy never follows a link. Copy its architecture.json, descriptions/ and other files into ${MAP_DIR}/ by hand to keep them)`
     : `(a map from before the move is in ${oldName}/; the next scan, build or refresh copies its own files into ${MAP_DIR}/ and leaves ${oldName}/ as it is)`);
   // the folder this status read: an old blueprint is edited where it is until the next run copies it over

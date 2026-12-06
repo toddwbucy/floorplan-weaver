@@ -497,6 +497,28 @@ function agentLabels(html, { server, agent }) {
   return vm.runInNewContext(code + '\nAGENT', { window: { FLOORPLAN_SERVER: server }, G: { meta: { agent } } });
 }
 
+test('an old map folder that is a link stops the workflow before a new map is drawn, and status says why', { skip: process.platform === 'win32' && 'making symlinks needs extra rights on Windows' }, () => {
+  const p = makeProject({ 'app/index.js': 'export const x = 1;\n' });
+  const real = `${p}-oldmap`;
+  try {
+    writeJson(path.join(real, 'architecture.json'), { project: { name: 'Tiny' }, nodes: [{ id: 'app', label: 'App', kind: 'service', paths: ['app/**'] }] });
+    fs.symlinkSync(real, path.join(p, 'floorplan'), 'dir');
+    const status = JSON.parse(exec('status.mjs', p, ['--json'], { env: WORKFLOW.conventions.environment }).out);
+    assert.equal(status.oldMapIsLink, true);
+    assert.equal(status.oldMap, 'floorplan/');
+    assert.match(status.text, /floorplan\/ is a link, so its files are not copied/);
+    const never = new Proxy({}, { get: () => () => assert.fail('no model job may run while the old map folder is a link') });
+    assert.throws(() => drive(p, never), /old map folder \(status\.oldMap\) is a link[\s\S]*Draw no new map/);
+    assert.ok(!fs.existsSync(path.join(p, MAP_DIR)), 'nothing was drawn or scanned');
+    // look-alike: a real old folder is not stopped (the run goes on to refresh or a first map)
+    fs.unlinkSync(path.join(p, 'floorplan'));
+    fs.cpSync(real, path.join(p, 'floorplan'), { recursive: true });
+    const plain = JSON.parse(exec('status.mjs', p, ['--json'], { env: WORKFLOW.conventions.environment }).out);
+    assert.equal(plain.oldMapIsLink, false);
+    assert.equal(plain.state, 'unbuilt', 'status reads the old folder, and the run would go on to a first map that copies it');
+  } finally { cleanup(p); cleanup(real); }
+});
+
 test('a map made in unattended mode records agent "none", and its page names no agent', () => {
   const p = shopApp();
   try {
@@ -757,7 +779,7 @@ test('workflow.json handles every NEXT code refresh.mjs can print, and every sta
   assert.deepEqual(Object.keys(handlers).sort(), codes, 'a new NEXT code in refresh.mjs needs a handler in workflow.json (and a line in docs/unattended.md)');
   const status = fs.readFileSync(path.join(SKILL, 'scripts', 'status.mjs'), 'utf8');
   const states = [...new Set([...status.matchAll(/'(none|unbuilt|blueprint-started|blueprint|map|unknown)'/g)].map((m) => m[1]))].sort();
-  const covered = WORKFLOW.start.choose.flatMap((c) => c.when[0].value).sort();
+  const covered = [...new Set(WORKFLOW.start.choose.flatMap((c) => c.when.filter((w) => w.path === 'status.state').flatMap((w) => w.value)))].sort();
   assert.deepEqual(covered, states);
 });
 

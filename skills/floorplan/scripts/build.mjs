@@ -705,7 +705,7 @@ const oldName = defaultOut ? oldMapDir(root) : null;
 const oldLinked = !!oldName && oldMapIsLink(root, oldName);
 if (oldName) report.push(oldLinked
   ? `OLD MAP  ! ${oldName}/ is a link, so nothing in it was copied into ${MAP_DIR}/ (the copy never follows a link). Copy what you need from where it points by hand. Floorplan never deletes it.`
-  : `OLD MAP  ${oldName}/ is still here. Its files were copied into ${MAP_DIR}/ on the first build, keeping any file already there. Floorplan never deletes it: compare the two and delete it yourself when you no longer need it.`);
+  : `OLD MAP  ${oldName}/ is still here. Its files are copied into ${MAP_DIR}/ only on a build that finds no map there yet, keeping any file already there. Floorplan never deletes it: compare the two and delete it yourself when you no longer need it.`);
 report.push('');
 report.push(`✓ wrote ${path.relative(root, path.join(outDir, 'index.html'))} (${fmtNum(Math.round(html.length / 1024))} KB) and graph.json`);
 if (pct > 10) report.push(`  Unassigned is ${pct.toFixed(0)}%: add nodes or globs for the directories above (or "ignore" them) and rebuild.`);
