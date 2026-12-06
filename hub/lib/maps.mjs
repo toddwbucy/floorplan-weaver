@@ -82,7 +82,7 @@ export function configureMaps({ token, pageKey }) {
 const rootOf = (name, env) => readSettings(path.join(projectDir(name, env), 'hub.json')).root;
 /**
  * graphFile(root) -> the map's graph.json in the project's map folder (.floorplan_weaver/). An older map in a
- * floorplan/ folder is not read: the project shows the no-map page until its map is built again.
+ * floorplan/ folder is not read: the project shows the page with an empty map until its map is built again.
  * @param {string} root
  * @returns {string}
  */

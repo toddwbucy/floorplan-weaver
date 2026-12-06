@@ -18,9 +18,10 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/page-safety.mjs';
 import { MAP_DIR, oldMapDir } from '../skills/floorplan/scripts/lib/common.mjs';
+import { renderPage, emptyGraph } from '../skills/floorplan/scripts/lib/page.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
 import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setAssistant } from './lib/record.mjs';
-import { statusOf, STATUS_WORDS, today as dateIn } from './lib/plan.mjs';
+import { today as dateIn } from './lib/plan.mjs';
 import { loadMap } from './lib/maplookup.mjs';
 import { computeProject, pullRequests, prsByStep, stripRange, rangeProblem, addDays, STRIP_MAX_DAYS } from './lib/computed.mjs';
 import { fetchPrs, repoNames, stopGh, DEFAULT_LIMIT, MAX_LIMIT } from './lib/github.mjs';
@@ -96,50 +97,33 @@ configureMaps({ token, pageKey });
 // ---------- pages ----------
 /**
  * @param {string} html
- * @param {import('./types.js').FrontPageConfig} value
+ * @param {import('./types.js').FrontPageConfig | import('./types.js').HubPageConfig} value
  */
-const inject = (html, value) => html.replace('</head>', `<script>window.FLOORPLAN_HUB=${scriptJson(value)};</script></head>`);
+// (a function, so a $ in a value, such as a folder's name, is never read as a replacement pattern)
+const inject = (html, value) => html.replace('</head>', () => `<script>window.FLOORPLAN_HUB=${scriptJson(value)};</script></head>`);
 const frontPage = withPolicy(inject(fs.readFileSync(path.join(here, 'front.html'), 'utf8'), { base: '/hub/', token, pageKey }), 'local');
 
-/** @type {Record<string, string>} */
-const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-/** @param {unknown} s */
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ESCAPES[c]);
-const PAGE_STYLE = `body{margin:0;background:#0f0f0f;color:#ececec;font-family:"Atkinson Hyperlegible Next",system-ui,-apple-system,"Segoe UI",sans-serif;font-size:17px;line-height:1.5}
-main{padding:24px;max-width:760px}h1{font-size:24px;margin:0 0 4px}h2{font-size:19px;margin:24px 0 8px}a{color:#8ab4ff}
-.dim{color:#a8a8a8}.goal{background:#191919;border:1px solid #2a2a2a;border-radius:8px;padding:12px 16px;margin:8px 0}ul{margin:4px 0 0;padding-left:20px}`;
-
-// A project without a map yet: its plan as plain text, and no script at all.
+// A project without a map yet gets the map page itself, made from an empty map by this clone, so its goals,
+// approvals, strip, documents and Claude Code column are the full page's. Made once per project and folder at
+// each start; the settings go in and the policy is added for each request, as the map's own server does.
+/** @type {Map<string, { root: string, html: string }>} */
+const emptyPages = new Map();
 /**
  * @param {string} name
- * @returns {Promise<string>}
+ * @param {unknown} rootIn
+ * @returns {string}
  */
-async function noMapPage(name) {
-  /** @type {Record<string, string>} */
-  const words = STATUS_WORDS;
-  let body;
-  try {
-    const { settings, plan, problems } = await readRecord(name, env);
-    const goals = plan.goals.map((g) => {
-      const steps = plan.steps.filter((s) => s.goal === g.id)
-        .map((s) => `<li>${esc(s.title || s.id)}: ${esc(words[statusOf(s).status] || statusOf(s).status)}</li>`).join('');
-      return `<div class="goal"><strong>${esc(g.title || g.id)}</strong>${steps ? `<ul>${steps}</ul>` : '<p class="dim">No steps yet.</p>'}</div>`;
-    }).join('');
-    // a map an older Floorplan wrote (floorplan/ or show-code/) is not shown: the hub reads only MAP_DIR
-    const old = typeof settings.root === 'string' ? oldMapDir(settings.root) : null;
-    const how = old
-      ? `This project has no map yet in ${MAP_DIR}/. It has an older map in its ${old}/ folder, which the hub does not show. Build the map again: open a terminal in the project's folder and ask an agent session there, such as Claude Code, for a Floorplan map, built with the scripts in the hub's own clone. The old folder's descriptions carry over on that build, and the old folder is left as it is. This page shows the map once it is written.`
-      : 'This project has no map yet. To make one, open a terminal in the project\'s folder and ask an agent session there, such as Claude Code, for a Floorplan map, or for a blueprint if the folder is still empty. Build it with the scripts in the hub\'s own clone, so the map carries the hub\'s columns. This page shows the map once it is written.';
-    body = `<p class="dim">${esc(settings.root)}</p>
-<p>${esc(how)}</p>
-${problems.length ? `<p>${problems.map(esc).join('<br>')}</p>` : ''}
-<h2>The plan</h2>${goals || '<p class="dim">No goals yet.</p>'}`;
-  } catch (e) {
-    body = `<p>This project has no map yet, and its record could not be read: ${esc(messageOf(e))}</p>`;
+function emptyPage(name, rootIn) {
+  const root = typeof rootIn === 'string' ? rootIn : '';
+  let have = emptyPages.get(name);
+  if (!have || have.root !== root) {
+    have = { root, html: renderPage(emptyGraph(name, root), { title: `${name}: no map yet` }) };
+    emptyPages.set(name, have);
   }
-  const html = `<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(name)}: no map yet</title>\n<style>${PAGE_STYLE}</style>\n</head>\n<body><main><p><a href="/">All projects</a></p><h1>${esc(name)}</h1>${body}</main></body>\n</html>\n`;
-  return withPolicy(html, 'local');
+  // a map an older Floorplan wrote (floorplan/ or show-code/) is not shown: the hub reads only MAP_DIR
+  /** @type {import('./types.js').HubPageConfig} */
+  const settings = { base: '/hub/', token, project: name, pageKey, mapBase: `/p/${name}/`, empty: true, root, oldMap: root ? oldMapDir(root) : null };
+  return withPolicy(inject(have.html, settings), 'hub');
 }
 
 // ---------- projects ----------
@@ -356,9 +340,11 @@ function refreshAll() {
  * @param {string} name
  * @returns {Promise<Payload>}
  */
-const payloadFor = (name) => {
+const payloadFor = async (name) => {
   const settings = settingsOf(name);
-  return computeProject(name, { map: mapFor(settings.root), prs: prsOf(name), documents: listDocuments(name, settings) }, env);
+  const computed = await computeProject(name, { map: mapFor(settings.root), prs: prsOf(name), documents: listDocuments(name, settings) }, env);
+  // whether the map is there: the empty page reloads into the map page once it is
+  return { ...computed, map: hasMap(settings.root) };
 };
 
 // ---------- documents: the project's reports (in its state folder) and its own docs (<root>/docs/**/*.md) ----------
@@ -510,8 +496,10 @@ function armDir(s, name) {
   s.reports = fs.existsSync(reports) ? watch(reports, () => changed(s, name)) : null;
 }
 
-// graph.json itself, or (while it does not exist) the nearest folder it will appear in. The build may replace
-// the file, which ends a watch on it, so the watch is set again after every change.
+// The map folder, for graph.json and index.html (a map is there once both are: the page is written last), or
+// (while the folder does not exist) the project's folder, for the map folder's making. The build may replace
+// the files, so the watch is set again after every change.
+const MAP_FILES = ['graph.json', 'index.html'];
 /**
  * @param {Stream} s
  * @param {string} name
@@ -523,12 +511,12 @@ function armGraph(s, name) {
   let root;
   try { root = settingsOf(name).root; } catch { return; }
   if (typeof root !== 'string') return;
-  const file = graphFile(root);
-  /** @type {Array<[string, string | null]>} */
-  const chain = [[file, null], [path.dirname(file), 'graph.json'], [root, MAP_DIR]];
-  for (const [target, child] of chain) {
+  const dir = path.dirname(graphFile(root));
+  /** @type {Array<[string, string[]]>} */
+  const chain = [[dir, MAP_FILES], [root, [MAP_DIR]]];
+  for (const [target, children] of chain) {
     if (!fs.existsSync(target)) continue;
-    s.graph = watch(target, (_ev, f) => { if (!child || !f || String(f) === child) changed(s, name); });
+    s.graph = watch(target, (_ev, f) => { if (!f || children.includes(String(f))) changed(s, name); });
     if (s.graph) return;
   }
 }
@@ -916,7 +904,7 @@ async function handle(req, res) {
     let root;
     try { root = settingsOf(name).root; } catch (e) { return text(res, 500, messageOf(e)); }
     if (hasMap(root)) return forward(req, res, name, pm[2], env);
-    if (pm[2] === '/' || pm[2] === '/index.html') return page(res, await noMapPage(name));
+    if (pm[2] === '/' || pm[2] === '/index.html') return page(res, emptyPage(name, root));
     return text(res, 404, 'This project has no map yet.');
   }
 

@@ -359,6 +359,8 @@ export interface Payload {
   documents: DocListed[];
   /** Each map reference the plan and its drafts name, as the map's card id, or null when nothing on the map has it. */
   mapIds: Record<string, string | null>;
+  /** Whether the project has a map (graph.json and index.html in its map folder); the empty page reloads once it does. */
+  map: boolean;
 }
 
 // ---------- documents: the project's reports and its own Markdown docs ----------
@@ -600,7 +602,15 @@ export interface MapLookup {
 // ---------- the page: window.FLOORPLAN_HUB, window.Floorplan and window.FloorplanHub ----------
 
 /** What the hub writes into a map page it serves (and the map's server reads from FLOORPLAN_HUB). */
-export interface HubPageConfig { base: string; token: string; project: string; pageKey: string; mapBase: string }
+export interface HubPageConfig {
+  base: string; token: string; project: string; pageKey: string; mapBase: string;
+  /** Set on the page of a project with no map yet: the map page made from an empty map. */
+  empty?: true;
+  /** The project's folder, on the empty page. */
+  root?: string;
+  /** On the empty page, the folder of an older map the hub does not show (floorplan or show-code), or null. */
+  oldMap?: string | null;
+}
 /** What the hub writes into its front page. */
 export interface FrontPageConfig { base: string; token: string; pageKey: string }
 

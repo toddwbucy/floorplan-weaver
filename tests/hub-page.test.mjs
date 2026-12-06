@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { shopApp, scanAndBuild, readGraph, cleanup, REPO, importFile } from './helpers.mjs';
-import { loadUi } from './hub-helpers.mjs';
+import { loadUi, element } from './hub-helpers.mjs';
 
 const hubLib = (name) => importFile(path.join(REPO, 'hub', 'lib', name));
 const { computeProject } = await hubLib('computed.mjs');
@@ -361,4 +361,81 @@ test('the map cards are marked from the payload', async () => {
   const { marks } = await page();
   assert.ok(marks.length > 0);
   assert.deepEqual(plain(marks.at(-1)[ordersId]), ['hub-blocked']);
+});
+
+// ---------- a project with no map yet: the same page, with an empty map ----------
+const ROOT_SHOWN = '/home/someone/Projects/shop';
+/** The page with only the hub's link (ui/70-hub.js), the stage and the map's name to draw beside. */
+function emptyPage(hubExtra, data = { ...plain(payload), map: false }) {
+  const stage = element('div');
+  const name = element('span');
+  const beside = [];
+  name.after = (...x) => { beside.push(...x); };
+  const win = loadUi(['70-hub.js'], {
+    hub: { ...HUB, ...hubExtra }, elements: { stage, 'proj-name': name },
+    fetch: () => ({ ok: true, status: 200, json: async () => data }),
+  });
+  return { win, stage, beside };
+}
+
+test('the empty page: the map area shows the folder, says to turn on Claude Code, and gives the way by hand', async () => {
+  const { win, stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: null });
+  await tick();
+  const text = textOf(stage);
+  assert.ok(text.includes(ROOT_SHOWN), 'the project\'s folder');
+  assert.match(text, /no map yet/i);
+  assert.match(text, /turn on Claude Code in its column/i);
+  assert.match(text, /draw the map/i);
+  assert.match(text, /skills\/floorplan\/scripts\/scan\.mjs/);
+  assert.match(text, /architecture\.json/);
+  assert.match(text, /skills\/floorplan\/scripts\/build\.mjs/);
+  assert.doesNotMatch(text, /older map/);
+  assert.deepEqual(all(stage).filter((x) => x.innerHTML).map((x) => x.tagName), [], 'nothing goes in as HTML');
+  assert.equal(win.__reloads, 0);
+});
+
+test('the empty page with an old map says to build it again, and that the old descriptions carry over', async () => {
+  const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: 'floorplan' });
+  await tick();
+  const text = textOf(stage);
+  assert.match(text, /older map in its floorplan\/ folder/);
+  assert.match(text, /build the map again/i);
+  assert.match(text, /descriptions carry over/);
+  assert.match(text, /old folder is left as it is/);
+});
+
+test('the empty page reloads once a plan says the map is there, and only then', async () => {
+  const { win } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: null });
+  await tick();
+  win.__events[0].emit('plan', { ...plain(payload), map: false });
+  await tick();
+  assert.equal(win.__reloads, 0);
+  win.__events[0].emit('plan', { ...plain(payload), map: true });
+  await tick();
+  assert.equal(win.__reloads, 1);
+  // the full page never reloads for the flag, and draws nothing in the map area
+  const full = emptyPage({}, { ...plain(payload), map: true });
+  await tick();
+  full.win.__events[0].emit('plan', { ...plain(payload), map: true });
+  await tick();
+  assert.equal(full.win.__reloads, 0);
+  assert.deepEqual(full.stage.children, []);
+});
+
+test('every hub page has an All projects link to the front page, beside the map\'s name', async () => {
+  for (const extra of [{}, { empty: true, root: ROOT_SHOWN, oldMap: null }]) {
+    const { beside } = emptyPage(extra);
+    await tick();
+    const link = beside.find((x) => x.tagName === 'A');
+    assert.ok(link, 'a link beside the name');
+    assert.equal(link.textContent, 'All projects');
+    assert.equal(link.getAttribute('href'), '/');
+    assert.ok(link.classList.contains('btn'), 'styled like the bar\'s other controls');
+  }
+  // opened without the hub, the map has no such link
+  const name = element('span');
+  const beside = [];
+  name.after = (...x) => { beside.push(...x); };
+  loadUi(['70-hub.js'], { elements: { 'proj-name': name } });
+  assert.deepEqual(beside, []);
 });

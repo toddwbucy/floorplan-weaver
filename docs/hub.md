@@ -40,9 +40,9 @@ On the hub's front page choose **New project**. You pick a folder from the proje
 
 If the project has a map (`.floorplan_weaver/graph.json` in the project's folder, made as [Getting started](getting-started.md) describes), the hub shows it in the middle of the page. Build the map with this clone's scripts (`node /path/to/clone/skills/floorplan/scripts/build.mjs /path/to/project`) at least once: a map built by an older Floorplan opens without the hub's goals, approvals and session column. The hub never writes in your project's repository; the map's `.floorplan_weaver/` folder is written only by Floorplan's own scripts, which keep it out of git. The project's Claude Code session is told where the map is and to look things up in it with `node .floorplan_weaver/query.mjs`.
 
-A project without a map shows its plan as plain text, and the page says how to make the map. The hub does not draw maps itself: open a terminal in the project's folder and ask an agent session there, such as Claude Code, for a Floorplan map. For an empty folder, ask it for a blueprint, which it plans from what you tell it. The map appears on the project's page once it is written, and the session column, with **Enable Claude Code**, comes with it.
+A project without a map gets the whole page, with an empty map: the goals, approvals, strip, documents and Claude Code column all work, and the map area shows the project's folder and how to make the map. The simplest way is to turn on Claude Code in its column and ask it to draw the map; its session uses this clone's own Floorplan scripts. Claude Code stays optional: to build the map by hand, run `node skills/floorplan/scripts/scan.mjs /path/to/project` from this clone, write `architecture.json` in the project's `.floorplan_weaver/` folder as the skill describes, then run `node skills/floorplan/scripts/build.mjs /path/to/project`. You can also open a terminal in the project's folder and ask an agent session there, such as Claude Code, for a Floorplan map. For an empty folder, ask it for a blueprint, which it plans from what you tell it. Once the map is written, the page turns into the map page by itself. Until then, any other address under the project's page answers that the project has no map yet.
 
-The hub reads a map only from `.floorplan_weaver/`. A project whose map is only in an old `floorplan/` folder, from before maps moved, gets the page without a map, which says to build the map again. On that build the old folder's descriptions and the rest of its own files carry over, and the old folder is left as it is.
+The hub reads a map only from `.floorplan_weaver/`. A project whose map is only in an old `floorplan/` folder, from before maps moved, gets the page with an empty map, which says to build the map again. On that build the old folder's descriptions and the rest of its own files carry over, and the old folder is left as it is.
 
 ## What the page shows
 
@@ -51,6 +51,7 @@ The hub reads a map only from `.floorplan_weaver/`. A project whose map is only 
 - **Approvals**: what waits for you, with Approve (and an optional note), Review on map and Decline. Each ruling records who decided it ("Decided by" the person named in `hub.json`) and when. Rulings are never edited or removed.
 - **The strip** under the map: pull requests as bars by day, and rulings and reports as dots. Buttons choose 1 week, 2 weeks (the default) or 4 weeks ending today, and Custom takes a From day and a To day. A range is 1 to 182 days and ends today at the latest. The choice is remembered for each project. When a range goes back further than the hub has read, it reads GitHub once more, read-only.
 - **Details** for what you select, and **Document**.
+- **All projects**, at the left of the top bar, goes back to the hub's front page.
 
 ### The Document column
 

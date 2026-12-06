@@ -15,6 +15,7 @@ import { withHub, loadUi, fakePrograms, POSIX_ONLY } from './hub-helpers.mjs';
 const { askQuestion } = await importFile(path.join(REPO, 'hub', 'lib', 'record.mjs'));
 const maps = await importFile(path.join(REPO, 'hub', 'lib', 'maps.mjs'));
 const stateLib = await importFile(path.join(REPO, 'hub', 'lib', 'state.mjs'));
+const { scriptHash } = await importFile(path.join(REPO, 'skills', 'floorplan', 'assets', 'page-safety.mjs'));
 
 let root, empty;
 before(() => {
@@ -147,18 +148,88 @@ test('a project\'s map is served through the hub, with FLOORPLAN_HUB and the pag
   }, { projects: projects() });
 });
 
-test('a project with no map gets a page that says so; unknown projects are not found', async () => {
+/** The settings the hub injected into a page (window.FLOORPLAN_HUB), and the injected script's text. */
+function hubSettings(html) {
+  const m = /<script>(window\.FLOORPLAN_HUB=(.*?);)<\/script>/.exec(html);
+  assert.ok(m, 'the page carries the hub settings');
+  return { settings: JSON.parse(m[2]), script: m[1] };
+}
+
+test('a project with no map gets the whole page with an empty map; unknown projects are not found', async () => {
   await withHub(async (hub) => {
     const r = await fetch(hub.url + '/p/blank/');
     assert.equal(r.status, 200);
     const html = await r.text();
-    assert.match(html, /no map yet/i);
-    // it says how to begin: an agent session in the folder makes the map (a blueprint for an empty folder)
-    assert.match(html, /ask an agent session there, such as Claude Code, for a Floorplan map, or for a blueprint if the folder is still empty/);
-    assert.doesNotMatch(html, /<button|<form|<script/i, 'no controls on that page');
+    assert.ok(html.includes('/* ui/70-hub.js */'), 'the hub panels\' scripts are there');
+    assert.ok(html.includes('/* ui/77-hub-chat.js */'), 'and the Claude Code column');
+    const { settings, script } = hubSettings(html);
+    assert.equal(settings.empty, true);
+    assert.equal(settings.root, empty);
+    assert.equal(settings.oldMap, null);
+    assert.equal(settings.project, 'blank');
+    assert.equal(settings.mapBase, '/p/blank/');
+    assert.equal(settings.token, hub.token);
+    // the policy hashes the injected script, computed after the injection
+    const policy = /<meta http-equiv="Content-Security-Policy" data-floorplan-policy="hub" content="([^"]*)">/.exec(html);
+    assert.ok(policy, 'the page has the hub policy');
+    assert.ok(policy[1].includes(scriptHash(script)), 'the policy covers the injected settings');
+    assert.doesNotMatch(html, /<h2>The plan<\/h2>/, 'not the old plain page');
+    // anything else under the project is not there yet
+    const other = await fetch(hub.url + '/p/blank/graph.json');
+    assert.equal(other.status, 404);
+    assert.equal(await other.text(), 'This project has no map yet.');
+    assert.equal((await fetch(hub.url + '/p/blank/index.html')).status, 200);
     assert.equal((await fetch(hub.url + '/p/nobody/')).status, 404);
     assert.equal((await fetch(hub.url + '/p/..%2f..%2fetc/')).status, 404);
     assert.equal((await hub.get('/hub/api/projects/nobody')).status, 404);
+  }, { projects: projects() });
+});
+
+test('the payload says whether the project has a map', async () => {
+  const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-fresh-'));
+  try {
+    await withHub(async (hub) => {
+      assert.equal((await (await hub.get('/hub/api/projects/shop')).json()).map, true);
+      assert.equal((await (await hub.get('/hub/api/projects/fresh')).json()).map, false);
+      fs.mkdirSync(mapPath(fresh), { recursive: true });
+      fs.writeFileSync(mapPath(fresh, 'graph.json'), JSON.stringify({ nodes: [], files: [] }));
+      assert.equal((await (await hub.get('/hub/api/projects/fresh')).json()).map, false, 'graph.json alone is not a map');
+      fs.writeFileSync(mapPath(fresh, 'index.html'), '<!doctype html><title>map</title>');
+      assert.equal((await (await hub.get('/hub/api/projects/fresh')).json()).map, true);
+    }, { projects: [...projects(), { name: 'fresh', root: fresh }] });
+  } finally { cleanup(fresh); }
+});
+
+test('with the stream open, the plan says the map is there only after index.html is written too', async () => {
+  const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-fresh-'));
+  try {
+    await withHub(async (hub) => {
+      const events = openEvents(`${hub.url}/hub/api/projects/fresh/events?token=${hub.token}`);
+      try {
+        assert.equal((await events.first(3000)).map, false);
+        fs.mkdirSync(mapPath(fresh), { recursive: true });
+        fs.writeFileSync(mapPath(fresh, 'graph.json'), JSON.stringify({ nodes: [], files: [] }));
+        // no plan with the map in the 300 ms before the page is written
+        await assert.rejects(events.next((e, d) => e === 'plan' && d.map === true, 300), /no matching event/);
+        const got = events.next((e, d) => e === 'plan' && d.map === true, 5000);
+        fs.writeFileSync(mapPath(fresh, 'index.html'), '<!doctype html><title>map</title>');
+        assert.equal((await got).map, true);
+      } finally { events.close(); }
+    }, { projects: [...projects(), { name: 'fresh', root: fresh }] });
+  } finally { cleanup(fresh); }
+});
+
+test('the empty page still loads when the project\'s record cannot be read, and the page gets the problem', async () => {
+  await withHub(async (hub) => {
+    fs.writeFileSync(path.join(hub.stateDir, 'projects', 'blank', 'plan.json'), '{ this is not json');
+    const r = await fetch(hub.url + '/p/blank/');
+    assert.equal(r.status, 200);
+    assert.equal(hubSettings(await r.text()).settings.empty, true);
+    // the page draws what the payload says: its problems show over the map
+    const payload = await (await hub.get('/hub/api/projects/blank')).json();
+    assert.equal(payload.map, false);
+    assert.ok(payload.problems.length > 0, 'the problem is in the payload');
+    assert.match(payload.problems.join(' '), /plan\.json/);
   }, { projects: projects() });
 });
 
@@ -181,7 +252,7 @@ test('the map the hub serves is the one in .floorplan_weaver/', async () => {
   } finally { fs.writeFileSync(file, before); }
 });
 
-test('a project whose map is only in an old floorplan/ folder gets the no-map page, saying to build it again', async () => {
+test('a project whose map is only in an old floorplan/ folder gets the empty page, which knows of the old map', async () => {
   const old = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-oldmap-'));
   try {
     fs.mkdirSync(path.join(old, 'floorplan', 'descriptions'), { recursive: true });
@@ -195,22 +266,19 @@ test('a project whose map is only in an old floorplan/ folder gets the no-map pa
       const r = await fetch(hub.url + '/p/legacy/');
       assert.equal(r.status, 200);
       const html = await r.text();
-      assert.match(html, /no map yet/i);
       assert.doesNotMatch(html, /the original page/, 'the old page is not served');
-      assert.match(html, /an older map in its floorplan\/ folder/);
-      assert.match(html, /build the map again/i);
-      assert.match(html, /descriptions[^<]*carry over/);
-      assert.match(html, /\.floorplan_weaver\//);
+      const { settings } = hubSettings(html);
+      assert.equal(settings.empty, true);
+      assert.equal(settings.oldMap, 'floorplan');
       assert.equal((await fetch(hub.url + '/p/legacy/index.html')).status, 200);
       assert.equal((await fetch(hub.url + '/p/legacy/graph.json')).status, 404, 'nothing from the old folder is served');
-      // a project with no map at all does not get those words
-      const blank = await (await fetch(hub.url + '/p/blank/')).text();
-      assert.doesNotMatch(blank, /older map/);
+      // a project with no map at all has no old map
+      assert.equal(hubSettings(await (await fetch(hub.url + '/p/blank/')).text()).settings.oldMap, null);
     }, { projects: [...projects(), { name: 'legacy', root: old }] });
   } finally { cleanup(old); }
 });
 
-test('a project with graph.json but no page yet gets the no-map page, not a map server that cannot start', async () => {
+test('a project with graph.json but no page yet gets the empty page, not a map server that cannot start', async () => {
   const half = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-halfmap-'));
   try {
     // an old map's graph.json, copied in before the first build wrote index.html
@@ -223,7 +291,7 @@ test('a project with graph.json but no page yet gets the no-map page, not a map 
       const r = await fetch(hub.url + '/p/half/');
       assert.equal(r.status, 200);
       const html = await r.text();
-      assert.match(html, /no map yet/i);
+      assert.equal(hubSettings(html).settings.empty, true);
       assert.doesNotMatch(html, /could not be started/);
     }, { projects: [...projects(), { name: 'half', root: half }] });
   } finally { cleanup(half); }

@@ -75,6 +75,15 @@ test('the New project form and the guide say a blueprint is planned by an agent 
   assert.match(DOC, /ask an agent session there, such as Claude Code, for a Floorplan map\. For an empty folder, ask it for a blueprint/);
 });
 
+test('the guide and the New project form say a project with no map gets the whole page, where Claude Code can draw the map', () => {
+  assert.match(DOC, /whole page, with an empty map/);
+  assert.match(DOC, /turn on Claude Code in its column and ask it to draw the map/i);
+  assert.doesNotMatch(DOC, /shows its plan as plain text/, 'the old plain page is gone');
+  const front = read('hub', 'front.html');
+  assert.doesNotMatch(front, /which is there once the project has a map/);
+  assert.match(front, /ask it to draw the map/);
+});
+
 // A bare floorplan/ folder: not skills/floorplan/ or another path that ends in it, and not a schema id such as
 // floorplan/build-result@1.
 const OLD_FOLDER = /(?<![\w/.-])floorplan\/(?![\w-]+@\d)/;
