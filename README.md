@@ -50,7 +50,7 @@ To run it every day as a systemd user service, see [the hub guide](docs/hub.md#e
 ## What differs from Floorplan
 
 - **The hub**, above. It runs from a clone and is not part of the installed plugin.
-- **Maps go into `.floorplan_weaver/`** in place of `floorplan/`. The folder keeps itself out of git. Floorplan never copies, moves or deletes an old `floorplan/` map: it says one may be there, and to keep its descriptions you copy its `architecture.json` and `descriptions/` into `.floorplan_weaver/` yourself before the first build. The scan leaves such a folder off the map. See [What it adds to your project](#what-it-adds-to-your-project).
+- **Maps go into `.floorplan_weaver/`** in place of `floorplan/`. The folder keeps itself out of git. Floorplan never copies, moves or deletes an old `floorplan/` map: it says one may be there, and to keep its descriptions you copy its `architecture.json` and `descriptions/` into `.floorplan_weaver/` yourself before the first build (or after it, then build again). The scan leaves such a folder off the map. See [What it adds to your project](#what-it-adds-to-your-project).
 - **To use this fork's skill outside the hub**, install the plugin from your clone instead of the upstream marketplace, as [Install](#install) shows. The hub's own Claude Code sessions already use the clone's skill, so the hub does not need this.
 
 Everything below is Floorplan's own guide to the map, kept from upstream with the map folder updated.
@@ -315,7 +315,7 @@ A first map takes a few minutes for a small app and longer for a big one, becaus
 <details>
 <summary><b>Will it change or commit my files?</b></summary>
 
-It only writes its own `.floorplan_weaver/` folder (and, in Claude Code if you say yes, a section in `CLAUDE.local.md`), and neither is committed unless git already tracked it, which the build warns about. In a git repository it also lists them in your clone's private ignore list, `.git/info/exclude`, which is never committed (not in unattended runs, nor when that file is a link or can't be written). It never changes your code or your `.gitignore`. It changes your `CLAUDE.md` only to take out a Floorplan section an older version put there; that section moves to `CLAUDE.local.md` unless you turned it off there.
+It only writes its own `.floorplan_weaver/` folder (and, in Claude Code if you say yes, a section in `CLAUDE.local.md`), and neither is committed unless git already tracked it, which the build warns about. In a git repository it also lists them in your clone's private ignore list, `.git/info/exclude`, which is never committed (not in unattended runs, nor when that file is a link or can't be written). If git tracks a `.gitignore` of your own in `.floorplan_weaver/` that does not ignore the map and that line can't be added, new map files can be committed: check the build's `GIT` line and add an ignore rule yourself. It never changes your code or your `.gitignore`. It changes your `CLAUDE.md` only to take out a Floorplan section an older version put there; that section moves to `CLAUDE.local.md` unless you turned it off there.
 </details>
 
 <details>
