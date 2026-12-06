@@ -296,6 +296,7 @@ test('a project whose map is only in an old floorplan/ folder gets the empty pag
       assert.equal(settings.empty, true);
       assert.equal(settings.oldMap, 'floorplan');
       assert.equal(settings.oldMapIsLink, false);
+      assert.equal(settings.mapFolderExists, false, 'no .floorplan_weaver/ yet: the next run copies');
       assert.match(settings.oldMapLine, /^floorplan\/ is still here\. Floorplan copies an old map's files only when it first makes \.floorplan_weaver\//);
       assert.equal((await fetch(hub.url + '/p/legacy/index.html')).status, 200);
       assert.equal((await fetch(hub.url + '/p/legacy/graph.json')).status, 404, 'nothing from the old folder is served');
@@ -305,7 +306,7 @@ test('a project whose map is only in an old floorplan/ folder gets the empty pag
   } finally { cleanup(old); }
 });
 
-test('the empty page knows a linked old folder is never copied, and that a .cache/ in .floorplan_weaver/ blocked the copy', { skip: process.platform === 'win32' && 'links need extra rights on Windows' }, async () => {
+test('the empty page knows a linked old folder is never copied, and that .floorplan_weaver/ already exists', { skip: process.platform === 'win32' && 'links need extra rights on Windows' }, async () => {
   const linked = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-oldlink-'));
   const real = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-oldreal-'));
   const blocked = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-oldblocked-'));
@@ -320,7 +321,7 @@ test('the empty page knows a linked old folder is never copied, and that a .cach
       assert.deepEqual([link.oldMap, link.oldMapIsLink], ['floorplan', true]);
       assert.match(link.oldMapLine, /^floorplan\/ is a link, so nothing in it was copied into \.floorplan_weaver\//);
       const block = hubSettings(await (await fetch(hub.url + '/p/blocked/')).text()).settings;
-      assert.deepEqual([block.oldMap, block.oldMapIsLink], ['floorplan', false]);
+      assert.deepEqual([block.oldMap, block.oldMapIsLink, block.mapFolderExists], ['floorplan', false, true]);
       assert.match(block.oldMapLine, /^floorplan\/ is still here\. Floorplan copies an old map's files only when it first makes \.floorplan_weaver\//);
     }, { projects: [...projects(), { name: 'linked', root: linked }, { name: 'blocked', root: blocked }] });
   } finally { cleanup(linked); cleanup(real); cleanup(blocked); }
