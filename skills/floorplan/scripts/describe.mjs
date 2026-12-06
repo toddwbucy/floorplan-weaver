@@ -31,7 +31,9 @@ const wsDir = path.join(outDir, '.cache', 'worksheets');
 const descDir = path.join(outDir, 'descriptions');
 makeMapFolder(outDir, wsDir);
 makeMapFolder(outDir, descDir);
-for (const f of fs.readdirSync(wsDir)) fs.unlinkSync(path.join(wsDir, f));
+// old worksheets go; another describe run at the same moment may remove one first (force), and its half-written
+// *.tmp files are left for it to rename
+for (const f of fs.readdirSync(wsDir)) if (!f.endsWith('.tmp')) fs.rmSync(path.join(wsDir, f), { force: true });
 
 const nodes = new Map(g.nodes.map((n) => [n.id, n]));
 const fileByPath = new Map(g.files.map((f) => [f.p, f]));

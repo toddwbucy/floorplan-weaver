@@ -88,9 +88,9 @@ const rootOf = (name, env) => readSettings(path.join(projectDir(name, env), 'hub
  */
 export const graphFile = (root) => path.join(root, MAP_DIR, 'graph.json');
 /**
- * hasMap(root): whether the project's map has been drawn: its graph.json and its page. A graph.json someone
- * copied in from an old map comes before the first build writes index.html, and the map's server cannot start
- * without the page.
+ * hasMap(root): whether the project's map has been drawn: its graph.json and its page. Only the page the build
+ * writes counts: the old-map line says to copy an old map's architecture.json and descriptions/, never its page,
+ * and a graph.json alone (from a build that stopped, or copied by hand) is not a map the server can show.
  * @param {unknown} root
  * @returns {boolean}
  */

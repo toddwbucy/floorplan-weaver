@@ -42,7 +42,7 @@ If the project has a map (`.floorplan_weaver/graph.json` and `.floorplan_weaver/
 
 A project without a map shows its plan as plain text, and the page says how to make the map. The hub does not draw maps itself: open a terminal in the project's folder and ask an agent session there, such as Claude Code, for a Floorplan map. For an empty folder, ask it for a blueprint, which it plans from what you tell it. The map appears on the project's page once it is written, and the session column, with **Enable Claude Code**, comes with it.
 
-The hub reads a map only from `.floorplan_weaver/`. A project whose map is only in an old `floorplan/` folder, from before maps moved, gets the page without a map, which says to build the map again. Floorplan never copies, moves or deletes the old folder. The page gives the build's own `OLD MAP` line: "An older Floorplan map may be in floorplan/. Floorplan Weaver does not copy it. To keep its descriptions, copy its files into .floorplan_weaver/ yourself before the first build."
+The hub reads a map only from `.floorplan_weaver/`. A project whose map is only in an old `floorplan/` folder, from before maps moved, gets the page without a map, which says to build the map again. Floorplan never copies, moves or deletes the old folder. The page gives the build's own `OLD MAP` line, in its first form, since there is no map yet: "An older Floorplan map may be in floorplan/. Floorplan Weaver does not copy it. To keep its descriptions, copy its architecture.json and descriptions/ (and custom-flows.json, if it has one) into .floorplan_weaver/ yourself before the first build."
 
 ## What the page shows
 

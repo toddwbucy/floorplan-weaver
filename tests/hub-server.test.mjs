@@ -197,7 +197,7 @@ test('a project whose map is only in an old floorplan/ folder gets the no-map pa
       const html = await r.text();
       assert.match(html, /no map yet/i);
       assert.doesNotMatch(html, /the original page/, 'the old page is not served');
-      assert.match(html, /An older Floorplan map may be in floorplan\/\. Floorplan Weaver does not copy it\. To keep its descriptions, copy its files into \.floorplan_weaver\/ yourself before the first build\./);
+      assert.match(html, /An older Floorplan map may be in floorplan\/\. Floorplan Weaver does not copy it\. To keep its descriptions, copy its architecture\.json and descriptions\/ \(and custom-flows\.json, if it has one\) into \.floorplan_weaver\/ yourself before the first build\./);
       assert.match(html, /Then build the map/);
       assert.match(html, /\.floorplan_weaver\//);
       assert.equal((await fetch(hub.url + '/p/legacy/index.html')).status, 200);
@@ -226,7 +226,7 @@ test('the no-map page gives the same line for a linked old folder, and never say
 test('a project with graph.json but no page yet gets the no-map page, not a map server that cannot start', async () => {
   const half = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-halfmap-'));
   try {
-    // a graph.json someone copied in from an old map before the first build wrote index.html
+    // a graph.json alone (copied by hand, or from a build that stopped) before the first build wrote index.html
     fs.mkdirSync(mapPath(half), { recursive: true });
     fs.writeFileSync(mapPath(half, 'graph.json'), JSON.stringify({ nodes: [{ id: 'm' }], files: [] }));
     assert.equal(maps.hasMap(half), false);

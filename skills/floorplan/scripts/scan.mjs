@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { discover, listGitFiles, explainGitError, gitInfo, classify, themeRoots, toPosix, parseArgs, fmtNum, HARD_IGNORE_DIRS, MAP_DIR, OLD_MAP_DIRS, isMapDir, isOldMapDir, mapDirOrStop, writeMapFile, keepOutOfGit, unattendedMode, printJson, skippedConfigs, MAX_CONFIG_BYTES, readJsonFile, notMapped } from './lib/common.mjs';
+import { discover, listGitFiles, explainGitError, gitInfo, classify, themeRoots, toPosix, parseArgs, fmtNum, HARD_IGNORE_DIRS, MAP_DIR, OLD_MAP_DIRS, isMapDir, isOldMapDir, mapDirOrStop, writeMapFile, keepOutOfGit, gitignoreTracked, excludeMapDir, ignoresItself, oldMapLine, unattendedMode, printJson, skippedConfigs, MAX_CONFIG_BYTES, readJsonFile, notMapped } from './lib/common.mjs';
 import { extract, callableCallsVia, phpPages } from './lib/extract.mjs';
 import { findIssues } from './lib/health.mjs';
 import { findScreens } from './lib/screens.mjs';
@@ -41,13 +41,19 @@ const fileList = []; // { path, repo }
 const seen = new Set();
 // map folders (ours, or an old floorplan/ or show-code/ one) are output, not code
 const mapDirs = new Map();
+/** Folders left out because they may be an older Floorplan map (by name only): named in skipped and the summary. */
+const oldMaps = [];
 const inMap = (p) => {
   const segs = p.split('/');
   for (let i = 0; i < segs.length - 1; i++) {
     if (segs[i] !== MAP_DIR && !OLD_MAP_DIRS.includes(segs[i])) continue;
     const d = segs.slice(0, i + 1).join('/');
     // an older map's floorplan/ or show-code/, known by name only (isOldMapDir): its old page and helpers are not code
-    if (!mapDirs.has(d)) mapDirs.set(d, segs[i] === MAP_DIR ? isMapDir(path.join(root, d)) : isOldMapDir(path.join(root, d)));
+    if (!mapDirs.has(d)) {
+      const old = segs[i] !== MAP_DIR && isOldMapDir(path.join(root, d));
+      mapDirs.set(d, segs[i] === MAP_DIR ? isMapDir(path.join(root, d)) : old);
+      if (old) oldMaps.push(d);
+    }
     if (mapDirs.get(d)) return true;
   }
   return false;
@@ -204,6 +210,9 @@ for (const f of files) for (const h of f.hosts || []) hosts.push({ from: f.path,
 
 // ---------- 5. write scan.json ----------
 // config files too big to be real ones (a tsconfig.json padded to megabytes) are noted, not read
+// an older map's page and helper scripts are not code; a project's own folder that matches comes back once the
+// old map folder is renamed
+for (const d of oldMaps) found.skipped.push({ path: d, reason: 'may be an older Floorplan map' });
 for (const c of skippedConfigs) found.skipped.push({ path: toPosix(path.relative(root, c.path)), reason: `config file over ${MAX_CONFIG_BYTES / 1024 / 1024} MB, not read (${Math.round(c.bytes / 1024)} KB)` });
 const scan = {
   version: 1,
@@ -231,7 +240,10 @@ const scan = {
 };
 // never through a link: one standing where the file goes is replaced (see writeMapFile)
 writeMapFile(defaultOut ? outDir : path.dirname(outFile), outFile, JSON.stringify(scan));
-if (defaultOut) keepOutOfGit(outDir);
+const gitWarning = defaultOut ? keepOutOfGit(outDir) : null;
+// a tracked .floorplan_weaver/.gitignore is left as it is: the exclude line then keeps .cache/scan.json and the
+// rest out of git before the first build, as the build does (not in unattended runs)
+const gitNote = defaultOut && gitignoreTracked(outDir) ? excludeMapDir(root, { selfIgnored: ignoresItself(outDir), gitignoreTracked: true }) : null;
 
 function dedupeExt(list) {
   const m = new Map();
@@ -254,6 +266,8 @@ if (wts.length) line(`  skipped ${wts.length} duplicate worktree(s), e.g. ${wts.
 const dumps = found.skipped.filter((s) => s.reason.includes('data dump'));
 if (dumps.length) line(`  skipped ${dumps.length} large non-git dir(s), e.g. ${dumps.slice(0, 2).map((s) => s.path).join(', ')}`);
 const bigConfigs = found.skipped.filter((s) => s.reason.startsWith('config file over'));
+for (const d of oldMaps) line(`  left out ${d}/: ${oldMapLine(d)} If it is your own code, not an old map, rename that folder and scan again.`);
+if (gitNote) line(`  GIT  ${gitWarning ? `! ${gitWarning}. ` : ''}${gitNote}`);
 if (bigConfigs.length) line(`  didn't read ${bigConfigs.length} config file(s) over ${MAX_CONFIG_BYTES / 1024 / 1024} MB (import aliases in them aren't followed): ${bigConfigs.slice(0, 3).map((s) => s.path).join(', ')}`);
 line();
 if (problems.length) {
