@@ -612,6 +612,8 @@ export interface HubPageConfig {
   oldMap?: string | null;
   /** On the empty page, whether that older folder is a link (its files are never copied). */
   oldMapIsLink?: boolean;
+  /** On the empty page with an older map, whether the map folder already exists, so nothing more is copied into it. */
+  mapFolderExists?: boolean;
   /** On the empty page, the build's OLD MAP line for the older map, word for word, or null. */
   oldMapLine?: string | null;
   /** The hub's own clone, on the empty page: the steps by hand run its scripts. */

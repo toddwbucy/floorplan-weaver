@@ -39,7 +39,7 @@ node skills/floorplan/scripts/build.mjs /path/to/project   # needs .floorplan_we
 node skills/floorplan/scripts/open.mjs /path/to/project
 ```
 
-Every script takes the codebase root as its first argument. With `--json`, a script writes one JSON object to stdout and its notes to stderr. `FLOORPLAN_UNATTENDED=1` keeps every write inside `.floorplan_weaver/`. To test either agent's map from anywhere, use `--agent claude|codex|none` on build.mjs (or `FLOORPLAN_AGENT`).
+Every script takes the codebase root as its first argument. With `--json`, a script writes one JSON object to stdout and its notes to stderr. `FLOORPLAN_UNATTENDED=1` keeps every write inside `.floorplan_weaver/` (the old-map copy is made in a temporary folder beside it). To test either agent's map from anywhere, use `--agent claude|codex|none` on build.mjs (or `FLOORPLAN_AGENT`).
 
 ## Architecture
 

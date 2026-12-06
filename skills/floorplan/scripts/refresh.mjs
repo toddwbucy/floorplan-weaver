@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { compileGlob, globProblem, parseArgs, mapDirOrStop, writeMapFile, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
+import { compileGlob, globProblem, parseArgs, mapDirOrStop, copyNotes, thisRunsCopy, oldMapLine, writeMapFile, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const args = parseArgs(process.argv.slice(2));
@@ -26,7 +26,7 @@ const graphFile = path.join(outDir, 'graph.json');
 const archFile = path.join(outDir, 'architecture.json');
 if (!fs.existsSync(graphFile) || !fs.existsSync(archFile)) {
   const msg = 'No existing map here (.floorplan_weaver/graph.json + architecture.json). Do a full run instead.';
-  if (args.json) await printJson({ schema: SCHEMA, ok: false, map: false, errors: [msg], build: null, next: [{ code: 'first_map', text: msg }], report: msg }, unattended ? 1 : 0);
+  if (args.json) await printJson({ schema: SCHEMA, ok: false, map: false, ...copyNotes(), errors: [msg], build: null, next: [{ code: 'first_map', text: msg }], report: msg }, unattended ? 1 : 0);
   console.log(msg);
   process.exit(unattended ? 1 : 0);
 }
@@ -49,12 +49,12 @@ if (old.meta?.blueprint && !args['from-code']) {
   let planOut;
   try { planOut = execFileSync(node, [path.join(HERE, 'plan.mjs'), root], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }); }
   catch (e) {
-    if (args.json) await printJson({ schema: SCHEMA, ok: false, map: true, blueprint: true, errors: ['plan.mjs found problems in plan.json'], build: null, next: [{ code: 'fix_plan', text: 'Fix the problems in plan.json above, then run refresh.mjs again.' }], report: String(e.stdout || '') }, 1);
+    if (args.json) await printJson({ schema: SCHEMA, ok: false, map: true, blueprint: true, ...copyNotes(), errors: ['plan.mjs found problems in plan.json'], build: null, next: [{ code: 'fix_plan', text: 'Fix the problems in plan.json above, then run refresh.mjs again.' }], report: String(e.stdout || '') }, 1);
     process.stdout.write(String(e.stdout || '')); process.exit(1);
   }
   const passed = process.argv.slice(2).filter((a) => a.startsWith('--') && a !== '--json');
   const b = runBuild(...passed);
-  if (args.json) await printJson({ schema: SCHEMA, ok: b.ok, map: true, blueprint: true, errors: b.ok ? [] : (b.result?.errors || ['build failed']), build: b.result, next: [{ code: 'blueprint', text: next }], report: planOut + '\n' + b.text }, b.ok ? 0 : 1);
+  if (args.json) await printJson({ schema: SCHEMA, ok: b.ok, map: true, blueprint: true, ...copyNotes(), errors: b.ok ? [] : (b.result?.errors || ['build failed']), build: b.result, next: [{ code: 'blueprint', text: next }], report: planOut + '\n' + b.text }, b.ok ? 0 : 1);
   if (!b.ok) { process.stdout.write(b.text + '\n'); process.exit(1); }
   process.stdout.write(planOut + '\n' + b.text + '\n');
   console.log('\nNEXT  ' + next);
@@ -71,7 +71,7 @@ try {
   try { failed = JSON.parse(String(e.stdout || '')); } catch {}
   if (!failed) throw e;
   const errors = failed.errors || ['scan failed'];
-  if (args.json) await printJson({ schema: SCHEMA, ok: false, map: true, errors, scan: failed, build: null, next: [{ code: 'fix_scan', text: 'Fix what stopped the scan (above), then run refresh.mjs again.' }], report: errors.map((m) => `✗ ${m}`).join('\n') }, 1);
+  if (args.json) await printJson({ schema: SCHEMA, ok: false, map: true, ...copyNotes(), errors, scan: failed, build: null, next: [{ code: 'fix_scan', text: 'Fix what stopped the scan (above), then run refresh.mjs again.' }], report: errors.map((m) => `✗ ${m}`).join('\n') }, 1);
   for (const m of errors) console.log(`✗ ${m}`);
   process.exit(1);
 }
@@ -205,8 +205,14 @@ if (byDir.size) {
 L.push('');
 L.push('BUILD');
 L.push(buildOut.split('\n').filter((l) => /^(✗|!|  - |ASSIGNMENT|  unassigned|    |DESCRIPTIONS|  Run describe|✓)/.test(l)).slice(0, 40).join('\n'));
-// where the map stays out of git, and an old map folder still beside it: always passed on
-for (const l of buildOut.split('\n')) if (/^(GIT|OLD MAP) {2}/.test(l)) L.push(l);
+// where the map stays out of git, and an old map folder still beside it: always passed on. When this refresh
+// made the copy itself, its OLD MAP line names the files that could not be copied (the build, a separate run,
+// does not know them).
+const copied = thisRunsCopy();
+for (const l of buildOut.split('\n')) {
+  if (copied?.notCopied.length && /^OLD MAP {2}/.test(l)) L.push(`OLD MAP  ${oldMapLine({ name: copied.name, isLink: false }, copied.notCopied)}`);
+  else if (/^(GIT|OLD MAP) {2}/.test(l)) L.push(l);
+}
 L.push('');
 // NEXT, with a stable code per item so a program can act on it (see docs/unattended.md)
 const todo = [];
@@ -225,6 +231,7 @@ else {
     ok: buildOk,
     map: true,
     blueprint: false,
+    ...copyNotes(),
     since: old.meta.generatedAt,
     errors: buildOk ? [] : (B?.errors?.length ? B.errors : ['build failed']),
     warnings: (scanResult?.problems || []).map((p) => p.message),

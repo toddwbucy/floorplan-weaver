@@ -411,6 +411,16 @@ test('the empty page with an old map says to build it again, in the words of the
   assert.doesNotMatch(text, /by hand first/);
 });
 
+test('the empty page says to copy by hand when .floorplan_weaver/ already exists', async () => {
+  const { oldMapLine } = await importFile(path.join(REPO, 'skills', 'floorplan', 'scripts', 'lib', 'common.mjs'));
+  const state = { name: 'floorplan', isLink: false };
+  const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: 'floorplan', oldMapIsLink: false, mapFolderExists: true, oldMapLine: oldMapLine(state), clone: CLONE_SHOWN });
+  await tick();
+  const text = textOf(stage);
+  assert.ok(text.includes(oldMapLine(state)), 'the build\'s own line');
+  assert.match(text, /Copy its files into \.floorplan_weaver\/ by hand first, then build the map again as above\./);
+});
+
 test('the empty page never promises the copy from a linked old folder', async () => {
   const { oldMapLine } = await importFile(path.join(REPO, 'skills', 'floorplan', 'scripts', 'lib', 'common.mjs'));
   const state = { name: 'floorplan', isLink: true };

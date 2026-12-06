@@ -139,9 +139,10 @@
           make('li', '', 'Write ', code('architecture.json'), ' in the project\'s ', code('.floorplan_weaver/'), ' folder, as the skill describes (', code(inClone('skills/floorplan/SKILL.md')), ').'),
           make('li', '', 'Run ', code(run('build.mjs')))));
       // an older map: what the build's OLD MAP line says of it, word for word (one sentence that is always true,
-      // or that the old folder is a link, so nothing in it is copied)
+      // or that the old folder is a link). Its files are copied by hand when it is a link, or when
+      // .floorplan_weaver/ already exists, since the copy is made only when that folder is first made.
       if (typeof HUB.oldMap === 'string' && HUB.oldMap) {
-        const byHand = HUB.oldMapIsLink === true;
+        const byHand = HUB.oldMapIsLink === true || HUB.mapFolderExists === true;
         box.appendChild(make('p', '', `This project has an older map in its ${HUB.oldMap}/ folder, which the hub does not show.`));
         if (typeof HUB.oldMapLine === 'string' && HUB.oldMapLine) box.appendChild(make('p', '', HUB.oldMapLine));
         box.appendChild(make('p', '', byHand

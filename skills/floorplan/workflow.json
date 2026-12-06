@@ -59,7 +59,7 @@
 
   "workflows": {
     "first_map": {
-      "about": "A first map: scan, have the model write architecture.json until the build is clean, give it a chance to reword only the labels and summaries the build says use developer words (build.plainLanguage, a warning, never a failure: an optional step that puts the earlier architecture.json back if the rewording doesn't build), describe every file and endpoint, then mark recent work.",
+      "about": "A first map: scan, have the model write architecture.json until the build is clean, give it a chance to reword only the labels and summaries the build says use developer words (build.plainLanguage, a warning, never a failure: an optional step that puts the earlier architecture.json back if the rewording doesn't build), describe every file and endpoint, then mark recent work. When the scan's result has oldMapNotCopied, pass that list on to a person: those files of the old map folder (oldMap) could not be copied into .floorplan_weaver/ and are to be copied by hand.",
       "steps": [
         { "id": "scan", "run": "scan.mjs", "args": ["--json"], "save": "scan" },
         {
@@ -104,7 +104,7 @@
     },
 
     "refresh": {
-      "about": "Bring an existing map up to date: refresh.mjs re-scans and does the bookkeeping without a model, then do only what its NEXT list asks.",
+      "about": "Bring an existing map up to date: refresh.mjs re-scans and does the bookkeeping without a model, then do only what its NEXT list asks. When its result has oldMapNotCopied, pass that list on to a person, as for a first map.",
       "steps": [
         { "id": "refresh", "run": "refresh.mjs", "args": ["--json"], "save": "refresh", "saveFields": { "build": "build" }, "allowFailure": true },
         {

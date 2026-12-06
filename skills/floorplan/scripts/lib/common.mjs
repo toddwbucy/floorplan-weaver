@@ -188,7 +188,8 @@ export const oldMapDir = (root) => OLD_MAP_DIRS.find((n) => isOldMapDir(path.joi
 const OLD_MAP_INPUTS = ['architecture.json', 'plan.json', 'descriptions', path.join('.cache', 'worksheets'), 'custom-flows.json', 'recent-work.json', 'health-dismissed.json', 'graph.json'];
 /**
  * The temporary folder the old-map copy is made in, beside the map folder (.floorplan_weaver.copying-<pid>), and
- * renamed into place in one step. One left by an interrupted run is removed and the copy made again. Never mapped.
+ * renamed into place in one step. One left by a run that is no longer running is removed and the copy made again;
+ * a running one's is never touched. Never mapped.
  */
 export const COPYING_PREFIX = `${MAP_DIR}.copying-`;
 /**
@@ -423,16 +424,26 @@ export function mapDirNotAMap(dir) {
 let copiedThisRun = null;
 /** What this run's copy of an old map could not bring over, as { name, notCopied }, or null when this run copied nothing. */
 export const thisRunsCopy = () => copiedThisRun;
+/** For a script's JSON on the run that copied an old map: { oldMap, oldMapNotCopied }; nothing on any other run. */
+export const copyNotes = () => (copiedThisRun ? { oldMap: `${copiedThisRun.name}/`, oldMapNotCopied: copiedThisRun.notCopied } : {});
+/** True while the process with this pid runs (EPERM: it runs as someone else). */
+const running = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+/** Waits about `ms` milliseconds without giving up the thread (the scripts are synchronous here). */
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 /** The names in a folder, or none when it can't be read. */
 const namesIn = (dir) => { try { return fs.readdirSync(dir); } catch { return []; } };
 /**
  * Copies an old map's inputs into a fresh temporary folder beside the map folder, then renames it into place in
  * one step, so the map folder either holds the whole copy or does not exist. Never follows a link (copyMissing).
- * A copy left part way by an interrupted run is removed first, if it is a real folder (never through a link).
+ * A copy left part way by a run that is no longer running is removed first, if it is a real folder (never through
+ * a link); another running run's copy is left alone, and whichever renames first makes the map folder.
  */
 function copyOldMap(root, oldName, dir) {
   for (const n of namesIn(root)) {
     if (!n.startsWith(COPYING_PREFIX)) continue;
+    const pid = Number(n.slice(COPYING_PREFIX.length));
+    if (!Number.isInteger(pid) || pid <= 0) continue; // not a name Floorplan gives
+    if (pid !== process.pid && running(pid)) continue; // another run's copy, still being made
     const p = path.join(root, n);
     if (lstat(p)?.isDirectory()) try { fs.rmSync(p, { recursive: true, force: true }); } catch {}
   }
@@ -447,10 +458,23 @@ function copyOldMap(root, oldName, dir) {
   }
   const notCopied = [];
   for (const f of OLD_MAP_INPUTS) copyMissing(path.join(root, oldName, f), path.join(tmp, f), tmp, notCopied);
-  try { fs.renameSync(tmp, dir); } catch (e) {
-    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
-    if (lstat(dir)) return; // another run made the map folder meanwhile: its copy stands
-    throw e;
+  const lost = `(another run made ${MAP_DIR}/ first, with its own copy of ${oldName}/; nothing more was copied)`;
+  for (let tries = 1; ; tries++) {
+    try { fs.renameSync(tmp, dir); break; } catch (e) {
+      if (lstat(dir)) { // another run made the map folder meanwhile: its copy stands
+        try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
+        console.error(lost);
+        return;
+      }
+      if (e.code === 'ENOENT') {
+        console.error(`! the files of ${oldName}/ were not copied: the temporary folder ${path.basename(tmp)} was removed before it could become ${MAP_DIR}/. Run again to copy them.`);
+        return;
+      }
+      // Windows: a virus scanner or indexer can hold the new folder for a moment
+      if (['EPERM', 'EBUSY', 'EACCES'].includes(e.code) && tries < 5) { pause(100); continue; }
+      try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
+      throw plainStop(`The files of ${oldName}/ were copied, but the copy could not be moved into place as ${MAP_DIR}/ (${e.code || 'error'}). Close anything that may hold the folder open, then run again.`);
+    }
   }
   copiedThisRun = { name: oldName, notCopied };
   console.error(`(copied the existing map's own files from ${oldName}/ to ${MAP_DIR}/; ${oldName}/ is left as it is)`);

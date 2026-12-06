@@ -123,12 +123,14 @@ function emptyPage(name, rootIn) {
     emptyPages.set(name, have);
   }
   // a map an older Floorplan wrote (floorplan/ or show-code/) is not shown: the hub reads only MAP_DIR. The page
-  // is told what status knows of it (whether it is a link) and the build's OLD MAP line word for word.
+  // is told what status knows of it (whether it is a link), whether MAP_DIR already exists (then nothing is
+  // copied), and the build's OLD MAP line word for word.
   const old = root ? oldMapState(root) : null;
+  const mapFolderExists = !!old && !!fs.lstatSync(path.join(root, MAP_DIR), { throwIfNoEntry: false });
   /** @type {import('./types.js').HubPageConfig} */
   const settings = {
     base: '/hub/', token, project: name, pageKey, mapBase: `/p/${name}/`, empty: true, root, clone: CLONE,
-    oldMap: old ? old.name : null, oldMapIsLink: !!old && old.isLink,
+    oldMap: old ? old.name : null, oldMapIsLink: !!old && old.isLink, mapFolderExists,
     oldMapLine: old ? oldMapLine(old).replace(/^! /, '') : null,
   };
   return withPolicy(inject(have.html, settings), 'hub');

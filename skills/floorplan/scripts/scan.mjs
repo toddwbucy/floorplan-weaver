@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { discover, listGitFiles, explainGitError, gitInfo, classify, themeRoots, toPosix, parseArgs, fmtNum, HARD_IGNORE_DIRS, MAP_DIR, OLD_MAP_DIRS, COPYING_PREFIX, isMapDir, isOldMapDir, mapDirOrStop, writeMapFile, keepOutOfGit, unattendedMode, printJson, skippedConfigs, MAX_CONFIG_BYTES, readJsonFile, notMapped } from './lib/common.mjs';
+import { discover, listGitFiles, explainGitError, gitInfo, classify, themeRoots, toPosix, parseArgs, fmtNum, HARD_IGNORE_DIRS, MAP_DIR, OLD_MAP_DIRS, COPYING_PREFIX, isMapDir, isOldMapDir, mapDirOrStop, copyNotes, writeMapFile, keepOutOfGit, unattendedMode, printJson, skippedConfigs, MAX_CONFIG_BYTES, readJsonFile, notMapped } from './lib/common.mjs';
 import { extract, callableCallsVia, phpPages } from './lib/extract.mjs';
 import { findIssues } from './lib/health.mjs';
 import { findScreens } from './lib/screens.mjs';
@@ -79,7 +79,7 @@ if (!fileList.length) problems.push({ code: 'no_files', message: `No files found
 // unattended: stop before writing anything, so a broken scan never stands in for a real one
 if (unattended && problems.length) {
   const errors = problems.map((p) => p.message);
-  if (args.json) await printJson({ schema: 'floorplan/scan-result@1', ok: false, root: toPosix(root), errors, problems, warnings: [] }, 1);
+  if (args.json) await printJson({ schema: 'floorplan/scan-result@1', ok: false, root: toPosix(root), errors, problems, warnings: [], ...copyNotes() }, 1);
   for (const e of errors) console.error(`✗ ${e}`);
   process.exit(1);
 }
@@ -419,6 +419,8 @@ else {
     schema: 'floorplan/scan-result@1',
     ok: true,
     root: toPosix(root),
+    // on the run that copied an old map: its folder and the files that could not be copied, for a person to copy
+    ...copyNotes(),
     rootName: scan.rootName,
     scanFile: toPosix(path.relative(root, outFile)),
     seconds: Number(((Date.now() - t0) / 1000).toFixed(1)),
