@@ -625,7 +625,6 @@ const trackedWarning = keepOutOfGit(outDir);
 const gitExclude = defaultOut ? excludeMapDir(root, { selfIgnored: ignoresItself(outDir), gitignoreTracked: gitignoreTracked(outDir) }) : null;
 // every file in the map folder is written fresh, never through a link standing where it goes (writeMapFile)
 const write = (name, data) => writeMapFile(outDir, path.join(outDir, name), data);
-const builtBefore = fs.existsSync(path.join(outDir, 'graph.json')); // a map was built here before this build
 write('graph.json', JSON.stringify(graph, null, 0));
 
 // the page itself (template, layout engine, fonts, logo, ui extensions) is put together in lib/page.mjs, which the
@@ -682,9 +681,10 @@ const outRel = `${toPosix(path.relative(root, outDir)) || '.'}/`;
 const ownState = ignoresItself(outDir) ? `${outRel} ignores itself in git through its own .gitignore.` : `${outRel} does not ignore itself in git, because its own .gitignore could not be written.`;
 report.push(`GIT  ${trackedWarning ? `! ${trackedWarning}. ` : ''}${gitExclude || ownState}`);
 // an older map (the original plugin's floorplan/, or show-code/) may be beside this one: said on every build while
-// it is there, in its second form once a map was built here before. Floorplan never copies, moves or deletes it.
+// it is there, in its second form, since this build has written the map (the copy step is then followed by
+// building again). Floorplan never copies, moves or deletes it.
 const old = defaultOut ? oldMapDir(root) : null;
-if (old) report.push(`OLD MAP  ${oldMapLine(old, { built: builtBefore })}`);
+if (old) report.push(`OLD MAP  ${oldMapLine(old, { built: true })}`);
 report.push('');
 report.push(`✓ wrote ${path.relative(root, path.join(outDir, 'index.html'))} (${fmtNum(Math.round(html.length / 1024))} KB) and graph.json`);
 if (pct > 10) report.push(`  Unassigned is ${pct.toFixed(0)}%: add nodes or globs for the directories above (or "ignore" them) and rebuild.`);

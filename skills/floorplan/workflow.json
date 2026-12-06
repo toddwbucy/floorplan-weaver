@@ -44,12 +44,12 @@
   },
 
   "start": {
-    "about": "Pick the workflow from status.mjs. A map that already exists is refreshed, which re-reads only what changed. When status reports state none and names an old map (status.oldMap), the run stops before drawing a first map, as SKILL.md does: Floorplan never copies it, so a person decides whether to copy its files over first. Whenever status can't read the map (state unknown), the run stops too, with status.text passed on.",
+    "about": "Pick the workflow from status.mjs. A map that already exists is refreshed, which re-reads only what changed. When status names an old map (status.oldMap) while .floorplan_weaver/ holds no architecture.json (status.architecture false), whatever the state, the run stops before drawing a first map, as SKILL.md does: Floorplan never copies it, so a person decides whether to copy its files over first. Once architecture.json is there, copied or written, the run goes on without asking. Whenever status can't read the map (state unknown), the run stops too, with status.text passed on.",
     "run": "status.mjs",
     "args": ["--json"],
     "save": "status",
     "choose": [
-      { "when": [{ "path": "status.state", "op": "equals", "value": "none" }, { "path": "status.oldMap", "op": "notEquals", "value": null }], "fail": "An older Floorplan map may be in status.oldMap, and .floorplan_weaver/ holds no map yet (state none). Floorplan never copies it. Pass status.text on to a person. To go on, they copy the old folder's architecture.json and descriptions/ (and custom-flows.json, if it has one) into .floorplan_weaver/, or move the old folder away; then run again. Draw no first map until then." },
+      { "when": [{ "path": "status.oldMap", "op": "notEquals", "value": null }, { "path": "status.architecture", "op": "equals", "value": false }], "fail": "An older Floorplan map may be in status.oldMap, and .floorplan_weaver/ holds no architecture.json yet. Floorplan never copies it. Pass status.text on to a person. To go on, they copy the old folder's architecture.json and descriptions/ (and custom-flows.json, if it has one) into .floorplan_weaver/; if the old folder has no architecture.json, they move it aside instead. Then run again. Draw no first map until then." },
       { "when": [{ "path": "status.state", "op": "in", "value": ["map", "blueprint"] }], "workflow": "refresh" },
       { "when": [{ "path": "status.state", "op": "in", "value": ["none", "unbuilt"] }], "workflow": "first_map" },
       { "when": [{ "path": "status.state", "op": "equals", "value": "blueprint-started" }], "fail": "This folder holds a blueprint that was never drawn. That needs a person: pass status.text on to them, and see SKILL.md." },
@@ -59,9 +59,10 @@
 
   "workflows": {
     "first_map": {
-      "about": "A first map: scan, have the model write architecture.json until the build is clean, give it a chance to reword only the labels and summaries the build says use developer words (build.plainLanguage, a warning, never a failure: an optional step that puts the earlier architecture.json back if the rewording doesn't build), describe every file and endpoint, then mark recent work.",
+      "about": "A first map: scan; when architecture.json is already there (state unbuilt: copied from an older map, or written before), build it as it is, and have the model write it only if that build is not clean (given the file and the build's report, to fix); otherwise have the model write architecture.json until the build is clean; give it a chance to reword only the labels and summaries the build says use developer words (build.plainLanguage, a warning, never a failure: an optional step that puts the earlier architecture.json back if the rewording doesn't build), describe every file and endpoint, then mark recent work.",
       "steps": [
         { "id": "scan", "run": "scan.mjs", "args": ["--json"], "save": "scan" },
+        { "id": "build-existing", "when": [{ "path": "status.state", "op": "equals", "value": "unbuilt" }], "run": "build.mjs", "args": ["--json"], "save": "build", "allowFailure": true },
         {
           "id": "architecture",
           "repeat": [

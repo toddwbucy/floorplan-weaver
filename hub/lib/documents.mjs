@@ -39,7 +39,7 @@ const MD_SCAN = 3 * TEXT_CAP; // Markdown read for its plain text
  * @param {string} dir
  * @param {string} file
  */
-const inside = (dir, file) => { const r = path.relative(dir, file); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
+const inside = (dir, file) => { const r = path.relative(dir, file); return !!r && r !== '..' && !r.startsWith('..' + path.sep) && !path.isAbsolute(r); };
 /** @param {string} p */
 const realOrNull = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
 
