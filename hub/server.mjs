@@ -173,7 +173,7 @@ const mapCache = new Map();
  * @returns {MapLookup | null}
  */
 function mapFor(root) {
-  // a graph.json without its page (an old map's, copied in before the first build) is no map yet: references
+  // a graph.json without its page (from a build that stopped, or copied by hand) is no map yet: references
   // resolve against it only once hasMap agrees, so "Review on map" never points at cards that are not there
   if (!hasMap(root)) { mapCache.delete(root); return null; }
   let st;
