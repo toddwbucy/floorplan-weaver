@@ -69,13 +69,14 @@ function writeFresh(file, data) {
 }
 /**
  * Saves a file a request changed, or answers 500 with one plain line when it can't be written (a read-only
- * map folder, a full disk): the server keeps running either way. Returns whether it was saved.
+ * map folder, a full disk): the server keeps running either way. Returns whether it was saved. `verb` names
+ * what was asked ("remove" for a DELETE), so the refusal says that.
  */
-function saved(res, file, data, what) {
+function saved(res, file, data, what, verb = 'save') {
   try { writeFresh(file, data); return true; } catch (e) {
-    console.error(`✗ Couldn't save ${what} in ${path.basename(file)}: ${e.code || e.message}`);
+    console.error(`✗ Couldn't ${verb} ${what} in ${path.basename(file)}: ${e.code || e.message}`);
     res.writeHead(500, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: `Couldn't save ${what}: the map folder could not be written (${e.code || 'error'}).` }));
+    res.end(JSON.stringify({ error: `Couldn't ${verb} ${what}: the map folder could not be written (${e.code || 'error'}).` }));
     return false;
   }
 }
@@ -237,7 +238,7 @@ const server = http.createServer((req, res) => {
           // when the map folder can't be written
           if (req.method === 'DELETE' && flows.length === held.length) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ flows, held: false })); }
           if (req.method === 'POST' && body.flow?.id && Array.isArray(body.flow.steps)) flows.push({ ...body.flow, createdAt: new Date().toISOString() });
-          if (!saved(res, flowsFile, JSON.stringify({ flows }, null, 2) + '\n', 'the flow')) return;
+          if (!saved(res, flowsFile, JSON.stringify({ flows }, null, 2) + '\n', 'the flow', req.method === 'DELETE' ? 'remove' : 'save')) return;
           res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ flows }));
         });
         return;
@@ -253,7 +254,7 @@ const server = http.createServer((req, res) => {
           if (typeof body.id !== 'string') { res.writeHead(400); return res.end(); }
           const dismissed = readDismissed().filter((x) => x.id !== body.id);
           if (req.method === 'POST') dismissed.push(cleanDismissal(body));
-          if (!saved(res, dismissedFile, JSON.stringify({ dismissed }, null, 2) + '\n', 'the dismissal')) return;
+          if (!saved(res, dismissedFile, JSON.stringify({ dismissed }, null, 2) + '\n', 'the dismissal', req.method === 'DELETE' ? 'remove' : 'save')) return;
           res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ dismissed }));
         });
         return;

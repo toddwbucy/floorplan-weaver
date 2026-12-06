@@ -160,7 +160,7 @@ test('in a linked git worktree the line goes into the shared exclude file, once'
 /** The one line about an older map, as build, status and refresh say it. */
 const OLD_LINE = /^(OLD MAP {2}|\()?An older Floorplan map may be in floorplan\/\. Floorplan Weaver does not copy it\. To keep its descriptions, copy its architecture\.json and descriptions\/ \(and custom-flows\.json, if it has one\) into \.floorplan_weaver\/ yourself before the first build\.\)?$/m;
 /** The second form, once a map has been built here. */
-const BUILT_LINE = /^(OLD MAP {2}|\()?An older Floorplan map may still be in floorplan\/\. Floorplan Weaver never reads or copies it\. Compare it with \.floorplan_weaver\/ and copy by hand anything you still need, without replacing newer files, then build again; otherwise delete or move it\.\)?$/m;
+const BUILT_LINE = /^(OLD MAP {2}|\()?An older Floorplan map may still be in floorplan\/\. Floorplan Weaver never reads or copies it\. Compare it with \.floorplan_weaver\/ and copy by hand anything you still need, without replacing newer files, then build; otherwise delete or move it\.\)?$/m;
 const NO_LINKS = process.platform === 'win32' ? 'making symlinks needs extra rights on Windows' : false;
 /** A sample with an old floorplan/ map and an outside folder that must stay untouched. */
 function oldMapSample() {
@@ -547,7 +547,7 @@ test('an architecture.json in .floorplan_weaver/ without a graph.json gives the 
     assert.match(s.text, BUILT_LINE);
     assert.doesNotMatch(s.text, OLD_LINE);
     const out = run('scan.mjs', p);
-    assert.match(out, /^ {2}OLD MAP {2}An older Floorplan map may still be in floorplan\/\..* then build again; otherwise delete or move it\.$/m, out);
+    assert.match(out, /^ {2}OLD MAP {2}An older Floorplan map may still be in floorplan\/\..* then build; otherwise delete or move it\.$/m, out);
     assert.doesNotMatch(out, /before the first build/);
   } finally { cleanup(p); }
 });

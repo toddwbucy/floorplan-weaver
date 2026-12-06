@@ -1829,15 +1829,19 @@ const serverApi = (method, body) => fetch(API + 'api/flows', { method, headers: 
   if (!r.ok) throw Object.assign(new Error(answer && typeof answer.error === 'string' && answer.error ? answer.error : `The map server could not ${method === 'DELETE' ? 'remove' : 'save'} this (status ${r.status}).`), { answered: true });
   return answer;
 });
-// the flows the map's server holds (custom-flows.json), as it listed them when the page loaded
+// the flows the map's server holds (custom-flows.json), as it listed them when the page loaded; serverListed is
+// false when that list could not be read, so which flows it holds is not known
 const serverFlowIds = new Set();
+let serverListed = false;
 async function deleteCustomFlow(id) {
   // a copy kept in this browser always goes
   store.set(FLOWS_KEY, store.get(FLOWS_KEY, []).filter((x) => x.id !== id));
-  // then the map's server: a flow it holds and could not remove stays on the page, and the page says why
+  // then the map's server. It answers ok for a flow it does not hold, so a refusal means it holds this one: the
+  // flow stays and the page says why. A server not reached keeps a flow it holds, or one it may hold when its
+  // list could not be read; a flow kept only in this browser goes.
   if (window.FLOORPLAN_SERVER) {
     try { await serverApi('DELETE', { id }); serverFlowIds.delete(id); } catch (e) {
-      if (serverFlowIds.has(id)) { toast(e.answered ? e.message : 'Couldn\'t reach the map server, so the flow was not removed.'); return; }
+      if (e.answered || serverFlowIds.has(id) || !serverListed) { toast(e.answered ? e.message : 'Couldn\'t reach the map server, so the flow was not removed.'); return; }
     }
   }
   G.flows = G.flows.filter((x) => x.id !== id);
@@ -1846,7 +1850,7 @@ async function deleteCustomFlow(id) {
 }
 async function loadCustomFlows() {
   for (const s of store.get(FLOWS_KEY, [])) addFlow(s);
-  if (window.FLOORPLAN_SERVER) { try { for (const s of (await serverApi('GET')).flows || []) { if (s && s.id) serverFlowIds.add(s.id); addFlow(s); } } catch {} }
+  if (window.FLOORPLAN_SERVER) { try { for (const s of (await serverApi('GET')).flows || []) { if (s && s.id) serverFlowIds.add(s.id); addFlow(s); } serverListed = true; } catch {} }
   renderFlowMenu();
 }
 
