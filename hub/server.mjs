@@ -17,7 +17,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/page-safety.mjs';
-import { MAP_DIR, oldMapDir, oldMapLine } from '../skills/floorplan/scripts/lib/common.mjs';
+import { MAP_DIR, oldMapDir, oldMapLineFor } from '../skills/floorplan/scripts/lib/common.mjs';
 import { renderPage, emptyGraph } from '../skills/floorplan/scripts/lib/page.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
 import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setAssistant } from './lib/record.mjs';
@@ -123,13 +123,13 @@ function emptyPage(name, rootIn) {
     emptyPages.set(name, have);
   }
   // an older map (floorplan/ or show-code/, known by name only) is never shown or copied: the hub reads only
-  // MAP_DIR. The page gets oldMapLine's first form, word for word, as status and the scan say it before any map
-  // is built.
+  // MAP_DIR. The page gets the old-map line word for word, in the form status and the scan give (oldMapLineFor):
+  // the second once .floorplan_weaver/ holds an architecture.json or a graph.json.
   const old = root ? oldMapDir(root) : null;
   /** @type {import('./types.js').HubPageConfig} */
   const settings = {
     base: '/hub/', token, project: name, pageKey, mapBase: `/p/${name}/`, empty: true, root, clone: CLONE,
-    oldMap: old, oldMapLine: old ? oldMapLine(old) : null,
+    oldMap: old, oldMapLine: old ? oldMapLineFor(root, old) : null,
   };
   return withPolicy(inject(have.html, settings), 'hub');
 }

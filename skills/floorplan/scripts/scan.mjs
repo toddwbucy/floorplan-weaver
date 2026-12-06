@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { discover, listGitFiles, explainGitError, gitInfo, classify, themeRoots, toPosix, parseArgs, fmtNum, HARD_IGNORE_DIRS, MAP_DIR, OLD_MAP_DIRS, isMapDir, isOldMapDir, oldMapDir, mapDirOrStop, writeMapFile, keepOutOfGit, gitignoreTracked, excludeMapDir, ignoresItself, oldMapLine, unattendedMode, printJson, skippedConfigs, MAX_CONFIG_BYTES, readJsonFile, notMapped } from './lib/common.mjs';
+import { discover, listGitFiles, explainGitError, gitInfo, classify, themeRoots, toPosix, parseArgs, fmtNum, HARD_IGNORE_DIRS, MAP_DIR, OLD_MAP_DIRS, isMapDir, isOldMapDir, oldMapDir, mapDirOrStop, writeMapFile, keepOutOfGit, gitignoreTracked, excludeMapDir, ignoresItself, oldMapLineFor, unattendedMode, printJson, skippedConfigs, MAX_CONFIG_BYTES, readJsonFile, notMapped } from './lib/common.mjs';
 import { extract, callableCallsVia, phpPages } from './lib/extract.mjs';
 import { findIssues } from './lib/health.mjs';
 import { findScreens } from './lib/screens.mjs';
@@ -268,10 +268,10 @@ if (dumps.length) line(`  skipped ${dumps.length} large non-git dir(s), e.g. ${d
 const bigConfigs = found.skipped.filter((s) => s.reason.startsWith('config file over'));
 for (const d of oldMaps) line(`  left out ${d}/, which may be an older Floorplan map. If it is your own code, not an old map, rename that folder and scan again.`);
 // the line comes from the folder itself, not from what the scan met: an old map that ignores itself in git (its own
-// .gitignore of *) lists no files, so the scan never meets it. The second form once a map was built in
-// .floorplan_weaver/, wherever --out sends this scan.
+// .gitignore of *) lists no files, so the scan never meets it. Its form follows .floorplan_weaver/, wherever --out
+// sends this scan.
 const rootOld = oldMapDir(root); // said with --out too: it is only a hint
-if (rootOld) line(`  OLD MAP  ${oldMapLine(rootOld, { built: fs.existsSync(path.join(root, MAP_DIR, 'graph.json')) })}`);
+if (rootOld) line(`  OLD MAP  ${oldMapLineFor(root, rootOld)}`);
 // a warning is said whenever there is one (files committed there before, or a .gitignore Floorplan can't write)
 if (gitWarning || gitNote) line(`  GIT  ${gitWarning ? `! ${gitWarning}.` : ''}${gitWarning && gitNote ? ' ' : ''}${gitNote || ''}`);
 if (bigConfigs.length) line(`  didn't read ${bigConfigs.length} config file(s) over ${MAX_CONFIG_BYTES / 1024 / 1024} MB (import aliases in them aren't followed): ${bigConfigs.slice(0, 3).map((s) => s.path).join(', ')}`);

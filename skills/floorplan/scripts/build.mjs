@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compileGlob, globProblem, parseArgs, fmtNum, mapDirOrStop, outDirOrStop, writeMapFile, MAP_DIR, oldMapDir, oldMapLine, keepOutOfGit, ignoresItself, gitignoreTracked, excludeMapDir, toPosix, unattendedMode, printJson, readJsonFile, notMapped } from './lib/common.mjs';
+import { compileGlob, globProblem, parseArgs, fmtNum, mapDirOrStop, outDirOrStop, writeMapFile, MAP_DIR, oldMapDir, oldMapLineFor, keepOutOfGit, ignoresItself, gitignoreTracked, excludeMapDir, toPosix, unattendedMode, printJson, readJsonFile, notMapped } from './lib/common.mjs';
 import { fallbackFileName, fallbackRouteName, routeKey, jargonIn } from './lib/names.mjs';
 import { buildHealth, withDismissed, dismissalFor, maskSecrets } from './lib/health.mjs';
 import { withPolicy, editorTemplate } from '../assets/page-safety.mjs';
@@ -681,10 +681,10 @@ const outRel = `${toPosix(path.relative(root, outDir)) || '.'}/`;
 const ownState = ignoresItself(outDir) ? `${outRel} ignores itself in git through its own .gitignore.` : `${outRel} does not ignore itself in git, because its own .gitignore could not be written.`;
 report.push(`GIT  ${trackedWarning ? `! ${trackedWarning}. ` : ''}${gitExclude || ownState}`);
 // an older map (the original plugin's floorplan/, or show-code/) may be beside this one: said on every build while
-// it is there, in its second form, since this build has written the map (so it says to compare and copy by hand,
-// never to copy the old files over the new ones). Floorplan never copies, moves or deletes it.
+// it is there, in its second form, since the map folder holds this build's files (so it says to compare and copy
+// by hand, never to copy the old files over the new ones). Floorplan never copies, moves or deletes it.
 const old = defaultOut ? oldMapDir(root) : null;
-if (old) report.push(`OLD MAP  ${oldMapLine(old, { built: true })}`);
+if (old) report.push(`OLD MAP  ${oldMapLineFor(root, old)}`);
 report.push('');
 report.push(`✓ wrote ${path.relative(root, path.join(outDir, 'index.html'))} (${fmtNum(Math.round(html.length / 1024))} KB) and graph.json`);
 if (pct > 10) report.push(`  Unassigned is ${pct.toFixed(0)}%: add nodes or globs for the directories above (or "ignore" them) and rebuild.`);
