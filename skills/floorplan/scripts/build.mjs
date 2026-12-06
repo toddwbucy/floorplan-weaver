@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compileGlob, globProblem, parseArgs, fmtNum, mapDirOrStop, outDirOrStop, writeMapFile, MAP_DIR, oldMapState, oldMapLine, keepOutOfGit, ignoresItself, excludeMapDir, toPosix, unattendedMode, printJson, readJsonFile, notMapped } from './lib/common.mjs';
+import { compileGlob, globProblem, parseArgs, fmtNum, mapDirOrStop, outDirOrStop, writeMapFile, MAP_DIR, oldMapState, oldMapLine, thisRunsCopy, keepOutOfGit, ignoresItself, excludeMapDir, toPosix, unattendedMode, printJson, readJsonFile, notMapped } from './lib/common.mjs';
 import { fallbackFileName, fallbackRouteName, routeKey, jargonIn } from './lib/names.mjs';
 import { buildHealth, withDismissed, dismissalFor, maskSecrets } from './lib/health.mjs';
 import { scriptJson, scriptCode, withPolicy, editorTemplate } from '../assets/page-safety.mjs';
@@ -705,9 +705,11 @@ const outRel = `${toPosix(path.relative(root, outDir)) || '.'}/`;
 const ownState = ignoresItself(outDir) ? `${outRel} ignores itself in git through its own .gitignore.` : `${outRel} does not ignore itself in git, because its own .gitignore could not be written.`;
 report.push(`GIT  ${trackedWarning ? `! ${trackedWarning}. ` : ''}${gitExclude || ownState}`);
 // an old map (the original plugin's floorplan/, or show-code/) beside this one: the same plain line on every
-// build, saying whether its files were copied. Floorplan never deletes it, and does not judge whether it may be deleted.
+// build (on the build that copied it, with what that copy could not bring over). Floorplan never deletes it,
+// and does not judge whether it may be deleted.
 const old = defaultOut ? oldMapState(root) : null;
-if (old) report.push(`OLD MAP  ${oldMapLine(old)}`);
+const copiedNow = old && thisRunsCopy()?.name === old.name ? thisRunsCopy().notCopied : [];
+if (old) report.push(`OLD MAP  ${oldMapLine(old, copiedNow)}`);
 report.push('');
 report.push(`✓ wrote ${path.relative(root, path.join(outDir, 'index.html'))} (${fmtNum(Math.round(html.length / 1024))} KB) and graph.json`);
 if (pct > 10) report.push(`  Unassigned is ${pct.toFixed(0)}%: add nodes or globs for the directories above (or "ignore" them) and rebuild.`);
@@ -722,7 +724,7 @@ else {
     } : null,
     screens: graph.screens?.length || 0,
     recentWork: { cards: graph.recent?.items.length || 0, tasks: graph.recent?.tasks.length || 0, file: fs.existsSync(recentFile) },
-    notes: { claudeLocalMd: claudeNote, git: trackedWarning || null, gitExclude, oldMap: old ? `${old.name}/` : null, oldMapIsLink: !!old?.isLink, oldMapCopy: old ? (old.isLink ? 'link' : old.copyBlocked ? 'blocked' : old.copied ? 'copied' : 'pending') : null, oldMapNotCopied: old?.notCopied || [] },
+    notes: { claudeLocalMd: claudeNote, git: trackedWarning || null, gitExclude, oldMap: old ? `${old.name}/` : null, oldMapIsLink: !!old?.isLink, oldMapNotCopied: copiedNow },
     // files written in the map folder; anything outside it is described in notes.claudeLocalMd (never in unattended mode)
     wrote: [
       path.join(outDir, '.gitignore'), path.join(outDir, 'graph.json'), path.join(outDir, 'index.html'),

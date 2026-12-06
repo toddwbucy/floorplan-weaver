@@ -199,7 +199,7 @@ test('a project whose map is only in an old floorplan/ folder gets the no-map pa
       assert.doesNotMatch(html, /the original page/, 'the old page is not served');
       assert.match(html, /an older map in its floorplan\/ folder/);
       assert.match(html, /build the map again/i);
-      assert.match(html, /The first scan, build or refresh copies the old folder&#39;s own files, its descriptions among them, into \.floorplan_weaver\//);
+      assert.match(html, /floorplan\/ is still here\. Floorplan copies an old map&#39;s files only when it first makes \.floorplan_weaver\//);
       assert.match(html, /\.floorplan_weaver\//);
       assert.equal((await fetch(hub.url + '/p/legacy/index.html')).status, 200);
       assert.equal((await fetch(hub.url + '/p/legacy/graph.json')).status, 404, 'nothing from the old folder is served');
@@ -222,12 +222,12 @@ test('the no-map page promises no copy from a linked old folder, or when .floorp
     fs.mkdirSync(mapPath(blocked, '.cache'), { recursive: true });
     await withHub(async (hub) => {
       const link = await (await fetch(hub.url + '/p/linked/')).text();
-      assert.match(link, /That folder is a link, so its files are not copied into \.floorplan_weaver\//);
-      assert.match(link, /copy its architecture\.json, descriptions\/ and other files into \.floorplan_weaver\/ by hand first/);
-      assert.doesNotMatch(link, /copies the old folder|were already copied/);
+      assert.match(link, /floorplan\/ is a link, so nothing in it was copied into \.floorplan_weaver\//);
+      assert.match(link, /Copy what you need from where it points by hand\. Floorplan never deletes it\. Then build the map again/);
+      assert.doesNotMatch(link, /only when it first makes/);
       const block = await (await fetch(hub.url + '/p/blocked/')).text();
-      assert.match(block, /already holds a \.cache\/ or other map files, so the old folder&#39;s files are not copied/);
-      assert.doesNotMatch(block, /copies the old folder|were already copied/);
+      assert.match(block, /Floorplan copies an old map&#39;s files only when it first makes \.floorplan_weaver\//);
+      assert.doesNotMatch(block, /next scan, build or refresh copies|were already copied/);
     }, { projects: [...projects(), { name: 'linked', root: linked }, { name: 'blocked', root: blocked }] });
   } finally { cleanup(linked); cleanup(real); cleanup(blocked); }
 });

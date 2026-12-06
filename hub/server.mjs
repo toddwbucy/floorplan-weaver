@@ -17,7 +17,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/page-safety.mjs';
-import { MAP_DIR, oldMapState } from '../skills/floorplan/scripts/lib/common.mjs';
+import { MAP_DIR, oldMapState, oldMapLine } from '../skills/floorplan/scripts/lib/common.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
 import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setAssistant } from './lib/record.mjs';
 import { statusOf, STATUS_WORDS, today as dateIn } from './lib/plan.mjs';
@@ -110,25 +110,17 @@ main{padding:24px;max-width:760px}h1{font-size:24px;margin:0 0 4px}h2{font-size:
 .dim{color:#a8a8a8}.goal{background:#191919;border:1px solid #2a2a2a;border-radius:8px;padding:12px 16px;margin:8px 0}ul{margin:4px 0 0;padding-left:20px}`;
 
 /**
- * What the page without a map says about an older map (floorplan/ or show-code/), under the same conditions as
- * the build's OLD MAP line: copied on the first scan, build or refresh that finds no map in MAP_DIR (a .cache/
- * counts), never from a linked old folder.
- * @param {{ name: string, isLink: boolean, copied: boolean, copyBlocked: boolean, notCopied: Array<{ path: string, why: string }> }} old
+ * What the page without a map says about an older map (floorplan/ or show-code/): the build's OLD MAP line, which
+ * is always true (the copy happens only when MAP_DIR does not exist yet, never from a linked old folder).
+ * @param {{ name: string, isLink: boolean }} old
  * @returns {string}
  */
 function oldMapWords(old) {
-  const n = `${old.name}/`;
   const build = 'open a terminal in the project\'s folder and ask an agent session there, such as Claude Code, for a Floorplan map, built with the scripts in the hub\'s own clone.';
-  const byHand = `To keep its descriptions, copy its architecture.json, descriptions/ and other files into ${MAP_DIR}/ by hand first.`;
-  const start = `This project has no map yet in ${MAP_DIR}/. It has an older map in its ${n} folder, which the hub does not show.`;
-  const end = 'The old folder is left as it is. This page shows the map once it is written.';
-  if (old.isLink) return `${start} That folder is a link, so its files are not copied into ${MAP_DIR}/: the copy never follows a link. ${byHand} Then build the map again: ${build} ${end}`;
-  if (old.copyBlocked) return `${start} ${MAP_DIR}/ already holds a .cache/ or other map files, so the old folder's files are not copied. ${byHand} Then build the map again: ${build} ${end}`;
-  if (old.copied) {
-    const missing = old.notCopied.length ? ` Some could not be copied (${old.notCopied.slice(0, 5).map((x) => x.path).join(', ')}): copy those by hand to keep them.` : '';
-    return `${start} Its own files, its descriptions among them, were already copied into ${MAP_DIR}/.${missing} Build the map again: ${build} ${end}`;
-  }
-  return `${start} Build the map again: ${build} The first scan, build or refresh copies the old folder's own files, its descriptions among them, into ${MAP_DIR}/, keeping any file already there. ${end}`;
+  const start = `This project has no map yet in ${MAP_DIR}/. It has an older map in its ${old.name}/ folder, which the hub does not show.`;
+  const line = oldMapLine(old).replace(/^! /, '');
+  const then = old.isLink ? 'Then build the map again' : 'Build the map again';
+  return `${start} ${line} ${then}: ${build} This page shows the map once it is written.`;
 }
 
 // A project without a map yet: its plan as plain text, and no script at all.
