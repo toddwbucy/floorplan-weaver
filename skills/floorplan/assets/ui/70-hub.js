@@ -129,8 +129,8 @@
       // the scripts by the clone's full path, quoted as a whole, as the session's instructions name them
       /** @param {string} script */
       const run = (script) => `node ${clone ? quote(inClone(`skills/floorplan/scripts/${script}`)) : `skills/floorplan/scripts/${script}`} ${arg}`;
-      // an older map may be beside it: oldMapLine's first form, word for word (Floorplan never copies it), before
-      // the steps, since a person decides about it before the first build
+      // an older map may be beside it: the old-map line the hub sends, word for word, in the form its map folder
+      // calls for (Floorplan never copies it), before the steps, since a person decides about it first
       const old = typeof HUB.oldMap === 'string' && HUB.oldMap && typeof HUB.oldMapLine === 'string' && HUB.oldMapLine ? HUB.oldMapLine : '';
       const box = make('div', 'hub-nomap-box',
         make('h2', '', 'No map yet'),

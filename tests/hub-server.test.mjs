@@ -297,6 +297,13 @@ test('a project whose map is only in an old floorplan/ folder gets the empty pag
       assert.equal(settings.oldMap, 'floorplan');
       assert.equal(settings.oldMapLine, 'An older Floorplan map may be in floorplan/. Floorplan Weaver does not copy it. To keep its descriptions, copy its architecture.json and descriptions/ (and custom-flows.json, if it has one) into .floorplan_weaver/ yourself before the first build.');
       assert.ok(!('oldMapIsLink' in settings) && !('oldMapMissing' in settings));
+      // once .floorplan_weaver/ holds an architecture.json (not built yet), the second form: never copy over it
+      fs.mkdirSync(path.join(old, '.floorplan_weaver'), { recursive: true });
+      fs.writeFileSync(path.join(old, '.floorplan_weaver', 'architecture.json'), JSON.stringify({ project: { name: 'New' }, nodes: [] }));
+      const started = hubSettings(await (await fetch(hub.url + '/p/legacy/')).text()).settings;
+      assert.equal(started.empty, true);
+      assert.equal(started.oldMapLine, 'An older Floorplan map may still be in floorplan/. Floorplan Weaver never reads or copies it. Compare it with .floorplan_weaver/ and copy by hand anything you still need, without replacing newer files, then build again; otherwise delete or move it.');
+      fs.rmSync(path.join(old, '.floorplan_weaver'), { recursive: true });
       assert.equal((await fetch(hub.url + '/p/legacy/index.html')).status, 200);
       assert.equal((await fetch(hub.url + '/p/legacy/graph.json')).status, 404, 'nothing from the old folder is served');
       // a project with no map at all has no old map
