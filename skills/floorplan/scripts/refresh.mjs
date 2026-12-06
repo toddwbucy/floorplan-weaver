@@ -27,7 +27,7 @@ const archFile = path.join(outDir, 'architecture.json');
 if (!fs.existsSync(graphFile) || !fs.existsSync(archFile)) {
   // an older map beside it is never read: its line says so, and a person decides whether to copy its files over
   const old = oldMapDir(root);
-  const msg = `No existing map here (.floorplan_weaver/graph.json + architecture.json). Do a full run instead.${old ? `\nOLD MAP  ${oldMapLine(old)}` : ''}`;
+  const msg = `No existing map here (.floorplan_weaver/graph.json + architecture.json). Do a full run instead.${old ? `\nOLD MAP  ${oldMapLine(old, { built: fs.existsSync(graphFile) })}` : ''}`;
   if (args.json) await printJson({ schema: SCHEMA, ok: false, map: false, oldMap: old ? `${old}/` : null, errors: [msg.split('\n')[0]], build: null, next: [{ code: 'first_map', text: msg }], report: msg }, unattended ? 1 : 0);
   console.log(msg);
   process.exit(unattended ? 1 : 0);
