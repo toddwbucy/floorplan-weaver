@@ -229,6 +229,7 @@ class Chat extends EventEmitter {
     this.queue = Promise.resolve();
     this.count = 0;
     this.stopping = 0; // stop() calls waiting for a start to finish
+    this.stops = 0; // stop() calls so far: a hand-off kept across an await goes ahead only if none came meanwhile
   }
 
   get running() { return !!this.child && !this.child.exited; }
@@ -596,9 +597,12 @@ class Chat extends EventEmitter {
       // a process that cannot hear, or stopped reading, is ended, so the next message starts Claude Code again; a
       // hand-off asked meanwhile goes ahead, since nothing is left to wait for
       const moving = this.handOff && sent !== 'stopped';
+      const stops = this.stops;
       if (sent === 'slow') this.problem(`Claude Code did not take the message within ${WRITE_WAIT / 1000} seconds, so the hub ended it. Send the message again to start it.`);
       await this.end();
-      if (moving) this.toTerminal().then((r) => { if (!r.ok) this.problem(r.error); });
+      // Stop (Claude Code turned off, the hub stopping) while the process ended cancels the hand-off, as does a
+      // window opened meanwhile
+      if (moving && this.stops === stops && /** @type {ChatState} */ (this.state) !== 'terminal') this.toTerminal().then((r) => { if (!r.ok) this.problem(r.error); });
       if (sent === 'stopped') return { ok: false, error: 'The chat was stopped before the message reached Claude Code.' };
       return { ok: false, error: 'Claude Code stopped before the message reached it. Send it again to start it.' };
     }
@@ -666,6 +670,7 @@ class Chat extends EventEmitter {
    */
   async stop() {
     this.handOff = false;
+    this.stops += 1;
     // a message waiting to reach a process that stopped reading would hold the queue: it gives up now
     if (this.pendingWrite) this.pendingWrite('stopped');
     this.stopping += 1;
