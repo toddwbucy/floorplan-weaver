@@ -308,7 +308,8 @@ function notAFolder(p, shown) {
 
 /**
  * Makes the folder `dir` inside the map folder `base`, one level at a time, never through a link: a link or a
- * file standing where a folder goes stops with a plain line (an Error with plainLine set).
+ * file standing where a folder goes stops with a plain line (an Error with plainLine set). Another run making the
+ * same folder at the same moment is fine: what then stands there is checked again.
  */
 export function makeMapFolder(base, dir) {
   const r = path.relative(base, dir);
@@ -317,22 +318,42 @@ export function makeMapFolder(base, dir) {
   let cur = base;
   for (const seg of r ? r.split(path.sep) : []) {
     cur = path.join(cur, seg);
-    const problem = notAFolder(cur, `${path.basename(base)}/${toPosix(path.relative(base, cur))}`);
+    const shown = `${path.basename(base)}/${toPosix(path.relative(base, cur))}`;
+    const problem = notAFolder(cur, shown);
     if (problem) throw plainStop(problem);
-    if (!lstat(cur)) fs.mkdirSync(cur);
+    if (!lstat(cur)) {
+      try { fs.mkdirSync(cur); } catch (e) {
+        if (e.code !== 'EEXIST') throw e;
+        const now = notAFolder(cur, shown); // made by another run meanwhile: a folder is fine, a link is not
+        if (now) throw plainStop(now);
+      }
+    }
   }
 }
+let tempCount = 0;
 /**
- * Writes a file inside the map folder `base`, never through a link: a link standing at `file` is removed (the
- * link only, never what it points at) and so is the old file, and the new one is made fresh, only where
- * nothing stands ('wx'). Every file Floorplan writes in the map folder goes through here (serve.mjs, which
- * runs on its own, keeps a copy of these few lines).
+ * Writes a file inside the map folder `base`, never through a link: the data goes into a temporary file of its
+ * own beside `file`, made fresh ('wx'), which is then renamed over `file`. A rename replaces a link standing
+ * at `file` (the link only, never what it points at), and two runs writing the same file at once each finish,
+ * the last rename winning. The temporary file is removed when anything fails. Every file the scripts write in
+ * the map folder goes through here (serve.mjs, which runs on its own, keeps a copy of these few lines).
  */
 export function writeMapFile(base, file, data) {
   makeMapFolder(base, path.dirname(file));
-  const st = lstat(file);
-  if (st && !st.isDirectory()) fs.unlinkSync(file);
-  fs.writeFileSync(file, data, { flag: 'wx' });
+  const tmp = `${file}.${process.pid}-${++tempCount}.tmp`;
+  try {
+    fs.writeFileSync(tmp, data, { flag: 'wx' });
+    // Windows: a reader or a virus scanner can hold the target for a moment
+    for (let tries = 1; ; tries++) {
+      try { fs.renameSync(tmp, file); return; } catch (e) {
+        if (!['EPERM', 'EBUSY', 'EACCES'].includes(e.code) || tries >= 5) throw e;
+        pause(50);
+      }
+    }
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch {}
+    throw e;
+  }
 }
 
 /**
@@ -466,10 +487,8 @@ function copyOldMap(root, oldName, dir) {
         console.error(lost);
         return;
       }
-      if (e.code === 'ENOENT') {
-        console.error(`! the files of ${oldName}/ were not copied: the temporary folder ${path.basename(tmp)} was removed before it could become ${MAP_DIR}/. Run again to copy them.`);
-        return;
-      }
+      // the temporary folder was removed under this run: stop, so nothing makes the map folder and the next run copies
+      if (e.code === 'ENOENT') throw plainStop(`The files of ${oldName}/ were not copied: the temporary folder ${path.basename(tmp)} was removed before it could become ${MAP_DIR}/. Run again to copy them.`);
       // Windows: a virus scanner or indexer can hold the new folder for a moment
       if (['EPERM', 'EBUSY', 'EACCES'].includes(e.code) && tries < 5) { pause(100); continue; }
       try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
