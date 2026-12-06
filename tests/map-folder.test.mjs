@@ -524,6 +524,20 @@ test('eight describe runs at once all finish and leave a whole set of worksheets
   } finally { cleanup(p); }
 });
 
+test('an old floorplan/ map that ignores itself in git still gets the line from the scan', () => {
+  const p = gitSample();
+  try {
+    // an upstream map: its own .gitignore of * keeps every file there out of git, so git lists none of them
+    fs.mkdirSync(path.join(p, 'floorplan'));
+    fs.writeFileSync(path.join(p, 'floorplan', '.gitignore'), '*\n');
+    writeJson(path.join(p, 'floorplan', 'architecture.json'), ARCH);
+    const out = run('scan.mjs', p);
+    assert.match(out, /^ {2}OLD MAP {2}An older Floorplan map may be in floorplan\/\. Floorplan Weaver does not copy it\./m, out);
+    const scan = readJson(path.join(p, MAP, '.cache', 'scan.json'));
+    assert.deepEqual(scan.skipped.filter((k) => k.path === 'floorplan'), [], 'skipped names only folders the scan met');
+  } finally { cleanup(p); }
+});
+
 test('a project\'s own floorplan/ folder with a plan.json of its own is code, not an old map', () => {
   const p = makeProject({ ...TINY, 'floorplan/rooms.js': 'export const rooms = [];\n', 'floorplan/plan.json': JSON.stringify({ floors: 2, rooms: ['kitchen'] }) });
   try {
@@ -619,7 +633,7 @@ test('a map folder Floorplan wrote is still its own once its main files are dele
 });
 
 // ---------- an older map is only a hint: never copied, moved or read (2026-12-06) ----------
-test('an old floorplan/ map is never copied, moved or read, and status, build and refresh say one line', () => {
+test('an old floorplan/ map is never copied, moved or read, and status, the scan, build and refresh say one line', () => {
   const p = makeProject(TINY);
   try {
     const old = path.join(p, 'floorplan');
@@ -657,7 +671,9 @@ test('an old floorplan/ map is never copied, moved or read, and status, build an
     const scan = readJson(path.join(p, MAP, '.cache', 'scan.json'));
     assert.deepEqual(scan.skipped.filter((k) => k.path === 'floorplan'), [{ path: 'floorplan', reason: 'may be an older Floorplan map' }]);
     assert.ok(!scan.files.some((f) => f.path.startsWith('floorplan/')), 'none of its files are mapped');
-    assert.match(run('scan.mjs', p), /^ {2}left out floorplan\/: An older Floorplan map may be in floorplan\/\..* If it is your own code, not an old map, rename that folder and scan again\.$/m);
+    const scanOut = run('scan.mjs', p);
+    assert.match(scanOut, /^ {2}left out floorplan\/, which may be an older Floorplan map\. If it is your own code, not an old map, rename that folder and scan again\.$/m, scanOut);
+    assert.match(scanOut, /^ {2}OLD MAP {2}An older Floorplan map may still be in floorplan\/\./m, scanOut);
     assert.match(run('refresh.mjs', p, '--no-claude-md'), BUILT_LINE);
   } finally { cleanup(p); }
 });
