@@ -123,14 +123,18 @@ function emptyPage(name, rootIn) {
     emptyPages.set(name, have);
   }
   // a map an older Floorplan wrote (floorplan/ or show-code/) is not shown: the hub reads only MAP_DIR. The page
-  // is told what status knows of it (whether it is a link), whether MAP_DIR already exists (then nothing is
-  // copied), and the build's OLD MAP line word for word.
+  // is told what status knows of it (whether it is a link), whether MAP_DIR exists but lacks the old map's main
+  // input (its architecture.json or plan.json: then the copy was not made, and is never made now), and the build's
+  // OLD MAP line word for word.
   const old = root ? oldMapState(root) : null;
-  const mapFolderExists = !!old && !!fs.lstatSync(path.join(root, MAP_DIR), { throwIfNoEntry: false });
+  /** @param {string} dir */
+  const mainInput = (dir) => ['architecture.json', 'plan.json'].some((f) => !!fs.lstatSync(path.join(dir, f), { throwIfNoEntry: false }));
+  const mapFolder = root ? path.join(root, MAP_DIR) : '';
+  const oldMapMissing = !!old && !old.isLink && !!fs.lstatSync(mapFolder, { throwIfNoEntry: false }) && mainInput(path.join(root, old.name)) && !mainInput(mapFolder);
   /** @type {import('./types.js').HubPageConfig} */
   const settings = {
     base: '/hub/', token, project: name, pageKey, mapBase: `/p/${name}/`, empty: true, root, clone: CLONE,
-    oldMap: old ? old.name : null, oldMapIsLink: !!old && old.isLink, mapFolderExists,
+    oldMap: old ? old.name : null, oldMapIsLink: !!old && old.isLink, oldMapMissing,
     oldMapLine: old ? oldMapLine(old).replace(/^! /, '') : null,
   };
   return withPolicy(inject(have.html, settings), 'hub');

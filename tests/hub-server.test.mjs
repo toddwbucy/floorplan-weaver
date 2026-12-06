@@ -296,7 +296,7 @@ test('a project whose map is only in an old floorplan/ folder gets the empty pag
       assert.equal(settings.empty, true);
       assert.equal(settings.oldMap, 'floorplan');
       assert.equal(settings.oldMapIsLink, false);
-      assert.equal(settings.mapFolderExists, false, 'no .floorplan_weaver/ yet: the next run copies');
+      assert.equal(settings.oldMapMissing, false, 'no .floorplan_weaver/ yet: the next run copies');
       assert.match(settings.oldMapLine, /^floorplan\/ is still here\. Floorplan copies an old map's files only when it first makes \.floorplan_weaver\//);
       assert.equal((await fetch(hub.url + '/p/legacy/index.html')).status, 200);
       assert.equal((await fetch(hub.url + '/p/legacy/graph.json')).status, 404, 'nothing from the old folder is served');
@@ -306,25 +306,33 @@ test('a project whose map is only in an old floorplan/ folder gets the empty pag
   } finally { cleanup(old); }
 });
 
-test('the empty page knows a linked old folder is never copied, and that .floorplan_weaver/ already exists', { skip: process.platform === 'win32' && 'links need extra rights on Windows' }, async () => {
+test('the empty page knows a linked old folder is never copied, and whether .floorplan_weaver/ lacks the old map', { skip: process.platform === 'win32' && 'links need extra rights on Windows' }, async () => {
   const linked = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-oldlink-'));
   const real = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-oldreal-'));
   const blocked = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-oldblocked-'));
+  const copied = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-oldcopied-'));
   try {
     fs.writeFileSync(path.join(real, 'architecture.json'), JSON.stringify({ project: { name: 'Old' }, nodes: [] }));
     fs.symlinkSync(real, path.join(linked, 'floorplan'), 'dir');
     fs.mkdirSync(path.join(blocked, 'floorplan'));
     fs.writeFileSync(path.join(blocked, 'floorplan', 'architecture.json'), JSON.stringify({ project: { name: 'Old' }, nodes: [] }));
     fs.mkdirSync(mapPath(blocked, '.cache'), { recursive: true });
+    // a scan already copied the old map in, but no map is built yet
+    fs.mkdirSync(path.join(copied, 'floorplan'));
+    fs.writeFileSync(path.join(copied, 'floorplan', 'architecture.json'), JSON.stringify({ project: { name: 'Old' }, nodes: [] }));
+    fs.mkdirSync(mapPath(copied, '.cache'), { recursive: true });
+    fs.writeFileSync(mapPath(copied, 'architecture.json'), JSON.stringify({ project: { name: 'Old' }, nodes: [] }));
     await withHub(async (hub) => {
       const link = hubSettings(await (await fetch(hub.url + '/p/linked/')).text()).settings;
       assert.deepEqual([link.oldMap, link.oldMapIsLink], ['floorplan', true]);
       assert.match(link.oldMapLine, /^floorplan\/ is a link, so nothing in it was copied into \.floorplan_weaver\//);
       const block = hubSettings(await (await fetch(hub.url + '/p/blocked/')).text()).settings;
-      assert.deepEqual([block.oldMap, block.oldMapIsLink, block.mapFolderExists], ['floorplan', false, true]);
+      assert.deepEqual([block.oldMap, block.oldMapIsLink, block.oldMapMissing], ['floorplan', false, true], '.floorplan_weaver/ holds only a .cache/: the old map is missing from it');
+      const done = hubSettings(await (await fetch(hub.url + '/p/copied/')).text()).settings;
+      assert.deepEqual([done.oldMap, done.oldMapIsLink, done.oldMapMissing], ['floorplan', false, false], 'the copy was made: nothing to copy by hand');
       assert.match(block.oldMapLine, /^floorplan\/ is still here\. Floorplan copies an old map's files only when it first makes \.floorplan_weaver\//);
-    }, { projects: [...projects(), { name: 'linked', root: linked }, { name: 'blocked', root: blocked }] });
-  } finally { cleanup(linked); cleanup(real); cleanup(blocked); }
+    }, { projects: [...projects(), { name: 'linked', root: linked }, { name: 'blocked', root: blocked }, { name: 'copied', root: copied }] });
+  } finally { cleanup(linked); cleanup(real); cleanup(blocked); cleanup(copied); }
 });
 
 test('a project with graph.json but no page yet gets the empty page, not a map server that cannot start', async () => {

@@ -42,9 +42,18 @@ function linkedFolderOnWay(file) {
   }
   return null;
 }
+// writeMapFile's few lines (scripts/lib/common.mjs): a fresh temporary file renamed over the target, which
+// replaces a link standing there and never writes through it
+let tempCount = 0;
 function writeFresh(file, data) {
-  try { if (!fs.lstatSync(file).isDirectory()) fs.unlinkSync(file); } catch {}
-  fs.writeFileSync(file, data, { flag: 'wx' });
+  const tmp = `${file}.${process.pid}-${++tempCount}.tmp`;
+  try {
+    fs.writeFileSync(tmp, data, { flag: 'wx' });
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch {}
+    throw e;
+  }
 }
 if (has('stop')) {
   const s = readState();

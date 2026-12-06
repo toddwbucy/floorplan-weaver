@@ -661,20 +661,44 @@ test('the copy a run still making it is never removed by a second run', () => {
   } finally { cleanup(p); }
 });
 
+/** A scan.mjs --json run that does not wait, for runs at once. */
+const scanAsync = (p) => new Promise((done) => {
+  const c = spawn(process.execPath, [path.join(SKILL, 'scripts', 'scan.mjs'), p, '--json'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '', err = '';
+  c.stdout.on('data', (d) => { out += d; });
+  c.stderr.on('data', (d) => { err += d; });
+  c.on('close', (code) => done({ code, out, err }));
+});
+
+test('four scans at once of a 300-file project all finish, again and again, and leave no temporary file', async () => {
+  const files = {};
+  for (let i = 0; i < 300; i++) files[`app/f${i}.js`] = `import { x } from './f${(i + 1) % 300}.js';\nexport const y${i} = 1;\n`;
+  const p = makeProject(files);
+  try {
+    writeJson(path.join(p, 'floorplan', 'architecture.json'), ARCH);
+    for (let round = 0; round < 3; round++) {
+      const runs = await Promise.all([scanAsync(p), scanAsync(p), scanAsync(p), scanAsync(p)]);
+      for (const r of runs) {
+        assert.equal(r.code, 0, r.err);
+        assert.equal(JSON.parse(r.out).ok, true, r.err);
+      }
+      assert.equal(readJson(path.join(p, MAP, '.cache', 'scan.json')).files.length >= 300, true, 'a whole scan.json, from one run');
+    }
+    const left = [];
+    const walk = (d) => { for (const n of fs.readdirSync(d)) { const f = path.join(d, n); if (fs.lstatSync(f).isDirectory()) walk(f); else if (n.endsWith('.tmp')) left.push(f); } };
+    walk(path.join(p, MAP));
+    assert.deepEqual(left, [], 'no temporary file stays');
+    assert.deepEqual(fs.readdirSync(p).filter((n) => n.startsWith(`${MAP}.copying-`)), []);
+  } finally { cleanup(p); }
+});
+
 test('two runs at once both finish, and the map folder holds one whole copy', async () => {
   const files = { ...TINY };
   for (let i = 0; i < 300; i++) files[`floorplan/descriptions/d${i}.json`] = JSON.stringify({ files: { [`app/f${i}.js`]: { summary: 'x'.repeat(200) } } });
   const p = makeProject(files);
   try {
     writeJson(path.join(p, 'floorplan', 'architecture.json'), ARCH);
-    const once = () => new Promise((done) => {
-      const c = spawn(process.execPath, [path.join(SKILL, 'scripts', 'scan.mjs'), p, '--json'], { stdio: ['ignore', 'pipe', 'pipe'] });
-      let out = '', err = '';
-      c.stdout.on('data', (d) => { out += d; });
-      c.stderr.on('data', (d) => { err += d; });
-      c.on('close', (code) => done({ code, out, err }));
-    });
-    const runs = await Promise.all([once(), once()]);
+    const runs = await Promise.all([scanAsync(p), scanAsync(p)]);
     for (const r of runs) {
       assert.equal(r.code, 0, r.err);
       assert.equal(JSON.parse(r.out).ok, true, r.err);

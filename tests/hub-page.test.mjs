@@ -408,13 +408,14 @@ test('the empty page with an old map says to build it again, in the words of the
   assert.ok(text.includes(oldMapLine(state)), 'the build\'s own line');
   assert.match(text, /Floorplan copies an old map's files only when it first makes \.floorplan_weaver\//);
   assert.match(text, /old folder is left as it is/);
-  assert.doesNotMatch(text, /by hand first/);
+  assert.doesNotMatch(text, /by hand first/, 'the copy was made, or the next run makes it');
+  assert.match(text, /If anything is missing from \.floorplan_weaver\/, copy it by hand\./);
 });
 
-test('the empty page says to copy by hand when .floorplan_weaver/ already exists', async () => {
+test('the empty page says to copy by hand first when .floorplan_weaver/ exists without the old map\'s main file', async () => {
   const { oldMapLine } = await importFile(path.join(REPO, 'skills', 'floorplan', 'scripts', 'lib', 'common.mjs'));
   const state = { name: 'floorplan', isLink: false };
-  const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: 'floorplan', oldMapIsLink: false, mapFolderExists: true, oldMapLine: oldMapLine(state), clone: CLONE_SHOWN });
+  const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: 'floorplan', oldMapIsLink: false, oldMapMissing: true, oldMapLine: oldMapLine(state), clone: CLONE_SHOWN });
   await tick();
   const text = textOf(stage);
   assert.ok(text.includes(oldMapLine(state)), 'the build\'s own line');
