@@ -518,7 +518,7 @@ test('an older map while .floorplan_weaver/ holds no architecture.json stops the
   } finally { cleanup(p); }
 });
 
-test('an architecture.json already in .floorplan_weaver/ (state unbuilt, copied from an old map) is built as it is, never written over', () => {
+test('an architecture.json already in .floorplan_weaver/ (state unbuilt, copied from an old map) is kept, except for any wording the plain-language pass rewords', () => {
   const p = shopApp();
   try {
     fs.rmSync(path.join(p, MAP_DIR), { recursive: true });

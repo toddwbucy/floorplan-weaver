@@ -146,7 +146,7 @@ export function fakePrograms() {
 /** Fails unless every one of alacritty, claude and gh (in an env of FLOORPLAN_ settings, or PROGRAMS) points into dir, a temp folder. */
 export function assertFakePrograms(given, dir) {
   const tmp = fs.realpathSync(os.tmpdir());
-  const inside = (p, d) => { const r = path.relative(d, p); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
+  const inside = (p, d) => { const r = path.relative(d, p); return !!r && r !== '..' && !r.startsWith('..' + path.sep) && !path.isAbsolute(r); };
   if (!inside(fs.realpathSync(dir), tmp)) throw new Error(`the stand-ins' folder ${dir} is not a temp folder`);
   for (const [name, [setting]] of Object.entries(FAKE)) {
     const p = given[setting] ?? given[name];

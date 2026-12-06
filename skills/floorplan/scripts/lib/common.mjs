@@ -155,8 +155,8 @@ export function isOldMapDir(d) {
 /** The first folder at root that may hold an older map (floorplan/, then show-code/), by name, or null. */
 export const oldMapDir = (root) => OLD_MAP_DIRS.find((n) => isOldMapDir(path.join(root, n))) || null;
 /**
- * The one line about an older map, the same in the build's OLD MAP line, status, refresh, the scan and the hub's
- * empty page. It names only the files worth keeping (an old page is not one). Once a map is built here (`built`:
+ * The one line about an older map, the same in status, refresh, the scan, the hub's empty page and the build's
+ * OLD MAP line. It names only the files worth keeping (an old page is not one). Once a map is built here (`built`:
  * graph.json is there, or this build writes it), the second form, which still gives the copy step. Floorplan
  * never copies, moves or deletes the old folder: the person decides.
  */

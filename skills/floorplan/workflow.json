@@ -59,7 +59,7 @@
 
   "workflows": {
     "first_map": {
-      "about": "A first map: scan; when architecture.json is already there (state unbuilt: copied from an older map, or written before), build it as it is, and have the model write it only if that build is not clean (given the file and the build's report, to fix); otherwise have the model write architecture.json until the build is clean; give it a chance to reword only the labels and summaries the build says use developer words (build.plainLanguage, a warning, never a failure: an optional step that puts the earlier architecture.json back if the rewording doesn't build), describe every file and endpoint, then mark recent work.",
+      "about": "A first map: scan; when architecture.json is already there (state unbuilt: copied from an older map, or written before), keep it and build it, and have the model write it only if that build is not clean (given the file and the build's report, to fix), so it is kept except for any wording the plain-language pass rewords; otherwise have the model write architecture.json until the build is clean; give it a chance to reword only the labels and summaries the build says use developer words (build.plainLanguage, a warning, never a failure: an optional step that puts the earlier architecture.json back if the rewording doesn't build), describe every file and endpoint, then mark recent work.",
       "steps": [
         { "id": "scan", "run": "scan.mjs", "args": ["--json"], "save": "scan" },
         { "id": "build-existing", "when": [{ "path": "status.state", "op": "equals", "value": "unbuilt" }], "run": "build.mjs", "args": ["--json"], "save": "build", "allowFailure": true },
