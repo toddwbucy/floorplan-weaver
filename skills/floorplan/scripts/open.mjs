@@ -69,9 +69,12 @@ if (!status) {
   // the log starts fresh, never through a link standing in its place (only the link is removed)
   const logFile = path.join(dir, '.cache', 'server.log');
   fs.rmSync(logFile, { force: true });
-  const log = fs.openSync(logFile, 'wx');
+  // a second launch at the same moment finds the log already made (EEXIST): the first one is starting the
+  // server, so this one starts none and waits for that server below
+  let log = null;
+  try { log = fs.openSync(logFile, 'wx'); } catch (e) { if (e.code !== 'EEXIST') throw e; }
   const prev = s?.pid;
-  spawn(process.execPath, [serveFile, '--no-open', '--idle-exit', String(IDLE_MINUTES), ...pass], {
+  if (log !== null) spawn(process.execPath, [serveFile, '--no-open', '--idle-exit', String(IDLE_MINUTES), ...pass], {
     cwd: root, detached: true, stdio: ['ignore', log, log], windowsHide: true,
   }).unref();
   // the server takes a moment before it listens

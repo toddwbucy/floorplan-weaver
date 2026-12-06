@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compileGlob, globProblem, parseArgs, fmtNum, mapDirOrStop, outDirOrStop, writeMapFile, MAP_DIR, oldMapState, oldMapLine, thisRunsCopy, keepOutOfGit, ignoresItself, excludeMapDir, toPosix, unattendedMode, printJson, readJsonFile, notMapped } from './lib/common.mjs';
+import { compileGlob, globProblem, parseArgs, fmtNum, mapDirOrStop, outDirOrStop, writeMapFile, MAP_DIR, oldMapDir, oldMapLine, keepOutOfGit, ignoresItself, gitignoreTracked, excludeMapDir, toPosix, unattendedMode, printJson, readJsonFile, notMapped } from './lib/common.mjs';
 import { fallbackFileName, fallbackRouteName, routeKey, jargonIn } from './lib/names.mjs';
 import { buildHealth, withDismissed, dismissalFor, maskSecrets } from './lib/health.mjs';
 import { withPolicy, editorTemplate } from '../assets/page-safety.mjs';
@@ -622,7 +622,7 @@ if (graph.health?.issues && fs.existsSync(dismissedFile)) {
 fs.mkdirSync(outDir, { recursive: true });
 const trackedWarning = keepOutOfGit(outDir);
 // a second guard for the usual folder: a line in the clone's private .git/info/exclude (never in unattended runs)
-const gitExclude = defaultOut ? excludeMapDir(root, { selfIgnored: ignoresItself(outDir) }) : null;
+const gitExclude = defaultOut ? excludeMapDir(root, { selfIgnored: ignoresItself(outDir), gitignoreTracked: gitignoreTracked(outDir) }) : null;
 // every file in the map folder is written fresh, never through a link standing where it goes (writeMapFile)
 const write = (name, data) => writeMapFile(outDir, path.join(outDir, name), data);
 write('graph.json', JSON.stringify(graph, null, 0));
@@ -680,12 +680,10 @@ else if (agent === 'claude' && !args['no-claude-md']) report.push(`CLAUDE.LOCAL.
 const outRel = `${toPosix(path.relative(root, outDir)) || '.'}/`;
 const ownState = ignoresItself(outDir) ? `${outRel} ignores itself in git through its own .gitignore.` : `${outRel} does not ignore itself in git, because its own .gitignore could not be written.`;
 report.push(`GIT  ${trackedWarning ? `! ${trackedWarning}. ` : ''}${gitExclude || ownState}`);
-// an old map (the original plugin's floorplan/, or show-code/) beside this one: the same plain line on every
-// build (on the build that copied it, with what that copy could not bring over). Floorplan never deletes it,
-// and does not judge whether it may be deleted.
-const old = defaultOut ? oldMapState(root) : null;
-const copiedNow = old && thisRunsCopy()?.name === old.name ? thisRunsCopy().notCopied : [];
-if (old) report.push(`OLD MAP  ${oldMapLine(old, copiedNow)}`);
+// an older map (the original plugin's floorplan/, or show-code/) may be beside this one: the same line on every
+// build while it is there. Floorplan never copies, moves or deletes it.
+const old = defaultOut ? oldMapDir(root) : null;
+if (old) report.push(`OLD MAP  ${oldMapLine(old)}`);
 report.push('');
 report.push(`✓ wrote ${path.relative(root, path.join(outDir, 'index.html'))} (${fmtNum(Math.round(html.length / 1024))} KB) and graph.json`);
 if (pct > 10) report.push(`  Unassigned is ${pct.toFixed(0)}%: add nodes or globs for the directories above (or "ignore" them) and rebuild.`);
@@ -700,7 +698,7 @@ else {
     } : null,
     screens: graph.screens?.length || 0,
     recentWork: { cards: graph.recent?.items.length || 0, tasks: graph.recent?.tasks.length || 0, file: fs.existsSync(recentFile) },
-    notes: { claudeLocalMd: claudeNote, git: trackedWarning || null, gitExclude, oldMap: old ? `${old.name}/` : null, oldMapIsLink: !!old?.isLink, oldMapNotCopied: copiedNow },
+    notes: { claudeLocalMd: claudeNote, git: trackedWarning || null, gitExclude, oldMap: old ? `${old}/` : null },
     // files written in the map folder; anything outside it is described in notes.claudeLocalMd (never in unattended mode)
     wrote: [
       path.join(outDir, '.gitignore'), path.join(outDir, 'graph.json'), path.join(outDir, 'index.html'),

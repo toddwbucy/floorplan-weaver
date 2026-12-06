@@ -186,3 +186,50 @@ test('a served map with no flows says so in the Flows menu, as an exported copy 
   assert.doesNotMatch(menu(false, one), /No flows/);
   assert.match(menu(false, one), /Refund/);
 });
+
+// ---------- saving: never through a link, keeping private files private, and never stopping the server ----------
+const POSIX_PERMS = process.platform === 'win32' || process.getuid?.() === 0 ? 'POSIX permissions (not Windows, not root)' : false;
+const mode = (f) => fs.statSync(f).mode & 0o777;
+
+test('a saved dismissal keeps a private file private, and a new flows file is made private', { skip: POSIX_PERMS }, async () => {
+  const dismissed = path.join(root, MAP_DIR, 'health-dismissed.json');
+  fs.writeFileSync(dismissed, JSON.stringify({ dismissed: [] }));
+  fs.chmodSync(dismissed, 0o600);
+  const d = await api('/api/health/dismissed', { method: 'POST', headers: { 'x-floorplan-token': token }, body: JSON.stringify({ id: 'x1', reason: 'a private note' }) });
+  assert.equal(d.status, 200);
+  assert.equal(mode(dismissed), 0o600, 'the replaced file keeps its mode');
+  const flows = path.join(root, MAP_DIR, 'custom-flows.json');
+  fs.rmSync(flows, { force: true });
+  const f = await api('/api/flows', { method: 'POST', headers: { 'x-floorplan-token': token }, body: JSON.stringify({ flow: { id: 'f1', title: 'T', steps: [{ ref: 'a' }, { ref: 'b' }] } }) });
+  assert.equal(f.status, 200);
+  assert.equal(mode(flows), 0o600, 'a new file is private to its owner');
+});
+
+test('a save the map folder refuses gets a 500 with a plain message, and the server keeps running', { skip: POSIX_PERMS }, async () => {
+  const dir = path.join(root, MAP_DIR);
+  fs.chmodSync(dir, 0o555);
+  try {
+    const r = await api('/api/flows', { method: 'POST', headers: { 'x-floorplan-token': token }, body: JSON.stringify({ flow: { id: 'f2', title: 'T', steps: [{ ref: 'a' }, { ref: 'b' }] } }) });
+    assert.equal(r.status, 500);
+    assert.match((await r.json()).error, /^Couldn't save the flow: the map folder could not be written/);
+    const d = await api('/api/health/dismissed', { method: 'POST', headers: { 'x-floorplan-token': token }, body: JSON.stringify({ id: 'x2' }) });
+    assert.equal(d.status, 500);
+  } finally { fs.chmodSync(dir, 0o755); }
+  assert.equal(server.exitCode, null, 'still running');
+  assert.equal((await fetch(base + '/')).status, 200);
+  assert.equal((await api('/api/flows', { headers: { 'x-floorplan-token': token } })).status, 200);
+});
+
+test('an export named inside the map folder replaces a link standing there, and never writes through it', { skip: process.platform === 'win32' && 'making symlinks needs extra rights on Windows' }, async () => {
+  const { execFileSync } = await import('node:child_process');
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-export-outside-'));
+  const target = path.join(outside, 'keep.html');
+  fs.writeFileSync(target, 'mine');
+  const dest = path.join(root, MAP_DIR, 'named-map.html');
+  fs.symlinkSync(target, dest);
+  try {
+    execFileSync(process.execPath, [path.join(root, MAP_DIR, 'serve.mjs'), '--export', dest], { cwd: root, encoding: 'utf8' });
+    assert.equal(fs.readFileSync(target, 'utf8'), 'mine', 'what the link pointed at is unchanged');
+    assert.ok(fs.lstatSync(dest).isFile(), 'the export is a file of its own');
+  } finally { fs.rmSync(dest, { force: true }); fs.rmSync(outside, { recursive: true, force: true }); }
+});

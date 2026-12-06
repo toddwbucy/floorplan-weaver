@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { discover, listGitFiles, explainGitError, gitInfo, classify, themeRoots, toPosix, parseArgs, fmtNum, HARD_IGNORE_DIRS, MAP_DIR, OLD_MAP_DIRS, COPYING_PREFIX, isMapDir, isOldMapDir, mapDirOrStop, copyNotes, writeMapFile, keepOutOfGit, unattendedMode, printJson, skippedConfigs, MAX_CONFIG_BYTES, readJsonFile, notMapped } from './lib/common.mjs';
+import { discover, listGitFiles, explainGitError, gitInfo, classify, themeRoots, toPosix, parseArgs, fmtNum, HARD_IGNORE_DIRS, MAP_DIR, OLD_MAP_DIRS, isMapDir, isOldMapDir, mapDirOrStop, writeMapFile, keepOutOfGit, unattendedMode, printJson, skippedConfigs, MAX_CONFIG_BYTES, readJsonFile, notMapped } from './lib/common.mjs';
 import { extract, callableCallsVia, phpPages } from './lib/extract.mjs';
 import { findIssues } from './lib/health.mjs';
 import { findScreens } from './lib/screens.mjs';
@@ -24,7 +24,7 @@ import { edgeFunctionRoutes } from './lib/supabase-functions.mjs';
 const args = parseArgs(process.argv.slice(2));
 const unattended = unattendedMode(args);
 const root = path.resolve(args._[0] || '.');
-// --out naming the usual file is the usual run: the map folder is checked and an old map copied in as always
+// --out naming the usual file is the usual run: the map folder is checked as always
 const defaultFile = path.join(root, MAP_DIR, '.cache', 'scan.json');
 const defaultOut = !args.out || path.resolve(args.out) === defaultFile;
 const scanStop = (line) => ({ schema: 'floorplan/scan-result@1', ok: false, root: toPosix(root), errors: [line], problems: [], warnings: [] });
@@ -44,11 +44,9 @@ const mapDirs = new Map();
 const inMap = (p) => {
   const segs = p.split('/');
   for (let i = 0; i < segs.length - 1; i++) {
-    // a copy of an old map still being made (or left by an interrupted run) is never code
-    if (segs[i].startsWith(COPYING_PREFIX)) return true;
     if (segs[i] !== MAP_DIR && !OLD_MAP_DIRS.includes(segs[i])) continue;
     const d = segs.slice(0, i + 1).join('/');
-    // an old floorplan/ or show-code/ only on Floorplan's own evidence: a project's own folder of that name is code
+    // an older map's floorplan/ or show-code/, known by name only (isOldMapDir): its old page and helpers are not code
     if (!mapDirs.has(d)) mapDirs.set(d, segs[i] === MAP_DIR ? isMapDir(path.join(root, d)) : isOldMapDir(path.join(root, d)));
     if (mapDirs.get(d)) return true;
   }
@@ -79,7 +77,7 @@ if (!fileList.length) problems.push({ code: 'no_files', message: `No files found
 // unattended: stop before writing anything, so a broken scan never stands in for a real one
 if (unattended && problems.length) {
   const errors = problems.map((p) => p.message);
-  if (args.json) await printJson({ schema: 'floorplan/scan-result@1', ok: false, root: toPosix(root), errors, problems, warnings: [], ...copyNotes() }, 1);
+  if (args.json) await printJson({ schema: 'floorplan/scan-result@1', ok: false, root: toPosix(root), errors, problems, warnings: [] }, 1);
   for (const e of errors) console.error(`✗ ${e}`);
   process.exit(1);
 }
@@ -419,8 +417,6 @@ else {
     schema: 'floorplan/scan-result@1',
     ok: true,
     root: toPosix(root),
-    // on the run that copied an old map: its folder and the files that could not be copied, for a person to copy
-    ...copyNotes(),
     rootName: scan.rootName,
     scanFile: toPosix(path.relative(root, outFile)),
     seconds: Number(((Date.now() - t0) / 1000).toFixed(1)),

@@ -17,7 +17,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/page-safety.mjs';
-import { MAP_DIR, oldMapState, oldMapLine } from '../skills/floorplan/scripts/lib/common.mjs';
+import { MAP_DIR, oldMapDir, oldMapLine } from '../skills/floorplan/scripts/lib/common.mjs';
 import { renderPage, emptyGraph } from '../skills/floorplan/scripts/lib/page.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
 import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setAssistant } from './lib/record.mjs';
@@ -122,23 +122,13 @@ function emptyPage(name, rootIn) {
     have = { root, html: renderPage(emptyGraph(name, root), { title: `${name}: no map yet` }) };
     emptyPages.set(name, have);
   }
-  // a map an older Floorplan wrote (floorplan/ or show-code/) is not shown: the hub reads only MAP_DIR. The page
-  // is told what status knows of it (whether it is a link), whether MAP_DIR exists but lacks the old map's main
-  // input (its architecture.json or plan.json: then the copy was not made, and is never made now), and the build's
-  // OLD MAP line word for word.
-  const old = root ? oldMapState(root) : null;
-  /** @param {string} p */
-  const there = (p) => { try { return !!fs.lstatSync(p, { throwIfNoEntry: false }); } catch { return false; } };
-  /** @param {string} dir */
-  const mainInput = (dir) => ['architecture.json', 'plan.json'].some((f) => there(path.join(dir, f)));
-  const mapFolder = root ? path.join(root, MAP_DIR) : '';
-  // a folder that cannot be read counts as holding nothing, so the page still loads
-  const oldMapMissing = !!old && !old.isLink && there(mapFolder) && mainInput(path.join(root, old.name)) && !mainInput(mapFolder);
+  // an older map (floorplan/ or show-code/, known by name only) is never shown or copied: the hub reads only
+  // MAP_DIR. The page gets the build's OLD MAP line, word for word.
+  const old = root ? oldMapDir(root) : null;
   /** @type {import('./types.js').HubPageConfig} */
   const settings = {
     base: '/hub/', token, project: name, pageKey, mapBase: `/p/${name}/`, empty: true, root, clone: CLONE,
-    oldMap: old ? old.name : null, oldMapIsLink: !!old && old.isLink, oldMapMissing,
-    oldMapLine: old ? oldMapLine(old).replace(/^! /, '') : null,
+    oldMap: old, oldMapLine: old ? oldMapLine(old) : null,
   };
   return withPolicy(inject(have.html, settings), 'hub');
 }
