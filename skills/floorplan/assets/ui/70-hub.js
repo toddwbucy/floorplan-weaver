@@ -115,10 +115,11 @@
       const clone = typeof HUB.clone === 'string' && HUB.clone ? HUB.clone : '';
       // a clone on Windows (its path starts with a drive letter): paths joined with backslashes and quoted for
       // PowerShell, in single quotes with each ' doubled, so $, %, !, a backtick or " stay as they are (double
-      // quotes would not keep them). Elsewhere, slashes and a POSIX shell's single quotes, with ' as '\''.
+      // quotes would not keep them). PowerShell also reads the curly single quotes (U+2018 to U+201B) as one, so
+      // they are doubled too. Elsewhere, slashes and a POSIX shell's single quotes, with ' as '\''.
       const windows = /^[A-Za-z]:[\\/]/.test(clone || root);
       /** @param {string} p */
-      const quote = (p) => (windows ? `'${p.replace(/'/g, "''")}'` : `'${p.replace(/'/g, `'\\''`)}'`);
+      const quote = (p) => (windows ? `'${p.replace(/['\u2018-\u201B]/g, (q) => q + q)}'` : `'${p.replace(/'/g, `'\\''`)}'`);
       // a path as a shell reads it: quoted when it holds anything but plain path characters
       /** @param {string} p */
       const shell = (p) => ((windows ? /^[\w.\\:/-]+$/ : /^[\w./-]+$/).test(p) ? p : quote(p));
@@ -132,16 +133,15 @@
         make('h2', '', 'No map yet'),
         ...(root ? [make('p', 'hub-nomap-dir', root)] : []),
         make('p', '', 'Turn on Claude Code in its column and ask it to draw the map of this folder. It is told to follow the hub\'s own Floorplan skill.'),
-        make('p', '', 'Or build it by hand with the hub\'s own scripts', ...(clone ? [', in ', code(clone)] : []), ':'),
+        make('p', '', 'Or build it by hand with the hub\'s own scripts', ...(clone ? [', in ', code(clone)] : []), windows ? ' (in PowerShell):' : ':'),
         make('ol', '',
           make('li', '', 'Run ', code(run('scan.mjs'))),
           make('li', '', 'Write ', code('architecture.json'), ' in the project\'s ', code('.floorplan_weaver/'), ' folder, as the skill describes (', code(inClone('skills/floorplan/SKILL.md')), ').'),
           make('li', '', 'Run ', code(run('build.mjs')))));
-      // an older map: what the build's OLD MAP line says of it, word for word (copied, not copied because the old
-      // folder is a link or .floorplan_weaver/ already held a map, or to be copied by the next run)
+      // an older map: what the build's OLD MAP line says of it, word for word (one sentence that is always true,
+      // or that the old folder is a link, so nothing in it is copied)
       if (typeof HUB.oldMap === 'string' && HUB.oldMap) {
-        const copy = HUB.oldMapIsLink === true ? 'link' : HUB.oldMapCopy;
-        const byHand = copy === 'link' || copy === 'blocked';
+        const byHand = HUB.oldMapIsLink === true;
         box.appendChild(make('p', '', `This project has an older map in its ${HUB.oldMap}/ folder, which the hub does not show.`));
         if (typeof HUB.oldMapLine === 'string' && HUB.oldMapLine) box.appendChild(make('p', '', HUB.oldMapLine));
         box.appendChild(make('p', '', byHand

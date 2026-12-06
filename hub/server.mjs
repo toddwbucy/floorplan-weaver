@@ -17,7 +17,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/page-safety.mjs';
-import { MAP_DIR, oldMapState, oldMapLine, oldMapCopyOf } from '../skills/floorplan/scripts/lib/common.mjs';
+import { MAP_DIR, oldMapState, oldMapLine } from '../skills/floorplan/scripts/lib/common.mjs';
 import { renderPage, emptyGraph } from '../skills/floorplan/scripts/lib/page.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
 import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setAssistant } from './lib/record.mjs';
@@ -123,12 +123,12 @@ function emptyPage(name, rootIn) {
     emptyPages.set(name, have);
   }
   // a map an older Floorplan wrote (floorplan/ or show-code/) is not shown: the hub reads only MAP_DIR. The page
-  // is told what status knows of it (a link, a copy blocked by a .cache/) and the build's OLD MAP line word for word.
+  // is told what status knows of it (whether it is a link) and the build's OLD MAP line word for word.
   const old = root ? oldMapState(root) : null;
   /** @type {import('./types.js').HubPageConfig} */
   const settings = {
     base: '/hub/', token, project: name, pageKey, mapBase: `/p/${name}/`, empty: true, root, clone: CLONE,
-    oldMap: old ? old.name : null, oldMapIsLink: !!old && old.isLink, oldMapCopy: old ? oldMapCopyOf(old) : null,
+    oldMap: old ? old.name : null, oldMapIsLink: !!old && old.isLink,
     oldMapLine: old ? oldMapLine(old).replace(/^! /, '') : null,
   };
   return withPolicy(inject(have.html, settings), 'hub');

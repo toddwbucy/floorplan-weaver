@@ -548,8 +548,8 @@ test('an old folder that is not a link, beside a .floorplan_weaver/ holding only
     const status = JSON.parse(exec('status.mjs', p, ['--json'], { env: WORKFLOW.conventions.environment }).out);
     assert.equal(status.oldMap, 'floorplan/');
     assert.equal(status.oldMapIsLink, false);
-    assert.match(status.text, /already holds a \.cache\/, so its files are not copied/);
-    assert.doesNotMatch(status.text, /copies its own files/);
+    assert.match(status.text, /Floorplan copies an old map's files only when it first makes \.floorplan_weaver\//);
+    assert.doesNotMatch(status.text, /the next scan, build or refresh copies/);
   } finally { cleanup(p); }
 });
 

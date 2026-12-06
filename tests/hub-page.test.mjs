@@ -398,33 +398,30 @@ test('the empty page: the map area shows the folder, says to turn on Claude Code
 });
 
 test('the empty page with an old map says to build it again, in the words of the build\'s OLD MAP line', async () => {
-  const { oldMapLine, oldMapCopyOf } = await importFile(path.join(REPO, 'skills', 'floorplan', 'scripts', 'lib', 'common.mjs'));
-  const state = { name: 'floorplan', isLink: false, copied: false, copyBlocked: false, notCopied: [] };
-  const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: 'floorplan', oldMapIsLink: false, oldMapCopy: oldMapCopyOf(state), oldMapLine: oldMapLine(state), clone: CLONE_SHOWN });
+  const { oldMapLine } = await importFile(path.join(REPO, 'skills', 'floorplan', 'scripts', 'lib', 'common.mjs'));
+  const state = { name: 'floorplan', isLink: false };
+  const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: 'floorplan', oldMapIsLink: false, oldMapLine: oldMapLine(state), clone: CLONE_SHOWN });
   await tick();
   const text = textOf(stage);
   assert.match(text, /older map in its floorplan\/ folder/);
   assert.match(text, /build the map again/i);
   assert.ok(text.includes(oldMapLine(state)), 'the build\'s own line');
-  assert.match(text, /The next scan, build or refresh copies its files into \.floorplan_weaver\//);
+  assert.match(text, /Floorplan copies an old map's files only when it first makes \.floorplan_weaver\//);
   assert.match(text, /old folder is left as it is/);
+  assert.doesNotMatch(text, /by hand first/);
 });
 
-test('the empty page never promises the copy from a linked old folder, or when .floorplan_weaver/ already held a map', async () => {
-  const { oldMapLine, oldMapCopyOf } = await importFile(path.join(REPO, 'skills', 'floorplan', 'scripts', 'lib', 'common.mjs'));
-  for (const [state, want] of [
-    [{ name: 'floorplan', isLink: true, copied: false, copyBlocked: false, notCopied: [] }, /floorplan\/ is a link, so nothing in it was copied into \.floorplan_weaver\//],
-    [{ name: 'floorplan', isLink: false, copied: false, copyBlocked: true, notCopied: [] }, /its files were not copied: \.floorplan_weaver\/ already held a map/],
-  ]) {
-    const line = oldMapLine(state).replace(/^! /, '');
-    const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: 'floorplan', oldMapIsLink: state.isLink, oldMapCopy: oldMapCopyOf(state), oldMapLine: line, clone: CLONE_SHOWN });
-    await tick();
-    const text = textOf(stage);
-    assert.match(text, want);
-    assert.ok(text.includes(line), 'the build\'s own line');
-    assert.match(text, /Copy its files into \.floorplan_weaver\/ by hand first/);
-    assert.doesNotMatch(text, /copies its files|are copied into/);
-  }
+test('the empty page never promises the copy from a linked old folder', async () => {
+  const { oldMapLine } = await importFile(path.join(REPO, 'skills', 'floorplan', 'scripts', 'lib', 'common.mjs'));
+  const state = { name: 'floorplan', isLink: true };
+  const line = oldMapLine(state).replace(/^! /, '');
+  const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: 'floorplan', oldMapIsLink: true, oldMapLine: line, clone: CLONE_SHOWN });
+  await tick();
+  const text = textOf(stage);
+  assert.match(text, /floorplan\/ is a link, so nothing in it was copied into \.floorplan_weaver\//);
+  assert.ok(text.includes(line), 'the build\'s own line');
+  assert.match(text, /Copy its files into \.floorplan_weaver\/ by hand first/);
+  assert.doesNotMatch(text, /only when it first makes/);
 });
 
 test('the steps by hand join a Windows clone\'s paths with backslashes and quote them for PowerShell', async () => {
@@ -450,6 +447,23 @@ test('a Windows path holding $ and \' is quoted literally: single quotes, the \'
   await tick();
   const text = textOf(stage);
   assert.ok(text.includes("node 'C:\\Users\\some''one\\hub$x\\skills\\floorplan\\scripts\\scan.mjs' 'D:\\work\\it''s $HOME %PATH% !x `y'"), text);
+});
+
+test('a Windows path holding a curly single quote has it doubled too, as PowerShell reads it as a quote', async () => {
+  const winRoot = 'D:\\work\\a\u2018b\u2019c\u201Ad\u201Be';
+  const { stage } = emptyPage({ empty: true, root: winRoot, oldMap: null, clone: 'C:\\hub' });
+  await tick();
+  const text = textOf(stage);
+  assert.ok(text.includes(" 'D:\\work\\a\u2018\u2018b\u2019\u2019c\u201A\u201Ad\u201B\u201Be'"), text);
+});
+
+test('the steps by hand say they are for PowerShell on Windows, and only there', async () => {
+  const win = emptyPage({ empty: true, root: 'D:\\work\\shop', oldMap: null, clone: 'C:\\hub' });
+  await tick();
+  assert.match(textOf(win.stage), /Or build it by hand with the hub's own scripts\s*, in\s+C:\\hub\s+\(in PowerShell\):/);
+  const posix = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: null, clone: CLONE_SHOWN });
+  await tick();
+  assert.doesNotMatch(textOf(posix.stage), /PowerShell/);
 });
 
 test('a POSIX path holding a backslash keeps the POSIX form: slashes and single quotes', async () => {

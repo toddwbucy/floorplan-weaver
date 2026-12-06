@@ -31,6 +31,17 @@ const readState = () => { try { return readJson(stateFile); } catch { return nul
 // Writes a file fresh, never through a link: a link (only the link, never what it points at) or the old file
 // standing there is removed first, and the new one is made only where nothing stands. The same rule as
 // writeMapFile in the skill's scripts/lib/common.mjs, which this file can't import: it runs on its own.
+/** The first folder on the way to `file`, inside the map folder, that is a link (relative to the map folder), or null. */
+function linkedFolderOnWay(file) {
+  const r = path.relative(mapDir, path.dirname(file));
+  if (!r || r.startsWith('..') || path.isAbsolute(r)) return null;
+  let cur = mapDir;
+  for (const seg of r.split(path.sep)) {
+    cur = path.join(cur, seg);
+    try { if (fs.lstatSync(cur).isSymbolicLink()) return path.relative(mapDir, cur).split(path.sep).join('/'); } catch { return null; }
+  }
+  return null;
+}
 function writeFresh(file, data) {
   try { if (!fs.lstatSync(file).isDirectory()) fs.unlinkSync(file); } catch {}
   fs.writeFileSync(file, data, { flag: 'wx' });
@@ -241,7 +252,11 @@ server.on('error', (e) => {
 server.listen(port, '127.0.0.1');
 server.on('listening', () => {
   const u = `http://127.0.0.1:${port}`;
-  try {
+  // the state file is skipped, with one line, when a folder on its way inside the map folder is a link: nothing is
+  // written through it (writeFresh handles a link at the file itself)
+  const linked = linkedFolderOnWay(stateFile);
+  if (linked) console.error(`! ${linked} is a link, so this server's address was not saved there (Floorplan never writes through a link). open.mjs and --stop will not find this server.`);
+  else try {
     fs.mkdirSync(path.dirname(stateFile), { recursive: true });
     writeFresh(stateFile, JSON.stringify({ pid: process.pid, port, url: u, token, hash: selfHash, startedAt: new Date().toISOString() }, null, 2));
   } catch {}
