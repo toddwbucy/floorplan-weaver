@@ -337,6 +337,17 @@ export function parseDocument(text, kind, name) {
 // a file is read again only when its size or time changes
 /** bodyAt: where a Markdown document's body starts, after its header (0 for HTML). @type {Map<string, { stamp: string, doc: Doc, bodyAt: number }>} */
 const cache = new Map();
+// what choosing the newest reports needs (no text), for every report looked at: room for every report a look can
+// read (MAX_ENTRIES), so a folder with more reports than `cache` holds is not read again on each look
+/** @type {Map<string, { stamp: string, doc: Doc }>} */
+const dates = new Map();
+const DATES_MAX = 2 * MAX_ENTRIES;
+const counts = { parsed: 0 };
+/**
+ * readCounts() -> how many documents have been read and parsed so far (for tests).
+ * @returns {{ parsed: number }}
+ */
+export const readCounts = () => ({ ...counts });
 
 /**
  * @param {string} id
@@ -359,9 +370,15 @@ function entryFor(id, found) {
   const key = `${id}\0${found.file}`;
   const stamp = `${st.mtimeMs}:${st.size}`;
   const have = cache.get(key);
-  if (have && have.stamp === stamp) return have;
+  if (have && have.stamp === stamp) {
+    // kept as the most recently used, so the documents listed on each look stay in the cache
+    cache.delete(key);
+    cache.set(key, have);
+    return have;
+  }
   let text;
   try { text = readHead(found.file); } catch { return null; }
+  counts.parsed += 1;
   const parsed = parseDocument(text, found.kind, found.name);
   /** @type {Doc} */
   const doc = { id, source: found.source, file: found.name, title: parsed.title, date: parsed.date, about: parsed.about, summary: parsed.summary, kind: found.kind, rev: stamp, text: parsed.text };
@@ -369,7 +386,24 @@ function entryFor(id, found) {
   const entry = { stamp, doc, bodyAt };
   cache.set(key, entry);
   if (cache.size > 4 * MAX_DOCS) cache.delete(/** @type {string} */ (cache.keys().next().value));
+  dates.delete(key);
+  dates.set(key, { stamp, doc: { ...doc, text: '' } });
+  if (dates.size > DATES_MAX) dates.delete(/** @type {string} */ (dates.keys().next().value));
   return entry;
+}
+
+/**
+ * The document without its text, enough to sort it: from `dates` while its size and time are unchanged, else read.
+ * @param {string} id
+ * @param {{ file: string, kind: 'md' | 'html', source: 'report' | 'docs', name: string }} found
+ * @returns {Doc | null}
+ */
+function sortableFor(id, found) {
+  let st;
+  try { st = fs.statSync(found.file); } catch { return null; }
+  const have = dates.get(`${id}\0${found.file}`);
+  if (have && have.stamp === `${st.mtimeMs}:${st.size}`) return have.doc;
+  return docFor(id, found);
 }
 
 /**
@@ -439,14 +473,15 @@ export function indexDocuments({ reportsDir, root }) {
     // every report is read (up to MAX_ENTRIES, cached), then the newest by its own date are kept: a date in a
     // report's header counts as much as one in its file name, so file-name order cannot leave a newer one out
     // past MAX_ENTRIES files the names sorting last (newest, for date-named reports) are the ones read
+    // (sorted from `dates`, without their text, so only the ones listed need the full cache)
     /** @type {Doc[]} */
     const reports = [];
     for (const name of names.sort().reverse().filter((n) => REPORT_NAME.test(n)).slice(0, MAX_ENTRIES)) {
       const found = resolveDocument({ reportsDir, root }, 'r:' + name);
-      const doc = found ? docFor('r:' + name, found) : null;
+      const doc = found ? sortableFor('r:' + name, found) : null;
       if (doc) reports.push(doc);
     }
-    docs.push(...reports.sort(newestFirst).slice(0, MAX_DOCS));
+    for (const kept of reports.sort(newestFirst).slice(0, MAX_DOCS)) add(kept.id);
   }
   const dir = typeof root === 'string' && root ? docsDir(root) : null;
   if (dir) for (const rel of walkDocs(dir, '', 0, [], { n: 0 })) add('d:' + rel);

@@ -642,7 +642,8 @@ test('Stop ends a process that stopped reading while a message waits to reach it
 test('Continue in a terminal while a message is on its way waits for that turn, then opens the window once', { skip: POSIX }, async () => {
   const p = project('handsend');
   const c = chatOf('handsend', p);
-  await c.chat.send('hi');
+  // the stand-in stops reading for a moment, so the long write below is still under way when the hand-off comes
+  await c.chat.send('lag');
   await c.idle();
   const a0 = fakes.calls('alacritty').length;
   const sending = c.chat.send('y'.repeat(300 * 1024));
@@ -656,6 +657,27 @@ test('Continue in a terminal while a message is on its way waits for that turn, 
   assert.equal(fakes.calls('alacritty').length, a0 + 1, 'one window, after the turn');
   await until(() => c.chat.state === 'idle');
   await c.chat.stop();
+});
+
+test('Stop while a failed message ends Claude Code drops the hand-off: no window opens', { skip: POSIX }, async () => {
+  const p = project('stopmove');
+  const c = chatOf('stopmove', p);
+  await c.chat.send('stall');
+  await c.idle();
+  await pause(100);
+  const a0 = fakes.calls('alacritty').length;
+  const sending = c.chat.send('x'.repeat(4 * 1024 * 1024));
+  await until(() => c.chat.sending);
+  assert.deepEqual(await c.chat.continueInTerminal(), { ok: true, waiting: true });
+  // the write gives up after WRITE_WAIT and the process is being ended: Stop comes now
+  const by = Date.now() + WRITE_WAIT + 4000;
+  while (!c.chat.ending && Date.now() < by) await new Promise((r) => setImmediate(r));
+  assert.ok(c.chat.ending, 'caught while the process is being ended');
+  await c.chat.stop();
+  assert.equal((await sending).ok, false);
+  await pause(300);
+  assert.equal(fakes.calls('alacritty').length, a0, 'no window after Stop');
+  assert.equal(c.chat.state, 'stopped');
 });
 
 test('a terminal window\'s error exit is "closed at once" only within its first seconds', () => {
