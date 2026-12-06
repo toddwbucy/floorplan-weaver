@@ -44,7 +44,7 @@
   },
 
   "start": {
-    "about": "Pick the workflow from status.mjs. A map that already exists is refreshed, which re-reads only what changed. An old map folder that is a link stops the run first, as SKILL.md does: its files can't be copied, so a person copies them by hand.",
+    "about": "Pick the workflow from status.mjs. A map that already exists is refreshed, which re-reads only what changed. An old map folder that is a link stops the run first, as SKILL.md does: its files can't be copied, so a person copies them by hand. A map folder Floorplan can't use (state unknown) stops it too, with status.text passed on.",
     "run": "status.mjs",
     "args": ["--json"],
     "save": "status",
@@ -52,7 +52,8 @@
       { "when": [{ "path": "status.oldMapIsLink", "op": "equals", "value": true }], "fail": "The old map folder (status.oldMap) is a link, so its files can't be copied into .floorplan_weaver/, and a new map would be drawn without its work. Pass status.text on to a person: they copy its files into .floorplan_weaver/ by hand. Draw no new map until then." },
       { "when": [{ "path": "status.state", "op": "in", "value": ["map", "blueprint"] }], "workflow": "refresh" },
       { "when": [{ "path": "status.state", "op": "in", "value": ["none", "unbuilt"] }], "workflow": "first_map" },
-      { "when": [{ "path": "status.state", "op": "in", "value": ["blueprint-started", "unknown"] }], "fail": "This folder holds a blueprint that was never drawn, or its map couldn't be read. That needs a person: see SKILL.md." }
+      { "when": [{ "path": "status.state", "op": "equals", "value": "blueprint-started" }], "fail": "This folder holds a blueprint that was never drawn. That needs a person: pass status.text on to them, and see SKILL.md." },
+      { "when": [{ "path": "status.state", "op": "equals", "value": "unknown" }], "fail": "Floorplan can't use this folder's map: the map folder is a link, a file or a folder holding something else, or the map couldn't be read. Pass status.text on to a person: it says what is wrong and what to do. Draw no new map until it is fixed." }
     ]
   },
 

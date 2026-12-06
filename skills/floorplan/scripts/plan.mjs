@@ -7,12 +7,12 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseArgs, toPosix, mapDir, keepOutOfGit, readJsonFile } from './lib/common.mjs';
+import { parseArgs, toPosix, mapDirOrStop, writeMapFile, keepOutOfGit, readJsonFile } from './lib/common.mjs';
 import { planToScan } from './lib/blueprint.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 const root = path.resolve(args._[0] || '.');
-const outDir = mapDir(root);
+const outDir = await mapDirOrStop(root);
 const planFile = path.resolve(args.plan || path.join(outDir, 'plan.json'));
 const outFile = path.join(outDir, '.cache', 'scan.json');
 
@@ -37,8 +37,7 @@ if (errors.length) { out.push(`✗ ${errors.length} error(s) in ${toPosix(path.r
 if (warnings.length) { out.push(`! ${warnings.length} warning(s):`); for (const w of warnings.slice(0, 40)) out.push(`  - ${w}`); }
 if (errors.length) { console.log(out.join('\n')); console.log('\nFix the errors above and run plan.mjs again.'); process.exit(1); }
 
-fs.mkdirSync(path.dirname(outFile), { recursive: true });
-fs.writeFileSync(outFile, JSON.stringify(scan));
+writeMapFile(outDir, outFile, JSON.stringify(scan));
 keepOutOfGit(outDir);
 
 const bp = scan.blueprint;

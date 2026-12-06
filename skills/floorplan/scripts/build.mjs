@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compileGlob, globProblem, parseArgs, fmtNum, mapDir, MAP_DIR, oldMapDir, oldMapIsLink, keepOutOfGit, ignoresItself, excludeMapDir, toPosix, unattendedMode, printJson, readJsonFile, notMapped } from './lib/common.mjs';
+import { compileGlob, globProblem, parseArgs, fmtNum, mapDirOrStop, outDirOrStop, writeMapFile, MAP_DIR, oldMapState, oldMapLine, keepOutOfGit, ignoresItself, excludeMapDir, toPosix, unattendedMode, printJson, readJsonFile, notMapped } from './lib/common.mjs';
 import { fallbackFileName, fallbackRouteName, routeKey, jargonIn } from './lib/names.mjs';
 import { buildHealth, withDismissed, dismissalFor, maskSecrets } from './lib/health.mjs';
 import { withPolicy, editorTemplate } from '../assets/page-safety.mjs';
@@ -35,6 +35,8 @@ if (args.json) {
     once = true;
     process.exitCode = 1;
     console.error(e);
+    // a plain line Floorplan wrote itself (a link where the map writes, for one) is safe to pass on as it is
+    if (e?.plainLine) return printJson(stopped(e.message), 1);
     const kind = [e?.code, e?.name].find((v) => typeof v === 'string' && /^\w{1,40}$/.test(v)) || 'Error';
     printJson(stopped(`build stopped unexpectedly (${kind}); see stderr`), 1);
   });
@@ -42,9 +44,10 @@ if (args.json) {
 const unattended = unattendedMode(args);
 const agent = detectAgent(args);
 const root = path.resolve(args._[0] || '.');
-const outDir = path.resolve(args.out || mapDir(root));
-// the map is in the usual place (.floorplan_weaver/ at the chosen folder), not a folder given with --out
-const defaultOut = outDir === path.resolve(root, MAP_DIR);
+// the map is in the usual place (.floorplan_weaver/ at the chosen folder), not a folder given with --out. --out
+// naming the usual folder is the usual run; any other folder it names is still never written through a link.
+const defaultOut = !args.out || path.resolve(args.out) === path.resolve(root, MAP_DIR);
+const outDir = defaultOut ? await mapDirOrStop(root, { json: args.json, shape: stopped }) : await outDirOrStop(path.resolve(args.out), { json: args.json, shape: stopped });
 const archFile = path.resolve(args.arch || path.join(outDir, 'architecture.json'));
 const scanFile = path.resolve(args.scan || path.join(outDir, '.cache', 'scan.json'));
 
@@ -620,7 +623,9 @@ fs.mkdirSync(outDir, { recursive: true });
 const trackedWarning = keepOutOfGit(outDir);
 // a second guard for the usual folder: a line in the clone's private .git/info/exclude (never in unattended runs)
 const gitExclude = defaultOut ? excludeMapDir(root, { selfIgnored: ignoresItself(outDir) }) : null;
-fs.writeFileSync(path.join(outDir, 'graph.json'), JSON.stringify(graph, null, 0));
+// every file in the map folder is written fresh, never through a link standing where it goes (writeMapFile)
+const write = (name, data) => writeMapFile(outDir, path.join(outDir, name), data);
+write('graph.json', JSON.stringify(graph, null, 0));
 
 // the page itself (template, layout engine, fonts, logo, ui extensions) is put together in lib/page.mjs, which the
 // hub also uses to make the same page from an empty map
@@ -628,25 +633,21 @@ const page = (g) => renderPage(g, { title: `${arch.project.name} map` });
 // the map on disk (and as serve.mjs serves it): only its own scripts run, and it talks to nothing but its own
 // local server. The copy for the Claude app (--artifact) gets none: the app runs its own code in that page.
 const html = withPolicy(page(graph), 'local');
-fs.writeFileSync(path.join(outDir, 'index.html'), html);
+write('index.html', html);
 // --artifact: a copy to publish to the Claude app, without this machine's absolute path (editor links)
 // (and without the reasons on dismissed health issues, which are notes to self)
 const sharedHealth = graph.health?.dismissed ? { ...graph.health, dismissed: graph.health.dismissed.map(({ reason, ...d }) => d) } : graph.health;
-if (args.artifact) fs.writeFileSync(path.join(outDir, 'artifact.html'), page({ ...graph, ...(sharedHealth ? { health: sharedHealth } : {}), meta: { ...graph.meta, root: null, agent: 'claude' } }));
+if (args.artifact) write('artifact.html', page({ ...graph, ...(sharedHealth ? { health: sharedHealth } : {}), meta: { ...graph.meta, root: null, agent: 'claude' } }));
 // Self-contained helpers next to the map: the local server (serve.mjs)
 // and the graph lookups it hands to them (query.mjs). They need only Node, not this skill.
-fs.writeFileSync(path.join(outDir, 'query.mjs'), `${fs.readFileSync(path.join(SKILL_DIR, 'assets', 'graph-query.js'), 'utf8')}
+write('query.mjs', `${fs.readFileSync(path.join(SKILL_DIR, 'assets', 'graph-query.js'), 'utf8')}
 // ---- cli ----
 ${fs.readFileSync(path.join(SKILL_DIR, 'assets', 'query-cli.mjs'), 'utf8')}`);
 // Written fresh, not copied: a copy keeps the original's permissions, so a skill installed read-only left
-// read-only files here and the next build couldn't replace them. Removing first replaces one left that way.
-for (const name of ['serve.mjs', 'page-safety.mjs']) {
-  const bytes = fs.readFileSync(path.join(SKILL_DIR, 'assets', name));
-  fs.rmSync(path.join(outDir, name), { force: true });
-  fs.writeFileSync(path.join(outDir, name), bytes);
-}
+// read-only files here and the next build couldn't replace them. writeMapFile removes the old one first.
+for (const name of ['serve.mjs', 'page-safety.mjs']) write(name, fs.readFileSync(path.join(SKILL_DIR, 'assets', name)));
 // a blueprint can be changed from the map: serve.mjs redraws it with this skill's plan.mjs and build.mjs
-if (scan.blueprint) { fs.mkdirSync(path.join(outDir, '.cache'), { recursive: true }); fs.writeFileSync(path.join(outDir, '.cache', 'skill.json'), JSON.stringify({ dir: SKILL_DIR })); }
+if (scan.blueprint) write(path.join('.cache', 'skill.json'), JSON.stringify({ dir: SKILL_DIR }));
 
 const hs = graph.health?.summary;
 if (hs && (hs.high || hs.medium || hs.low)) {
@@ -674,14 +675,15 @@ let claudeNote = null;
 if (scan.blueprint) report.push(`BLUEPRINT  planned, not built yet: drawn from ${MAP_DIR}/plan.json`);
 else if (unattended) report.push(`CLAUDE.LOCAL.MD  ${claudeNote = 'left alone (unattended mode writes only inside the map folder)'}`);
 else if (agent === 'claude' && !args['no-claude-md']) report.push(`CLAUDE.LOCAL.MD  ${claudeNote = writeClaudeMd(root, outDir, { add: !!args['claude-md'] })}`);
-report.push(trackedWarning ? `GIT  ! ${trackedWarning}` : `GIT  ${toPosix(path.relative(root, outDir)) || '.'}/ ${gitExclude || 'is kept out of git (it ignores itself)'}`);
+// both outcomes show: a warning about the folder's own .gitignore (or files git tracks there), then the
+// folder's state and what happened in .git/info/exclude, as whole sentences
+const outRel = `${toPosix(path.relative(root, outDir)) || '.'}/`;
+const ownState = ignoresItself(outDir) ? `${outRel} ignores itself in git through its own .gitignore.` : `${outRel} does not ignore itself in git, because its own .gitignore could not be written.`;
+report.push(`GIT  ${trackedWarning ? `! ${trackedWarning}. ` : ''}${gitExclude || ownState}`);
 // an old map (the original plugin's floorplan/, or show-code/) beside this one: the same plain line on every
-// build. Floorplan never deletes it, and does not judge whether it may be deleted.
-const oldName = defaultOut ? oldMapDir(root) : null;
-const oldLinked = !!oldName && oldMapIsLink(root, oldName);
-if (oldName) report.push(oldLinked
-  ? `OLD MAP  ! ${oldName}/ is a link, so nothing in it was copied into ${MAP_DIR}/ (the copy never follows a link). Copy what you need from where it points by hand. Floorplan never deletes it.`
-  : `OLD MAP  ${oldName}/ is still here. Its files are copied into ${MAP_DIR}/ only on a build that finds no map there yet, keeping any file already there. Floorplan never deletes it: compare the two and delete it yourself when you no longer need it.`);
+// build, saying whether its files were copied. Floorplan never deletes it, and does not judge whether it may be deleted.
+const old = defaultOut ? oldMapState(root) : null;
+if (old) report.push(`OLD MAP  ${oldMapLine(old)}`);
 report.push('');
 report.push(`✓ wrote ${path.relative(root, path.join(outDir, 'index.html'))} (${fmtNum(Math.round(html.length / 1024))} KB) and graph.json`);
 if (pct > 10) report.push(`  Unassigned is ${pct.toFixed(0)}%: add nodes or globs for the directories above (or "ignore" them) and rebuild.`);
@@ -696,7 +698,7 @@ else {
     } : null,
     screens: graph.screens?.length || 0,
     recentWork: { cards: graph.recent?.items.length || 0, tasks: graph.recent?.tasks.length || 0, file: fs.existsSync(recentFile) },
-    notes: { claudeLocalMd: claudeNote, git: trackedWarning || null, gitExclude, oldMap: oldName ? `${oldName}/` : null, oldMapIsLink: oldLinked },
+    notes: { claudeLocalMd: claudeNote, git: trackedWarning || null, gitExclude, oldMap: old ? `${old.name}/` : null, oldMapIsLink: !!old?.isLink, oldMapCopy: old ? (old.isLink ? 'link' : old.copyBlocked ? 'blocked' : old.copied ? 'copied' : 'pending') : null, oldMapNotCopied: old?.notCopied || [] },
     // files written in the map folder; anything outside it is described in notes.claudeLocalMd (never in unattended mode)
     wrote: [
       path.join(outDir, '.gitignore'), path.join(outDir, 'graph.json'), path.join(outDir, 'index.html'),

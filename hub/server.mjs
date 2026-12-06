@@ -17,7 +17,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/page-safety.mjs';
-import { MAP_DIR, oldMapDir } from '../skills/floorplan/scripts/lib/common.mjs';
+import { MAP_DIR, oldMapState } from '../skills/floorplan/scripts/lib/common.mjs';
 import { renderPage, emptyGraph } from '../skills/floorplan/scripts/lib/page.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
 import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setAssistant } from './lib/record.mjs';
@@ -124,7 +124,7 @@ function emptyPage(name, rootIn) {
   }
   // a map an older Floorplan wrote (floorplan/ or show-code/) is not shown: the hub reads only MAP_DIR
   /** @type {import('./types.js').HubPageConfig} */
-  const settings = { base: '/hub/', token, project: name, pageKey, mapBase: `/p/${name}/`, empty: true, root, oldMap: root ? oldMapDir(root) : null, clone: CLONE };
+  const settings = { base: '/hub/', token, project: name, pageKey, mapBase: `/p/${name}/`, empty: true, root, oldMap: root ? (oldMapState(root)?.name ?? null) : null, clone: CLONE };
   return withPolicy(inject(have.html, settings), 'hub');
 }
 

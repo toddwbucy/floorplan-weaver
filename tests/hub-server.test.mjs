@@ -282,7 +282,7 @@ test('a project whose map is only in an old floorplan/ folder gets the empty pag
   try {
     fs.mkdirSync(path.join(old, 'floorplan', 'descriptions'), { recursive: true });
     fs.writeFileSync(path.join(old, 'floorplan', 'graph.json'), JSON.stringify({ nodes: [{ id: 'm' }], files: [] }));
-    fs.writeFileSync(path.join(old, 'floorplan', 'architecture.json'), '{}');
+    fs.writeFileSync(path.join(old, 'floorplan', 'architecture.json'), JSON.stringify({ project: { name: 'Old' }, nodes: [] }));
     fs.writeFileSync(path.join(old, 'floorplan', 'index.html'), '<!doctype html><title>the original page</title>');
     assert.equal(maps.hasMap(old), false, 'the old folder is not the map');
     await withHub(async (hub) => {
