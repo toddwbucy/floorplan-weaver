@@ -315,7 +315,7 @@ A first map takes a few minutes for a small app and longer for a big one, becaus
 <details>
 <summary><b>Will it change or commit my files?</b></summary>
 
-It only writes its own `.floorplan_weaver/` folder (and, in Claude Code if you say yes, a section in `CLAUDE.local.md`), and neither is committed unless git already tracked it, which the build warns about. In a git repository it also lists them in your clone's private ignore list, `.git/info/exclude`, which is never committed (not in unattended runs, nor when that file is a link or can't be written). It never changes your code or your `.gitignore`. It changes your `CLAUDE.md` only to take out a Floorplan section an older version put there; that section now lives in `CLAUDE.local.md`.
+It only writes its own `.floorplan_weaver/` folder (and, in Claude Code if you say yes, a section in `CLAUDE.local.md`), and neither is committed unless git already tracked it, which the build warns about. In a git repository it also lists them in your clone's private ignore list, `.git/info/exclude`, which is never committed (not in unattended runs, nor when that file is a link or can't be written). It never changes your code or your `.gitignore`. It changes your `CLAUDE.md` only to take out a Floorplan section an older version put there; that section moves to `CLAUDE.local.md` unless you turned it off there.
 </details>
 
 <details>
