@@ -402,7 +402,10 @@ test('the empty page with an older map gives the build\'s OLD MAP line, word for
   const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: 'floorplan', oldMapLine: oldMapLine('floorplan'), clone: CLONE_SHOWN });
   await tick();
   const text = textOf(stage);
-  assert.ok(text.includes('An older Floorplan map may be in floorplan/. Floorplan Weaver does not copy it. To keep its descriptions, copy its files into .floorplan_weaver/ yourself before the first build.'), text);
+  const line = 'An older Floorplan map may be in floorplan/. Floorplan Weaver does not copy it. To keep its descriptions, copy its architecture.json and descriptions/ (and custom-flows.json, if it has one) into .floorplan_weaver/ yourself before the first build.';
+  assert.ok(text.includes(line), text);
+  // before the steps: a person decides about the old map before the first build
+  assert.ok(text.indexOf(line) < text.search(/turn on Claude Code in its column/i) && text.indexOf(line) < text.indexOf('scan.mjs'), text);
   assert.doesNotMatch(text, /by hand first|If anything is missing|were copied/);
   // without an older map, no such line
   const none = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: null, clone: CLONE_SHOWN });
