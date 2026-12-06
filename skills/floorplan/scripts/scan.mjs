@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { discover, listGitFiles, explainGitError, gitInfo, classify, themeRoots, toPosix, parseArgs, fmtNum, HARD_IGNORE_DIRS, MAP_DIR, OLD_MAP_DIRS, isMapDir, mapDir, keepOutOfGit, unattendedMode, printJson, skippedConfigs, MAX_CONFIG_BYTES, readJsonFile, notMapped } from './lib/common.mjs';
+import { discover, listGitFiles, explainGitError, gitInfo, classify, themeRoots, toPosix, parseArgs, fmtNum, HARD_IGNORE_DIRS, MAP_DIR, OLD_MAP_DIRS, isMapDir, isOldMapDir, mapDirOrStop, writeMapFile, keepOutOfGit, unattendedMode, printJson, skippedConfigs, MAX_CONFIG_BYTES, readJsonFile, notMapped } from './lib/common.mjs';
 import { extract, callableCallsVia, phpPages } from './lib/extract.mjs';
 import { findIssues } from './lib/health.mjs';
 import { findScreens } from './lib/screens.mjs';
@@ -24,8 +24,12 @@ import { edgeFunctionRoutes } from './lib/supabase-functions.mjs';
 const args = parseArgs(process.argv.slice(2));
 const unattended = unattendedMode(args);
 const root = path.resolve(args._[0] || '.');
-const outDir = args.out ? path.dirname(path.dirname(path.resolve(args.out))) : mapDir(root);
-const outFile = path.resolve(args.out || path.join(outDir, '.cache', 'scan.json'));
+// --out naming the usual file is the usual run: the map folder is checked and an old map copied in as always
+const defaultFile = path.join(root, MAP_DIR, '.cache', 'scan.json');
+const defaultOut = !args.out || path.resolve(args.out) === defaultFile;
+const scanStop = (line) => ({ schema: 'floorplan/scan-result@1', ok: false, root: toPosix(root), errors: [line], problems: [], warnings: [] });
+const outDir = defaultOut ? await mapDirOrStop(root, { json: args.json, shape: scanStop }) : path.dirname(path.dirname(path.resolve(args.out)));
+const outFile = defaultOut ? defaultFile : path.resolve(args.out);
 const maxBytes = (Number(args['max-file-kb']) || 2048) * 1024;
 const t0 = Date.now();
 const hash = (s) => createHash('sha1').update(s).digest('hex').slice(0, 12);
@@ -42,7 +46,8 @@ const inMap = (p) => {
   for (let i = 0; i < segs.length - 1; i++) {
     if (segs[i] !== MAP_DIR && !OLD_MAP_DIRS.includes(segs[i])) continue;
     const d = segs.slice(0, i + 1).join('/');
-    if (!mapDirs.has(d)) mapDirs.set(d, isMapDir(path.join(root, d)));
+    // an old floorplan/ or show-code/ only on Floorplan's own evidence: a project's own folder of that name is code
+    if (!mapDirs.has(d)) mapDirs.set(d, segs[i] === MAP_DIR ? isMapDir(path.join(root, d)) : isOldMapDir(path.join(root, d)));
     if (mapDirs.get(d)) return true;
   }
   return false;
@@ -224,9 +229,9 @@ const scan = {
   http,
   hosts,
 };
-fs.mkdirSync(path.dirname(outFile), { recursive: true });
-fs.writeFileSync(outFile, JSON.stringify(scan));
-if (!args.out) keepOutOfGit(outDir);
+// never through a link: one standing where the file goes is replaced (see writeMapFile)
+writeMapFile(defaultOut ? outDir : path.dirname(outFile), outFile, JSON.stringify(scan));
+if (defaultOut) keepOutOfGit(outDir);
 
 function dedupeExt(list) {
   const m = new Map();

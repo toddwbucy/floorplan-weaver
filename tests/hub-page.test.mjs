@@ -397,14 +397,74 @@ test('the empty page: the map area shows the folder, says to turn on Claude Code
   assert.equal(win.__reloads, 0);
 });
 
-test('the empty page with an old map says to build it again, and that its files are copied in', async () => {
-  const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: 'floorplan', clone: CLONE_SHOWN });
+test('the empty page with an old map says to build it again, in the words of the build\'s OLD MAP line', async () => {
+  const { oldMapLine, oldMapCopyOf } = await importFile(path.join(REPO, 'skills', 'floorplan', 'scripts', 'lib', 'common.mjs'));
+  const state = { name: 'floorplan', isLink: false, copied: false, copyBlocked: false, notCopied: [] };
+  const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: 'floorplan', oldMapIsLink: false, oldMapCopy: oldMapCopyOf(state), oldMapLine: oldMapLine(state), clone: CLONE_SHOWN });
   await tick();
   const text = textOf(stage);
   assert.match(text, /older map in its floorplan\/ folder/);
   assert.match(text, /build the map again/i);
-  assert.match(text, /files are copied into \.floorplan_weaver\//);
+  assert.ok(text.includes(oldMapLine(state)), 'the build\'s own line');
+  assert.match(text, /The next scan, build or refresh copies its files into \.floorplan_weaver\//);
   assert.match(text, /old folder is left as it is/);
+});
+
+test('the empty page never promises the copy from a linked old folder, or when .floorplan_weaver/ already held a map', async () => {
+  const { oldMapLine, oldMapCopyOf } = await importFile(path.join(REPO, 'skills', 'floorplan', 'scripts', 'lib', 'common.mjs'));
+  for (const [state, want] of [
+    [{ name: 'floorplan', isLink: true, copied: false, copyBlocked: false, notCopied: [] }, /floorplan\/ is a link, so nothing in it was copied into \.floorplan_weaver\//],
+    [{ name: 'floorplan', isLink: false, copied: false, copyBlocked: true, notCopied: [] }, /its files were not copied: \.floorplan_weaver\/ already held a map/],
+  ]) {
+    const line = oldMapLine(state).replace(/^! /, '');
+    const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: 'floorplan', oldMapIsLink: state.isLink, oldMapCopy: oldMapCopyOf(state), oldMapLine: line, clone: CLONE_SHOWN });
+    await tick();
+    const text = textOf(stage);
+    assert.match(text, want);
+    assert.ok(text.includes(line), 'the build\'s own line');
+    assert.match(text, /Copy its files into \.floorplan_weaver\/ by hand first/);
+    assert.doesNotMatch(text, /copies its files|are copied into/);
+  }
+});
+
+test('the steps by hand join a Windows clone\'s paths with backslashes and quote them for PowerShell', async () => {
+  const winClone = 'C:\\Users\\someone\\my hub';
+  const winRoot = 'D:\\work\\shop app';
+  const { stage } = emptyPage({ empty: true, root: winRoot, oldMap: null, clone: winClone });
+  await tick();
+  const text = textOf(stage);
+  assert.ok(text.includes(`node '${winClone}\\skills\\floorplan\\scripts\\scan.mjs' '${winRoot}'`), text);
+  assert.ok(text.includes(`node '${winClone}\\skills\\floorplan\\scripts\\build.mjs' '${winRoot}'`), text);
+  assert.ok(text.includes(`${winClone}\\skills\\floorplan\\SKILL.md`), text);
+  assert.doesNotMatch(text, /"[A-Z]:/, 'never double quotes, which do not keep $, %, ! or a backtick');
+  // a plain Windows folder needs no quotes
+  const plainRoot = emptyPage({ empty: true, root: 'D:\\work\\shop', oldMap: null, clone: 'C:\\hub' });
+  await tick();
+  assert.ok(textOf(plainRoot.stage).includes("node 'C:\\hub\\skills\\floorplan\\scripts\\scan.mjs' D:\\work\\shop"), textOf(plainRoot.stage));
+});
+
+test('a Windows path holding $ and \' is quoted literally: single quotes, the \' doubled', async () => {
+  const winClone = "C:\\Users\\some'one\\hub$x";
+  const winRoot = "D:\\work\\it's $HOME %PATH% !x `y";
+  const { stage } = emptyPage({ empty: true, root: winRoot, oldMap: null, clone: winClone });
+  await tick();
+  const text = textOf(stage);
+  assert.ok(text.includes("node 'C:\\Users\\some''one\\hub$x\\skills\\floorplan\\scripts\\scan.mjs' 'D:\\work\\it''s $HOME %PATH% !x `y'"), text);
+});
+
+test('a POSIX path holding a backslash keeps the POSIX form: slashes and single quotes', async () => {
+  const odd = '/home/someone/odd\\name';
+  const { stage } = emptyPage({ empty: true, root: '/home/someone/shop\\app', oldMap: null, clone: odd });
+  await tick();
+  const text = textOf(stage);
+  assert.ok(text.includes("node '/home/someone/odd\\name/skills/floorplan/scripts/scan.mjs' '/home/someone/shop\\app'"), text);
+  assert.doesNotMatch(text, /odd\\name\\skills/, 'no backslash joins on POSIX');
+});
+
+test('the empty page says Claude Code is told to follow the hub\'s skill, not that it does', async () => {
+  const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: null, clone: CLONE_SHOWN });
+  await tick();
+  assert.match(textOf(stage), /It is told to follow the hub's own Floorplan skill\./);
 });
 
 test('the empty page reloads once a plan says the map is there, and only then', async () => {

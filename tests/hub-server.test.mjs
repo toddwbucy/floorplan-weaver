@@ -282,7 +282,7 @@ test('a project whose map is only in an old floorplan/ folder gets the empty pag
   try {
     fs.mkdirSync(path.join(old, 'floorplan', 'descriptions'), { recursive: true });
     fs.writeFileSync(path.join(old, 'floorplan', 'graph.json'), JSON.stringify({ nodes: [{ id: 'm' }], files: [] }));
-    fs.writeFileSync(path.join(old, 'floorplan', 'architecture.json'), '{}');
+    fs.writeFileSync(path.join(old, 'floorplan', 'architecture.json'), JSON.stringify({ project: { name: 'Old' }, nodes: [] }));
     fs.writeFileSync(path.join(old, 'floorplan', 'index.html'), '<!doctype html><title>the original page</title>');
     assert.equal(maps.hasMap(old), false, 'the old folder is not the map');
     await withHub(async (hub) => {
@@ -295,12 +295,36 @@ test('a project whose map is only in an old floorplan/ folder gets the empty pag
       const { settings } = hubSettings(html);
       assert.equal(settings.empty, true);
       assert.equal(settings.oldMap, 'floorplan');
+      assert.equal(settings.oldMapIsLink, false);
+      assert.equal(settings.oldMapCopy, 'pending');
+      assert.match(settings.oldMapLine, /^floorplan\/ is still here\. The next scan, build or refresh copies its files into \.floorplan_weaver\//);
       assert.equal((await fetch(hub.url + '/p/legacy/index.html')).status, 200);
       assert.equal((await fetch(hub.url + '/p/legacy/graph.json')).status, 404, 'nothing from the old folder is served');
       // a project with no map at all has no old map
       assert.equal(hubSettings(await (await fetch(hub.url + '/p/blank/')).text()).settings.oldMap, null);
     }, { projects: [...projects(), { name: 'legacy', root: old }] });
   } finally { cleanup(old); }
+});
+
+test('the empty page knows a linked old folder is never copied, and that a .cache/ in .floorplan_weaver/ blocked the copy', { skip: process.platform === 'win32' && 'links need extra rights on Windows' }, async () => {
+  const linked = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-oldlink-'));
+  const real = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-oldreal-'));
+  const blocked = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-oldblocked-'));
+  try {
+    fs.writeFileSync(path.join(real, 'architecture.json'), JSON.stringify({ project: { name: 'Old' }, nodes: [] }));
+    fs.symlinkSync(real, path.join(linked, 'floorplan'), 'dir');
+    fs.mkdirSync(path.join(blocked, 'floorplan'));
+    fs.writeFileSync(path.join(blocked, 'floorplan', 'architecture.json'), JSON.stringify({ project: { name: 'Old' }, nodes: [] }));
+    fs.mkdirSync(mapPath(blocked, '.cache'), { recursive: true });
+    await withHub(async (hub) => {
+      const link = hubSettings(await (await fetch(hub.url + '/p/linked/')).text()).settings;
+      assert.deepEqual([link.oldMap, link.oldMapIsLink, link.oldMapCopy], ['floorplan', true, 'link']);
+      assert.match(link.oldMapLine, /^floorplan\/ is a link, so nothing in it was copied into \.floorplan_weaver\//);
+      const block = hubSettings(await (await fetch(hub.url + '/p/blocked/')).text()).settings;
+      assert.deepEqual([block.oldMap, block.oldMapIsLink, block.oldMapCopy], ['floorplan', false, 'blocked']);
+      assert.match(block.oldMapLine, /its files were not copied: \.floorplan_weaver\/ already held a map/);
+    }, { projects: [...projects(), { name: 'linked', root: linked }, { name: 'blocked', root: blocked }] });
+  } finally { cleanup(linked); cleanup(real); cleanup(blocked); }
 });
 
 test('a project with graph.json but no page yet gets the empty page, not a map server that cannot start', async () => {
@@ -318,6 +342,26 @@ test('a project with graph.json but no page yet gets the empty page, not a map s
       const html = await r.text();
       assert.equal(hubSettings(html).settings.empty, true);
       assert.doesNotMatch(html, /could not be started/);
+    }, { projects: [...projects(), { name: 'half', root: half }] });
+  } finally { cleanup(half); }
+});
+
+test('plan references do not resolve against a graph.json without its page, which the hub does not count as a map', async () => {
+  const half = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-halfrefs-'));
+  try {
+    // an old map's graph.json, copied in before the first build wrote index.html
+    fs.mkdirSync(mapPath(half), { recursive: true });
+    fs.copyFileSync(mapPath(root, 'graph.json'), mapPath(half, 'graph.json'));
+    const id = JSON.parse(fs.readFileSync(mapPath(root, 'graph.json'), 'utf8')).nodes.find((n) => n.kind !== 'external').id;
+    const plan = { schemaVersion: 1, goals: [{ id: 'g1', title: 'G', touches: [id] }], steps: [], rulings: [] };
+    await withHub(async (hub) => {
+      for (const name of ['half', 'shop']) stateLib.writeJsonAtomic(path.join(hub.stateDir, 'projects', name, 'plan.json'), plan);
+      const p = await (await hub.get('/hub/api/projects/half')).json();
+      assert.equal(p.map, false);
+      assert.equal(p.mapIds[id], null, '"Review on map" has no card to point at');
+      // the same reference resolves on a project whose map is there
+      const full = await (await hub.get('/hub/api/projects/shop')).json();
+      assert.equal(full.mapIds[id], `n:${id}`);
     }, { projects: [...projects(), { name: 'half', root: half }] });
   } finally { cleanup(half); }
 });

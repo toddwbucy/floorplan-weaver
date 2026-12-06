@@ -5,7 +5,7 @@
 // blueprint | map, plus the text as "text".
 import fs from 'node:fs';
 import path from 'node:path';
-import { git, MAP_DIR, mapDirProblem, mapDirNotAMap, oldMapDir, oldMapIsLink, isMapDir, parseArgs, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
+import { git, MAP_DIR, mapDirProblem, mapDirNotAMap, oldMapState, parseArgs, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 unattendedMode(args);
@@ -21,18 +21,20 @@ try {
   // scan) is not that, though it does stop the copy
   const newDir = path.join(root, MAP_DIR);
   const ownWork = ['architecture.json', 'plan.json', 'graph.json'].some((f) => fs.existsSync(path.join(newDir, f)));
-  const oldName = ownWork ? null : oldMapDir(root);
-  const legacy = !!oldName;
-  const copyBlocked = legacy && isMapDir(newDir);
+  const old = ownWork ? null : oldMapState(root);
+  const oldName = old?.name || null;
+  const legacy = !!old;
   data.legacy = legacy;
   // a linked old map can't be copied: a driver stops on oldMapIsLink rather than draw a new map without its work
   data.oldMap = legacy ? `${oldName}/` : null;
-  data.oldMapIsLink = legacy && oldMapIsLink(root, oldName);
-  if (legacy) lines.push(data.oldMapIsLink
+  data.oldMapIsLink = legacy && old.isLink;
+  if (legacy) lines.push(old.isLink
     ? `(a map from before the move is in ${oldName}/, but ${oldName}/ is a link, so its files are not copied into ${MAP_DIR}/: the copy never follows a link. Copy its architecture.json, descriptions/ and other files into ${MAP_DIR}/ by hand to keep them)`
-    : copyBlocked
+    : old.copyBlocked
       ? `(a map from before the move is in ${oldName}/, but ${MAP_DIR}/ already holds a .cache/, so its files are not copied. Copy its architecture.json, descriptions/ and other files into ${MAP_DIR}/ by hand to keep them)`
-      : `(a map from before the move is in ${oldName}/; the next scan, build or refresh copies its own files into ${MAP_DIR}/ and leaves ${oldName}/ as it is)`);
+      : old.copied
+        ? `(a map from before the move is in ${oldName}/; its own files were copied into ${MAP_DIR}/${old.notCopied.length ? `, except ${old.notCopied.slice(0, 5).map((x) => x.path).join(', ')}, which could not be: copy those by hand to keep them` : ''}, and ${oldName}/ is left as it is)`
+        : `(a map from before the move is in ${oldName}/; the next scan, build or refresh copies its own files into ${MAP_DIR}/ and leaves ${oldName}/ as it is)`);
   // the folder this status read: an old blueprint is edited where it is until the next run copies it over
   const shown = legacy ? oldName : MAP_DIR;
   const dir = path.join(root, legacy ? oldName : MAP_DIR);

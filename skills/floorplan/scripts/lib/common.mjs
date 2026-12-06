@@ -136,39 +136,85 @@ export const UPSTREAM_MAP_DIR = 'floorplan';
 export const LEGACY_MAP_DIR = 'show-code';
 /** Folders older maps lived in, newest first. They are read from once and never written, moved or deleted. */
 export const OLD_MAP_DIRS = [UPSTREAM_MAP_DIR, LEGACY_MAP_DIR];
-/** True for a folder holding a map, so a project's own folder that happens to be called "floorplan" isn't taken for one. */
-export const isMapDir = (d) => ['architecture.json', 'plan.json', 'graph.json', '.cache'].some((f) => fs.existsSync(path.join(d, f)));
-/** The first old map folder (floorplan/, then show-code/) at root, by name, or null. */
-export const oldMapDir = (root) => OLD_MAP_DIRS.find((n) => isMapDir(path.join(root, n))) || null;
-/**
- * What an old map holds that someone or a model wrote, so no description work is lost: the architecture,
- * a blueprint's plan, the descriptions and their worksheets, flows, recent work and dismissed Health issues.
- * graph.json comes too, so an update (refresh.mjs) can compare against the last build.
- */
-const OLD_MAP_INPUTS = ['architecture.json', 'plan.json', 'descriptions', path.join('.cache', 'worksheets'), 'custom-flows.json', 'recent-work.json', 'health-dismissed.json', 'graph.json'];
-/** Names a map folder may hold before it counts as a map: what the copy brings over, and the folder's own .gitignore. */
-const MAP_OWN = new Set([...OLD_MAP_INPUTS.map((f) => f.split(path.sep)[0]), '.gitignore']);
-/**
- * Keeps the map folder out of git: its own .gitignore ignores everything in it, itself included, so
- * nothing in the project's tracked files changes. Returns a warning when git already tracks files
- * there (ignoring doesn't untrack them), else null.
- */
+/** The files that make the map folder a map. Any one of them, a .cache/ from a scan included, stops the old-map copy. */
+const MAP_MARKERS = ['architecture.json', 'plan.json', 'graph.json', '.cache'];
+/** True when the map folder (.floorplan_weaver/, or the one --out names) holds a map. Only for Floorplan's own folder: an old one is judged by isOldMapDir. */
+export const isMapDir = (d) => MAP_MARKERS.some((f) => fs.existsSync(path.join(d, f)));
 const SELF_IGNORE = '# Floorplan keeps its map out of git: this ignores everything in this folder, this file included.\n*\n';
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+/** A small JSON file's value, or undefined when it is missing, not a regular file, over `max` bytes or not JSON. Never throws. */
+function smallJson(file, max = 4 * 1024 * 1024) {
+  try {
+    const st = fs.statSync(file);
+    if (!st.isFile() || st.size > max) return undefined;
+    return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  } catch { return undefined; }
+}
+/** The first bytes of a file as text, or '' when it can't be read. */
+function headOf(file, bytes = 256) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(bytes);
+    return buf.toString('utf8', 0, fs.readSync(fd, buf, 0, bytes, 0));
+  } catch { return ''; } finally { if (fd !== undefined) try { fs.closeSync(fd); } catch {} }
+}
+/**
+ * True for an old map folder (floorplan/ or show-code/) on Floorplan's own evidence, so a project's own folder
+ * that happens to have that name, even one holding a plan.json or a graph.json of its own, is never taken for
+ * a map: the folder's .gitignore holds Floorplan's own text, its graph.json starts with Floorplan's graph schema,
+ * its architecture.json has a project and nodes, or its plan.json is a blueprint (references/blueprint.md).
+ */
+export function isOldMapDir(d) {
+  if (headOf(path.join(d, '.gitignore'), SELF_IGNORE.length + 1) === SELF_IGNORE) return true;
+  // build.mjs writes the schema first, so only the file's first bytes are read, however large it is
+  if (/^\s*\{\s*"schema"\s*:\s*"floorplan\/graph@\d+"/.test(headOf(path.join(d, 'graph.json')))) return true;
+  const arch = smallJson(path.join(d, 'architecture.json'));
+  if (isObj(arch) && isObj(arch.project) && Array.isArray(arch.nodes)) return true;
+  const plan = smallJson(path.join(d, 'plan.json'));
+  if (!isObj(plan)) return false;
+  if (plan.$schema === 'floorplan/plan@1') return true;
+  const files = plan.files;
+  return Array.isArray(files) && files.length > 0 && (Array.isArray(plan.endpoints) || Array.isArray(plan.stack))
+    && files.every((f) => isObj(f) && typeof f.path === 'string' && (typeof f.description === 'string' || typeof f.name === 'string'));
+}
+/** The first old map folder (floorplan/, then show-code/) at root, by name, or null. */
+export const oldMapDir = (root) => OLD_MAP_DIRS.find((n) => isOldMapDir(path.join(root, n))) || null;
+/**
+ * What an old map holds that someone or a model wrote, so no description work is lost: the descriptions, flows,
+ * recent work and dismissed Health issues, then the worksheets, a blueprint's plan, graph.json (so an update,
+ * refresh.mjs, can compare against the last build) and the architecture. The files that make a folder a map
+ * come last: a copy that stops part way leaves the map folder not yet a map, and the next run copies the rest.
+ */
+const OLD_MAP_INPUTS = ['descriptions', 'custom-flows.json', 'recent-work.json', 'health-dismissed.json', path.join('.cache', 'worksheets'), 'plan.json', 'graph.json', 'architecture.json'];
+/** Where the copy notes what it did, for the build's OLD MAP line (often in another run): .cache/old-map-copy.json. */
+const COPY_RECORD = path.join('.cache', 'old-map-copy.json');
+/**
+ * Names a map folder may hold and still be Floorplan's: what the old-map copy brings over, the folder's own
+ * .gitignore, and what the build writes (the page, its helpers, the copy for the Claude app and exported maps).
+ */
+const MAP_OWN = new Set([...OLD_MAP_INPUTS.map((f) => f.split(path.sep)[0]), '.gitignore', 'index.html', 'artifact.html', 'serve.mjs', 'query.mjs', 'page-safety.mjs']);
+const isMapOwn = (n) => MAP_OWN.has(n) || /-map\.html$/.test(n);
+
 /** True when the map folder's own .gitignore is in place: a regular file that ignores everything in the folder. */
 export function ignoresItself(dir) {
   const gi = path.join(dir, '.gitignore');
   try { return !!lstat(gi)?.isFile() && fs.readFileSync(gi, 'utf8') === SELF_IGNORE; } catch { return false; }
 }
+/**
+ * Keeps the map folder out of git: its own .gitignore ignores everything in it, itself included, so
+ * nothing in the project's tracked files changes. Returns a warning when the .gitignore could not be put in
+ * place, or when git already tracks files there (ignoring doesn't untrack them), else null.
+ */
 export function keepOutOfGit(dir) {
   const gi = path.join(dir, '.gitignore');
-  const want = SELF_IGNORE;
   fs.mkdirSync(dir, { recursive: true });
   // never through a link: one standing in its place is removed (the link only, not what it points at), and
   // the file is written only where nothing stands ('wx')
   try {
     const st = lstat(gi);
-    if (st && (st.isSymbolicLink() || (st.isFile() && fs.readFileSync(gi, 'utf8') !== want))) fs.unlinkSync(gi);
-    if (!lstat(gi)) fs.writeFileSync(gi, want, { flag: 'wx' });
+    if (st && (st.isSymbolicLink() || (st.isFile() && fs.readFileSync(gi, 'utf8') !== SELF_IGNORE))) fs.unlinkSync(gi);
+    if (!lstat(gi)) fs.writeFileSync(gi, SELF_IGNORE, { flag: 'wx' });
   } catch {}
   const rel = path.basename(dir);
   if (!ignoresItself(dir)) return `${rel}/.gitignore is not a file Floorplan can write, so the folder does not ignore itself in git; replace it with a file holding the one line *`;
@@ -177,24 +223,28 @@ export function keepOutOfGit(dir) {
   return `${tracked.length} file(s) in ${rel}/ were committed to git before; they stay tracked until you run: git rm -r --cached ${rel}  (this keeps the files on disk)`;
 }
 
+/** A path as a gitignore pattern matches it literally: the characters patterns give a meaning to are escaped. */
+export const gitignoreLiteral = (p) => p.replace(/[[\]*?\\!]/g, '\\$&').replace(/^#/, '\\#');
 /**
  * Adds `name` (a file at root, or a folder when it ends in /) to the enclosing repository's private ignore
  * list, the clone's .git/info/exclude, unless git already ignores it. The repository's own .gitignore and
  * other tracked files are never touched. In a linked worktree, git names the shared exclude file. Returns
- * what happened, in plain words.
+ * { code, text }: what happened, as a code (added, already-ignored, not-git, committed, no-exclude,
+ * exclude-link, write-failed, unmatched) and in plain words.
  */
-export function excludeLocally(root, name, { comment = 'added by Floorplan', committed = `${name} is committed in this repo` } = {}) {
+export function excludeLocallyResult(root, name, { comment = 'added by Floorplan', committed = `${name} is committed in this repo` } = {}) {
   const bare = name.replace(/\/$/, '');
-  if (git(root, ['rev-parse', '--is-inside-work-tree']) !== 'true') return 'not in a git repository';
-  if (git(root, ['ls-files', '--', bare])) return committed;
+  if (git(root, ['rev-parse', '--is-inside-work-tree']) !== 'true') return { code: 'not-git', text: 'not in a git repository' };
+  if (git(root, ['ls-files', '--', bare])) return { code: 'committed', text: committed };
   // the bare name: with a trailing slash, git counts a folder whose own .gitignore says * as ignored itself
-  if (git(root, ['check-ignore', '-q', bare]) !== null) return 'already ignored';
+  if (git(root, ['check-ignore', '-q', bare]) !== null) return { code: 'already-ignored', text: 'already ignored' };
   const prefix = git(root, ['rev-parse', '--show-prefix']) || '';
   const excl = git(root, ['rev-parse', '--git-path', 'info/exclude']);
-  if (!excl) return 'could not find .git/info/exclude';
+  if (!excl) return { code: 'no-exclude', text: 'could not find .git/info/exclude' };
   const file = path.resolve(root, excl);
-  if (lstat(file)?.isSymbolicLink()) return '.git/info/exclude is a link, so it was left alone';
-  const line = '/' + toPosix(prefix) + name;
+  if (lstat(file)?.isSymbolicLink()) return { code: 'exclude-link', text: '.git/info/exclude is a link, so it was left alone' };
+  // escaped, so a folder named "my [app]" gets a line that matches it, not a pattern that never does
+  const line = '/' + gitignoreLiteral(toPosix(prefix) + name);
   let cur = '';
   try { cur = fs.readFileSync(file, 'utf8'); } catch {}
   if (!cur.split(/\r?\n/).includes(line)) {
@@ -204,104 +254,234 @@ export function excludeLocally(root, name, { comment = 'added by Floorplan', com
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.appendFileSync(file, `${sep}# ${comment}${nl}${line}${nl}`);
-    } catch (e) { return `could not add the line to .git/info/exclude (${e.code || 'it could not be written'})`; }
+    } catch (e) { return { code: 'write-failed', error: e.code || 'it could not be written', text: `could not add the line to .git/info/exclude (${e.code || 'it could not be written'})` }; }
   }
-  return 'ignored locally via .git/info/exclude';
+  // "ignored" only when git now says so: the line is there, in the form git matches
+  if (git(root, ['check-ignore', '-q', bare]) === null) return { code: 'unmatched', line, text: `the line ${line} is in .git/info/exclude, but git does not match it` };
+  return { code: 'added', text: 'ignored locally via .git/info/exclude' };
 }
+/** excludeLocallyResult in plain words only. */
+export const excludeLocally = (root, name, opts) => excludeLocallyResult(root, name, opts).text;
 
 /**
  * Adds /.floorplan_weaver/ to the private ignore list of the git repository the chosen folder is in, as a
  * second guard next to the folder's own .gitignore. A folder that only holds repositories (and is not one)
  * gets nothing: the inner repositories never see the map. Unattended runs write nothing outside the map
- * folder, so they skip it.
+ * folder, so they skip it. Returns whole sentences: first the folder's own state (its .gitignore), then what
+ * happened in .git/info/exclude.
  */
 export function excludeMapDir(root, { selfIgnored = true } = {}) {
-  // never claim the folder's own .gitignore when it could not be put in place (keepOutOfGit warns about it)
-  const own = selfIgnored ? 'kept out of git by its own .gitignore' : `not kept out of git: its own .gitignore could not be written`;
-  if (isUnattended()) return `${own} (unattended runs leave .git/info/exclude alone)`;
-  const said = excludeLocally(root, MAP_DIR + '/', { comment: 'Floorplan Weaver maps (added by Floorplan)', committed: `files in ${MAP_DIR}/ are committed in this repo` });
-  if (said.startsWith('could not add')) return selfIgnored ? `${said}; the folder's own .gitignore still keeps it out of git` : `${said}, and its own .gitignore could not be written either, so it is not kept out of git`;
-  return said === 'not in a git repository' ? `${own} (not in a git repository)` : said;
+  const own = selfIgnored
+    ? `${MAP_DIR}/ ignores itself in git through its own .gitignore`
+    : `${MAP_DIR}/ does not ignore itself in git, because its own .gitignore could not be written`;
+  const nothing = selfIgnored ? '' : ' Nothing keeps it out of git.';
+  if (isUnattended()) return `${own}. Unattended runs leave .git/info/exclude alone.${nothing}`;
+  const r = excludeLocallyResult(root, MAP_DIR + '/', { comment: 'Floorplan Weaver maps (added by Floorplan)', committed: `files in ${MAP_DIR}/ are committed in this repo` });
+  const also = selfIgnored ? 'also ' : '';
+  switch (r.code) {
+    case 'added': return `${own}. It is ${also}ignored locally via .git/info/exclude.`;
+    case 'already-ignored': return `${own}. Git already ignores it, so .git/info/exclude was left as it is.`;
+    case 'not-git': return `${own}. It is not in a git repository, so there is no .git/info/exclude to add it to.${nothing}`;
+    case 'committed': return `${own}. ${r.text[0].toUpperCase()}${r.text.slice(1)}, so no line was added to .git/info/exclude.${nothing}`;
+    case 'no-exclude': return `${own}. Floorplan could not find .git/info/exclude, so no line was added there.${nothing}`;
+    case 'exclude-link': return `${own}. The clone's .git/info/exclude is a link, so it was left alone.${nothing}`;
+    case 'write-failed': return `${own}. The line could not be added to .git/info/exclude (${r.error}).${selfIgnored ? ' Its own .gitignore still keeps it out of git.' : nothing}`;
+    default: return `${own}. The line ${r.line} is in .git/info/exclude, but git does not match it.${nothing}`;
+  }
 }
 
 const lstat = (p) => { try { return fs.lstatSync(p); } catch { return null; } };
 /** True when `inner` is `outer` or lies inside it. */
 const within = (outer, inner) => { const r = path.relative(outer, inner); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); };
+/** An error whose message is one plain line a script can print as it is. */
+const plainStop = (msg) => Object.assign(new Error(msg), { code: 'FLOORPLAN_MAP_FOLDER', plainLine: true });
+/** What stands at `p` when it is not a real folder, in plain words naming it as `shown`, or null. */
+function notAFolder(p, shown) {
+  const st = lstat(p);
+  if (!st || (st.isDirectory() && !st.isSymbolicLink())) return null;
+  if (st.isSymbolicLink()) return `${shown} is a link to somewhere else; Floorplan never writes through a link. Remove the link and run again.`;
+  return `${shown} is a file, not a folder; Floorplan needs that name for a folder of its map. Move the file and run again.`;
+}
+
+/**
+ * Makes the folder `dir` inside the map folder `base`, one level at a time, never through a link: a link or a
+ * file standing where a folder goes stops with a plain line (an Error with plainLine set).
+ */
+export function makeMapFolder(base, dir) {
+  const r = path.relative(base, dir);
+  if (r.startsWith('..') || path.isAbsolute(r)) throw plainStop(`${dir} is outside the map folder ${base}`);
+  if (!lstat(base)) fs.mkdirSync(base, { recursive: true });
+  let cur = base;
+  for (const seg of r ? r.split(path.sep) : []) {
+    cur = path.join(cur, seg);
+    const problem = notAFolder(cur, `${path.basename(base)}/${toPosix(path.relative(base, cur))}`);
+    if (problem) throw plainStop(problem);
+    if (!lstat(cur)) fs.mkdirSync(cur);
+  }
+}
+/**
+ * Writes a file inside the map folder `base`, never through a link: a link standing at `file` is removed (the
+ * link only, never what it points at) and so is the old file, and the new one is made fresh, only where
+ * nothing stands ('wx'). Every file Floorplan writes in the map folder goes through here (serve.mjs, which
+ * runs on its own, keeps a copy of these few lines).
+ */
+export function writeMapFile(base, file, data) {
+  makeMapFolder(base, path.dirname(file));
+  const st = lstat(file);
+  if (st && !st.isDirectory()) fs.unlinkSync(file);
+  fs.writeFileSync(file, data, { flag: 'wx' });
+}
 
 /**
  * Copies a file, or a folder's files and subfolders, from an old map into the map folder `base`, keeping
  * anything already there. Never follows a link: links in the old map are skipped; a folder on the way that is
  * a link (or not a folder) gets nothing written into it; the destination's real folder must lie inside the
  * map folder's; and a file is written only where nothing stands, a dangling link included ('wx').
- * Returns the paths it refused, relative to base.
+ * Adds what it could not copy to `notCopied`, as { path (relative to base, a folder ending in /), why }.
  */
-function copyMissing(from, to, base, refused = []) {
+function copyMissing(from, to, base, notCopied) {
   const st = lstat(from);
-  if (!st) return refused;
-  if (st.isDirectory()) { for (const n of fs.readdirSync(from)) copyMissing(path.join(from, n), path.join(to, n), base, refused); return refused; }
-  if (!st.isFile()) return refused;
-  const relTo = path.relative(base, to);
-  const segs = relTo.split(path.sep).slice(0, -1);
+  if (!st) return;
+  const relTo = toPosix(path.relative(base, to));
+  if (st.isDirectory()) {
+    let names;
+    try { names = fs.readdirSync(from); } catch { notCopied.push({ path: `${relTo}/`, why: 'could not be read' }); return; }
+    for (const n of names) copyMissing(path.join(from, n), path.join(to, n), base, notCopied);
+    return;
+  }
+  if (!st.isFile()) return;
+  const blocked = () => notCopied.push({ path: relTo, why: `a link or a file stands in the way inside ${path.basename(base)}/` });
+  const segs = path.relative(base, to).split(path.sep).slice(0, -1);
   for (let i = 1; i <= segs.length; i++) {
     const s = lstat(path.join(base, ...segs.slice(0, i)));
-    if (s && !s.isDirectory()) { refused.push(toPosix(relTo)); return refused; } // a link or a file where a folder goes
+    if (s && !s.isDirectory()) return blocked(); // a link or a file where a folder goes
   }
+  if (lstat(to)) return; // a file already there is kept (a link there is left alone, never written through)
+  let bytes;
+  try { bytes = fs.readFileSync(from); } catch { notCopied.push({ path: relTo, why: 'could not be read' }); return; }
   try {
     fs.mkdirSync(path.dirname(to), { recursive: true });
-    if (!within(fs.realpathSync(base), fs.realpathSync(path.dirname(to)))) { refused.push(toPosix(relTo)); return refused; }
-    fs.writeFileSync(to, fs.readFileSync(from), { flag: 'wx' });
-  } catch (e) { if (e.code !== 'EEXIST') refused.push(toPosix(relTo)); }
-  return refused;
+    if (!within(fs.realpathSync(base), fs.realpathSync(path.dirname(to)))) return blocked();
+    fs.writeFileSync(to, bytes, { flag: 'wx' });
+  } catch (e) { if (e.code !== 'EEXIST') notCopied.push({ path: relTo, why: `could not be written (${e.code || 'error'})` }); }
 }
 
+/** Folders inside the map folder that Floorplan writes into: a link or a file standing there stops every script. */
+const MAP_SUBFOLDERS = ['.cache', path.join('.cache', 'worksheets'), 'descriptions'];
 /**
  * Why the map folder can't be used, in plain words, or null when it can (or doesn't exist yet). A link or a
- * file standing where the folder goes is never written through.
+ * file standing where the folder, or a folder inside it that Floorplan writes into, goes is never written through.
  */
 export function mapDirProblem(dir) {
   const st = lstat(dir);
   if (!st) return null;
   if (st.isSymbolicLink()) return `${path.basename(dir)}/ is a link to somewhere else; Floorplan never writes through a link. Remove the link and run again.`;
   if (!st.isDirectory()) return `${path.basename(dir)} is a file, not a folder; Floorplan needs that name for its map folder. Move the file and run again.`;
+  for (const sub of MAP_SUBFOLDERS) {
+    const problem = notAFolder(path.join(dir, sub), `${path.basename(dir)}/${toPosix(sub)}`);
+    if (problem) return problem;
+  }
   return null;
 }
 
 /** True when the old map folder `name` at root is a link. Its files are never copied: the copy never follows a link. */
 export const oldMapIsLink = (root, name) => !!lstat(path.join(root, name))?.isSymbolicLink();
 /**
- * The plain line when the map folder holds something other than a map (or only what the old-map copy brings
- * over and its own .gitignore), else null. Floorplan never writes into such a folder.
+ * The old map beside the map folder, and what became of its copy, or null when there is none:
+ * { name, isLink, copied, copyBlocked, notCopied }. copied: its files were copied in (notCopied lists what
+ * could not be). copyBlocked: the map folder already held a map (a .cache/ counts) when the old one was
+ * found, so nothing was copied. Neither: the next scan, build or refresh copies it.
+ */
+export function oldMapState(root) {
+  const name = oldMapDir(root);
+  if (!name) return null;
+  const dir = path.join(root, MAP_DIR);
+  const isLink = oldMapIsLink(root, name);
+  const rec = isLink ? undefined : smallJson(path.join(dir, COPY_RECORD));
+  const copied = isObj(rec);
+  const notCopied = copied && Array.isArray(rec.notCopied)
+    ? rec.notCopied.filter((x) => isObj(x) && typeof x.path === 'string' && typeof x.why === 'string').map((x) => ({ path: x.path, why: x.why }))
+    : [];
+  return { name, isLink, copied, copyBlocked: !isLink && !copied && isMapDir(dir), notCopied };
+}
+/** The old map's copy in one word: link, blocked, copied or pending (no run has copied it yet). */
+export const oldMapCopyOf = (s) => (s.isLink ? 'link' : s.copyBlocked ? 'blocked' : s.copied ? 'copied' : 'pending');
+/** What could not be copied, in plain words: "a (why), b (why)", at most five named. */
+const listNotCopied = (list) => list.slice(0, 5).map((x) => `${x.path} (${x.why})`).join(', ') + (list.length > 5 ? `, and ${list.length - 5} more` : '');
+/**
+ * The build's OLD MAP line for an old map (without the "OLD MAP  " label), the same on every build. It starts
+ * with "! " when something was not copied. Floorplan never deletes the old folder and does not judge when it may go.
+ */
+export function oldMapLine(s) {
+  const n = `${s.name}/`;
+  if (s.isLink) return `! ${n} is a link, so nothing in it was copied into ${MAP_DIR}/ (the copy never follows a link). Copy what you need from where it points by hand. Floorplan never deletes it.`;
+  if (s.copyBlocked) return `! ${n} is still here, and its files were not copied: ${MAP_DIR}/ already held a map (a .cache/ from a scan counts) when Floorplan first found ${n}. Copy its architecture.json, descriptions/ and other files into ${MAP_DIR}/ by hand to keep them. Floorplan never deletes it.`;
+  const keep = 'Floorplan never deletes it: compare the two and delete it yourself when you no longer need it.';
+  if (s.copied && s.notCopied.length) return `! ${n} is still here. Its files were copied into ${MAP_DIR}/ on the first run that found no map there, except ${listNotCopied(s.notCopied)}. Copy those into ${MAP_DIR}/ by hand to keep them. ${keep}`;
+  if (s.copied) return `${n} is still here. Its files were copied into ${MAP_DIR}/ on the first run that found no map there, keeping any file already there. ${keep}`;
+  return `${n} is still here. The next scan, build or refresh copies its files into ${MAP_DIR}/, keeping any file already there. ${keep}`;
+}
+/**
+ * The plain line when the map folder holds something other than a map, else null: a folder that ignores
+ * itself with Floorplan's own .gitignore, or holds only names Floorplan writes there, is Floorplan's.
+ * Floorplan never writes into such a folder.
  */
 export function mapDirNotAMap(dir) {
-  if (!fs.existsSync(dir) || isMapDir(dir) || fs.readdirSync(dir).every((n) => MAP_OWN.has(n))) return null;
-  return `${MAP_DIR}/ already exists here and isn't a map. Pass --out <folder> to put the map somewhere else.`;
+  if (!fs.existsSync(dir) || isMapDir(dir) || ignoresItself(dir)) return null;
+  let names;
+  try { names = fs.readdirSync(dir); } catch { return `${path.basename(dir)}/ could not be read. Check its permissions and run again.`; }
+  if (names.every(isMapOwn)) return null;
+  return `${path.basename(dir)}/ already exists here and isn't a map, so Floorplan never writes into it. Move or rename that folder, then run again.`;
 }
 
 /**
  * The map folder for a codebase root. On the first run into it, an old map's inputs (floorplan/, or an
  * older show-code/) are copied over; the old folder is left as it is. The copy writes only inside the map
- * folder, so unattended runs make it too. Stops with a plain problem line when the map folder is a link, a
- * file, or holds something other than a map (status.mjs, which writes nothing, checks these itself).
+ * folder, so unattended runs make it too. Throws a plain line (an Error with plainLine set) when the map folder
+ * is a link, a file, or holds something other than a map; mapDirOrStop prints it. status.mjs, which writes
+ * nothing, checks these itself.
  */
 export function mapDir(root) {
   const dir = path.join(root, MAP_DIR);
   const problem = mapDirProblem(dir);
-  if (problem) { console.error(`✗ ${problem}`); process.exit(1); }
+  if (problem) throw plainStop(problem);
   // checked before anything is copied in, so a folder that holds something else never gains a map's files
   const notMap = mapDirNotAMap(dir);
-  if (notMap) { console.error(`✗ ${notMap}`); process.exit(1); }
+  if (notMap) throw plainStop(notMap);
   const oldName = !isMapDir(dir) ? oldMapDir(root) : null;
   if (oldName && oldMapIsLink(root, oldName)) {
     console.error(`! ${oldName}/ is a link, so its files were not copied into ${MAP_DIR}/ (the copy never follows a link). Copy its architecture.json, descriptions/ and other files into ${MAP_DIR}/ by hand to keep them.`);
   } else if (oldName && lstat(path.join(root, oldName)).isDirectory()) {
     const old = path.join(root, oldName);
     fs.mkdirSync(dir, { recursive: true });
-    const refused = [];
-    for (const f of OLD_MAP_INPUTS) copyMissing(path.join(old, f), path.join(dir, f), dir, refused);
+    const notCopied = [];
+    for (const f of OLD_MAP_INPUTS) copyMissing(path.join(old, f), path.join(dir, f), dir, notCopied);
+    // noted last, for the build's OLD MAP line; a note that can't be written leaves only this run's own line
+    try { writeMapFile(dir, path.join(dir, COPY_RECORD), JSON.stringify({ from: `${oldName}/`, at: new Date().toISOString(), notCopied }, null, 2) + '\n'); } catch {}
     console.error(`(copied the existing map's own files from ${oldName}/ to ${MAP_DIR}/; ${oldName}/ is left as it is)`);
-    if (refused.length) console.error(`! not copied, because a link or a file stands in the way inside ${MAP_DIR}/: ${refused.slice(0, 5).join(', ')}${refused.length > 5 ? ', ...' : ''}`);
+    if (notCopied.length) console.error(`! not copied from ${oldName}/: ${listNotCopied(notCopied)}. Copy those into ${MAP_DIR}/ by hand to keep them.`);
   }
   return dir;
+}
+/**
+ * Stops a script with one plain line: with --json, as the script's one JSON object ({ ok: false, errors:
+ * [line] }, or the script's own shape when `shape` is given), and on stderr either way; exit 1.
+ * @param {string} line
+ * @param {{ json?: boolean, schema?: string, shape?: (line: string) => object }} [opts]
+ */
+async function stopWith(line, { json = false, schema, shape } = {}) {
+  if (json) await printJson(shape ? shape(line) : { ...(schema ? { schema } : {}), ok: false, errors: [line] }, 1);
+  console.error(`✗ ${line}`);
+  process.exit(1);
+}
+/** mapDir, or stop with its plain line (see stopWith). */
+export async function mapDirOrStop(root, opts = {}) {
+  try { return mapDir(root); } catch (e) { if (!e?.plainLine) throw e; return stopWith(e.message, opts); }
+}
+/** A folder --out names, or stop (see stopWith) when it is a link or a file, or a folder Floorplan writes into inside it is. */
+export async function outDirOrStop(dir, opts = {}) {
+  const problem = mapDirProblem(dir);
+  return problem ? stopWith(problem, opts) : dir;
 }
 /** Extra directories skipped when walking outside of git (where .gitignore can't help). */
 export const WALK_IGNORE_DIRS = new Set([...HARD_IGNORE_DIRS, 'dist', 'build', 'out', 'target', 'coverage', '.cache', 'vendor', 'bin', 'obj', 'env', '.vscode', '.claude']);

@@ -17,7 +17,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/page-safety.mjs';
-import { MAP_DIR, oldMapDir } from '../skills/floorplan/scripts/lib/common.mjs';
+import { MAP_DIR, oldMapState, oldMapLine, oldMapCopyOf } from '../skills/floorplan/scripts/lib/common.mjs';
 import { renderPage, emptyGraph } from '../skills/floorplan/scripts/lib/page.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
 import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setAssistant } from './lib/record.mjs';
@@ -122,9 +122,15 @@ function emptyPage(name, rootIn) {
     have = { root, html: renderPage(emptyGraph(name, root), { title: `${name}: no map yet` }) };
     emptyPages.set(name, have);
   }
-  // a map an older Floorplan wrote (floorplan/ or show-code/) is not shown: the hub reads only MAP_DIR
+  // a map an older Floorplan wrote (floorplan/ or show-code/) is not shown: the hub reads only MAP_DIR. The page
+  // is told what status knows of it (a link, a copy blocked by a .cache/) and the build's OLD MAP line word for word.
+  const old = root ? oldMapState(root) : null;
   /** @type {import('./types.js').HubPageConfig} */
-  const settings = { base: '/hub/', token, project: name, pageKey, mapBase: `/p/${name}/`, empty: true, root, oldMap: root ? oldMapDir(root) : null, clone: CLONE };
+  const settings = {
+    base: '/hub/', token, project: name, pageKey, mapBase: `/p/${name}/`, empty: true, root, clone: CLONE,
+    oldMap: old ? old.name : null, oldMapIsLink: !!old && old.isLink, oldMapCopy: old ? oldMapCopyOf(old) : null,
+    oldMapLine: old ? oldMapLine(old).replace(/^! /, '') : null,
+  };
   return withPolicy(inject(have.html, settings), 'hub');
 }
 
@@ -168,6 +174,9 @@ const mapCache = new Map();
  * @returns {MapLookup | null}
  */
 function mapFor(root) {
+  // a graph.json without its page (an old map's, copied in before the first build) is no map yet: references
+  // resolve against it only once hasMap agrees, so "Review on map" never points at cards that are not there
+  if (!hasMap(root)) { mapCache.delete(root); return null; }
   let st;
   try { st = fs.statSync(graphFile(root)); } catch { mapCache.delete(root); return null; }
   const key = `${st.mtimeMs}:${st.size}`;

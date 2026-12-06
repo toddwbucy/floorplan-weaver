@@ -14,14 +14,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { compileGlob, globProblem, parseArgs, mapDir, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
+import { compileGlob, globProblem, parseArgs, mapDirOrStop, writeMapFile, unattendedMode, printJson, readJsonFile } from './lib/common.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const args = parseArgs(process.argv.slice(2));
 const unattended = unattendedMode(args);
 const SCHEMA = 'floorplan/refresh-result@1';
 const root = path.resolve(args._[0] || '.');
-const outDir = mapDir(root);
+const outDir = await mapDirOrStop(root, { json: args.json, shape: (line) => ({ schema: SCHEMA, ok: false, map: false, errors: [line], build: null, next: [], report: `✗ ${line}` }) });
 const graphFile = path.join(outDir, 'graph.json');
 const archFile = path.join(outDir, 'architecture.json');
 if (!fs.existsSync(graphFile) || !fs.existsSync(archFile)) {
@@ -169,13 +169,13 @@ if (fs.existsSync(descDir)) {
     if (changed) {
       const outObj = { files: filesOut, ...(Object.keys(routesOut).length ? { routes: routesOut } : {}) };
       if (!Object.keys(filesOut).length && !Object.keys(routesOut).length) fs.unlinkSync(fp);
-      else fs.writeFileSync(fp, JSON.stringify(outObj, null, 2) + '\n');
+      else writeMapFile(outDir, fp, JSON.stringify(outObj, null, 2) + '\n');
     }
   }
 }
 
 // what changed since the last build, for recent.mjs (marking recent work on the map)
-fs.writeFileSync(path.join(outDir, '.cache', 'changes.json'), JSON.stringify({
+writeMapFile(outDir, path.join(outDir, '.cache', 'changes.json'), JSON.stringify({
   since: old.meta.generatedAt, at: new Date().toISOString(),
   files: { new: created, edited: edited.filter((p) => !created.includes(p)), moved: [...renames].map(([a, b]) => ({ from: a, to: b })), deleted },
   routes: { new: [...newRoutes], removed: goneRoutes.filter((k) => !routeMoves.has(k)), moved: [...routeMoves].map(([a, b]) => ({ from: a, to: b })) },
