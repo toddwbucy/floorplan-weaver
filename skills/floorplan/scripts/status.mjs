@@ -21,7 +21,7 @@ try {
   const legacy = !!oldName;
   data.legacy = legacy;
   if (legacy) lines.push(oldMapIsLink(root, oldName)
-    ? `(a map from before the move is in ${oldName}/, but ${oldName}/ is a link, so its files are not copied into ${MAP_DIR}/: Floorplan never follows a link. Copy its architecture.json, descriptions/ and other files into ${MAP_DIR}/ by hand to keep them)`
+    ? `(a map from before the move is in ${oldName}/, but ${oldName}/ is a link, so its files are not copied into ${MAP_DIR}/: the copy never follows a link. Copy its architecture.json, descriptions/ and other files into ${MAP_DIR}/ by hand to keep them)`
     : `(a map from before the move is in ${oldName}/; the next scan, build or refresh copies its own files into ${MAP_DIR}/ and leaves ${oldName}/ as it is)`);
   // the folder this status read: an old blueprint is edited where it is until the next run copies it over
   const shown = legacy ? oldName : MAP_DIR;

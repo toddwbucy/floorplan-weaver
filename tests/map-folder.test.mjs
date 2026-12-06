@@ -406,17 +406,17 @@ test('an old map whose files were not all copied is never called safe to delete,
     fs.symlinkSync(empty, path.join(p, MAP, 'descriptions'), 'dir');
     const first = scanAndBuildMay(p);
     assert.equal(first.status, 0, first.err);
-    assert.match(first.out, /^OLD MAP {2}! floorplan\/ still holds files that were not copied into \.floorplan_weaver\/: descriptions\/app\.json/m, first.out);
+    assert.match(first.out, /^OLD MAP {2}! floorplan\/ holds files that are missing or different in \.floorplan_weaver\/: descriptions\/app\.json;/m, first.out);
     assert.doesNotMatch(first.out, /can be deleted/);
     const again = scanAndBuildMay(p);
-    assert.match(again.out, /^OLD MAP {2}! floorplan\/ still holds files that were not copied/m, again.out);
+    assert.match(again.out, /^OLD MAP {2}! floorplan\/ holds files that are missing or different/m, again.out);
     assert.doesNotMatch(again.out, /can be deleted/);
     // copied by hand: the old folder may go
     fs.unlinkSync(path.join(p, MAP, 'descriptions'));
     writeJson(path.join(p, MAP, 'descriptions', 'app.json'), readJson(path.join(old, 'descriptions', 'app.json')));
     const fixed = scanAndBuildMay(p);
     assert.match(fixed.out, /^OLD MAP {2}.*can be deleted/m, fixed.out);
-    assert.deepEqual(JSON.parse(run('build.mjs', p, '--no-claude-md', '--json')).notes.oldMapNotCopied, []);
+    assert.deepEqual(JSON.parse(run('build.mjs', p, '--no-claude-md', '--json')).notes.oldMapUnmatched, []);
   } finally { cleanup(p); cleanup(empty); }
 });
 
@@ -428,11 +428,12 @@ test('an old floorplan/ that is a link is not copied, and the scan, build and st
     fs.symlinkSync(real, path.join(p, 'floorplan'), 'dir');
     const s = statusOf(p);
     assert.match(s.text, /floorplan\/ is a link, so its files are not copied/);
+    assert.doesNotMatch(s.text, /Floorplan never follows a link/, 'status itself reads the linked map');
     assert.doesNotMatch(s.text, /copies its own files/);
-    writeJson(path.join(p, MAP, 'architecture.json'), ARCH);
+    writeJson(path.join(p, MAP, 'architecture.json'), { ...ARCH, project: { name: 'New' } });
     const r = scanAndBuildMay(p);
     assert.equal(r.status, 0, r.err);
-    assert.match(r.out, /^OLD MAP {2}! floorplan\/ is a link, so its files were not copied/m, r.out);
+    assert.match(r.out, /^OLD MAP {2}! floorplan\/ is a link, so its files were not copied into \.floorplan_weaver\/, and these are missing or different there: architecture\.json;/m, r.out);
     assert.doesNotMatch(r.out, /can be deleted/);
   } finally { cleanup(p); cleanup(real); }
 });
@@ -469,5 +470,96 @@ test('a .gitignore the map folder cannot write is a GIT warning, not "it ignores
     const r = scanAndBuildMay(p);
     assert.equal(r.status, 0, r.err);
     assert.match(r.out, /^GIT {2}! \.floorplan_weaver\/\.gitignore is not a file Floorplan can write/m, r.out);
+  } finally { cleanup(p); }
+});
+
+// ---------- the old folder is called deletable only when every file matches ----------
+/** A sample with an old floorplan/ map: the architecture and one description. */
+function oldMapProject() {
+  const p = makeProject(TINY);
+  writeJson(path.join(p, 'floorplan', 'architecture.json'), ARCH);
+  writeJson(path.join(p, 'floorplan', 'descriptions', 'app.json'), { files: { 'app/index.js': { name: 'Start', description: 'Starts the app.' } } });
+  return p;
+}
+
+test('the old folder can be deleted when every one of its files is in .floorplan_weaver/ with the same bytes', () => {
+  const p = oldMapProject();
+  try {
+    const r = scanAndBuildMay(p);
+    assert.equal(r.status, 0, r.err);
+    assert.match(r.out, /^OLD MAP {2}.*floorplan\/ .*can be deleted/m, r.out);
+    // a later build compares again and still agrees: graph.json, which every build rewrites, is not compared
+    const again = scanAndBuildMay(p);
+    assert.match(again.out, /^OLD MAP {2}an older floorplan\/ map is still here; it can be deleted/m, again.out);
+  } finally { cleanup(p); }
+});
+
+test('a file of the same name with other bytes in .floorplan_weaver/ is named, and the old folder is kept', () => {
+  const p = oldMapProject();
+  try {
+    writeJson(path.join(p, MAP, 'descriptions', 'app.json'), { files: { 'app/index.js': { name: 'Begin', description: 'Begins the app.' } } });
+    const r = scanAndBuildMay(p);
+    assert.equal(r.status, 0, r.err);
+    assert.match(r.out, /^OLD MAP {2}! floorplan\/ holds files that are missing or different in \.floorplan_weaver\/: descriptions\/app\.json; keep floorplan\/ until you have compared or copied them by hand/m, r.out);
+    assert.doesNotMatch(r.out, /can be deleted/);
+    assert.deepEqual(JSON.parse(run('build.mjs', p, '--no-claude-md', '--json')).notes.oldMapUnmatched, ['descriptions/app.json']);
+  } finally { cleanup(p); }
+});
+
+test('a link standing where an old file goes in .floorplan_weaver/ is never a match', { skip: NO_LINKS }, () => {
+  const p = oldMapProject();
+  const outside = `${p}-outside.json`;
+  try {
+    // the link points at a copy with the very same bytes: still not the map's own file
+    fs.copyFileSync(path.join(p, 'floorplan', 'architecture.json'), outside);
+    fs.mkdirSync(path.join(p, MAP));
+    fs.symlinkSync(outside, path.join(p, MAP, 'architecture.json'));
+    const r = scanAndBuildMay(p);
+    assert.equal(r.status, 0, r.err);
+    assert.match(r.out, /^OLD MAP {2}! floorplan\/ holds files that are missing or different in \.floorplan_weaver\/: architecture\.json/m, r.out);
+    assert.doesNotMatch(r.out, /can be deleted/);
+  } finally { cleanup(p); fs.rmSync(outside, { force: true }); }
+});
+
+test('a .floorplan_weaver/.cache that was already there skips the copy, and the missing descriptions are named', () => {
+  const p = oldMapProject();
+  try {
+    writeJson(path.join(p, MAP, 'architecture.json'), ARCH);
+    fs.mkdirSync(path.join(p, MAP, '.cache'), { recursive: true });
+    const r = scanAndBuildMay(p);
+    assert.equal(r.status, 0, r.err);
+    assert.ok(!fs.existsSync(path.join(p, MAP, 'descriptions', 'app.json')), 'the copy was skipped');
+    assert.match(r.out, /^OLD MAP {2}! floorplan\/ holds files that are missing or different in \.floorplan_weaver\/: descriptions\/app\.json;/m, r.out);
+    assert.doesNotMatch(r.out, /can be deleted/);
+  } finally { cleanup(p); }
+});
+
+test('more than five unmatched files are named as the first five and "and N more"', () => {
+  const p = makeProject(TINY);
+  try {
+    writeJson(path.join(p, 'floorplan', 'architecture.json'), ARCH);
+    for (let i = 0; i < 7; i++) writeJson(path.join(p, 'floorplan', 'descriptions', `d${i}.json`), { files: {} });
+    writeJson(path.join(p, MAP, 'architecture.json'), ARCH);
+    fs.mkdirSync(path.join(p, MAP, '.cache'), { recursive: true });
+    const r = scanAndBuildMay(p);
+    assert.match(r.out, /: descriptions\/d0\.json, descriptions\/d1\.json, descriptions\/d2\.json, descriptions\/d3\.json, descriptions\/d4\.json and 2 more;/, r.out);
+  } finally { cleanup(p); }
+});
+
+test('with a .gitignore it could not write, an unattended build never says the folder keeps itself out of git', () => {
+  const p = makeProject(TINY);
+  try {
+    writeJson(path.join(p, MAP, 'architecture.json'), ARCH);
+    fs.mkdirSync(path.join(p, MAP, '.gitignore'));
+    const env = { ...process.env, FLOORPLAN_UNATTENDED: '1' };
+    execFileSync(process.execPath, [path.join(SKILL, 'scripts', 'scan.mjs'), p], { encoding: 'utf8', stdio: 'pipe', env });
+    const b = JSON.parse(execFileSync(process.execPath, [path.join(SKILL, 'scripts', 'build.mjs'), p, '--json'], { encoding: 'utf8', stdio: 'pipe', env }));
+    assert.match(b.notes.git, /\.gitignore is not a file Floorplan can write/);
+    assert.doesNotMatch(b.notes.gitExclude, /kept out of git by its own \.gitignore/, b.notes.gitExclude);
+    assert.match(b.notes.gitExclude, /not kept out of git/);
+    // the same folder with its .gitignore in place: the usual words
+    fs.rmdirSync(path.join(p, MAP, '.gitignore'));
+    const ok = JSON.parse(execFileSync(process.execPath, [path.join(SKILL, 'scripts', 'build.mjs'), p, '--json'], { encoding: 'utf8', stdio: 'pipe', env }));
+    assert.match(ok.notes.gitExclude, /^kept out of git by its own \.gitignore/);
   } finally { cleanup(p); }
 });
