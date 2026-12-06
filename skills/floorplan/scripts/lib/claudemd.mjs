@@ -40,7 +40,7 @@ const stripBlock = (text) => {
 /** Refreshes the block, or adds it when `add` (the user asked for it); moves it out of a committed CLAUDE.md written by older versions. */
 export function writeClaudeMd(root, outDir, { add = false } = {}) {
   const rel = path.relative(root, outDir).replace(/\\/g, '/');
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return 'skipped (map is outside the codebase)';
+  if (!rel || rel === '..' || rel.startsWith('../') || path.isAbsolute(rel)) return 'skipped (map is outside the codebase)';
   const had = ['CLAUDE.local.md', 'CLAUDE.md', path.join('.claude', 'CLAUDE.md')].some((f) => stripBlock(read(path.join(root, f)) ?? '') != null);
   if (!add && !had) return 'not added (offer it to the user; add it with --claude-md)';
   const notes = [];

@@ -72,7 +72,7 @@ function readList(file) {
 function target(app, spec, known) {
   if (!/^\.{1,2}\//.test(spec)) return null;
   const base = posix.normalize(posix.join(app.dir, '.nuxt', spec));
-  if (base.startsWith('..') || /(^|\/)(node_modules|\.nuxt)(\/|$)/.test(base)) return null;
+  if (base === '..' || base.startsWith('../') || /(^|\/)(node_modules|\.nuxt)(\/|$)/.test(base)) return null;
   for (const ext of TRY_EXT) if (known.has(base + ext)) return base + ext;
   return null;
 }

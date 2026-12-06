@@ -175,3 +175,57 @@ test('the Health panel lists what was checked, the gaps standing out, with file 
   assert.doesNotMatch(old.list, /What was checked/);
   assert.match(old.list, /Nothing stood out\./);
 });
+
+test('a dismissal the map server could not save keeps the list as it was and says why, both ways', async () => {
+  const issue = { id: 'secret:a.js', kind: 'secret', severity: 'high', title: 'A key in the code', detail: 'A key sits in a.js.', locations: [{ file: 'a.js', line: 1 }], items: [] };
+  const other = { ...issue, id: 'secret:b.js', title: 'Another key', locations: [{ file: 'b.js', line: 1 }] };
+  const health = { summary: { high: 2, medium: 0, low: 0 }, issues: [issue, other], dismissed: [{ id: issue.id, severity: 'high', locations: ['a.js:1'] }] };
+  const shown = [], toasts = [], clicks = {};
+  let modal = null, button;
+  const el = () => ({ style: { setProperty() {} }, classList: { toggle() {} }, setAttribute() {}, appendChild() {}, remove() {}, querySelector: () => ({ innerHTML: '' }) });
+  const h = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+  // a panel stand-in: the buttons in the shown HTML, each one's click kept by its kind and number
+  const panelOf = (html) => ({
+    querySelector: () => null,
+    querySelectorAll: (sel) => {
+      const kind = /data-hc-(\w+)/.exec(sel)[1];
+      return [...html.matchAll(new RegExp(`data-hc-${kind}="(\\d+)"`, 'g'))].map((m) => ({
+        getAttribute: () => m[1],
+        addEventListener: (_, fn) => { clicks[`${kind}:${m[1]}`] = () => fn({ stopPropagation() {} }); },
+      }));
+    },
+  });
+  const SC = {
+    graph: { health, meta: { rootName: 'sample' } }, h, exported: false, agent: { name: 'Claude', app: 'Claude Code' }, api: '/',
+    store: { get: (k, d) => d, set() {} }, icons: {}, state: {}, technical: () => false, exists: () => false,
+    icon: () => '', iconI: () => '', plural: (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`, toast: (t) => toasts.push(t),
+    modal: (o) => { modal = o; return { el: { querySelector: (s) => (s === '.hc-why' ? { value: '', focus() {}, addEventListener() {} } : null) } }; },
+    addHeaderButton: (b) => { button = Object.assign(el(), b); return button; },
+    addPanelSection() {}, showPanel: (html, bind) => { shown.push(html); bind?.(panelOf(html)); }, closePanel() {}, refreshPanel() {}, on() {},
+  };
+  const error = 'Couldn\'t save the dismissal: the map folder could not be written (EACCES).';
+  // the first load reads the saved list; every change after that is refused with the server's 500
+  const fetch = async (_, o = {}) => (!o.method
+    ? { ok: true, status: 200, json: async () => ({ dismissed: health.dismissed }) }
+    : { ok: false, status: 500, json: async () => ({ error }) });
+  const context = { window: { Floorplan: SC, FLOORPLAN_SERVER: { token: 't' } }, document: { createElement: el, head: { appendChild() {} } }, fetch };
+  vm.runInNewContext(fs.readFileSync(path.join(SKILL, 'assets', 'ui', '20-health.js'), 'utf8'), context);
+  await new Promise((r) => setTimeout(r, 0));
+  button.onClick();
+  const before = shown.at(-1);
+  assert.match(before, /Marked as not a problem <span class="c">1<\/span>/);
+  // "Show again" refused: still set aside, and the error is shown
+  await clicks['undo:0']();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(toasts, [error]);
+  assert.match(shown.at(-1), /Marked as not a problem <span class="c">1<\/span>/);
+  // "Not a problem" refused: the dialog stays open, the list as it was, and the error is shown
+  clicks['dismiss:1']();
+  let closed = false;
+  await modal.actions[0].onClick(() => { closed = true; });
+  assert.equal(closed, false);
+  assert.deepEqual(toasts, [error, error]);
+  button.onClick(); button.onClick();
+  assert.match(shown.at(-1), /Marked as not a problem <span class="c">1<\/span>/);
+  assert.match(shown.at(-1), /data-hc-dismiss="1"/, 'the other issue is still listed');
+});

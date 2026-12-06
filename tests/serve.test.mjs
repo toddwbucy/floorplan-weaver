@@ -233,3 +233,18 @@ test('an export named inside the map folder replaces a link standing there, and 
     assert.ok(fs.lstatSync(dest).isFile(), 'the export is a file of its own');
   } finally { fs.rmSync(dest, { force: true }); fs.rmSync(outside, { recursive: true, force: true }); }
 });
+
+test('an export inside the map folder whose name starts with two dots is inside, and never written through a link', { skip: process.platform === 'win32' && 'making symlinks needs extra rights on Windows' }, async () => {
+  const { execFileSync } = await import('node:child_process');
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-export-dots-'));
+  const target = path.join(outside, 'keep.html');
+  fs.writeFileSync(target, 'mine');
+  // ..shared.html is a file name in the map folder, not a way out of it
+  const dest = path.join(root, MAP_DIR, '..shared.html');
+  fs.symlinkSync(target, dest);
+  try {
+    execFileSync(process.execPath, [path.join(root, MAP_DIR, 'serve.mjs'), '--export', dest], { cwd: root, encoding: 'utf8' });
+    assert.equal(fs.readFileSync(target, 'utf8'), 'mine', 'what the link pointed at is unchanged');
+    assert.ok(fs.lstatSync(dest).isFile(), 'the export is a file of its own');
+  } finally { fs.rmSync(dest, { force: true }); fs.rmSync(outside, { recursive: true, force: true }); }
+});

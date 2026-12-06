@@ -160,7 +160,7 @@ test('in a linked git worktree the line goes into the shared exclude file, once'
 /** The one line about an older map, as build, status and refresh say it. */
 const OLD_LINE = /^(OLD MAP {2}|\()?An older Floorplan map may be in floorplan\/\. Floorplan Weaver does not copy it\. To keep its descriptions, copy its architecture\.json and descriptions\/ \(and custom-flows\.json, if it has one\) into \.floorplan_weaver\/ yourself before the first build\.\)?$/m;
 /** The second form, once a map has been built here. */
-const BUILT_LINE = /^(OLD MAP {2}|\()?An older Floorplan map may still be in floorplan\/\. Floorplan Weaver never reads or copies it; delete or move it when you no longer need it\.\)?$/m;
+const BUILT_LINE = /^(OLD MAP {2}|\()?An older Floorplan map may still be in floorplan\/\. Floorplan Weaver never reads or copies it\. If you still need its descriptions, copy its architecture\.json and descriptions\/ \(and custom-flows\.json, if it has one\) into \.floorplan_weaver\/ yourself, then build again; otherwise delete or move it\.\)?$/m;
 const NO_LINKS = process.platform === 'win32' ? 'making symlinks needs extra rights on Windows' : false;
 /** A sample with an old floorplan/ map and an outside folder that must stay untouched. */
 function oldMapSample() {
@@ -461,7 +461,7 @@ test('build --out naming .floorplan_weaver itself still gets the GIT and OLD MAP
     writeJson(path.join(p, MAP, 'architecture.json'), ARCH);
     run('scan.mjs', p);
     const out = run('build.mjs', p, '--out', path.join(p, MAP), '--no-claude-md');
-    assert.match(out, OLD_LINE, out);
+    assert.match(out, BUILT_LINE, out);
     assert.match(out, /^GIT {2}\.floorplan_weaver\/ ignores itself in git through its own \.gitignore\. It is not in a git repository/m, out);
   } finally { cleanup(p); }
 });
@@ -656,9 +656,12 @@ test('an old floorplan/ map is never copied, moved or read, and status, the scan
     assert.match(s.text, OLD_LINE);
     writeJson(path.join(p, MAP, 'architecture.json'), { ...ARCH, project: { name: 'New' } });
     const out = scanAndBuildEnv(p);
-    assert.match(out, OLD_LINE, out);
+    // the first build has written the map: the line gives the copy step followed by building again, and the
+    // choice to delete or move the old folder
+    assert.match(out, BUILT_LINE, out);
+    assert.doesNotMatch(out, /before the first build/, out);
     assert.ok(!fs.existsSync(path.join(p, MAP, 'descriptions')), 'nothing is copied');
-    // once a map is built here, the line says the old folder may be deleted or moved
+    // from then on, status and the build say the same
     assert.match(statusOf(p).text, BUILT_LINE);
     assert.match(run('build.mjs', p, '--no-claude-md'), BUILT_LINE);
     assert.deepEqual(fs.readdirSync(old).sort(), before, 'the old folder is left as it was');
@@ -687,7 +690,7 @@ test('an old floorplan/ that is a link gets the same line, and nothing behind it
     assert.match(statusOf(p).text, OLD_LINE);
     writeJson(path.join(p, MAP, 'architecture.json'), { ...ARCH, project: { name: 'New' } });
     const out = scanAndBuildEnv(p);
-    assert.match(out, OLD_LINE, out);
+    assert.match(out, BUILT_LINE, out);
     assert.deepEqual(fs.readdirSync(real), ['architecture.json']);
   } finally { cleanup(p); cleanup(real); }
 });
@@ -765,6 +768,15 @@ test('a tracked .floorplan_weaver/.gitignore is left as it is, and the exclude l
       assert.equal(countLine(readExclude(q)), 0);
       assert.match(u, /Unattended runs leave \.git\/info\/exclude alone: add the line \/\.floorplan_weaver\/ to \.git\/info\/exclude by hand/, u);
     } finally { cleanup(q); }
+  } finally { cleanup(p); }
+});
+test('the scan says the GIT warning whenever there is one, the folder\'s own .gitignore untracked', () => {
+  const p = gitSample();
+  try {
+    // architecture.json committed, the folder's .gitignore not there yet: the scan writes it, untracked
+    commitAll(p);
+    const out = run('scan.mjs', p);
+    assert.match(out, /^ {2}GIT {2}! 1 file\(s\) in \.floorplan_weaver\/ were committed to git before; they stay tracked until you run: git rm -r --cached \.floorplan_weaver/m, out);
   } finally { cleanup(p); }
 });
 test('a map file the build replaces keeps its permissions, so a private one stays private', { skip: process.platform === 'win32' || process.getuid?.() === 0 ? 'POSIX permissions (not Windows, not root)' : false }, () => {

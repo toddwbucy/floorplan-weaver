@@ -36,12 +36,23 @@
     return d;
   };
   const canDismiss = !SC.exported;
+  // Sends a change to the map server. It answers { dismissed } once saved, or an error status with { error } in
+  // plain words when the map folder can't be written: then the list stays as it was and the error is shown.
+  async function sendDismissal(method, body, unreachable) {
+    let res, r = null;
+    try { res = await fetch(SC.api + 'api/health/dismissed', { method, headers: { 'content-type': 'application/json', 'x-floorplan-token': SERVER.token }, body: JSON.stringify(body) }); } catch { SC.toast(unreachable); return false; }
+    try { r = await res.json(); } catch {}
+    if (!res.ok || !r || !Array.isArray(r.dismissed)) {
+      SC.toast(r && typeof r.error === 'string' && r.error ? r.error : `The map server could not save this (status ${res.status}).`);
+      return false;
+    }
+    dismissed = r.dismissed;
+    return true;
+  }
   async function saveDismissal(issue, reason) {
     const rec = { id: issue.id, severity: issue.severity, locations: locsOf(issue), ...(reason ? { reason } : {}) };
     if (SERVER) {
-      const r = await fetch(SC.api + 'api/health/dismissed', { method: 'POST', headers: { 'content-type': 'application/json', 'x-floorplan-token': SERVER.token }, body: JSON.stringify(rec) }).then((x) => x.json()).catch(() => null);
-      if (!r) { SC.toast('Couldn’t reach the map server, so this wasn’t saved.'); return false; }
-      dismissed = r.dismissed;
+      if (!(await sendDismissal('POST', rec, 'Couldn’t reach the map server, so this wasn’t saved.'))) return false;
     } else {
       dismissed = [...dismissed.filter((x) => x.id !== issue.id), { ...rec, at: new Date().toISOString() }];
       SC.store.set(STORE_KEY, dismissed);
@@ -50,9 +61,7 @@
   }
   async function undoDismissal(issue) {
     if (SERVER) {
-      const r = await fetch(SC.api + 'api/health/dismissed', { method: 'DELETE', headers: { 'content-type': 'application/json', 'x-floorplan-token': SERVER.token }, body: JSON.stringify({ id: issue.id }) }).then((x) => x.json()).catch(() => null);
-      if (!r) { SC.toast('Couldn’t reach the map server.'); return; }
-      dismissed = r.dismissed;
+      if (!(await sendDismissal('DELETE', { id: issue.id }, 'Couldn’t reach the map server.'))) return;
     } else {
       dismissed = dismissed.filter((x) => x.id !== issue.id);
       SC.store.set(STORE_KEY, dismissed);
