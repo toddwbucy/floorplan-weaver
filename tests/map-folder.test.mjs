@@ -150,7 +150,7 @@ test('an old floorplan/ map has its inputs copied into .floorplan_weaver/ once, 
     assert.ok(fs.existsSync(path.join(p, MAP, 'index.html')));
     assert.ok(fs.existsSync(path.join(old, 'architecture.json')), 'the old floorplan/ is still there');
     assert.ok(!fs.existsSync(path.join(old, 'index.html')), 'nothing new is written into floorplan/');
-    assert.match(out, /floorplan\/ .*can be deleted/);
+    assert.match(out, /^OLD MAP {2}floorplan\/ is still here\. .*compare the two and delete it yourself/m);
     // an edited architecture.json in the new folder is never copied over again
     const edited = { ...ARCH, project: { name: 'Edited' } };
     writeJson(path.join(p, MAP, 'architecture.json'), edited);
@@ -255,18 +255,21 @@ test('a link standing in place of the folder\'s .gitignore is replaced, never wr
   } finally { cleanup(p); cleanup(outside); }
 });
 
-test('the OLD MAP line says "copied" only on the build that copied', () => {
+test('the OLD MAP line is the same plain line on every build, and never says the old folder can be deleted', () => {
   const p = makeProject(TINY);
-  const scanFile = path.join(`${p}-scan`, '.cache', 'scan.json');
   try {
     writeJson(path.join(p, 'floorplan', 'architecture.json'), ARCH);
-    run('scan.mjs', p, '--out', scanFile); // a scan kept elsewhere, so the build is the run that copies
-    const first = run('build.mjs', p, '--no-claude-md', '--scan', scanFile);
-    assert.match(first, /OLD MAP {2}floorplan\/ is from before maps moved to \.floorplan_weaver\/; its own files were copied here/);
-    const second = run('build.mjs', p, '--no-claude-md', '--scan', scanFile);
-    assert.match(second, /OLD MAP {2}an older floorplan\/ map is still here; it can be deleted/);
-    assert.doesNotMatch(second, /copied/);
-  } finally { cleanup(p); cleanup(`${p}-scan`); }
+    const want = /^OLD MAP {2}floorplan\/ is still here\. Its files were copied into \.floorplan_weaver\/ on the first build, keeping any file already there\. Floorplan never deletes it: compare the two and delete it yourself when you no longer need it\.$/m;
+    const first = scanAndBuildEnv(p);
+    assert.match(first, want);
+    const second = scanAndBuildEnv(p);
+    assert.match(second, want);
+    assert.equal(first.match(want)[0], second.match(want)[0]);
+    const notes = JSON.parse(run('build.mjs', p, '--no-claude-md', '--json')).notes;
+    assert.equal(notes.oldMap, 'floorplan/');
+    assert.equal(notes.oldMapIsLink, false);
+    assert.ok(!('oldMapUnmatched' in notes));
+  } finally { cleanup(p); }
 });
 
 // ---------- final review ----------
@@ -306,7 +309,7 @@ test('a refresh of a map that is only in an old floorplan/ passes on the OLD MAP
     scanAndBuildEnv(p);
     fs.renameSync(path.join(p, MAP), path.join(p, 'floorplan'));
     const out = run('refresh.mjs', p, '--no-claude-md');
-    assert.match(out, /^OLD MAP {2}.*floorplan\/.*can be deleted/m, out);
+    assert.match(out, /^OLD MAP {2}floorplan\/ is still here\./m, out);
     assert.match(out, /^GIT {2}\.floorplan_weaver\//m, out);
     assert.ok(fs.existsSync(path.join(p, MAP, 'index.html')));
   } finally { cleanup(p); }
@@ -394,32 +397,6 @@ test('a .floorplan_weaver/ holding something else gets no old map copied into it
   } finally { cleanup(p); }
 });
 
-test('an old map whose files were not all copied is never called safe to delete, on that build or a later one', { skip: NO_LINKS }, () => {
-  const p = makeProject(TINY);
-  const empty = `${p}-empty`;
-  try {
-    const old = path.join(p, 'floorplan');
-    writeJson(path.join(old, 'architecture.json'), ARCH);
-    writeJson(path.join(old, 'descriptions', 'app.json'), { files: { 'app/index.js': { name: 'Start', description: 'Starts the app.' } } });
-    fs.mkdirSync(empty);
-    fs.mkdirSync(path.join(p, MAP));
-    fs.symlinkSync(empty, path.join(p, MAP, 'descriptions'), 'dir');
-    const first = scanAndBuildMay(p);
-    assert.equal(first.status, 0, first.err);
-    assert.match(first.out, /^OLD MAP {2}! floorplan\/ holds files that are missing or different in \.floorplan_weaver\/: descriptions\/app\.json;/m, first.out);
-    assert.doesNotMatch(first.out, /can be deleted/);
-    const again = scanAndBuildMay(p);
-    assert.match(again.out, /^OLD MAP {2}! floorplan\/ holds files that are missing or different/m, again.out);
-    assert.doesNotMatch(again.out, /can be deleted/);
-    // copied by hand: the old folder may go
-    fs.unlinkSync(path.join(p, MAP, 'descriptions'));
-    writeJson(path.join(p, MAP, 'descriptions', 'app.json'), readJson(path.join(old, 'descriptions', 'app.json')));
-    const fixed = scanAndBuildMay(p);
-    assert.match(fixed.out, /^OLD MAP {2}.*can be deleted/m, fixed.out);
-    assert.deepEqual(JSON.parse(run('build.mjs', p, '--no-claude-md', '--json')).notes.oldMapUnmatched, []);
-  } finally { cleanup(p); cleanup(empty); }
-});
-
 test('an old floorplan/ that is a link is not copied, and the scan, build and status say so', { skip: NO_LINKS }, () => {
   const p = makeProject(TINY);
   const real = `${p}-oldmap`;
@@ -433,7 +410,8 @@ test('an old floorplan/ that is a link is not copied, and the scan, build and st
     writeJson(path.join(p, MAP, 'architecture.json'), { ...ARCH, project: { name: 'New' } });
     const r = scanAndBuildMay(p);
     assert.equal(r.status, 0, r.err);
-    assert.match(r.out, /^OLD MAP {2}! floorplan\/ is a link, so its files were not copied into \.floorplan_weaver\/, and these are missing or different there: architecture\.json;/m, r.out);
+    assert.match(r.out, /^OLD MAP {2}! floorplan\/ is a link, so nothing in it was copied into \.floorplan_weaver\/ \(the copy never follows a link\)\. Copy what you need from where it points by hand\. Floorplan never deletes it\.$/m, r.out);
+    assert.equal(JSON.parse(run('build.mjs', p, '--no-claude-md', '--json')).notes.oldMapIsLink, true);
     assert.doesNotMatch(r.out, /can be deleted/);
   } finally { cleanup(p); cleanup(real); }
 });
@@ -473,79 +451,6 @@ test('a .gitignore the map folder cannot write is a GIT warning, not "it ignores
   } finally { cleanup(p); }
 });
 
-// ---------- the old folder is called deletable only when every file matches ----------
-/** A sample with an old floorplan/ map: the architecture and one description. */
-function oldMapProject() {
-  const p = makeProject(TINY);
-  writeJson(path.join(p, 'floorplan', 'architecture.json'), ARCH);
-  writeJson(path.join(p, 'floorplan', 'descriptions', 'app.json'), { files: { 'app/index.js': { name: 'Start', description: 'Starts the app.' } } });
-  return p;
-}
-
-test('the old folder can be deleted when every one of its files is in .floorplan_weaver/ with the same bytes', () => {
-  const p = oldMapProject();
-  try {
-    const r = scanAndBuildMay(p);
-    assert.equal(r.status, 0, r.err);
-    assert.match(r.out, /^OLD MAP {2}.*floorplan\/ .*can be deleted/m, r.out);
-    // a later build compares again and still agrees: graph.json, which every build rewrites, is not compared
-    const again = scanAndBuildMay(p);
-    assert.match(again.out, /^OLD MAP {2}an older floorplan\/ map is still here; it can be deleted/m, again.out);
-  } finally { cleanup(p); }
-});
-
-test('a file of the same name with other bytes in .floorplan_weaver/ is named, and the old folder is kept', () => {
-  const p = oldMapProject();
-  try {
-    writeJson(path.join(p, MAP, 'descriptions', 'app.json'), { files: { 'app/index.js': { name: 'Begin', description: 'Begins the app.' } } });
-    const r = scanAndBuildMay(p);
-    assert.equal(r.status, 0, r.err);
-    assert.match(r.out, /^OLD MAP {2}! floorplan\/ holds files that are missing or different in \.floorplan_weaver\/: descriptions\/app\.json; keep floorplan\/ until you have compared or copied them by hand/m, r.out);
-    assert.doesNotMatch(r.out, /can be deleted/);
-    assert.deepEqual(JSON.parse(run('build.mjs', p, '--no-claude-md', '--json')).notes.oldMapUnmatched, ['descriptions/app.json']);
-  } finally { cleanup(p); }
-});
-
-test('a link standing where an old file goes in .floorplan_weaver/ is never a match', { skip: NO_LINKS }, () => {
-  const p = oldMapProject();
-  const outside = `${p}-outside.json`;
-  try {
-    // the link points at a copy with the very same bytes: still not the map's own file
-    fs.copyFileSync(path.join(p, 'floorplan', 'architecture.json'), outside);
-    fs.mkdirSync(path.join(p, MAP));
-    fs.symlinkSync(outside, path.join(p, MAP, 'architecture.json'));
-    const r = scanAndBuildMay(p);
-    assert.equal(r.status, 0, r.err);
-    assert.match(r.out, /^OLD MAP {2}! floorplan\/ holds files that are missing or different in \.floorplan_weaver\/: architecture\.json/m, r.out);
-    assert.doesNotMatch(r.out, /can be deleted/);
-  } finally { cleanup(p); fs.rmSync(outside, { force: true }); }
-});
-
-test('a .floorplan_weaver/.cache that was already there skips the copy, and the missing descriptions are named', () => {
-  const p = oldMapProject();
-  try {
-    writeJson(path.join(p, MAP, 'architecture.json'), ARCH);
-    fs.mkdirSync(path.join(p, MAP, '.cache'), { recursive: true });
-    const r = scanAndBuildMay(p);
-    assert.equal(r.status, 0, r.err);
-    assert.ok(!fs.existsSync(path.join(p, MAP, 'descriptions', 'app.json')), 'the copy was skipped');
-    assert.match(r.out, /^OLD MAP {2}! floorplan\/ holds files that are missing or different in \.floorplan_weaver\/: descriptions\/app\.json;/m, r.out);
-    assert.doesNotMatch(r.out, /can be deleted/);
-  } finally { cleanup(p); }
-});
-
-test('more than five unmatched files are named as the first five and "and N more"', () => {
-  const p = makeProject(TINY);
-  try {
-    writeJson(path.join(p, 'floorplan', 'architecture.json'), ARCH);
-    for (let i = 0; i < 7; i++) writeJson(path.join(p, 'floorplan', 'descriptions', `d${i}.json`), { files: {} });
-    writeJson(path.join(p, MAP, 'architecture.json'), ARCH);
-    fs.mkdirSync(path.join(p, MAP, '.cache'), { recursive: true });
-    const r = scanAndBuildMay(p);
-    assert.match(r.out, /: descriptions\/d0\.json, descriptions\/d1\.json, descriptions\/d2\.json, descriptions\/d3\.json, descriptions\/d4\.json and 2 more;/, r.out);
-  } finally { cleanup(p); }
-});
-
 test('with a .gitignore it could not write, an unattended build never says the folder keeps itself out of git', () => {
   const p = makeProject(TINY);
   try {
@@ -562,4 +467,42 @@ test('with a .gitignore it could not write, an unattended build never says the f
     const ok = JSON.parse(execFileSync(process.execPath, [path.join(SKILL, 'scripts', 'build.mjs'), p, '--json'], { encoding: 'utf8', stdio: 'pipe', env }));
     assert.match(ok.notes.gitExclude, /^kept out of git by its own \.gitignore/);
   } finally { cleanup(p); }
+});
+
+// ---------- Floorplan no longer judges whether the old folder can be deleted ----------
+test('status --json reports a .floorplan_weaver/ holding something else as unknown, with the plain line', () => {
+  const p = makeProject(TINY);
+  try {
+    fs.mkdirSync(path.join(p, MAP));
+    fs.writeFileSync(path.join(p, MAP, 'notes.txt'), 'mine\n');
+    const r = spawnSync(process.execPath, [path.join(SKILL, 'scripts', 'status.mjs'), p, '--json'], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    const s = JSON.parse(r.stdout);
+    assert.equal(s.state, 'unknown');
+    assert.match(s.text, /^\.floorplan_weaver\/ already exists here and isn't a map\./);
+    assert.doesNotMatch(s.text, /status unavailable/);
+  } finally { cleanup(p); }
+});
+
+test('no code, prompt or doc says an old map folder can be deleted', () => {
+  const REPO = path.resolve(SKILL, '..', '..');
+  const files = [];
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const f = path.join(d, e.name);
+      if (e.isDirectory()) { if (!['vendor', 'superpowers', 'node_modules'].includes(e.name) && !e.name.startsWith('.')) walk(f); }
+      else if (/\.(mjs|js|md|json|html)$/.test(e.name)) files.push(f);
+    }
+  };
+  for (const d of ['skills', 'hub', 'docs']) walk(path.join(REPO, d));
+  for (const f of ['README.md', 'CHANGELOG.md', 'CLAUDE.md']) files.push(path.join(REPO, f));
+  assert.ok(files.length > 20);
+  // per line: the verdict words beside an old map folder (other "safe to delete" advice, such as for unused files, is fine)
+  const OLD = /floorplan\/|show-code\/|old(er)? (map )?folder|oldName/i;
+  const VERDICT = /can be deleted|safe to delete|no longer used and/i;
+  for (const f of files) {
+    for (const line of fs.readFileSync(f, 'utf8').split('\n')) assert.ok(!(OLD.test(line) && VERDICT.test(line)), `${path.relative(REPO, f)}: ${line.trim().slice(0, 160)}`);
+  }
+  // the old code would be caught: its OLD MAP line named the folder and said "can be deleted"
+  assert.ok(OLD.test('`OLD MAP  an older ${oldName}/ map is still here; it can be deleted`') && VERDICT.test('it can be deleted'));
 });

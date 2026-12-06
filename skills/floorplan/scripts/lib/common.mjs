@@ -146,14 +146,8 @@ export const oldMapDir = (root) => OLD_MAP_DIRS.find((n) => isMapDir(path.join(r
  * graph.json comes too, so an update (refresh.mjs) can compare against the last build.
  */
 const OLD_MAP_INPUTS = ['architecture.json', 'plan.json', 'descriptions', path.join('.cache', 'worksheets'), 'custom-flows.json', 'recent-work.json', 'health-dismissed.json', 'graph.json'];
-/** In the map folder: the old map's files the copy could not bring over, so no later build calls the old folder safe to delete. */
 /** Names a map folder may hold before it counts as a map: what the copy brings over, and the folder's own .gitignore. */
 const MAP_OWN = new Set([...OLD_MAP_INPUTS.map((f) => f.split(path.sep)[0]), '.gitignore']);
-/**
- * The old inputs the deletion check does not compare: every build rewrites graph.json, and describe.mjs
- * rewrites the worksheets from the code. Both are made from the other files, so the old ones hold no work.
- */
-const REMADE_INPUTS = new Set(['graph.json', path.join('.cache', 'worksheets')]);
 /**
  * Keeps the map folder out of git: its own .gitignore ignores everything in it, itself included, so
  * nothing in the project's tracked files changes. Returns a warning when git already tracks files
@@ -272,59 +266,31 @@ export function mapDirProblem(dir) {
   return null;
 }
 
-let copiedFrom = null;
-/** The old map folder (floorplan/ or show-code/) whose files this run copied into the map folder, or null. */
-export const copiedOldMap = () => copiedFrom;
 /** True when the old map folder `name` at root is a link. Its files are never copied: the copy never follows a link. */
 export const oldMapIsLink = (root, name) => !!lstat(path.join(root, name))?.isSymbolicLink();
 /**
- * The old map's own files (paths relative to its folder, with forward slashes) that .floorplan_weaver/ does not
- * hold with the same bytes, compared afresh on every call. A counterpart counts only when it is a regular file
- * inside the map folder (never a link, or a file reached through one). A link inside the old folder never
- * matches. Empty means the old folder can be deleted without losing anything.
+ * The plain line when the map folder holds something other than a map (or only what the old-map copy brings
+ * over and its own .gitignore), else null. Floorplan never writes into such a folder.
  */
-export function oldMapUnmatched(root, name) {
-  const old = path.join(root, name);
-  const dir = path.join(root, MAP_DIR);
-  let realDir = null;
-  try { if (lstat(dir)?.isDirectory()) realDir = fs.realpathSync(dir); } catch {}
-  const out = [];
-  const same = (from, to) => {
-    if (!realDir || !lstat(to)?.isFile()) return false;
-    try { return within(realDir, fs.realpathSync(path.dirname(to))) && fs.readFileSync(from).equals(fs.readFileSync(to)); } catch { return false; }
-  };
-  const visit = (rel) => {
-    const from = path.join(old, rel);
-    const st = lstat(from);
-    if (!st) return;
-    if (st.isDirectory()) {
-      let names;
-      try { names = fs.readdirSync(from).sort(); } catch { out.push(toPosix(rel)); return; }
-      for (const n of names) visit(path.join(rel, n));
-      return;
-    }
-    if (!st.isFile() || !same(from, path.join(dir, rel))) out.push(toPosix(rel));
-  };
-  for (const f of OLD_MAP_INPUTS) if (!REMADE_INPUTS.has(f)) visit(f);
-  return out;
+export function mapDirNotAMap(dir) {
+  if (!fs.existsSync(dir) || isMapDir(dir) || fs.readdirSync(dir).every((n) => MAP_OWN.has(n))) return null;
+  return `${MAP_DIR}/ already exists here and isn't a map. Pass --out <folder> to put the map somewhere else.`;
 }
 
 /**
  * The map folder for a codebase root. On the first run into it, an old map's inputs (floorplan/, or an
- * older show-code/) are copied over unless migrate is false; the old folder is left as it is. The copy
- * writes only inside the map folder, so unattended runs make it too. Stops with a plain problem line when
- * the map folder is a link or a file (status.mjs, which writes nothing, passes migrate: false and reads on).
+ * older show-code/) are copied over; the old folder is left as it is. The copy writes only inside the map
+ * folder, so unattended runs make it too. Stops with a plain problem line when the map folder is a link, a
+ * file, or holds something other than a map (status.mjs, which writes nothing, checks these itself).
  */
-export function mapDir(root, { migrate = true } = {}) {
+export function mapDir(root) {
   const dir = path.join(root, MAP_DIR);
-  const problem = migrate ? mapDirProblem(dir) : null;
+  const problem = mapDirProblem(dir);
   if (problem) { console.error(`✗ ${problem}`); process.exit(1); }
   // checked before anything is copied in, so a folder that holds something else never gains a map's files
-  if (fs.existsSync(dir) && !isMapDir(dir) && !fs.readdirSync(dir).every((n) => MAP_OWN.has(n))) {
-    console.error(`✗ ${MAP_DIR}/ already exists here and isn't a map. Pass --out <folder> to put the map somewhere else.`);
-    process.exit(1);
-  }
-  const oldName = migrate && !isMapDir(dir) ? oldMapDir(root) : null;
+  const notMap = mapDirNotAMap(dir);
+  if (notMap) { console.error(`✗ ${notMap}`); process.exit(1); }
+  const oldName = !isMapDir(dir) ? oldMapDir(root) : null;
   if (oldName && oldMapIsLink(root, oldName)) {
     console.error(`! ${oldName}/ is a link, so its files were not copied into ${MAP_DIR}/ (the copy never follows a link). Copy its architecture.json, descriptions/ and other files into ${MAP_DIR}/ by hand to keep them.`);
   } else if (oldName && lstat(path.join(root, oldName)).isDirectory()) {
@@ -332,9 +298,7 @@ export function mapDir(root, { migrate = true } = {}) {
     fs.mkdirSync(dir, { recursive: true });
     const refused = [];
     for (const f of OLD_MAP_INPUTS) copyMissing(path.join(old, f), path.join(dir, f), dir, refused);
-    copiedFrom = oldName;
     console.error(`(copied the existing map's own files from ${oldName}/ to ${MAP_DIR}/; ${oldName}/ is left as it is)`);
-    // every build compares the two folders again (oldMapUnmatched), so nothing about this copy needs keeping
     if (refused.length) console.error(`! not copied, because a link or a file stands in the way inside ${MAP_DIR}/: ${refused.slice(0, 5).join(', ')}${refused.length > 5 ? ', ...' : ''}`);
   }
   return dir;
