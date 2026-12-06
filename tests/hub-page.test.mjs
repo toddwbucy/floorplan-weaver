@@ -397,7 +397,7 @@ test('the empty page: the map area shows the folder, says to turn on Claude Code
   assert.equal(win.__reloads, 0);
 });
 
-test('the empty page with an older map gives the build\'s OLD MAP line, word for word, and nothing about a copy', async () => {
+test('the empty page with an older map gives the old-map line\'s first form, word for word, and nothing about a copy', async () => {
   const { oldMapLine } = await importFile(path.join(REPO, 'skills', 'floorplan', 'scripts', 'lib', 'common.mjs'));
   const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: 'floorplan', oldMapLine: oldMapLine('floorplan'), clone: CLONE_SHOWN });
   await tick();
