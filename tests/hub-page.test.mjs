@@ -397,42 +397,17 @@ test('the empty page: the map area shows the folder, says to turn on Claude Code
   assert.equal(win.__reloads, 0);
 });
 
-test('the empty page with an old map says to build it again, in the words of the build\'s OLD MAP line', async () => {
+test('the empty page with an older map gives the build\'s OLD MAP line, word for word, and nothing about a copy', async () => {
   const { oldMapLine } = await importFile(path.join(REPO, 'skills', 'floorplan', 'scripts', 'lib', 'common.mjs'));
-  const state = { name: 'floorplan', isLink: false };
-  const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: 'floorplan', oldMapIsLink: false, oldMapLine: oldMapLine(state), clone: CLONE_SHOWN });
+  const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: 'floorplan', oldMapLine: oldMapLine('floorplan'), clone: CLONE_SHOWN });
   await tick();
   const text = textOf(stage);
-  assert.match(text, /older map in its floorplan\/ folder/);
-  assert.match(text, /build the map again/i);
-  assert.ok(text.includes(oldMapLine(state)), 'the build\'s own line');
-  assert.match(text, /Floorplan copies an old map's files only when it first makes \.floorplan_weaver\//);
-  assert.match(text, /old folder is left as it is/);
-  assert.doesNotMatch(text, /by hand first/, 'the copy was made, or the next run makes it');
-  assert.match(text, /If anything is missing from \.floorplan_weaver\/, copy it by hand\./);
-});
-
-test('the empty page says to copy by hand first when .floorplan_weaver/ exists without the old map\'s main file', async () => {
-  const { oldMapLine } = await importFile(path.join(REPO, 'skills', 'floorplan', 'scripts', 'lib', 'common.mjs'));
-  const state = { name: 'floorplan', isLink: false };
-  const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: 'floorplan', oldMapIsLink: false, oldMapMissing: true, oldMapLine: oldMapLine(state), clone: CLONE_SHOWN });
+  assert.ok(text.includes('An older Floorplan map may be in floorplan/. Floorplan Weaver does not copy it. To keep its descriptions, copy its files into .floorplan_weaver/ yourself before the first build.'), text);
+  assert.doesNotMatch(text, /by hand first|If anything is missing|were copied/);
+  // without an older map, no such line
+  const none = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: null, clone: CLONE_SHOWN });
   await tick();
-  const text = textOf(stage);
-  assert.ok(text.includes(oldMapLine(state)), 'the build\'s own line');
-  assert.match(text, /Copy its files into \.floorplan_weaver\/ by hand first, then build the map again as above\./);
-});
-
-test('the empty page never promises the copy from a linked old folder', async () => {
-  const { oldMapLine } = await importFile(path.join(REPO, 'skills', 'floorplan', 'scripts', 'lib', 'common.mjs'));
-  const state = { name: 'floorplan', isLink: true };
-  const line = oldMapLine(state).replace(/^! /, '');
-  const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: 'floorplan', oldMapIsLink: true, oldMapLine: line, clone: CLONE_SHOWN });
-  await tick();
-  const text = textOf(stage);
-  assert.match(text, /floorplan\/ is a link, so nothing in it was copied into \.floorplan_weaver\//);
-  assert.ok(text.includes(line), 'the build\'s own line');
-  assert.match(text, /Copy its files into \.floorplan_weaver\/ by hand first/);
-  assert.doesNotMatch(text, /only when it first makes/);
+  assert.doesNotMatch(textOf(none.stage), /older Floorplan map/);
 });
 
 test('the steps by hand join a Windows clone\'s paths with backslashes and quote them for PowerShell', async () => {

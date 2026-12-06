@@ -608,16 +608,9 @@ export interface HubPageConfig {
   empty?: true;
   /** The project's folder, on the empty page. */
   root?: string;
-  /** On the empty page, the folder of an older map the hub does not show (floorplan or show-code), or null. */
+  /** On the empty page, a folder that may hold an older map (floorplan or show-code, by name only), or null. */
   oldMap?: string | null;
-  /** On the empty page, whether that older folder is a link (its files are never copied). */
-  oldMapIsLink?: boolean;
-  /**
-   * On the empty page with an older map, true when the map folder exists but lacks the old map's main input (the
-   * old folder has architecture.json or plan.json, the map folder neither): it was not copied, and never is now.
-   */
-  oldMapMissing?: boolean;
-  /** On the empty page, the build's OLD MAP line for the older map, word for word, or null. */
+  /** On the empty page, the build's OLD MAP line for that folder, word for word, or null. */
   oldMapLine?: string | null;
   /** The hub's own clone, on the empty page: the steps by hand run its scripts. */
   clone?: string;

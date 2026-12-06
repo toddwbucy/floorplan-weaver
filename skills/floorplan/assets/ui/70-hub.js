@@ -138,17 +138,9 @@
           make('li', '', 'Run ', code(run('scan.mjs'))),
           make('li', '', 'Write ', code('architecture.json'), ' in the project\'s ', code('.floorplan_weaver/'), ' folder, as the skill describes (', code(inClone('skills/floorplan/SKILL.md')), ').'),
           make('li', '', 'Run ', code(run('build.mjs')))));
-      // an older map: what the build's OLD MAP line says of it, word for word (one sentence that is always true,
-      // or that the old folder is a link). Its files are copied by hand when it is a link, or when
-      // .floorplan_weaver/ exists without the old map's architecture.json or plan.json (the copy is made only when
-      // that folder is first made). Otherwise the copy was made, or the next run makes it.
-      if (typeof HUB.oldMap === 'string' && HUB.oldMap) {
-        const byHand = HUB.oldMapIsLink === true || HUB.oldMapMissing === true;
-        box.appendChild(make('p', '', `This project has an older map in its ${HUB.oldMap}/ folder, which the hub does not show.`));
-        if (typeof HUB.oldMapLine === 'string' && HUB.oldMapLine) box.appendChild(make('p', '', HUB.oldMapLine));
-        box.appendChild(make('p', '', byHand
-          ? 'Copy its files into .floorplan_weaver/ by hand first, then build the map again as above.'
-          : 'Build the map again as above. The old folder is left as it is. If anything is missing from .floorplan_weaver/, copy it by hand.'));
+      // an older map may be beside it: the build's OLD MAP line, word for word (Floorplan never copies it)
+      if (typeof HUB.oldMap === 'string' && HUB.oldMap && typeof HUB.oldMapLine === 'string' && HUB.oldMapLine) {
+        box.appendChild(make('p', '', HUB.oldMapLine));
       }
       box.appendChild(make('p', 'hub-nomap-note', 'This page turns into the map once it is written.'));
       const holder = make('div', 'hub-nomap', box);
