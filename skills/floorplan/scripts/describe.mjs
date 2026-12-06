@@ -32,8 +32,12 @@ const descDir = path.join(outDir, 'descriptions');
 makeMapFolder(outDir, wsDir);
 makeMapFolder(outDir, descDir);
 // old worksheets go; another describe run at the same moment may remove one first (force), and its half-written
-// *.tmp files are left for it to rename
-for (const f of fs.readdirSync(wsDir)) if (!f.endsWith('.tmp')) fs.rmSync(path.join(wsDir, f), { force: true });
+// *.tmp files are left for it to rename. On Windows a file another run is replacing or removing cannot be touched
+// for a moment (EPERM, EBUSY, EACCES): that run is handling it, so it is left alone.
+for (const f of fs.readdirSync(wsDir)) {
+  if (f.endsWith('.tmp')) continue;
+  try { fs.rmSync(path.join(wsDir, f), { force: true }); } catch (e) { if (!['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e; }
+}
 
 const nodes = new Map(g.nodes.map((n) => [n.id, n]));
 const fileByPath = new Map(g.files.map((f) => [f.p, f]));
