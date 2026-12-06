@@ -108,4 +108,4 @@ Or turn on automatic updates: in a Claude Code session, run `/plugin`, open **Ma
 claude plugin uninstall floorplan@floorplan
 ```
 
-In Codex, see [Update or remove it](codex.md#update-or-remove-it). Then delete the `.floorplan_weaver/` folder (and any old `floorplan/` folder an older version left, and, if you used Claude Code, the Floorplan section of `CLAUDE.local.md`) from any project you used it in. The line `/.floorplan_weaver/` in your clone's `.git/info/exclude` can stay or go.
+In Codex, see [Update or remove it](codex.md#update-or-remove-it). Then delete the `.floorplan_weaver/` folder (and any old `floorplan/` or `show-code/` folder an older version left, and, if you used Claude Code, the Floorplan section of `CLAUDE.local.md`) from any project you used it in. The line `/.floorplan_weaver/` in your clone's `.git/info/exclude` can stay or go.

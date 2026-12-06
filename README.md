@@ -234,7 +234,7 @@ Scripts do the mechanical work: finding repos, parsing code in a dozen languages
 
 ## What it adds to your project
 
-A `.floorplan_weaver/` folder holding the map. In Claude Code, if you say yes, it also adds a short section to `CLAUDE.local.md` so future sessions know the map is there. **Neither is committed:** the folder ignores itself in git, and in a git repository both the folder and `CLAUDE.local.md` go in your clone's private ignore list, `.git/info/exclude`. A map an older version left in `floorplan/` is copied over on the first build, and the old folder is left as it is. In Codex, the `CLAUDE.local.md` section is never added. Your `.gitignore` and other tracked files are never touched. See [What's in your project](docs/project-files.md).
+A `.floorplan_weaver/` folder holding the map. In Claude Code, if you say yes, it also adds a short section to `CLAUDE.local.md` so future sessions know the map is there. **Neither is committed:** the folder ignores itself in git, and in a git repository both the folder and `CLAUDE.local.md` go in your clone's private ignore list, `.git/info/exclude`. (If git already tracks your `CLAUDE.local.md`, ignoring it changes nothing, and the build warns you.) The files of a map an older version left in `floorplan/` are copied over on the first build, keeping any file already in `.floorplan_weaver/`, and the old folder is left as it is. In Codex, the `CLAUDE.local.md` section is never added. Your `.gitignore` and other tracked files are never touched. See [What's in your project](docs/project-files.md).
 
 ## Privacy
 
