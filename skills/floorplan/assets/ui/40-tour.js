@@ -3,7 +3,8 @@
 // Claude in architecture.json) or are built from the map itself.
 (() => {
   const SC = window.Floorplan;
-  if (!SC) return;
+  // an empty map (a project the hub shows before its map is drawn) has nothing to tour: no button, no start on its own
+  if (!SC || SC.graph.meta?.empty) return;
   const G = SC.graph;
   const { h } = SC;
   const SEEN = 'tour-seen:' + (G.project?.name || G.meta?.rootName || 'map');

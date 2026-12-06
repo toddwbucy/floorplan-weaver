@@ -15,7 +15,7 @@ import { withHub, loadUi, fakePrograms, POSIX_ONLY } from './hub-helpers.mjs';
 const { askQuestion } = await importFile(path.join(REPO, 'hub', 'lib', 'record.mjs'));
 const maps = await importFile(path.join(REPO, 'hub', 'lib', 'maps.mjs'));
 const stateLib = await importFile(path.join(REPO, 'hub', 'lib', 'state.mjs'));
-const { scriptHash } = await importFile(path.join(REPO, 'skills', 'floorplan', 'assets', 'page-safety.mjs'));
+const { scriptHash, scriptBlocks } = await importFile(path.join(REPO, 'skills', 'floorplan', 'assets', 'page-safety.mjs'));
 
 let root, empty;
 before(() => {
@@ -169,6 +169,9 @@ test('a project with no map gets the whole page with an empty map; unknown proje
     assert.equal(settings.project, 'blank');
     assert.equal(settings.mapBase, '/p/blank/');
     assert.equal(settings.token, hub.token);
+    assert.equal(settings.clone, REPO, 'the hub\'s own clone, for the steps by hand');
+    // the tab says there is no map yet, also once the viewer has set its own title
+    assert.match(html, /<title>blank: no map yet<\/title>/);
     // the policy hashes the injected script, computed after the injection
     const policy = /<meta http-equiv="Content-Security-Policy" data-floorplan-policy="hub" content="([^"]*)">/.exec(html);
     assert.ok(policy, 'the page has the hub policy');
@@ -183,6 +186,28 @@ test('a project with no map gets the whole page with an empty map; unknown proje
     assert.equal((await fetch(hub.url + '/p/..%2f..%2fetc/')).status, 404);
     assert.equal((await hub.get('/hub/api/projects/nobody')).status, 404);
   }, { projects: projects() });
+});
+
+test('a folder name with quotes, $ patterns and a script end reaches the empty page exactly, and safely', { skip: process.platform === 'win32' && 'Windows does not allow these characters in a folder name' }, async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-hostile-'));
+  const hostile = path.join(base, `a $& "q" 'x' a</script>`);
+  fs.mkdirSync(hostile, { recursive: true });
+  try {
+    await withHub(async (hub) => {
+      const r = await fetch(hub.url + '/p/odd/');
+      assert.equal(r.status, 200);
+      const html = await r.text();
+      const blocks = scriptBlocks(html).filter((b) => !/\ssrc\s*=/i.test(b.attrs));
+      const set = blocks.find((b) => b.body.startsWith('window.FLOORPLAN_HUB='));
+      assert.ok(set, 'the settings script is one whole script');
+      assert.equal(JSON.parse(set.body.slice('window.FLOORPLAN_HUB='.length, -1)).root, hostile);
+      const policy = /data-floorplan-policy="hub" content="([^"]*)"/.exec(html)[1];
+      for (const b of blocks) {
+        assert.ok(policy.includes(scriptHash(b.body)), 'every inline script is in the policy');
+        assert.doesNotMatch(b.body, /<\/script/i, 'no script end inside a script');
+      }
+    }, { projects: [...projects(), { name: 'odd', root: hostile }] });
+  } finally { cleanup(base); }
 });
 
 test('the payload says whether the project has a map', async () => {

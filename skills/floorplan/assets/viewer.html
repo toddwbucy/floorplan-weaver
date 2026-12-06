@@ -1944,7 +1944,7 @@ if (EXPORTED) {
   tag.title = 'A copy of this map to look around in. To ask questions, use the agent session in the codebase itself.';
   $('#proj-name').after(tag);
 }
-document.title = revealHidden(`${G.project.name} map`);
+document.title = revealHidden(G.meta.empty ? `${G.project.name}: no map yet` : `${G.project.name} map`);
 // Links that open a new window. Where the browser keeps storage they work as they always have. Where it doesn't
 // (usually a sandboxed frame, which tends to block new windows too) they go through openWindow, which can tell
 // when a window was blocked and shows the address instead of nothing happening. Ctrl-, ⌘-, Shift- and

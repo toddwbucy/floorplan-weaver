@@ -365,6 +365,7 @@ test('the map cards are marked from the payload', async () => {
 
 // ---------- a project with no map yet: the same page, with an empty map ----------
 const ROOT_SHOWN = '/home/someone/Projects/shop';
+const CLONE_SHOWN = '/home/someone/my hub';
 /** The page with only the hub's link (ui/70-hub.js), the stage and the map's name to draw beside. */
 function emptyPage(hubExtra, data = { ...plain(payload), map: false }) {
   const stage = element('div');
@@ -379,23 +380,25 @@ function emptyPage(hubExtra, data = { ...plain(payload), map: false }) {
 }
 
 test('the empty page: the map area shows the folder, says to turn on Claude Code, and gives the way by hand', async () => {
-  const { win, stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: null });
+  const { win, stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: null, clone: CLONE_SHOWN });
   await tick();
   const text = textOf(stage);
   assert.ok(text.includes(ROOT_SHOWN), 'the project\'s folder');
   assert.match(text, /no map yet/i);
   assert.match(text, /turn on Claude Code in its column/i);
   assert.match(text, /draw the map/i);
-  assert.match(text, /skills\/floorplan\/scripts\/scan\.mjs/);
+  // the by-hand way runs the hub clone's own scripts, by its full path, quoted as a shell reads it
+  assert.ok(text.includes(CLONE_SHOWN), 'the clone\'s folder is shown');
+  assert.ok(text.includes(`node '${CLONE_SHOWN}/skills/floorplan/scripts/scan.mjs' ${ROOT_SHOWN}`), text);
   assert.match(text, /architecture\.json/);
-  assert.match(text, /skills\/floorplan\/scripts\/build\.mjs/);
+  assert.ok(text.includes(`node '${CLONE_SHOWN}/skills/floorplan/scripts/build.mjs' ${ROOT_SHOWN}`), text);
   assert.doesNotMatch(text, /older map/);
   assert.deepEqual(all(stage).filter((x) => x.innerHTML).map((x) => x.tagName), [], 'nothing goes in as HTML');
   assert.equal(win.__reloads, 0);
 });
 
 test('the empty page with an old map says to build it again, and that the old descriptions carry over', async () => {
-  const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: 'floorplan' });
+  const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: 'floorplan', clone: CLONE_SHOWN });
   await tick();
   const text = textOf(stage);
   assert.match(text, /older map in its floorplan\/ folder/);
@@ -405,7 +408,7 @@ test('the empty page with an old map says to build it again, and that the old de
 });
 
 test('the empty page reloads once a plan says the map is there, and only then', async () => {
-  const { win } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: null });
+  const { win } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: null, clone: CLONE_SHOWN });
   await tick();
   win.__events[0].emit('plan', { ...plain(payload), map: false });
   await tick();
@@ -423,7 +426,7 @@ test('the empty page reloads once a plan says the map is there, and only then', 
 });
 
 test('every hub page has an All projects link to the front page, beside the map\'s name', async () => {
-  for (const extra of [{}, { empty: true, root: ROOT_SHOWN, oldMap: null }]) {
+  for (const extra of [{}, { empty: true, root: ROOT_SHOWN, oldMap: null, clone: CLONE_SHOWN }]) {
     const { beside } = emptyPage(extra);
     await tick();
     const link = beside.find((x) => x.tagName === 'A');
@@ -438,4 +441,23 @@ test('every hub page has an All projects link to the front page, beside the map\
   name.after = (...x) => { beside.push(...x); };
   loadUi(['70-hub.js'], { elements: { 'proj-name': name } });
   assert.deepEqual(beside, []);
+});
+
+test('an empty map has no Health check and no tour: no button, and no tour that starts on its own', async () => {
+  const buttons = [];
+  const ready = [];
+  const timers = [];
+  const win = loadUi(['20-health.js', '40-tour.js'], {
+    floorplan: {
+      graph: { nodes: [], files: [], routes: [], flows: [], tour: [], meta: { empty: true } },
+      addHeaderButton: (b) => { buttons.push(b.id); return element('button'); },
+      on: (event, fn) => { if (event === 'ready') ready.push(fn); },
+      showPanel: () => {}, refreshPanel: () => {}, closePanel: () => {}, typingIn: () => false,
+    },
+  });
+  win.setTimeout = (fn, ms) => { timers.push(ms); return 0; };
+  for (const fn of ready) fn();
+  assert.deepEqual(buttons, []);
+  assert.deepEqual(ready, [], 'nothing waits to start the tour');
+  assert.deepEqual(timers, []);
 });

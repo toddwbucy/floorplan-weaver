@@ -610,6 +610,8 @@ export interface HubPageConfig {
   root?: string;
   /** On the empty page, the folder of an older map the hub does not show (floorplan or show-code), or null. */
   oldMap?: string | null;
+  /** The hub's own clone, on the empty page: the steps by hand run its scripts. */
+  clone?: string;
 }
 /** What the hub writes into its front page. */
 export interface FrontPageConfig { base: string; token: string; pageKey: string }

@@ -112,17 +112,25 @@
       /** @param {string} words */
       const code = (words) => make('code', '', words);
       const root = typeof HUB.root === 'string' ? HUB.root : '';
-      // the folder as a shell reads it: quoted when it holds anything but plain path characters
-      const arg = !root ? '<the project\'s folder>' : /^[\w./-]+$/.test(root) ? root : `'${root.replace(/'/g, `'\\''`)}'`;
+      const clone = typeof HUB.clone === 'string' && HUB.clone ? HUB.clone : '';
+      // a path as a shell reads it: quoted when it holds anything but plain path characters
+      /** @param {string} p */
+      const shell = (p) => (/^[\w./-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`);
+      const arg = root ? shell(root) : '<the project\'s folder>';
+      /** @param {string} rel */
+      const inClone = (rel) => (clone ? `${clone}/${rel}` : rel);
+      // the scripts by the clone's full path, quoted as a whole, as the session's instructions name them
+      /** @param {string} script */
+      const run = (script) => `node ${clone ? `'${inClone(`skills/floorplan/scripts/${script}`).replace(/'/g, `'\\''`)}'` : `skills/floorplan/scripts/${script}`} ${arg}`;
       const box = make('div', 'hub-nomap-box',
         make('h2', '', 'No map yet'),
         ...(root ? [make('p', 'hub-nomap-dir', root)] : []),
-        make('p', '', 'Turn on Claude Code in its column and ask it to draw the map of this folder.'),
-        make('p', '', 'Or build it by hand, from the hub\'s own folder:'),
+        make('p', '', 'Turn on Claude Code in its column and ask it to draw the map of this folder. It follows the hub\'s own Floorplan skill.'),
+        make('p', '', 'Or build it by hand with the hub\'s own scripts', ...(clone ? [', in ', code(clone)] : []), ':'),
         make('ol', '',
-          make('li', '', 'Run ', code(`node skills/floorplan/scripts/scan.mjs ${arg}`)),
-          make('li', '', 'Write ', code('architecture.json'), ' in the project\'s ', code('.floorplan_weaver/'), ' folder, as the skill describes (', code('skills/floorplan/SKILL.md'), ').'),
-          make('li', '', 'Run ', code(`node skills/floorplan/scripts/build.mjs ${arg}`))));
+          make('li', '', 'Run ', code(run('scan.mjs'))),
+          make('li', '', 'Write ', code('architecture.json'), ' in the project\'s ', code('.floorplan_weaver/'), ' folder, as the skill describes (', code(inClone('skills/floorplan/SKILL.md')), ').'),
+          make('li', '', 'Run ', code(run('build.mjs')))));
       if (typeof HUB.oldMap === 'string' && HUB.oldMap) {
         box.appendChild(make('p', '', `This project has an older map in its ${HUB.oldMap}/ folder, which the hub does not show. Build the map again: the old descriptions carry over, and the old folder is left as it is.`));
       }

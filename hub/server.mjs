@@ -67,6 +67,8 @@ import { indexDocuments, resolveDocument, openMarkdown, readDocument, metaOf } f
  */
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+// this clone, whose scripts the empty page's steps by hand run
+const CLONE = path.resolve(here, '..');
 const argv = process.argv.slice(2);
 /**
  * @param {string} name
@@ -122,7 +124,7 @@ function emptyPage(name, rootIn) {
   }
   // a map an older Floorplan wrote (floorplan/ or show-code/) is not shown: the hub reads only MAP_DIR
   /** @type {import('./types.js').HubPageConfig} */
-  const settings = { base: '/hub/', token, project: name, pageKey, mapBase: `/p/${name}/`, empty: true, root, oldMap: root ? oldMapDir(root) : null };
+  const settings = { base: '/hub/', token, project: name, pageKey, mapBase: `/p/${name}/`, empty: true, root, oldMap: root ? oldMapDir(root) : null, clone: CLONE };
   return withPolicy(inject(have.html, settings), 'hub');
 }
 

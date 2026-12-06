@@ -27,6 +27,8 @@ test('the empty map page has every ui file, the empty mark, and no placeholder l
   assert.ok(html.includes('"empty":true'));
   assert.ok(!html.includes('__FLOORPLAN_'), 'a placeholder is left');
   assert.ok(html.includes('<title>Shop</title>'));
+  // the viewer sets the tab's title as it starts: an empty map keeps saying there is no map yet
+  assert.match(html, /document\.title = revealHidden\(G\.meta\.empty \? `\$\{G\.project\.name\}: no map yet` : `\$\{G\.project\.name\} map`\)/);
 });
 
 test('the empty graph has nothing on it, and names the project and its folder', () => {
