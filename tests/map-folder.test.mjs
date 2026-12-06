@@ -167,7 +167,9 @@ test('in a linked git worktree the line goes into the shared exclude file, once'
     writeJson(path.join(wt, MAP, 'architecture.json'), ARCH);
     scanAndBuildEnv(wt);
     scanAndBuildEnv(wt);
-    assert.equal(excludeFile(wt), excludeFile(p), 'git names the shared exclude file');
+    // compared as real paths: on Windows git may give the temp folder's long name where the test has its short one
+    const same = (f) => fs.realpathSync.native(f);
+    assert.equal(same(excludeFile(wt)), same(excludeFile(p)), 'git names the shared exclude file');
     assert.equal(countLine(readExclude(p)), 1, readExclude(p));
     assert.equal(git(wt, 'status', '--porcelain'), '');
   } finally { cleanup(wt); cleanup(p); }
