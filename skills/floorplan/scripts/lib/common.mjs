@@ -404,6 +404,8 @@ export function oldMapState(root) {
     : [];
   return { name, isLink, copied, copyBlocked: !isLink && !copied && isMapDir(dir), notCopied };
 }
+/** The old map's copy in one word: link, blocked, copied or pending (no run has copied it yet). */
+export const oldMapCopyOf = (s) => (s.isLink ? 'link' : s.copyBlocked ? 'blocked' : s.copied ? 'copied' : 'pending');
 /** What could not be copied, in plain words: "a (why), b (why)", at most five named. */
 const listNotCopied = (list) => list.slice(0, 5).map((x) => `${x.path} (${x.why})`).join(', ') + (list.length > 5 ? `, and ${list.length - 5} more` : '');
 /**

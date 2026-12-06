@@ -601,6 +601,12 @@ export interface MapLookup {
 
 // ---------- the page: window.FLOORPLAN_HUB, window.Floorplan and window.FloorplanHub ----------
 
+/**
+ * What became of an older map's copy into the map folder: link (the old folder is a link, so it is never
+ * copied), blocked (the map folder already held a map, a .cache/ included, when the old one was found),
+ * copied (on the first scan, build or refresh that found no map there), or pending (no run has copied it yet).
+ */
+export type OldMapCopy = 'link' | 'blocked' | 'copied' | 'pending';
 /** What the hub writes into a map page it serves (and the map's server reads from FLOORPLAN_HUB). */
 export interface HubPageConfig {
   base: string; token: string; project: string; pageKey: string; mapBase: string;
@@ -610,6 +616,12 @@ export interface HubPageConfig {
   root?: string;
   /** On the empty page, the folder of an older map the hub does not show (floorplan or show-code), or null. */
   oldMap?: string | null;
+  /** On the empty page, whether that older folder is a link (its files are never copied). */
+  oldMapIsLink?: boolean;
+  /** On the empty page, what became of the older map's copy into the map folder, or null. */
+  oldMapCopy?: OldMapCopy | null;
+  /** On the empty page, the build's OLD MAP line for the older map, word for word, or null. */
+  oldMapLine?: string | null;
   /** The hub's own clone, on the empty page: the steps by hand run its scripts. */
   clone?: string;
 }

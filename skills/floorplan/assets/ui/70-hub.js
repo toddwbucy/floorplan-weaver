@@ -113,26 +113,40 @@
       const code = (words) => make('code', '', words);
       const root = typeof HUB.root === 'string' ? HUB.root : '';
       const clone = typeof HUB.clone === 'string' && HUB.clone ? HUB.clone : '';
+      // a clone on Windows (its path starts with a drive letter): paths joined with backslashes and quoted for
+      // PowerShell, in single quotes with each ' doubled, so $, %, !, a backtick or " stay as they are (double
+      // quotes would not keep them). Elsewhere, slashes and a POSIX shell's single quotes, with ' as '\''.
+      const windows = /^[A-Za-z]:[\\/]/.test(clone || root);
+      /** @param {string} p */
+      const quote = (p) => (windows ? `'${p.replace(/'/g, "''")}'` : `'${p.replace(/'/g, `'\\''`)}'`);
       // a path as a shell reads it: quoted when it holds anything but plain path characters
       /** @param {string} p */
-      const shell = (p) => (/^[\w./-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`);
+      const shell = (p) => ((windows ? /^[\w.\\:/-]+$/ : /^[\w./-]+$/).test(p) ? p : quote(p));
       const arg = root ? shell(root) : '<the project\'s folder>';
       /** @param {string} rel */
-      const inClone = (rel) => (clone ? `${clone}/${rel}` : rel);
+      const inClone = (rel) => (clone ? (windows ? `${clone.replace(/\\+$/, '')}\\${rel.replace(/\//g, '\\')}` : `${clone}/${rel}`) : rel);
       // the scripts by the clone's full path, quoted as a whole, as the session's instructions name them
       /** @param {string} script */
-      const run = (script) => `node ${clone ? `'${inClone(`skills/floorplan/scripts/${script}`).replace(/'/g, `'\\''`)}'` : `skills/floorplan/scripts/${script}`} ${arg}`;
+      const run = (script) => `node ${clone ? quote(inClone(`skills/floorplan/scripts/${script}`)) : `skills/floorplan/scripts/${script}`} ${arg}`;
       const box = make('div', 'hub-nomap-box',
         make('h2', '', 'No map yet'),
         ...(root ? [make('p', 'hub-nomap-dir', root)] : []),
-        make('p', '', 'Turn on Claude Code in its column and ask it to draw the map of this folder. It follows the hub\'s own Floorplan skill.'),
+        make('p', '', 'Turn on Claude Code in its column and ask it to draw the map of this folder. It is told to follow the hub\'s own Floorplan skill.'),
         make('p', '', 'Or build it by hand with the hub\'s own scripts', ...(clone ? [', in ', code(clone)] : []), ':'),
         make('ol', '',
           make('li', '', 'Run ', code(run('scan.mjs'))),
           make('li', '', 'Write ', code('architecture.json'), ' in the project\'s ', code('.floorplan_weaver/'), ' folder, as the skill describes (', code(inClone('skills/floorplan/SKILL.md')), ').'),
           make('li', '', 'Run ', code(run('build.mjs')))));
+      // an older map: what the build's OLD MAP line says of it, word for word (copied, not copied because the old
+      // folder is a link or .floorplan_weaver/ already held a map, or to be copied by the next run)
       if (typeof HUB.oldMap === 'string' && HUB.oldMap) {
-        box.appendChild(make('p', '', `This project has an older map in its ${HUB.oldMap}/ folder, which the hub does not show. Build the map again: its files are copied into .floorplan_weaver/, keeping any file already there, and the old folder is left as it is.`));
+        const copy = HUB.oldMapIsLink === true ? 'link' : HUB.oldMapCopy;
+        const byHand = copy === 'link' || copy === 'blocked';
+        box.appendChild(make('p', '', `This project has an older map in its ${HUB.oldMap}/ folder, which the hub does not show.`));
+        if (typeof HUB.oldMapLine === 'string' && HUB.oldMapLine) box.appendChild(make('p', '', HUB.oldMapLine));
+        box.appendChild(make('p', '', byHand
+          ? 'Copy its files into .floorplan_weaver/ by hand first, then build the map again as above.'
+          : 'Build the map again as above. The old folder is left as it is.'));
       }
       box.appendChild(make('p', 'hub-nomap-note', 'This page turns into the map once it is written.'));
       const holder = make('div', 'hub-nomap', box);

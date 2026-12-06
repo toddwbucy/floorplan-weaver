@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compileGlob, globProblem, parseArgs, fmtNum, mapDirOrStop, outDirOrStop, writeMapFile, MAP_DIR, oldMapState, oldMapLine, keepOutOfGit, ignoresItself, excludeMapDir, toPosix, unattendedMode, printJson, readJsonFile, notMapped } from './lib/common.mjs';
+import { compileGlob, globProblem, parseArgs, fmtNum, mapDirOrStop, outDirOrStop, writeMapFile, MAP_DIR, oldMapState, oldMapLine, oldMapCopyOf, keepOutOfGit, ignoresItself, excludeMapDir, toPosix, unattendedMode, printJson, readJsonFile, notMapped } from './lib/common.mjs';
 import { fallbackFileName, fallbackRouteName, routeKey, jargonIn } from './lib/names.mjs';
 import { buildHealth, withDismissed, dismissalFor, maskSecrets } from './lib/health.mjs';
 import { withPolicy, editorTemplate } from '../assets/page-safety.mjs';
@@ -698,7 +698,7 @@ else {
     } : null,
     screens: graph.screens?.length || 0,
     recentWork: { cards: graph.recent?.items.length || 0, tasks: graph.recent?.tasks.length || 0, file: fs.existsSync(recentFile) },
-    notes: { claudeLocalMd: claudeNote, git: trackedWarning || null, gitExclude, oldMap: old ? `${old.name}/` : null, oldMapIsLink: !!old?.isLink, oldMapCopy: old ? (old.isLink ? 'link' : old.copyBlocked ? 'blocked' : old.copied ? 'copied' : 'pending') : null, oldMapNotCopied: old?.notCopied || [] },
+    notes: { claudeLocalMd: claudeNote, git: trackedWarning || null, gitExclude, oldMap: old ? `${old.name}/` : null, oldMapIsLink: !!old?.isLink, oldMapCopy: old ? oldMapCopyOf(old) : null, oldMapNotCopied: old?.notCopied || [] },
     // files written in the map folder; anything outside it is described in notes.claudeLocalMd (never in unattended mode)
     wrote: [
       path.join(outDir, '.gitignore'), path.join(outDir, 'graph.json'), path.join(outDir, 'index.html'),
