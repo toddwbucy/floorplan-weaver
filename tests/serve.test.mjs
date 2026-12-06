@@ -220,6 +220,22 @@ test('a save the map folder refuses gets a 500 with a plain message, and the ser
   assert.equal((await api('/api/flows', { headers: { 'x-floorplan-token': token } })).status, 200);
 });
 
+test('removing a flow the map folder does not hold works when the folder can\'t be written; removing one it holds gets a 500', { skip: POSIX_PERMS }, async () => {
+  const dir = path.join(root, MAP_DIR);
+  const held = await api('/api/flows', { method: 'POST', headers: { 'x-floorplan-token': token }, body: JSON.stringify({ flow: { id: 'held', title: 'T', steps: [{ ref: 'a' }, { ref: 'b' }] } }) });
+  assert.equal(held.status, 200);
+  fs.chmodSync(dir, 0o555);
+  try {
+    // a flow kept only in a browser: nothing to write, so the answer is ok
+    const r = await api('/api/flows', { method: 'DELETE', headers: { 'x-floorplan-token': token }, body: JSON.stringify({ id: 'browser-only' }) });
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).held, false);
+    const h = await api('/api/flows', { method: 'DELETE', headers: { 'x-floorplan-token': token }, body: JSON.stringify({ id: 'held' }) });
+    assert.equal(h.status, 500);
+  } finally { fs.chmodSync(dir, 0o755); }
+  assert.equal((await api('/api/flows', { method: 'DELETE', headers: { 'x-floorplan-token': token }, body: JSON.stringify({ id: 'held' }) })).status, 200);
+});
+
 test('an export named inside the map folder replaces a link standing there, and never writes through it', { skip: process.platform === 'win32' && 'making symlinks needs extra rights on Windows' }, async () => {
   const { execFileSync } = await import('node:child_process');
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-export-outside-'));
@@ -249,7 +265,7 @@ test('an export inside the map folder whose name starts with two dots is inside,
   } finally { fs.rmSync(dest, { force: true }); fs.rmSync(outside, { recursive: true, force: true }); }
 });
 
-test('the page keeps a flow and says why when the map\'s server could not remove it', async () => {
+test('the page keeps a flow the server holds and says why when it could not remove it, and always removes a flow kept only in this browser', async () => {
   const vm = await import('node:vm');
   const html = fs.readFileSync(path.join(REPO, 'skills', 'floorplan', 'assets', 'viewer.html'), 'utf8');
   const code = /const serverApi = [\s\S]*?\n(?=async function loadCustomFlows)/.exec(html)?.[0];
@@ -264,7 +280,8 @@ test('the page keeps a flow and says why when the map\'s server could not remove
     stopFlow() {}, renderFlowMenu() {}, toast: (t) => toasts.push(t),
     fetch: async () => answer,
   };
-  vm.runInNewContext(code + '\nthis.deleteCustomFlow = deleteCustomFlow;', ctx);
+  vm.runInNewContext(code + '\nthis.deleteCustomFlow = deleteCustomFlow; this.serverFlowIds = serverFlowIds;', ctx);
+  ctx.serverFlowIds.add('f1');
   // the server's 500: the flow stays on the page, and the page gives the server's words
   await ctx.deleteCustomFlow('f1');
   assert.equal(JSON.stringify(ctx.G.flows.map((f) => f.id)), '["f1"]', 'the flow stays on the page');
@@ -286,4 +303,13 @@ test('the page keeps a flow and says why when the map\'s server could not remove
   ctx.fetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) });
   await ctx.deleteCustomFlow('f1');
   assert.equal(ctx.G.flows.length, 0);
+  // a flow kept only in this browser goes from the page and from browser storage, even when the server refuses
+  ctx.G.flows.push({ id: 'b1', title: 'Mine', custom: true });
+  saved.flows = [{ id: 'b1', title: 'Mine' }];
+  ctx.fetch = async () => ({ ok: false, status: 500, json: async () => ({ error }) });
+  const before = toasts.length;
+  await ctx.deleteCustomFlow('b1');
+  assert.equal(ctx.G.flows.length, 0);
+  assert.equal(saved.flows.length, 0);
+  assert.equal(toasts.length, before, 'nothing to report');
 });

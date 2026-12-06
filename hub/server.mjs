@@ -17,7 +17,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/page-safety.mjs';
-import { MAP_DIR, oldMapDir, oldMapLine } from '../skills/floorplan/scripts/lib/common.mjs';
+import { MAP_DIR, oldMapDir, oldMapLineFor } from '../skills/floorplan/scripts/lib/common.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
 import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setAssistant } from './lib/record.mjs';
 import { statusOf, STATUS_WORDS, today as dateIn } from './lib/plan.mjs';
@@ -111,14 +111,15 @@ main{padding:24px;max-width:760px}h1{font-size:24px;margin:0 0 4px}h2{font-size:
 
 /**
  * What the page without a map says when an older map may be beside it (floorplan/ or show-code/, by name only):
- * oldMapLine's first form, word for word, as status and the scan say it before any map is built, then how to build
- * the map. The hub never shows or copies the old map.
+ * the old-map line in the form status and the scan give (oldMapLineFor), word for word, then how to build the map.
+ * The hub never shows or copies the old map.
+ * @param {string} root the project's folder
  * @param {string} old the old folder's name
  * @returns {string}
  */
-function oldMapWords(old) {
+function oldMapWords(root, old) {
   const build = 'open a terminal in the project\'s folder and ask an agent session there, such as Claude Code, for a Floorplan map, built with the scripts in the hub\'s own clone.';
-  return `This project has no map yet in ${MAP_DIR}/. ${oldMapLine(old)} Then build the map: ${build} This page shows the map once it is written.`;
+  return `This project has no map yet in ${MAP_DIR}/. ${oldMapLineFor(root, old)} Then build the map: ${build} This page shows the map once it is written.`;
 }
 
 // A project without a map yet: its plan as plain text, and no script at all.
@@ -140,7 +141,7 @@ async function noMapPage(name) {
     // a map an older Floorplan wrote (floorplan/ or show-code/) is not shown: the hub reads only MAP_DIR
     const old = typeof settings.root === 'string' ? oldMapDir(settings.root) : null;
     const how = old
-      ? oldMapWords(old)
+      ? oldMapWords(settings.root, old)
       : 'This project has no map yet. To make one, open a terminal in the project\'s folder and ask an agent session there, such as Claude Code, for a Floorplan map, or for a blueprint if the folder is still empty. Build it with the scripts in the hub\'s own clone, so the map carries the hub\'s columns. This page shows the map once it is written.';
     body = `<p class="dim">${esc(settings.root)}</p>
 <p>${esc(how)}</p>

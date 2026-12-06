@@ -160,7 +160,7 @@ test('in a linked git worktree the line goes into the shared exclude file, once'
 /** The one line about an older map, as build, status and refresh say it. */
 const OLD_LINE = /^(OLD MAP {2}|\()?An older Floorplan map may be in floorplan\/\. Floorplan Weaver does not copy it\. To keep its descriptions, copy its architecture\.json and descriptions\/ \(and custom-flows\.json, if it has one\) into \.floorplan_weaver\/ yourself before the first build\.\)?$/m;
 /** The second form, once a map has been built here. */
-const BUILT_LINE = /^(OLD MAP {2}|\()?An older Floorplan map may still be in floorplan\/\. Floorplan Weaver never reads or copies it\. Compare it with \.floorplan_weaver\/ and copy by hand anything you still need, without replacing newer files; otherwise delete or move it\.\)?$/m;
+const BUILT_LINE = /^(OLD MAP {2}|\()?An older Floorplan map may still be in floorplan\/\. Floorplan Weaver never reads or copies it\. Compare it with \.floorplan_weaver\/ and copy by hand anything you still need, without replacing newer files, then build again; otherwise delete or move it\.\)?$/m;
 const NO_LINKS = process.platform === 'win32' ? 'making symlinks needs extra rights on Windows' : false;
 /** A sample with an old floorplan/ map and an outside folder that must stay untouched. */
 function oldMapSample() {
@@ -536,6 +536,22 @@ test('a scan with --out elsewhere on a project with a built map gives the old-ma
   } finally { cleanup(p); cleanup(elsewhere); }
 });
 
+test('an architecture.json in .floorplan_weaver/ without a graph.json gives the second form, so nothing tells a person to copy over it', () => {
+  const p = makeProject(TINY);
+  try {
+    writeJson(path.join(p, 'floorplan', 'architecture.json'), ARCH);
+    // new work, not built yet
+    writeJson(path.join(p, MAP, 'architecture.json'), { ...ARCH, project: { name: 'New' } });
+    const s = statusOf(p);
+    assert.equal(s.state, 'unbuilt');
+    assert.match(s.text, BUILT_LINE);
+    assert.doesNotMatch(s.text, OLD_LINE);
+    const out = run('scan.mjs', p);
+    assert.match(out, /^ {2}OLD MAP {2}An older Floorplan map may still be in floorplan\/\..* then build again; otherwise delete or move it\.$/m, out);
+    assert.doesNotMatch(out, /before the first build/);
+  } finally { cleanup(p); }
+});
+
 test('an old floorplan/ map that ignores itself in git still gets the line from the scan', () => {
   const p = gitSample();
   try {
@@ -544,7 +560,7 @@ test('an old floorplan/ map that ignores itself in git still gets the line from 
     fs.writeFileSync(path.join(p, 'floorplan', '.gitignore'), '*\n');
     writeJson(path.join(p, 'floorplan', 'architecture.json'), ARCH);
     const out = run('scan.mjs', p);
-    assert.match(out, /^ {2}OLD MAP {2}An older Floorplan map may be in floorplan\/\. Floorplan Weaver does not copy it\./m, out);
+    assert.match(out, /^ {2}OLD MAP {2}An older Floorplan map may (still )?be in floorplan\/\./m, out);
     const scan = readJson(path.join(p, MAP, '.cache', 'scan.json'));
     assert.deepEqual(scan.skipped.filter((k) => k.path === 'floorplan'), [], 'skipped names only folders the scan met');
   } finally { cleanup(p); }
