@@ -50,7 +50,7 @@ To run it every day as a systemd user service, see [the hub guide](docs/hub.md#e
 ## What differs from Floorplan
 
 - **The hub**, above. It runs from a clone and is not part of the installed plugin.
-- **Maps go into `.floorplan_weaver/`** in place of `floorplan/`. The folder keeps itself out of git. Floorplan never copies, moves or deletes an old `floorplan/` map: it says one may be there, and to keep its descriptions you copy its `architecture.json` and `descriptions/` into `.floorplan_weaver/` yourself before the first build (or after it, then build again). The scan leaves such a folder off the map. See [What it adds to your project](#what-it-adds-to-your-project).
+- **Maps go into `.floorplan_weaver/`** in place of `floorplan/`. The folder keeps itself out of git. Floorplan never copies, moves or deletes an old `floorplan/` map: it says one may be there, and to keep its descriptions you copy its `architecture.json` and `descriptions/` into `.floorplan_weaver/` yourself before the first build (after it, compare and copy by hand without replacing newer files). The scan leaves such a folder off the map. See [What it adds to your project](#what-it-adds-to-your-project).
 - **To use this fork's skill outside the hub**, install the plugin from your clone instead of the upstream marketplace, as [Install](#install) shows. The hub's own Claude Code sessions already use the clone's skill, so the hub does not need this.
 
 Everything below is Floorplan's own guide to the map, kept from upstream with the map folder updated.
