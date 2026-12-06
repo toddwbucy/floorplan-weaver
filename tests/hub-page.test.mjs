@@ -449,6 +449,23 @@ test('a Windows path holding $ and \' is quoted literally: single quotes, the \'
   assert.ok(text.includes("node 'C:\\Users\\some''one\\hub$x\\skills\\floorplan\\scripts\\scan.mjs' 'D:\\work\\it''s $HOME %PATH% !x `y'"), text);
 });
 
+test('a Windows path holding a curly single quote has it doubled too, as PowerShell reads it as a quote', async () => {
+  const winRoot = 'D:\\work\\a\u2018b\u2019c\u201Ad\u201Be';
+  const { stage } = emptyPage({ empty: true, root: winRoot, oldMap: null, clone: 'C:\\hub' });
+  await tick();
+  const text = textOf(stage);
+  assert.ok(text.includes(" 'D:\\work\\a\u2018\u2018b\u2019\u2019c\u201A\u201Ad\u201B\u201Be'"), text);
+});
+
+test('the steps by hand say they are for PowerShell on Windows, and only there', async () => {
+  const win = emptyPage({ empty: true, root: 'D:\\work\\shop', oldMap: null, clone: 'C:\\hub' });
+  await tick();
+  assert.match(textOf(win.stage), /Or build it by hand with the hub's own scripts\s*, in\s+C:\\hub\s+\(in PowerShell\):/);
+  const posix = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: null, clone: CLONE_SHOWN });
+  await tick();
+  assert.doesNotMatch(textOf(posix.stage), /PowerShell/);
+});
+
 test('a POSIX path holding a backslash keeps the POSIX form: slashes and single quotes', async () => {
   const odd = '/home/someone/odd\\name';
   const { stage } = emptyPage({ empty: true, root: '/home/someone/shop\\app', oldMap: null, clone: odd });
