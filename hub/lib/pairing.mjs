@@ -44,6 +44,18 @@ const BUILT_IN = new Set(['/clear', '/compact', '/exit', '/quit', '/resume', '/r
 const words = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().replace(/"/g, "'").slice(0, n);
 
 /**
+ * An id stays inside its reference: no double quote, and square brackets only in pairs, as in a route folder
+ * (app/[slug]/page.tsx). A file path from a repository is not the owner's own text.
+ * @param {string} id
+ */
+const fitsBrackets = (id) => {
+  if (id.includes('"')) return false;
+  let depth = 0;
+  for (const ch of id) { if (ch === '[') depth++; else if (ch === ']' && --depth < 0) return false; }
+  return depth === 0;
+};
+
+/**
  * The reference a staged thing goes to Claude Code as: [goal g2 "..."], [pr owner/name#4], [passage docs/x.md "..."],
  * [file src/a.js]. One line, at most MAX_REF characters; null for an unknown kind or one that cannot fit.
  * The page's ui/77 refOf gives the same strings (tests/hub-page.test.mjs runs both).
@@ -53,7 +65,7 @@ const words = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().replace(/"/g
 export function refOf(sel) {
   if (!sel || typeof sel !== 'object') return null;
   const id = String(sel.id ?? '').replace(/\s+/g, ' ').trim();
-  if (!id) return null;
+  if (!id || !fitsBrackets(id)) return null;
   /** @type {string | null} */
   let ref = null;
   switch (sel.kind) {
@@ -325,20 +337,65 @@ export function clearSent(name, env = process.env) {
 }
 
 /**
- * A message from a session in the project's folder (Claude Code's UserPromptSubmit). Any session seen lately is
- * marked alive. The paired session's typed message takes what is armed (or what an unconfirmed collect handed out
- * before), under a new ticket; it is marked sent only when confirm comes back with that ticket.
+ * Whether a process is still running (signal 0 only asks). EPERM means it runs as someone else.
+ * @param {number} pid
+ */
+const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return /** @type {NodeJS.ErrnoException} */ (e).code === 'EPERM'; } };
+
+/**
+ * A session the hub did not see start (it started while the hub was down, or its SessionStart call failed) is
+ * added to the sessions seen lately, as found running. It takes the pairing when nothing is paired, or when the
+ * paired session's terminal is known and gone; otherwise the owner can pick it in the tray. Changes s in place.
+ * @param {SessionFile} s
+ * @param {{ id: string, pid: number | null, at: string, alive: (pid: number) => boolean }} found
+ * @returns {boolean} whether s changed
+ */
+function recordFound(s, { id, pid, at, alive }) {
+  if (!okId(id) || s.recent.some((x) => x.id === id)) return false;
+  /** @type {SessionSeen} */
+  const seen = { id, pid, started: at, source: 'resume', lastPrompt: null, remoteId: null };
+  s.recent = withRecent(s.recent, seen, Date.parse(at));
+  const gone = !!s.paired && s.paired.pid !== null && !alive(s.paired.pid);
+  if (!s.paired || gone) { s.paired = seen; s.picked = false; }
+  return true;
+}
+
+/** @param {unknown} v @returns {number | null} */
+const pidOf = (v) => (typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : null);
+
+/**
+ * The status line or a message showed a session in the project's folder: records it if the hub never saw it start.
+ * Writes only then, so a status line asking every few seconds does not refresh every page.
  * @param {string} name
- * @param {{ id: string, prompt: string, now?: Date }} body
+ * @param {{ id: string, pid?: number | null, now?: Date, alive?: (pid: number) => boolean }} body
+ * @param {Env} [env]
+ * @returns {Promise<WriteResult>}
+ */
+export function noteSeen(name, { id, pid = null, now = new Date(), alive = pidAlive }, env = process.env) {
+  return queued(name, () => {
+    const s = readSession(name, env);
+    if (recordFound(s, { id, pid: pidOf(pid), at: now.toISOString(), alive })) writeJsonAtomic(files(name, env).session, s);
+    return /** @type {WriteResult} */ ({ ok: true });
+  });
+}
+
+/**
+ * A message from a session in the project's folder (Claude Code's UserPromptSubmit). A session the hub never saw
+ * start is recorded first (recordFound); any session seen lately is marked alive. The paired session's typed
+ * message takes what is armed now, under a new ticket; it stays armed until confirm comes back with that ticket,
+ * so a collect never confirmed goes again, and what the owner removed or unticked meanwhile does not.
+ * @param {string} name
+ * @param {{ id: string, prompt: string, pid?: number | null, now?: Date, alive?: (pid: number) => boolean }} body
  * @param {Env} [env]
  * @returns {Promise<CollectResult>}
  */
-export function collect(name, { id, prompt, now = new Date() }, env = process.env) {
+export function collect(name, { id, prompt, pid = null, now = new Date(), alive = pidAlive }, env = process.env) {
   return queued(name, () => {
     /** @type {CollectResult} */
     const none = { items: [], ticket: null };
     const s = readSession(name, env);
     const at = now.toISOString();
+    recordFound(s, { id, pid: pidOf(pid), at, alive });
     const seen = s.recent.find((x) => x.id === id);
     if (seen) {
       seen.lastPrompt = at;
@@ -347,7 +404,7 @@ export function collect(name, { id, prompt, now = new Date() }, env = process.en
     }
     if (!s.paired || s.paired.id !== id || !isTyped(prompt)) return none;
     const t = readStaged(name, env);
-    const refs = t.pending ? t.pending.refs : t.armed;
+    const refs = t.armed;
     if (!refs.length) return none;
     const ticket = crypto.randomUUID();
     t.pending = { ticket, refs: [...refs], at };

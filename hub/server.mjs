@@ -627,10 +627,11 @@ const WRITES = {
     if (!started.ok) return { ...started, status: 400 };
     return { ok: true, briefing: briefing(await payloadFor(name), CLONE) };
   } },
-  'pair/collect': { page: false, run: async (name, b) => ({ ok: true, ...(await pairing.collect(name, { id: String(b.sessionId ?? ''), prompt: String(b.prompt ?? '') }, env)) }) },
+  'pair/collect': { page: false, run: async (name, b) => ({ ok: true, ...(await pairing.collect(name, { id: String(b.sessionId ?? ''), prompt: String(b.prompt ?? ''), pid: typeof b.pid === 'number' ? b.pid : null }, env)) }) },
   'pair/confirm': { page: false, run: (name, b) => pairing.confirm(name, { ticket: String(b.ticket ?? ''), prompt: String(b.prompt ?? '') }, env) },
   'pair/line': { page: false, run: async (name, b) => {
     const id = String(b.sessionId ?? '');
+    await pairing.noteSeen(name, { id, pid: typeof b.pid === 'number' ? b.pid : null }, env);
     if (typeof b.remoteId === 'string') await pairing.noteRemote(name, { id, remoteId: b.remoteId }, env);
     return { ok: true, line: pairing.statusLine(name, { id }, env) };
   } },

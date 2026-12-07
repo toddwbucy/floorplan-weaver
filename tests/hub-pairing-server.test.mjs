@@ -102,3 +102,17 @@ test("a long plan's briefing is cut with the show pointer", async () => {
     assert.match(r.data.briefing, /propose\.mjs'? show\)$/);
   }, { projects: projects() });
 });
+
+test('a session the hub never saw start pairs through its status line, and its message collects', async () => {
+  await withHub(async (hub) => {
+    const { data: { ref } } = await body(await hub.post(`${API}/staged/add`, { kind: 'step', id: 't1', label: 'Do it' }, { page: true }));
+    await hub.post(`${API}/staged/send`, { refs: [ref] }, { page: true });
+    const line = await body(await hub.post(`${API}/pair/line`, { sessionId: 'late', pid: process.pid }));
+    assert.equal(line.data.line, 'Planner: 1 item goes with your next message');
+    const p = await payload(hub);
+    assert.equal(p.pairing.paired.id, 'late');
+    assert.equal(p.pairing.paired.pid, process.pid);
+    const c = await body(await hub.post(`${API}/pair/collect`, { sessionId: 'late', pid: process.pid, prompt: 'go' }));
+    assert.deepEqual(c.data.items, [ref]);
+  }, { projects: projects() });
+});

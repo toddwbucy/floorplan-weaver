@@ -33,13 +33,24 @@
    */
   const words = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().replace(/"/g, "'").slice(0, n);
   /**
+   * An id stays inside its reference: no double quote, and square brackets only in pairs (app/[slug]/page.tsx).
+   * @param {string} id
+   */
+  function fitsBrackets(id) {
+    if (id.includes('"')) return false;
+    let depth = 0;
+    for (const ch of id) { if (ch === '[') depth++; else if (ch === ']' && --depth < 0) return false; }
+    return depth === 0;
+  }
+
+  /**
    * @param {Partial<StagedSelection> | null | undefined} sel
    * @returns {string | null}
    */
   function refOf(sel) {
     if (!sel || typeof sel !== 'object') return null;
     const id = String(sel.id ?? '').replace(/\s+/g, ' ').trim();
-    if (!id) return null;
+    if (!id || !fitsBrackets(id)) return null;
     /** @type {string | null} */
     let ref = null;
     switch (sel.kind) {

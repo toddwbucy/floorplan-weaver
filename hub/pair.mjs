@@ -269,7 +269,7 @@ async function prompt(input) {
 async function statusline(input) {
   const w = where(input);
   if (!w) return;
-  const r = await callHub(w.hub, 'POST', `${w.base}/pair/line`, { sessionId: w.id, remoteId: remoteId() }, { timeout: LINE_WAIT });
+  const r = await callHub(w.hub, 'POST', `${w.base}/pair/line`, { sessionId: w.id, pid: terminalPid(), remoteId: remoteId() }, { timeout: LINE_WAIT });
   const data = /** @type {{ line?: unknown } | null} */ (r && r.ok ? r.data : null);
   if (data && typeof data.line === 'string') await print(data.line);
 }
