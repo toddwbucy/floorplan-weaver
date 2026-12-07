@@ -1,0 +1,150 @@
+# Statuses change by themselves from the pull requests (step t21)
+
+Written 2026-12-07 from a design session with the owner. Full design: a project.
+
+## Why
+
+A step's status changes only when someone remembers to change it, and t17 went stale that way. On 2026-12-05 the owner ruled that statuses should be mechanical whenever possible: "this way they don't rely on someone to remember to change it". The newest change wins, whether a signal the hub sees or a status set by hand.
+
+On 2026-12-07 a WeaverTools planning session, which tracks its work on the hub, asked for the same thing. Most of what moves a step can be seen by a machine: a pull request opened as a draft, taken out of draft, reviewed by CodeRabbit, or merged. That session offered two layers. The first is a watcher of its own that writes statuses through `propose.mjs`. The second, this design, is the hub working the statuses out itself.
+
+The owner chose an on-demand button over anything that runs all the time: "no need to keep something running always checking". The button does the mechanical part. The owner and Claude Code (in the hub's chat, through `propose.mjs status`) do the rest: a release installed on VM 125, an Executor's report in its outbox, "brief sent".
+
+## Goals
+
+- **One button, "Check the PRs"**, reads GitHub and sets the status of every step that has a pull request, with a note naming the pull request.
+- **Newest wins**, judged by a full date and time, not the day: a status set by hand after a pull request's event stays; a pull request's event after a status set by hand moves the step.
+- **The page shows who set each status**: "set by PR #12" or "set by hand".
+- **Nothing reads GitHub on a timer.**
+
+## Non-goals
+
+- Signals from outside GitHub (VM 125's record, outboxes). They stay with the owner and Claude Code. A general "file signal" was considered and left for later (see Approaches).
+- Setting "waiting on you" from a pull request. That status shows a Blocked badge that Approve cannot clear (step t20 is about that wording). The button never sets it.
+- Exact times for leaving draft from GitHub's timeline (see Approaches).
+- Statuses that move without the button: opening the page reads the pull requests for the strip, but only the button writes statuses.
+
+## Anti-goals
+
+- **A status that flips back and forth on its own**, or a hand-set status quietly overwritten by an older pull-request event. Either of these would make the owner stop trusting the column.
+- **A machine-set status that looks hand-set.** Every status the button writes says which pull request set it.
+- **A wider reach into GitHub.** The hub stays read-only, with the same three `gh` commands it runs today (`pr list`, `pr view`, `auth status`).
+
+## Constraints
+
+- The hub's rules hold: it listens on 127.0.0.1 only, `gh` is read-only and started with an argument array, the record stays in `~/.local/state/floorplan-weaver/`, and rulings are never edited.
+- Statuses are the daily log, not decisions. They are written with no ruling, as `setStatus` writes them today.
+- Each hub file is `// @ts-check` with JSDoc. Every shape is in `hub/types.d.ts`, and `tests/types.test.mjs` checks this. `tests/hub-docs.test.mjs` checks `docs/hub.md` against the code.
+- No dependencies, and no new programs.
+- The words on the page are plain, follow the design system, and keep the large type.
+
+## Approaches
+
+How "newest" is judged:
+
+- **Days only, no change to the record.** Compare the date of the pull request's event with the date of the step's last history entry, and let the hand-set status win a tie. Dropped: the owner and Claude Code set statuses in the same sessions where pull requests move, so ties would be common and the button would quietly do nothing just then.
+- **Each step remembers when, and by what, its current status was set (chosen).** It keeps a full date and time with the zone offset, and either "by hand" or the pull request. The button compares exact times, and the page can say who set it. The history and the strip stay as they are.
+- **The exact time a pull request left draft, from GitHub's timeline through `gh api`.** Dropped: it widens the short list of read-only `gh` commands for a few minutes of accuracy.
+
+When statuses move:
+
+- **A timer, every few minutes.** Dropped by the owner.
+- **A button the owner presses (chosen).**
+
+Which signals belong in the hub:
+
+- **GitHub only (chosen).** The rest stays with the owner and Claude Code.
+- **GitHub plus a general file signal** (a step names a local file or line to watch). Dropped for now: it is a new idea in the record, it reads outside the project, and the owner prefers to handle those parts himself.
+
+## Decided by the owner
+
+- A button, not a timer. It updates the mechanical parts, and the owner and Claude Code take the rest.
+- Newest wins, as ruled on 2026-12-05.
+- Newest is judged by a full date-time stamp kept on each step.
+- Draft → in work. Out of draft → in review. CodeRabbit comments → in work, with how many. Merged → done.
+
+## The design
+
+### The stamp on a step
+
+A step gains one optional field, `set`:
+
+```json
+"set": { "at": "2026-12-07T14:32:05-06:00", "by": "hand" }
+"set": { "at": "2026-12-07T15:10:44-06:00", "by": "pr", "pr": { "repo": "owner/name", "number": 12 } }
+```
+
+- `at` is a Moment: a full date and time with the zone offset, the same shape as a ruling's `at`.
+- `by` is `"hand"` or `"pr"`. With `"pr"`, `pr` names the pull request whose event set it.
+- **Every status set by hand writes `set` with `by: "hand"` and the time of writing.** That covers `propose.mjs status`, Claude Code through it, and a ruling that changes a step's history.
+- **The button writes `set` with `by: "pr"`**, and `at` is the time of the pull request's event, not the time of the press. Pressing again for the same event then changes nothing.
+- **A step with no `set` counts as set by hand at 00:00**, in the project's time zone, on the day of its last history entry. A step with no history counts as never set, so any pull-request event wins. This covers every step written before this change and any hand edit of `plan.json`.
+- The field is optional, so `schemaVersion` stays 1. The validator checks the field's shape when it is there.
+
+### What a step's pull requests say
+
+The button reads the step's pull requests, as listed in `prs`. For each open pull request it also reads CodeRabbit's reviews with `gh pr view <n> -R <repo> --json reviews`, one read per open linked pull request, only on the press.
+
+**A linked pull request the strip's read did not return** (merged or closed before the strip's window, or in a repository not in `hub.json`) is read on the press with `gh pr view <n> -R <repo> --json state,isDraft,createdAt,mergedAt,closedAt,reviews`, still one of the three read-only commands. So the button can catch up a step that went stale weeks ago. A linked pull request that cannot be read (gone, no access, `gh` failing) leaves its step alone, and the page names it in what the press reports.
+
+One pull request gives a status and the time of the event that gave it:
+
+| What the hub sees | Status | Note | Event time |
+|---|---|---|---|
+| Open, draft | in work | PR #12 open as a draft | opened (`createdAt`) |
+| Open, out of draft, CodeRabbit not yet reviewed | in review | PR #12 out of draft | when it left draft (below) |
+| Open, CodeRabbit's latest review has comments | in work | PR #12: CodeRabbit left 3 comments | that review's `submittedAt` |
+| Open, CodeRabbit's latest review is clean | in review | PR #12: CodeRabbit clean, ready to merge | that review's `submittedAt` |
+| Merged | done | PR #12 merged | `mergedAt` |
+| Closed without merging | (none: the step is left alone) | | |
+
+**When it left draft (or went back).** GitHub's `gh pr list` and `gh pr view` give no time for this. The hub keeps, per project, the last change it saw in each linked pull request's draft state, and when it saw it, in a small file in the project's record folder (`.seen.json`), so a restart does not reset it. Every read keeps this file up to date, page-open reads included, so the time is as close as the reads are.
+
+- **A change the hub saw** (draft to out of draft, or back) is timed by the read that first saw it. So a pull request turned back into a draft moves its step back to in work, and out again to in review.
+- **A pull request the hub has never seen as a draft** counts as opened out of draft: its time is its opening time (`createdAt`). The hub cannot tell "opened ready" from "left draft before the hub looked", and the opening time is the older of the two, so an unknown time never beats a status set by hand. In particular, the first press after this change ships moves no step on an out-of-draft time alone.
+
+**CodeRabbit's verdict** comes from its latest review, the newest review whose author is `coderabbitai`. The count of comments is the number in its summary line ("Actionable comments posted: 3"). A latest review that asks for changes but has no number reads as comments with no count ("CodeRabbit asked for changes"). A review with 0, or one that approves, reads as clean. Any other review is not counted, and the pull request stays as out of draft.
+
+**A step with several pull requests** takes, from the ones that are not closed without merging, the first of these that holds:
+
+1. Any open one in work (a draft, or CodeRabbit comments): **in work**.
+2. Any open one: **in review**.
+3. All merged: **done**.
+
+The event time is the newest event among the pull requests that gave that status. The note names that pull request, and adds "and N more" when several did.
+
+### What the button does
+
+On a press, for each step with pull requests, the hub:
+
+1. Works out the status, note and event time as above.
+2. Leaves the step alone if the status and note equal its current ones.
+3. Leaves the step alone unless the event time is strictly later than the step's `set.at`, or the 00:00 rule for a step with no `set`.
+4. Otherwise writes the status and note into the history, under **the event's date** in the project's time zone (so a merge seen two days late still shows on the strip on the day it happened), and writes `set`.
+
+It does this through the same record path as `setStatus`, in one queued write per press, so a pending hand edit stays flagged as it does today. Statuses are not rulings.
+
+Then the page says what happened, beside the button: "3 steps moved: t3 to In review, t5 to Done, t7 to In progress". Or "No steps moved". Or why GitHub could not be read.
+
+### What the page shows
+
+- **The Refresh button on the week strip becomes "Check the PRs".** It reads GitHub as now, then applies the statuses, and while it runs it says what it is doing.
+- **Where a step's status and note show** (the goal rows and the step's panel), a small line says "set by PR #12 at 3:10 PM" or "set by hand at 2:32 PM", with the date when it is not today. A step with no `set` shows no line.
+
+### No timer
+
+- The hub stops reading GitHub every 15 minutes (`PR_EVERY`) and stops its read at start-up. It reads when a page opens (when the last read is older than `PR_FRESH`) and when the button is pressed.
+- The read on page open only refreshes the strip and the "first seen out of draft" times. It never writes statuses.
+
+## Left to the builder (my calls)
+
+- **The button replaces Refresh** rather than sitting beside it. A read that never moves statuses is no longer useful on its own, and one button keeps it simple.
+- **The field name `set`**, its shape, and the 00:00 rule for older steps.
+- **History goes under the event's date**, not the press date. If several events happened since the last press, only the current status is written. The steps in between are not replayed.
+- **"Out of draft" timing uses `.seen.json`** in the project's record folder. It is the hub's own memory, not a decision, and is never shown as one. It holds each linked pull request's last draft change seen and when; an unknown change counts as the opening time (the reviewer's question 1, settled toward leaving hand statuses alone).
+- **Linked pull requests outside the strip's read are fetched on the press** with `gh pr view`; an unreadable one leaves its step alone (the reviewer's question 2).
+- **Going back to draft is followed** through the changes `.seen.json` records (the reviewer's question 3).
+- **The reviewer's login `coderabbitai`** is a constant in `github.mjs`, not a setting, until a second reviewer is needed.
+- **Linking stays as it is:** a step's `prs`, set through a ruling or by hand. Matching a step to a pull request by the step id in its branch name or title was suggested on 2026-12-05, with no objection, but it is not part of this change.
+- **Tests:** the status rules as pure functions over the read pull requests, with a look-alike for each (a closed-unmerged pull request left alone, a hand status after the event kept, a same-event second press that writes nothing, a review by another bot ignored). Also the endpoint, the page's words, the types, and `docs/hub.md`.
+- **A line under `## Unreleased` in `CHANGELOG.md`.**
