@@ -200,11 +200,13 @@ export function element(tag) {
  * Runs files from skills/floorplan/assets/ui/ in a node:vm context with a minimal window and document, and
  * window.Floorplan stubbed with the hooks the hub's add-ons use. `hub` becomes window.FLOORPLAN_HUB (null
  * leaves it out); `payload` is what a fetch of the project's payload answers; `floorplan` adds or replaces hooks;
- * `storage` ({ key: string }) is what localStorage holds when the page opens; `width` is the window's (5120 unless given).
+ * `storage` ({ key: string }) is what localStorage holds when the page opens; `width` is the window's (5120 unless given);
+ * `elements` ({ id: element }) are what document.getElementById finds (nothing else is found); `session` (a Map) is
+ * what sessionStorage keeps, so two pages given the same Map share it, as a page and its reload do.
  * Returns window: window.__fetches records every fetch, window.__events every EventSource,
- * window.Floorplan.__listeners every on(event, fn).
+ * window.__reloads counts location.reload(), window.Floorplan.__listeners every on(event, fn).
  */
-export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetch: answer, storage = {}, width = 5120, height = 1440 } = {}) {
+export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetch: answer, storage = {}, width = 5120, height = 1440, elements = {}, session = new Map() } = {}) {
   const store = new Map(Object.entries(storage).map(([k, v]) => ['ls:' + k, String(v)]));
   const fetches = [];
   const events = [];
@@ -214,7 +216,7 @@ export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetc
   const document = {
     head, body, documentElement: element('html'),
     createElement: element, createElementNS: (_ns, tag) => element(tag), createTextNode: (text) => ({ textContent: String(text) }),
-    getElementById: () => null, querySelector: () => null, querySelectorAll: () => [],
+    getElementById: (id) => (Object.hasOwn(elements, id) ? elements[id] : null), querySelector: () => null, querySelectorAll: () => [],
     addEventListener: () => {}, removeEventListener: () => {},
     hidden: false, visibilityState: 'visible', readyState: 'complete',
   };
@@ -255,7 +257,13 @@ export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetc
     matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
     requestAnimationFrame: (fn) => setTimeout(fn, 0), cancelAnimationFrame: (t) => clearTimeout(t),
     setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, console, URL, URLSearchParams, JSON, Math, Date,
-    __fetches: fetches, __events: events,
+    sessionStorage: {
+      getItem: (k) => (session.has(k) ? session.get(k) : null),
+      setItem: (k, v) => { session.set(k, String(v)); },
+      removeItem: (k) => { session.delete(k); },
+    },
+    location: { reload: () => { window.__reloads++; } },
+    __fetches: fetches, __events: events, __reloads: 0,
   };
   window.window = window;
   window.self = window;

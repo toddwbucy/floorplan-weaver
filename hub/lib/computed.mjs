@@ -334,7 +334,7 @@ function mapIdsOf(plans, map, more = []) {
 }
 
 /**
- * computeProject(name, { map, prs, documents }, env) -> Promise<Payload>
+ * computeProject(name, { map, prs, documents }, env) -> Promise<Payload> without map (the hub adds whether there is one)
  * prs (in): { [repo]: { status, message?, items: Pr[] } }, as the hub last read them from GitHub (github.mjs).
  * Payload = { project: { name, root, person, timeZone, assistant }, today, plan, progress, approvals, blockers,
  *             outside, problems, prs, events, strip, documents, mapIds }
@@ -352,7 +352,7 @@ function mapIdsOf(plans, map, more = []) {
  * @param {string} name
  * @param {{ map?: MapLookup | null, prs?: PrsHeld, documents?: DocListed[] }} [inputs]
  * @param {Env} [env]
- * @returns {Promise<Payload>}
+ * @returns {Promise<Omit<Payload, 'map'>>}
  */
 export async function computeProject(name, { map = null, prs = {}, documents = [] } = {}, env = process.env) {
   const { settings, plan, questions, problems, outside } = await readRecord(name, env);

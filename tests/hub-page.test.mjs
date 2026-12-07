@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { shopApp, scanAndBuild, readGraph, cleanup, REPO, importFile } from './helpers.mjs';
-import { loadUi } from './hub-helpers.mjs';
+import { loadUi, element } from './hub-helpers.mjs';
 
 const hubLib = (name) => importFile(path.join(REPO, 'hub', 'lib', name));
 const { computeProject } = await hubLib('computed.mjs');
@@ -361,4 +361,202 @@ test('the map cards are marked from the payload', async () => {
   const { marks } = await page();
   assert.ok(marks.length > 0);
   assert.deepEqual(plain(marks.at(-1)[ordersId]), ['hub-blocked']);
+});
+
+// ---------- a project with no map yet: the same page, with an empty map ----------
+const ROOT_SHOWN = '/home/someone/Projects/shop';
+const CLONE_SHOWN = '/home/someone/my hub';
+/** The page with only the hub's link (ui/70-hub.js), the stage and the map's name to draw beside. */
+function emptyPage(hubExtra, data = { ...plain(payload), map: false }) {
+  const stage = element('div');
+  const name = element('span');
+  const beside = [];
+  name.after = (...x) => { beside.push(...x); };
+  const win = loadUi(['70-hub.js'], {
+    hub: { ...HUB, ...hubExtra }, elements: { stage, 'proj-name': name },
+    fetch: () => ({ ok: true, status: 200, json: async () => data }),
+  });
+  return { win, stage, beside };
+}
+
+test('the empty page: the map area shows the folder, says to turn on Claude Code, and gives the way by hand', async () => {
+  const { win, stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: null, clone: CLONE_SHOWN });
+  await tick();
+  const text = textOf(stage);
+  assert.ok(text.includes(ROOT_SHOWN), 'the project\'s folder');
+  assert.match(text, /no map yet/i);
+  assert.match(text, /turn on Claude Code in its column/i);
+  assert.match(text, /draw the map/i);
+  // the by-hand way runs the hub clone's own scripts, by its full path, quoted as a shell reads it
+  assert.ok(text.includes(CLONE_SHOWN), 'the clone\'s folder is shown');
+  assert.ok(text.includes(`node '${CLONE_SHOWN}/skills/floorplan/scripts/scan.mjs' ${ROOT_SHOWN}`), text);
+  assert.match(text, /architecture\.json/);
+  assert.ok(text.includes(`node '${CLONE_SHOWN}/skills/floorplan/scripts/build.mjs' ${ROOT_SHOWN}`), text);
+  assert.doesNotMatch(text, /older map/);
+  assert.deepEqual(all(stage).filter((x) => x.innerHTML).map((x) => x.tagName), [], 'nothing goes in as HTML');
+  assert.equal(win.__reloads, 0);
+});
+
+test('the empty page with an older map gives the old-map line it is sent, word for word, and nothing about a copy', async () => {
+  const { oldMapLine } = await importFile(path.join(REPO, 'skills', 'floorplan', 'scripts', 'lib', 'common.mjs'));
+  const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: 'floorplan', oldMapLine: oldMapLine('floorplan'), clone: CLONE_SHOWN });
+  await tick();
+  const text = textOf(stage);
+  const line = 'An older Floorplan map may be in floorplan/. Floorplan Weaver does not copy it. To keep its descriptions, copy its architecture.json and descriptions/ (and custom-flows.json, if it has one) into .floorplan_weaver/ yourself before the first build.';
+  assert.ok(text.includes(line), text);
+  // before the steps: a person decides about the old map before the first build
+  assert.ok(text.indexOf(line) < text.search(/turn on Claude Code in its column/i) && text.indexOf(line) < text.indexOf('scan.mjs'), text);
+  assert.doesNotMatch(text, /by hand first|If anything is missing|were copied/);
+  // without an older map, no such line
+  const none = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: null, clone: CLONE_SHOWN });
+  await tick();
+  assert.doesNotMatch(textOf(none.stage), /older Floorplan map/);
+});
+
+test('the steps by hand join a Windows clone\'s paths with backslashes and quote them for PowerShell', async () => {
+  const winClone = 'C:\\Users\\someone\\my hub';
+  const winRoot = 'D:\\work\\shop app';
+  const { stage } = emptyPage({ empty: true, root: winRoot, oldMap: null, clone: winClone });
+  await tick();
+  const text = textOf(stage);
+  assert.ok(text.includes(`node '${winClone}\\skills\\floorplan\\scripts\\scan.mjs' '${winRoot}'`), text);
+  assert.ok(text.includes(`node '${winClone}\\skills\\floorplan\\scripts\\build.mjs' '${winRoot}'`), text);
+  assert.ok(text.includes(`${winClone}\\skills\\floorplan\\SKILL.md`), text);
+  assert.doesNotMatch(text, /"[A-Z]:/, 'never double quotes, which do not keep $, %, ! or a backtick');
+  // a plain Windows folder needs no quotes
+  const plainRoot = emptyPage({ empty: true, root: 'D:\\work\\shop', oldMap: null, clone: 'C:\\hub' });
+  await tick();
+  assert.ok(textOf(plainRoot.stage).includes("node 'C:\\hub\\skills\\floorplan\\scripts\\scan.mjs' D:\\work\\shop"), textOf(plainRoot.stage));
+});
+
+test('a Windows path holding $ and \' is quoted literally: single quotes, the \' doubled', async () => {
+  const winClone = "C:\\Users\\some'one\\hub$x";
+  const winRoot = "D:\\work\\it's $HOME %PATH% !x `y";
+  const { stage } = emptyPage({ empty: true, root: winRoot, oldMap: null, clone: winClone });
+  await tick();
+  const text = textOf(stage);
+  assert.ok(text.includes("node 'C:\\Users\\some''one\\hub$x\\skills\\floorplan\\scripts\\scan.mjs' 'D:\\work\\it''s $HOME %PATH% !x `y'"), text);
+});
+
+test('a Windows path holding a curly single quote has it doubled too, as PowerShell reads it as a quote', async () => {
+  const winRoot = 'D:\\work\\a\u2018b\u2019c\u201Ad\u201Be';
+  const { stage } = emptyPage({ empty: true, root: winRoot, oldMap: null, clone: 'C:\\hub' });
+  await tick();
+  const text = textOf(stage);
+  assert.ok(text.includes(" 'D:\\work\\a\u2018\u2018b\u2019\u2019c\u201A\u201Ad\u201B\u201Be'"), text);
+});
+
+test('the steps by hand say they are for PowerShell on Windows, and only there', async () => {
+  const win = emptyPage({ empty: true, root: 'D:\\work\\shop', oldMap: null, clone: 'C:\\hub' });
+  await tick();
+  assert.match(textOf(win.stage), /Or build it by hand with the hub's own scripts\s*, in\s+C:\\hub\s+\(in PowerShell\):/);
+  const posix = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: null, clone: CLONE_SHOWN });
+  await tick();
+  assert.doesNotMatch(textOf(posix.stage), /PowerShell/);
+});
+
+test('a POSIX path holding a backslash keeps the POSIX form: slashes and single quotes', async () => {
+  const odd = '/home/someone/odd\\name';
+  const { stage } = emptyPage({ empty: true, root: '/home/someone/shop\\app', oldMap: null, clone: odd });
+  await tick();
+  const text = textOf(stage);
+  assert.ok(text.includes("node '/home/someone/odd\\name/skills/floorplan/scripts/scan.mjs' '/home/someone/shop\\app'"), text);
+  assert.doesNotMatch(text, /odd\\name\\skills/, 'no backslash joins on POSIX');
+});
+
+test('the empty page says Claude Code is told to follow the hub\'s skill, not that it does', async () => {
+  const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: null, clone: CLONE_SHOWN });
+  await tick();
+  assert.match(textOf(stage), /It is told to follow the hub's own Floorplan skill\./);
+});
+
+test('the empty page reloads once a plan says the map is there, and only then', async () => {
+  const { win } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: null, clone: CLONE_SHOWN });
+  await tick();
+  win.__events[0].emit('plan', { ...plain(payload), map: false });
+  await tick();
+  assert.equal(win.__reloads, 0);
+  win.__events[0].emit('plan', { ...plain(payload), map: true });
+  await tick();
+  assert.equal(win.__reloads, 1);
+  // the full page never reloads for the flag, and draws nothing in the map area
+  const full = emptyPage({}, { ...plain(payload), map: true });
+  await tick();
+  full.win.__events[0].emit('plan', { ...plain(payload), map: true });
+  await tick();
+  assert.equal(full.win.__reloads, 0);
+  assert.deepEqual(full.stage.children, []);
+});
+
+test('every hub page has an All projects link to the front page, beside the map\'s name', async () => {
+  for (const extra of [{}, { empty: true, root: ROOT_SHOWN, oldMap: null, clone: CLONE_SHOWN }]) {
+    const { beside } = emptyPage(extra);
+    await tick();
+    const link = beside.find((x) => x.tagName === 'A');
+    assert.ok(link, 'a link beside the name');
+    assert.equal(link.textContent, 'All projects');
+    assert.equal(link.getAttribute('href'), '/');
+    assert.ok(link.classList.contains('btn'), 'styled like the bar\'s other controls');
+  }
+  // opened without the hub, the map has no such link
+  const name = element('span');
+  const beside = [];
+  name.after = (...x) => { beside.push(...x); };
+  loadUi(['70-hub.js'], { elements: { 'proj-name': name } });
+  assert.deepEqual(beside, []);
+});
+
+test('an empty map has no Health check and no tour: no button, and no tour that starts on its own', async () => {
+  const buttons = [];
+  const ready = [];
+  const timers = [];
+  const win = loadUi(['20-health.js', '40-tour.js'], {
+    floorplan: {
+      graph: { nodes: [], files: [], routes: [], flows: [], tour: [], meta: { empty: true } },
+      addHeaderButton: (b) => { buttons.push(b.id); return element('button'); },
+      on: (event, fn) => { if (event === 'ready') ready.push(fn); },
+      showPanel: () => {}, refreshPanel: () => {}, closePanel: () => {}, typingIn: () => false,
+    },
+  });
+  win.setTimeout = (fn, ms) => { timers.push(ms); return 0; };
+  for (const fn of ready) fn();
+  assert.deepEqual(buttons, []);
+  assert.deepEqual(ready, [], 'nothing waits to start the tour');
+  assert.deepEqual(timers, []);
+});
+
+test('the switch to the map keeps an unsent message: its text and chips come back once on the map page', async () => {
+  const CHAT_FILES = ['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '77-hub-chat.js'];
+  const session = new Map();
+  const open = (hubExtra) => loadUi(CHAT_FILES, {
+    hub: { ...HUB, ...hubExtra }, session,
+    fetch: () => ({ ok: true, status: 200, json: async () => ({ ...plain(payload), map: false }) }),
+  });
+  const inputOf = (win) => all(win.FloorplanHub.slots.session).find((x) => x.tagName === 'TEXTAREA');
+  const chipsOf = (win) => all(win.FloorplanHub.slots.session).filter((x) => x.classList && x.classList.contains('hub-chip')).map(textOf);
+  const before = open({ empty: true, root: ROOT_SHOWN, oldMap: null, clone: CLONE_SHOWN });
+  await tick();
+  inputOf(before).value = 'Draw the map, starting with the orders';
+  before.FloorplanHub.select({ kind: 'goal', id: 'g1', label: 'Customers see their refunds' });
+  assert.equal(chipsOf(before).length, 1);
+  before.__events[0].emit('plan', { ...plain(payload), map: true });
+  await tick();
+  assert.equal(before.__reloads, 1, 'the page still reloads');
+  // the map page, as the reload opens it
+  const after = open({});
+  await tick();
+  assert.equal(inputOf(after).value, 'Draw the map, starting with the orders');
+  assert.equal(chipsOf(after).length, 1);
+  assert.match(chipsOf(after)[0], /Customers see their refunds/);
+  assert.equal(session.size, 0, 'restored once, then forgotten');
+  const again = open({});
+  await tick();
+  assert.equal(inputOf(again).value, '', 'a later page starts empty');
+  // with no draft, nothing is kept and the reload is the same
+  const quiet = open({ empty: true, root: ROOT_SHOWN, oldMap: null });
+  await tick();
+  quiet.__events[0].emit('plan', { ...plain(payload), map: true });
+  await tick();
+  assert.equal(quiet.__reloads, 1);
+  assert.equal(session.size, 0);
 });

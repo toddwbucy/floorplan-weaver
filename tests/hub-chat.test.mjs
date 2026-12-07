@@ -78,6 +78,13 @@ test('the engine gives the chat\'s argv: stream-json both ways, partial messages
   assert.ok(!first.includes('tui') && !first[10].includes('tui'), 'no terminal renderer');
   const text = first[14];
   assert.match(text, /\/clone\/skills\/floorplan\/scripts\//);
+  // the session follows the clone's own skill (the installed plugin is off), writes into the map folder and leaves
+  // opening the map to the hub's page
+  assert.match(text, /follow '\/clone\/skills\/floorplan\/SKILL\.md'/);
+  assert.match(text, /\$\{CLAUDE_SKILL_DIR\} means '\/clone\/skills\/floorplan'/);
+  assert.match(text, /Write the map into this folder's \.floorplan_weaver\/ folder/);
+  assert.match(text, /Do not run open\.mjs/);
+  assert.equal(text.split('skills/floorplan/scripts/').length - 1, 2, 'the scripts are named in one line, not twice');
   assert.match(text, /node '\/clone\/hub\/propose\.mjs' ask/);
   assert.match(text, /To clear a block, propose an update that sets "block" to null/);
   assert.match(text, /never write the plan file/i);

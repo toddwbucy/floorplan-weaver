@@ -4,8 +4,9 @@
 // through window.Floorplan.
 (() => {
   const SC = window.Floorplan;
-  // an exported copy without Health leaves the button out: an empty list would read as "all clear"
-  if (!SC || (SC.exported && !SC.graph.health)) return;
+  // an exported copy without Health leaves the button out: an empty list would read as "all clear". So does an
+  // empty map (a project the hub shows before its map is drawn): nothing was checked yet.
+  if (!SC || (SC.exported && !SC.graph.health) || SC.graph.meta.empty) return;
   const { h } = SC;
   const A = SC.agent || { name: 'Claude', app: 'Claude Code' };
   const issues = (SC.graph.health && SC.graph.health.issues) || [];

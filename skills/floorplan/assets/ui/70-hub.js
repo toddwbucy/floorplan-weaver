@@ -3,6 +3,9 @@
 // hub when it serves the page). It reads the project's payload, keeps it fresh from the project's events stream,
 // holds the one selection every column shares, and sends Approve, Decline, Undo and Refresh with the page key. The same
 // stream's session events (chat and history) are passed on as FloorplanHub events of those names.
+// Every hub page gets an "All projects" link back to the front page beside the map's name. A project with no map
+// yet gets this page made from an empty map (FLOORPLAN_HUB.empty): its map area says how to draw the map, and the
+// page reloads into the map page once a payload says the map is there.
 // Opened without the hub (a map from open.mjs) it does nothing at all: no requests, no window.FloorplanHub.
 (() => {
   /** @typedef {import('../../../../hub/types.js').FloorplanHub} FloorplanHub */
@@ -65,11 +68,96 @@
   };
   window.FloorplanHub = hub;
 
+  // ---------- a way back to the front page, beside the map's name ----------
+  const nameEl = document.getElementById('proj-name');
+  if (nameEl) {
+    const back = document.createElement('a');
+    back.className = 'btn hub-home';
+    back.setAttribute('href', '/');
+    back.textContent = 'All projects';
+    (nameEl.closest('.brand') || nameEl).after(back);
+  }
+
+  // ---------- a project with no map yet: what the map area says ----------
+  const EMPTY = HUB.empty === true;
+  if (EMPTY) {
+    const stage = document.getElementById('stage');
+    if (stage) {
+      const style = document.createElement('style');
+      style.textContent = `
+        body.hub-no-map #empty { display: none !important; }
+        .hub-nomap { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; overflow: auto; padding: 24px; box-sizing: border-box; }
+        .hub-nomap-box { max-width: 760px; padding: 24px 28px; background: var(--surface); border: 1px solid var(--hair-2); border-radius: var(--r-panel); color: var(--text); font-size: 17px; line-height: 1.5; }
+        .hub-nomap-box h2 { margin: 0 0 8px; font-size: 24px; font-weight: 600; }
+        .hub-nomap-box p { margin: 12px 0 0; }
+        .hub-nomap-box ol { margin: 8px 0 0; padding-left: 24px; }
+        .hub-nomap-box li { margin: 6px 0; }
+        .hub-nomap-box code, .hub-nomap-box .hub-nomap-dir { font-family: var(--mono); font-size: 16px; overflow-wrap: anywhere; }
+        .hub-nomap-box .hub-nomap-dir { margin: 0; color: var(--text-2); }
+        .hub-nomap-box .hub-nomap-note { color: var(--text-2); }`;
+      document.head.appendChild(style);
+      /**
+       * @template {keyof HTMLElementTagNameMap} K
+       * @param {K} tag
+       * @param {string} cls
+       * @param {...(string | Node)} kids
+       * @returns {HTMLElementTagNameMap[K]}
+       */
+      const make = (tag, cls, ...kids) => {
+        const el = document.createElement(tag);
+        if (cls) el.className = cls;
+        for (const k of kids) el.appendChild(typeof k === 'string' ? document.createTextNode(k) : k);
+        return el;
+      };
+      /** @param {string} words */
+      const code = (words) => make('code', '', words);
+      const root = typeof HUB.root === 'string' ? HUB.root : '';
+      const clone = typeof HUB.clone === 'string' && HUB.clone ? HUB.clone : '';
+      // a clone on Windows (its path starts with a drive letter): paths joined with backslashes and quoted for
+      // PowerShell, in single quotes with each ' doubled, so $, %, !, a backtick or " stay as they are (double
+      // quotes would not keep them). PowerShell also reads the curly single quotes (U+2018 to U+201B) as one, so
+      // they are doubled too. Elsewhere, slashes and a POSIX shell's single quotes, with ' as '\''.
+      const windows = /^[A-Za-z]:[\\/]/.test(clone || root);
+      /** @param {string} p */
+      const quote = (p) => (windows ? `'${p.replace(/['\u2018-\u201B]/g, (q) => q + q)}'` : `'${p.replace(/'/g, `'\\''`)}'`);
+      // a path as a shell reads it: quoted when it holds anything but plain path characters
+      /** @param {string} p */
+      const shell = (p) => ((windows ? /^[\w.\\:/-]+$/ : /^[\w./-]+$/).test(p) ? p : quote(p));
+      const arg = root ? shell(root) : '<the project\'s folder>';
+      /** @param {string} rel */
+      const inClone = (rel) => (clone ? (windows ? `${clone.replace(/\\+$/, '')}\\${rel.replace(/\//g, '\\')}` : `${clone}/${rel}`) : rel);
+      // the scripts by the clone's full path, quoted as a whole, as the session's instructions name them
+      /** @param {string} script */
+      const run = (script) => `node ${clone ? quote(inClone(`skills/floorplan/scripts/${script}`)) : `skills/floorplan/scripts/${script}`} ${arg}`;
+      // an older map may be beside it: the old-map line the hub sends, word for word, in the form its map folder
+      // calls for (Floorplan never copies it), before the steps, since a person decides about it first
+      const old = typeof HUB.oldMap === 'string' && HUB.oldMap && typeof HUB.oldMapLine === 'string' && HUB.oldMapLine ? HUB.oldMapLine : '';
+      const box = make('div', 'hub-nomap-box',
+        make('h2', '', 'No map yet'),
+        ...(root ? [make('p', 'hub-nomap-dir', root)] : []),
+        ...(old ? [make('p', '', old)] : []),
+        make('p', '', 'Turn on Claude Code in its column and ask it to draw the map of this folder. It is told to follow the hub\'s own Floorplan skill.'),
+        make('p', '', 'Or build it by hand with the hub\'s own scripts', ...(clone ? [', in ', code(clone)] : []), windows ? ' (in PowerShell):' : ':'),
+        make('ol', '',
+          make('li', '', 'Run ', code(run('scan.mjs'))),
+          make('li', '', 'Write ', code('architecture.json'), ' in the project\'s ', code('.floorplan_weaver/'), ' folder, as the skill describes (', code(inClone('skills/floorplan/SKILL.md')), ').'),
+          make('li', '', 'Run ', code(run('build.mjs')))));
+      box.appendChild(make('p', 'hub-nomap-note', 'This page turns into the map once it is written.'));
+      const holder = make('div', 'hub-nomap', box);
+      stage.appendChild(holder);
+      document.body.classList.add('hub-no-map');
+    }
+  }
+  let reloading = false;
+
   /** @param {unknown} p */
   const take = (p) => {
     if (!p || typeof p !== 'object') return;
     hub.payload = /** @type {Payload} */ (p); // the payload as the hub sent it
     const payload = hub.payload;
+    // the map was written: the hub now serves the map page at this address
+    // (the parts keep what would be lost first: the session column its unsent message)
+    if (EMPTY && payload.map === true && !reloading) { reloading = true; emit('leaving', null); window.location.reload(); return; }
     hub.problem = null;
     emit('payload', payload);
   };
