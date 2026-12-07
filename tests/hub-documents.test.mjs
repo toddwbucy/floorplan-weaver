@@ -415,7 +415,7 @@ const DOCS = [
 ];
 const TEXTS = { 'd:guide.md': 'How to use it. A morning walk.', 'r:2026-12-02-morning-review.html': 'Morning. Two pull requests landed overnight.', 'r:2026-12-03-refunds.md': 'Customers asked for a review of refunds.' };
 const PAYLOAD = {
-  project: { name: 'shop', timeZone: 'America/Chicago', person: 'Todd', assistant: { engine: 'claude-code', enabled: true } },
+  project: { name: 'shop', timeZone: 'America/Chicago', person: 'Todd' },
   today: '2026-12-04',
   plan: { goals: [{ id: 'g1', title: 'Customers see their refunds' }], steps: [{ id: 's1', goal: 'g1', title: 'List refunds' }], rulings: [] },
   approvals: [], blockers: [], progress: {}, events: [], prs: {},

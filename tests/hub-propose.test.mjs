@@ -1,5 +1,5 @@
 // The record API and the propose command (hub/propose.mjs): anyone with the token proposes and logs statuses,
-// only the page (the page key) approves, declines, undoes and switches Claude Code on.
+// only the page (the page key) approves, declines and undoes.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -102,16 +102,12 @@ test('problems come back as 409 with the words; bad bodies are 400; unknown plac
   }, { projects: projects() });
 });
 
-test('decline, undo and assistant are page-only, and assistant records Todd', async () => {
+test('decline and undo are page-only', async () => {
   await withHub(async (hub) => {
-    for (const a of ['decline', 'undo', 'assistant']) assert.equal((await hub.post(`/hub/api/projects/shop/${a}`, {})).status, 403, a);
+    for (const a of ['decline', 'undo']) assert.equal((await hub.post(`/hub/api/projects/shop/${a}`, {})).status, 403, a);
     assert.equal(propose(hub, root, 'ask', '--question', 'Q', '--recommendation', 'R', '--changes', JSON.stringify(GOAL)).status, 0);
     const id = (await (await hub.get('/hub/api/projects/shop')).json()).approvals[0].id;
     assert.equal((await hub.post('/hub/api/projects/shop/decline', { id }, { page: true })).status, 200);
-    assert.equal((await hub.post('/hub/api/projects/shop/assistant', { enabled: true, by: 'Mallory' }, { page: true })).status, 200);
-    const settings = JSON.parse(fs.readFileSync(path.join(projectDir('shop', hub.env), 'hub.json'), 'utf8'));
-    assert.equal(settings.assistant.enabled, true);
-    assert.equal(settings.assistant.enabledBy, 'Todd');
     // nothing approved yet: undo has nothing to undo and says so
     const none = await hub.post('/hub/api/projects/shop/undo', {}, { page: true });
     assert.equal(none.status, 409);

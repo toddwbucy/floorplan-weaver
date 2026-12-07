@@ -103,7 +103,7 @@ test('it never reaches the internet: every request goes to the map\'s own local 
 
 test('it runs a fixed list of programs, and never through a shell', () => {
   const importers = find(/from\s+['"](?:node:)?child_process['"]/).map((x) => x.file).sort();
-  assert.deepEqual(importers, ['assets/serve.mjs', 'hub/lib/chat.mjs', 'hub/lib/github.mjs', 'hub/lib/maps.mjs', 'hub/lib/programs.mjs', 'hub/lib/projects.mjs', 'hub/lib/sessions.mjs', 'hub/server.mjs', 'scripts/lib/common.mjs', 'scripts/open.mjs', 'scripts/refresh.mjs'], `files that start programs. ${UPDATE}`);
+  assert.deepEqual(importers, ['assets/serve.mjs', 'hub/lib/github.mjs', 'hub/lib/maps.mjs', 'hub/lib/programs.mjs', 'hub/lib/projects.mjs', 'hub/server.mjs', 'scripts/lib/common.mjs', 'scripts/open.mjs', 'scripts/refresh.mjs'], `files that start programs. ${UPDATE}`);
   // only spawn and execFileSync, which take a program and its arguments (regex .exec() is text matching)
   const names = find(/import\s*\{([^}]*)\}\s*from\s+['"](?:node:)?child_process['"]/).flatMap((x) => x.m[1].split(',').map((n) => n.trim()));
   assert.deepEqual([...new Set(names)].sort(), ['execFileSync', 'spawn'], `child_process functions used. ${UPDATE}`);
@@ -121,28 +121,17 @@ test('it runs a fixed list of programs, and never through a shell', () => {
   ]);
   const starts = find(/\b(spawn|execFileSync)\(\s*([^,]+),/).map((x) => ({ ...x, prog: x.m[2].trim() }));
   assert.ok(starts.length >= 7, 'found the calls');
-  const HUB_PROGRAM = /^PROGRAMS\.(claude|alacritty|gh|git)$/;
+  const HUB_PROGRAM = /^PROGRAMS\.(gh|git)$/;
   assert.deepEqual(starts.filter((s) => !ALLOWED.has(s.prog) && !(s.file.startsWith('hub/') && HUB_PROGRAM.test(s.prog))).map((s) => `${s.file}:${s.line} ${s.prog}`), [], `programs started. ${UPDATE}`);
-  // the hub's programs are the four named in programs.mjs, each overridable only by its own FLOORPLAN_ setting; tmux is not one
+  // the hub's programs are the two named in programs.mjs, each overridable only by its own FLOORPLAN_ setting; tmux is not one
   const programs = read(path.join(HUB, 'lib', 'programs.mjs'));
-  assert.deepEqual([...programs.matchAll(/^\s+(\w+): 'FLOORPLAN_(\w+)',$/gm)].map((m) => [m[1], m[2]]), [['claude', 'CLAUDE'], ['alacritty', 'ALACRITTY'], ['gh', 'GH'], ['git', 'GIT']], `hub programs. ${UPDATE}`);
+  assert.deepEqual([...programs.matchAll(/^\s+(\w+): 'FLOORPLAN_(\w+)',$/gm)].map((m) => [m[1], m[2]]), [['gh', 'GH'], ['git', 'GIT']], `hub programs. ${UPDATE}`);
   assert.deepEqual(find(/\btmux\b/i).map((x) => `${x.file}:${x.line}`), [], `nothing in the hub runs or names tmux. ${UPDATE}`);
   const uses = (prog) => [...new Set(find(new RegExp(`\\bPROGRAMS\\.${prog}\\b`)).map((x) => x.file))].sort();
   assert.deepEqual(find(/\bPROGRAMS\s*\[/).map((x) => `${x.file}:${x.line}`), [], `the hub's programs are named, never looked up by a computed key. ${UPDATE}`);
-  // claude is started only by the chat (its arguments come from the engine table); the sessions module names it only
-  // as the program Alacritty runs for "Continue in a terminal", and Alacritty is started only there
-  assert.deepEqual(starts.filter((s) => s.prog === 'PROGRAMS.claude').map((s) => s.file), ['hub/lib/chat.mjs'], `claude is started only from hub/lib/chat.mjs. ${UPDATE}`);
-  assert.deepEqual(uses('claude'), ['hub/lib/chat.mjs', 'hub/lib/sessions.mjs'], `claude is named only in chat.mjs and sessions.mjs. ${UPDATE}`);
-  assert.deepEqual(starts.filter((s) => s.prog === 'PROGRAMS.alacritty').map((s) => s.file), ['hub/lib/sessions.mjs'], `alacritty is started only from hub/lib/sessions.mjs. ${UPDATE}`);
-  assert.deepEqual(uses('alacritty'), ['hub/lib/sessions.mjs'], `alacritty is named only in sessions.mjs. ${UPDATE}`);
-  const chat = read(path.join(HUB, 'lib', 'chat.mjs'));
-  assert.match(chat, /spawn\(PROGRAMS\.claude, engine\.args\(/, `the chat's claude takes the engine's arguments. ${UPDATE}`);
-  assert.match(read(path.join(HUB, 'lib', 'sessions.mjs')), /spawn\(PROGRAMS\.alacritty, \['--working-directory', root, '-e', PROGRAMS\.claude, \.\.\.engine\.terminalArgs\(\{ sessionId, clone: CLONE \}\)\],/, `Alacritty runs only claude with the engine's terminal arguments, in the project's folder. ${UPDATE}`);
-  assert.match(read(path.join(HUB, 'lib', 'engines.mjs')), /terminalArgs\(\{ sessionId, clone \}\) \{\n\s+return \['--resume', sessionId, '--settings', SETTINGS, '--append-system-prompt', instructions\(clone\)\];/, `the terminal's argv. ${UPDATE}`);
-  // the chat's argv, pinned: stream-json both ways, questions on stdio, no permission mode of the hub's own
-  const engines = read(path.join(HUB, 'lib', 'engines.mjs'));
-  assert.match(engines, /'-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--settings', SETTINGS,/, `the chat's argv. ${UPDATE}`);
-  assert.doesNotMatch(engines + chat, /--permission-mode|--dangerously|--allowedTools|--allowed-tools/, `the hub never changes what Claude Code asks. ${UPDATE}`);
+  // the hub starts no Claude Code and no terminal: the owner runs Claude Code himself, paired through hub/pair.mjs
+  assert.deepEqual(find(/\bPROGRAMS\.(claude|alacritty)\b/).map((x) => `${x.file}:${x.line}`), [], `the hub starts no claude and no terminal. ${UPDATE}`);
+  assert.doesNotMatch(read(path.join(HUB, 'pair.mjs')), /child_process/, `pair.mjs starts no program. ${UPDATE}`);
   // git in the hub: only to read a repository's GitHub name, from the module that makes new projects
   assert.deepEqual(uses('git'), ['hub/lib/projects.mjs'], `git is started only from hub/lib/projects.mjs. ${UPDATE}`);
   assert.deepEqual(starts.filter((s) => s.file.startsWith('hub/') && s.prog === "'git'").map((s) => `${s.file}:${s.line}`), [], `the hub's git is the one in programs.mjs. ${UPDATE}`);
@@ -171,22 +160,13 @@ test('it runs a fixed list of programs, and never through a shell', () => {
 });
 
 test('no Ask bar, no waitlist, no account email', () => {
-  // '-p' is claude's mode without a terminal: only the chat's own argv in the engine table has it
-  for (const f of code) assert.doesNotMatch(read(f), rel(f) === 'hub/lib/engines.mjs' ? /WAITLIST_URL|joinWaitlist|floorplan-waitlist|\/api\/cloud|claude-email|\/api\/ask|ask-form|codex exec/i : /WAITLIST_URL|joinWaitlist|floorplan-waitlist|\/api\/cloud|claude-email|\/api\/ask|ask-form|codex exec|'-p'/i, rel(f));
+  // '-p' is claude's mode without a terminal: nothing here runs it
+  for (const f of code) assert.doesNotMatch(read(f), /WAITLIST_URL|joinWaitlist|floorplan-waitlist|\/api\/cloud|claude-email|\/api\/ask|ask-form|codex exec|'-p'/i, rel(f));
   assert.ok(!fs.existsSync(path.join(SKILL, 'assets', 'ui', '50-cloud.js')));
 });
 
-test('the session column only reads Claude Code\'s conversation file, and the chat sends nothing over the network', () => {
-  // hub/lib/transcript.mjs reads the file of the session the hub started: no writes, no programs, no network
-  const transcript = read(path.join(HUB, 'lib', 'transcript.mjs'));
-  assert.doesNotMatch(transcript, /\b(writeFile|appendFile|createWriteStream|mkdir|mkdtemp|rm|rmdir|unlink|rename|copyFile|cp|truncate|ftruncate|chmod|chown|symlink|link|utimes|write|writev)(Sync)?\s*\(/, `transcript.mjs never writes. ${UPDATE}`);
-  assert.doesNotMatch(transcript, /child_process|node:https?|node:net|\bfetch\(/, `transcript.mjs starts nothing and sends nothing. ${UPDATE}`);
-  // the chat talks to Claude Code only through the pipes of the process it started: no network of its own
-  const chat = read(path.join(HUB, 'lib', 'chat.mjs'));
-  assert.doesNotMatch(chat, /node:(https?|http2|net|tls|dgram|dns)\b|\bfetch\(|WebSocket/, `chat.mjs sends nothing over the network. ${UPDATE}`);
-  assert.doesNotMatch(chat, /shell:/, `chat.mjs never uses a shell. ${UPDATE}`);
-  // the terminal mirror is gone
-  for (const f of ['hub/lib/mirror.mjs', 'skills/floorplan/assets/ui/76-hub-terminal.js', 'skills/floorplan/assets/ui/77-hub-session.js']) assert.ok(!fs.existsSync(path.join(REPO, f)), f);
+test('the hub\'s chat, its conversation reader and the terminal mirror are gone', () => {
+  for (const f of ['hub/lib/chat.mjs', 'hub/lib/transcript.mjs', 'hub/lib/engines.mjs', 'hub/lib/sessions.mjs', 'hub/lib/mirror.mjs', 'skills/floorplan/assets/ui/76-hub-terminal.js', 'skills/floorplan/assets/ui/77-hub-session.js', 'skills/floorplan/assets/ui/77-hub-chat.js']) assert.ok(!fs.existsSync(path.join(REPO, f)), f);
 });
 
 test('no code is downloaded, decoded or built from text at run time', () => {

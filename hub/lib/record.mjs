@@ -17,7 +17,6 @@ import { findConflicts } from './conflicts.mjs';
 /** @typedef {import('../types.js').ApproveBody} ApproveBody */
 /** @typedef {import('../types.js').StatusBody} StatusBody */
 /** @typedef {import('../types.js').UndoBody} UndoBody */
-/** @typedef {import('../types.js').AssistantBody} AssistantBody */
 /** @typedef {import('../types.js').Change} Change */
 /** @typedef {import('../types.js').Diff} Diff */
 /** @typedef {import('../types.js').Principal} Principal */
@@ -494,70 +493,6 @@ export function setStatus(name, { step, status, note, now = new Date() } = {}, e
       const bs = base.steps.find((x) => x.id === step);
       if (bs) { bs.history = { ...(bs.history || {}), [date]: text }; writeJsonAtomic(f.baseline, versioned(base)); }
     }
-    return { ok: true };
-  });
-}
-
-/**
- * setAssistant(name, { enabled }, env) -> the ruling, or why not: turns Claude Code on or off for the project,
- * recorded as a ruling first, then in hub.json.
- * @param {string} name
- * @param {Partial<AssistantBody>} [body]
- * @param {Env} [env]
- * @returns {Promise<RulingResult>}
- */
-export function setAssistant(name, { enabled } = {}, env = process.env) {
-  return queued(name, () => {
-    const f = files(name, env);
-    const { settings, problem } = settingsFor(f);
-    if (problem) return { ok: false, problems: [problem] };
-    const on = enabled === true;
-    const at = new Date().toISOString();
-    const person = personOf(settings);
-    const { plan, problems } = loadPlan(f);
-    if (problems.length) return { ok: false, problems };
-    /** @type {Ruling} */
-    const ruling = {
-      id: uniqueId('r', new Set(plan.rulings.map((r) => r.id))), at, by: person, byPrincipal: decider(settings),
-      question: on ? 'Enable Claude Code for this project' : 'Turn Claude Code off for this project',
-      answer: on ? 'Enabled' : 'Turned off', changes: [], warnings: [], outside: pendingOutside(f, plan),
-    };
-    const next = { ...plan, rulings: [...plan.rulings, ruling] };
-    const bad = validatePlan(next);
-    if (bad.length) return { ok: false, problems: bad };
-    /** @type {import('../types.js').Assistant} */
-    const assistant = { ...(settings.assistant || {}), engine: (settings.assistant && settings.assistant.engine) || 'claude-code', enabled: on };
-    if (on) { assistant.enabledBy = person; assistant.enabledAt = at; }
-    // the ruling first: if it fails, the switch stays as it was
-    writePlan(f, next);
-    writeSettings(f, { ...settings, assistant });
-    return { ok: true, ruling };
-  });
-}
-
-const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/**
- * isSessionId(v): a Claude Code session id, a UUID.
- * @param {unknown} v
- * @returns {v is string}
- */
-export const isSessionId = (v) => typeof v === 'string' && SESSION_ID.test(v);
-
-/**
- * setSessionId(name, id, env): saves the Claude Code session id in hub.json. Only a session id is accepted.
- * @param {string} name
- * @param {unknown} id
- * @param {Env} [env]
- * @returns {Promise<WriteResult>}
- */
-export function setSessionId(name, id, env = process.env) {
-  return queued(name, () => {
-    if (!isSessionId(id)) return { ok: false, error: `"${id}" is not a session id` };
-    const f = files(name, env);
-    /** @type {Settings} */
-    let settings;
-    try { settings = readSettings(f.hub); } catch (e) { return { ok: false, error: messageOf(e) }; }
-    writeSettings(f, { ...settings, sessionId: id });
     return { ok: true };
   });
 }

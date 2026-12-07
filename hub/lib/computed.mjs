@@ -391,7 +391,7 @@ export async function computeProject(name, { map = null, prs = {}, documents = [
   for (const d of documents) if (d && d.source === 'report' && d.date) events.push({ kind: 'report', id: d.id, on: d.date, label: d.title });
 
   const base = {
-    project: { name, root: settings.root, person: settings.person, timeZone, assistant: settings.assistant },
+    project: { name, root: settings.root, person: settings.person, timeZone },
     today,
     plan,
     progress: progressOf(plan),

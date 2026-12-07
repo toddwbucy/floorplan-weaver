@@ -2,8 +2,8 @@
 # Before you install it, edit the paths below: the full path to node (run `command -v node`)
 # and the folder of your clone. %h is your home folder. Keep the quotes around a path that has a space in it,
 # the path to node too.
-# A user service starts with a short PATH, so claude, gh and alacritty are not found if they live in
-# ~/.local/bin or a node version manager's folder. Remove the # on the Environment line and set it
+# A user service starts with a short PATH, so gh and git are not found if they live in
+# ~/.local/bin or another folder of your own. Remove the # on the Environment line and set it
 # to the folders that hold them.
 [Unit]
 Description=Floorplan hub
