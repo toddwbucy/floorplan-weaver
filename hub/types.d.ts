@@ -761,8 +761,9 @@ export interface HubLib {
   searchDocs?: <D extends DocMeta & { text?: string }>(docs: D[], query: string) => D[];
   /** A listed document as the session reads it in a passage chip: docs/<path>, or "hub report <file> <full path>". */
   docRef?: (id: string) => string | null;
-  // ui/77-hub-chat.js
-  chipText?: (sel: Partial<Selection> | null) => string | null;
+  // ui/77-hub-tray.js: a staged thing's reference (hub/lib/pairing.mjs refOf gives the same), and staging one
+  refOf?: (sel: Partial<StagedSelection> | null | undefined) => string | null;
+  stage?: (sel: StagedSelection) => Promise<boolean>;
 }
 
 /** The page's events: the payload, a lost touch with the hub, the selection, the layout, and the stream's chat and history. */
@@ -790,6 +791,8 @@ export interface FloorplanHub {
   decline(id: string): Promise<WriteResult>;
   undo(rulingId?: string): Promise<RulingResult>;
   refresh(): Promise<WriteResult>;
+  /** Any other write the page makes with its key (the staging tray's). */
+  write<T extends object = {}>(action: string, body: object): Promise<WriteResult<T>>;
   strip(from: Day, to: Day): Promise<({ ok: true } & StripAnswer) | { ok: false; error: string }>;
   lib: HubLib;
 }
@@ -817,7 +820,15 @@ export interface FloorplanPage {
   /** Text as shown to people: invisible and reordering characters become visible [U+202E] markers. */
   revealHidden(text: unknown): string;
   setStageBox(box: Box): void;
+  /** A card's right-click menu gains what build gives for it (null for nothing). */
+  addMenuItem?: (build: (id: string, info: CardInfo | null) => MenuItem | null) => void;
+  /** Opens the map's own right-click menu with these items. */
+  openMenu?: (ev: MouseEvent, items: Array<MenuItem | MenuTitle | '-' | null>) => void;
 }
+/** An item of the map's right-click menu. icon is one of the map's icon names. */
+export interface MenuItem { label: string; icon?: string; hint?: string; run: () => void }
+/** The menu's title line. */
+export interface MenuTitle { title: string }
 
 declare global {
   interface Window {

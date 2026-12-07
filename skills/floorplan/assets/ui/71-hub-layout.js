@@ -1,6 +1,6 @@
 // @ts-check
 // The hub's cockpit layout, for a map page opened through the hub: on a wide screen six columns side by side
-// (goals, approvals, the map with its goal row and two-week strip, details, the Claude Code session, the open
+// (goals, approvals, the map with its goal row and two-week strip, details, the Claude Code tray, the open
 // document). Side columns fold to a 44px rail and resize by dragging the 16px gap beside them (or with the arrow
 // keys and Home on a focused gap); the map gives or takes the difference. The map and the session never fold.
 // Narrower than the map, the session and one side column need (lib.WIDE, 2696px), the page is the laptop
@@ -263,7 +263,7 @@
   const EMPTY = {
     goals: 'Goals will appear here when the plan has some.',
     approvals: 'Nothing waits for your approval.',
-    session: 'The Claude Code session appears here when it is turned on for this project.',
+    session: 'Things you stage for Claude Code wait here.',
     document: 'Open a report or document to read it here.',
     goalRow: 'The plan\'s goals show here, above the map.',
     strip: 'Pull requests and rulings of the last two weeks show here.',

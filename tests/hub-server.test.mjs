@@ -161,7 +161,7 @@ test('a project with no map gets the whole page with an empty map; unknown proje
     assert.equal(r.status, 200);
     const html = await r.text();
     assert.ok(html.includes('/* ui/70-hub.js */'), 'the hub panels\' scripts are there');
-    assert.ok(html.includes('/* ui/77-hub-chat.js */'), 'and the Claude Code column');
+    assert.ok(html.includes('/* ui/77-hub-tray.js */'), 'and the Claude Code tray');
     const { settings, script } = hubSettings(html);
     assert.equal(settings.empty, true);
     assert.equal(settings.root, empty);

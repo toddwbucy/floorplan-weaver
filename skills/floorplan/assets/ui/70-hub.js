@@ -48,6 +48,8 @@
     undo: (rulingId) => send('undo', typeof rulingId === 'string' ? { ruling: rulingId } : {}),
     /** reads the project's pull requests from GitHub again; the fresh payload comes on the events stream */
     refresh: () => send('refresh', {}),
+    /** any other write the page makes with its key (the staging tray's): the hub's answer, never a throw */
+    write: (action, body) => send(action, body),
     /** the strip for a range of days (YYYY-MM-DD): { ok: true, from, to, today, days, bars, rulings, reading, partial } or { ok: false, error } */
     strip: async (from, to) => {
       try {

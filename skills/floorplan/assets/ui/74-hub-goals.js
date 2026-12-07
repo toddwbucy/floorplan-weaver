@@ -102,6 +102,7 @@
     t.append(make('b', '', String(step.title || step.id)), make('span', '', where));
     b.append(make('span', 'hub-n', String(n)), t, ...L.stepChips(step, payload.blockers).map(chip));
     b.addEventListener('click', () => pick('step', step.id, String(step.title || step.id)));
+    Object.assign(b.dataset, { hubKind: 'step', hubId: step.id, hubLabel: String(step.title || step.id) });
     row.appendChild(b);
     return row;
   }
@@ -131,6 +132,7 @@
       card.dataset.goal = c.id;
       const head = make('div', 'hub-gh');
       const name = button(c.title, 'hub-gname', () => pick('goal', c.id, c.title));
+      Object.assign(name.dataset, { hubKind: 'goal', hubId: c.id, hubLabel: c.title });
       name.setAttribute('aria-pressed', String(isSel('goal', c.id)));
       head.append(name, chip(L.goalStatus(p, c.id)));
       const toggle = steps.length ? button(open ? 'Hide steps' : `Show ${steps.length === 1 ? 'the step' : `${steps.length} steps`}`, 'btn', () => { toggled.set(c.id, !open); draw(true); }) : null;

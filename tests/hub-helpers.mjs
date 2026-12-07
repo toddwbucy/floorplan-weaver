@@ -203,6 +203,7 @@ export function element(tag) {
  * `storage` ({ key: string }) is what localStorage holds when the page opens; `width` is the window's (5120 unless given);
  * `elements` ({ id: element }) are what document.getElementById finds (nothing else is found); `session` (a Map) is
  * what sessionStorage keeps, so two pages given the same Map share it, as a page and its reload do.
+ * window.document.dispatch(type, ev) runs the page's own document listeners.
  * Returns window: window.__fetches records every fetch, window.__events every EventSource,
  * window.__reloads counts location.reload(), window.Floorplan.__listeners every on(event, fn).
  */
@@ -211,13 +212,17 @@ export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetc
   const fetches = [];
   const events = [];
   const listeners = {};
+  const docListeners = {};
   const head = element('head');
   const body = element('body');
   const document = {
     head, body, documentElement: element('html'),
     createElement: element, createElementNS: (_ns, tag) => element(tag), createTextNode: (text) => ({ textContent: String(text) }),
     getElementById: (id) => (Object.hasOwn(elements, id) ? elements[id] : null), querySelector: () => null, querySelectorAll: () => [],
-    addEventListener: () => {}, removeEventListener: () => {},
+    addEventListener: (type, fn) => { (docListeners[type] ||= []).push(fn); },
+    removeEventListener: (type, fn) => { docListeners[type] = (docListeners[type] || []).filter((f) => f !== fn); },
+    // a test's event on the page itself (a right-click, say): ev gives its target and anything else it carries
+    dispatch: (type, ev = {}) => { for (const f of docListeners[type] || []) f({ type, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...ev }); },
     hidden: false, visibilityState: 'visible', readyState: 'complete',
   };
   const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
