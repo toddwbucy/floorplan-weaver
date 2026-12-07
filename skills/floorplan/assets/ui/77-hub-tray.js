@@ -77,12 +77,19 @@
    * @returns {Promise<boolean>}
    */
   async function stage(sel) {
-    if (!refOf(sel)) { say('That cannot be staged: it has no reference short enough.'); return false; }
+    if (!refOf(sel)) { say(whyNot(sel)); return false; }
     const r = await H.write('staged/add', { kind: sel.kind, id: sel.id, label: sel.label ?? sel.id });
     if (!r.ok) { say(problemOf(r)); return false; }
     say('');
     return true;
   }
+  /**
+   * Why a thing has no reference: its id has a double quote or an unpaired square bracket, or it is too long.
+   * @param {StagedSelection} sel
+   */
+  const whyNot = (sel) => (fitsBrackets(String(sel.id ?? '').replace(/\s+/g, ' ').trim())
+    ? 'That cannot be staged: its reference would be too long.'
+    : 'That cannot be staged: its name has a double quote or an unpaired square bracket, which would break its reference.');
   /** @param {{ problems?: string[], error?: string }} r */
   const problemOf = (r) => (r.problems && r.problems.length ? r.problems.join(' ') : r.error || 'The hub refused that.');
   Object.assign(L, { refOf, stage });
@@ -106,7 +113,7 @@
   if (typeof SC.addMenuItem === 'function') {
     SC.addMenuItem((id, info) => {
       const sel = cardSel(id, info);
-      return sel ? stageItem(sel) : null;
+      return sel && refOf(sel) ? stageItem(sel) : null;
     });
   }
   /**

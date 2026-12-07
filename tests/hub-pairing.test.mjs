@@ -226,3 +226,11 @@ test('an id cannot break out of its brackets or quotes', () => {
   assert.equal(P.refOf({ kind: 'file', id: 'app/[slug]/page.tsx', label: 'page' }), '[file app/[slug]/page.tsx]');
   assert.equal(P.refOf({ kind: 'card', id: 'GET /api/[id]', label: 'GET /api/[id]' }), '[card GET /api/[id] "GET /api/[id]"]');
 });
+
+test('a session found running in the paired terminal takes the pairing, as a clear there does', async (t) => {
+  const env = setup(t);
+  await start(env, 'A', 'startup', 10);
+  // the hub was down when /clear ran in that terminal: the new id shows up by its status line, same pid
+  await P.noteSeen('shop', { id: 'A2', pid: 10, alive: () => true }, env);
+  assert.equal(P.readPairing('shop', env).paired.id, 'A2');
+});

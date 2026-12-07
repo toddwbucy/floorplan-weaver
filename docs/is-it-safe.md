@@ -42,7 +42,7 @@ The hub (`hub/server.mjs`, run from a clone, not part of the installed plugin) s
 | `gh` | reading pull requests | Read-only |
 | `node`, `xdg-open` | throughout; opening the hub | Each project's map server; the hub's local address in your browser |
 
-`hub/pair.mjs`, which Claude Code runs for the hooks and the status line, starts no program: it reads its input, asks the hub over `127.0.0.1` and prints. `install` and `remove` change only the hub's own entries in Claude Code's settings file, after keeping a copy.
+`hub/pair.mjs`, which Claude Code runs for the hooks and the status line, starts no program: it reads its input, asks the hub over `127.0.0.1` and prints. `install` and `remove` change only the hub's own entries in Claude Code's settings file; `install` keeps a copy of the file as it was first.
 
 Only the hub's own page is meant to approve, decline, or arm what goes with your next message: it holds a value kept in memory, never written to disk, so a Claude Code session cannot do it by reading the hub's token file. This is a guard against mistakes, not a lock. The hub has no sign-in, so any program running as you can load the page and read that value. The hub no longer uses tmux.
 

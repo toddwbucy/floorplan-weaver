@@ -344,8 +344,9 @@ const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e)
 
 /**
  * A session the hub did not see start (it started while the hub was down, or its SessionStart call failed) is
- * added to the sessions seen lately, as found running. It takes the pairing when nothing is paired, or when the
- * paired session's terminal is known and gone; otherwise the owner can pick it in the tray. Changes s in place.
+ * added to the sessions seen lately, as found running. It takes the pairing when nothing is paired, when the
+ * paired session's terminal is known and gone, or when it runs in that same terminal; otherwise the owner can pick
+ * it in the tray. Changes s in place.
  * @param {SessionFile} s
  * @param {{ id: string, pid: number | null, at: string, alive: (pid: number) => boolean }} found
  * @returns {boolean} whether s changed
@@ -355,7 +356,8 @@ function recordFound(s, { id, pid, at, alive }) {
   /** @type {SessionSeen} */
   const seen = { id, pid, started: at, source: 'resume', lastPrompt: null, remoteId: null };
   s.recent = withRecent(s.recent, seen, Date.parse(at));
-  const gone = !!s.paired && s.paired.pid !== null && !alive(s.paired.pid);
+  // the paired terminal gone, or this is that terminal (a clear made while the hub was down: same pid, new id)
+  const gone = !!s.paired && s.paired.pid !== null && (pid === s.paired.pid || !alive(s.paired.pid));
   if (!s.paired || gone) { s.paired = seen; s.picked = false; }
   return true;
 }

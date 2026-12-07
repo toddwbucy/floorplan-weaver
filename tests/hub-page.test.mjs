@@ -642,6 +642,17 @@ test('the map menu offers Stage for Claude Code for files, modules and endpoints
   ]);
 });
 
+test('a path that cannot be a reference gets no menu item, and staging it says why', async () => {
+  const builders = [];
+  const { win, col, log } = await tray({ paired: SEEN, recent: [SEEN], items: [], armed: [] }, { addMenuItem: (b) => builders.push(b) });
+  assert.equal(builders[0]('f:docs/[draft.md', { type: 'file', name: '[draft.md', path: 'docs/[draft.md' }), null);
+  assert.equal(await win.FloorplanHub.lib.stage({ kind: 'file', id: 'a]b', label: 'x' }), false);
+  const text = textOf(col);
+  assert.doesNotMatch(text, /short enough/);
+  assert.match(text, /double quote or an unpaired square bracket/);
+  assert.deepEqual(log.filter((x) => /\/staged\/add$/.test(x.url)), []);
+});
+
 test("refOf matches the hub's refOf", async () => {
   const { win } = await tray({ paired: null, recent: [], items: [], armed: [] });
   const long = 'word "quoted"\n'.repeat(60);

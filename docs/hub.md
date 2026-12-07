@@ -71,7 +71,7 @@ node /path/to/clone/hub/pair.mjs status
 node /path/to/clone/hub/pair.mjs remove
 ```
 
-`install` adds two hooks and a status line to Claude Code's own settings (`~/.claude/settings.json`, or `settings.json` in `CLAUDE_CONFIG_DIR` when that is set) and keeps a copy of the file as it was, beside it, ending in `.before-hub`. It changes nothing else in the file, refuses a file it cannot read, and adds nothing twice. If you already have a status line, it leaves yours alone and says how to add the planner's line to it. `status` says what is installed, and warns you if a Floorplan plugin is still switched on. `remove` takes out exactly the entries that run this clone's `hub/pair.mjs`. Restart Claude Code sessions that were open, so they pick up the change.
+`install` adds two hooks and a status line to Claude Code's own settings (`~/.claude/settings.json`, or `settings.json` in `CLAUDE_CONFIG_DIR` when that is set) and keeps a copy of the file as it was, beside it, ending in `.before-hub`. It keeps everything else in the file (though it writes the file back with its own spacing), refuses a file it cannot read or whose hooks are not in the shape Claude Code reads, and adds nothing twice. If you already have a status line, it leaves yours alone and says how to add the planner's line to it. `status` says what is installed, and warns you if a Floorplan plugin is still switched on. `remove` takes out exactly the entries that run this clone's `hub/pair.mjs`. Restart Claude Code sessions that were open, so they pick up the change.
 
 The hooks never get in Claude Code's way. Outside a hub project, while the hub is not running, or when the hub is slow, they say nothing and Claude Code goes on as usual.
 
@@ -79,7 +79,7 @@ The hooks never get in Claude Code's way. Outside a hub project, while the hub i
 
 Every Claude Code session in a hub project's folder (or a folder inside it) is briefed when it starts, after `/clear` and after compaction: how to work with the hub, how to look things up in the map, how to propose plan changes and log a step's status, and where the plan stands now. The plan is the session's memory, so when a session grows long, clear it: it is briefed again from the plan.
 
-The latest session to start in the folder is the paired one. A session you `/clear` or that compacts keeps the pairing. The tray's header says which session is paired ("Paired with the session started 9:02 AM, last message 10:14 AM") and links to it on claude.ai when Remote Control is on. Under **Other sessions here** you can pick another session that started in the folder recently; your pick holds until you pick again or a new session starts there.
+The latest session to start in the folder is the paired one. A session you `/clear` or that compacts keeps the pairing. A session that started while the hub was not running is found by its status line or its first message: it is paired if nothing is, if the paired session's terminal has closed, or if it runs in that same terminal; otherwise it is listed for you to pick. The tray's header says which session is paired ("Paired with the session started 9:02 AM, last message 10:14 AM") and links to it on claude.ai when Remote Control is on. Under **Other sessions here** you can pick another session that started or was found in the folder recently; your pick holds until you pick again, a new session starts there, or the hub finds a session running after your pick's terminal has closed.
 
 ### Staging things for Claude Code
 

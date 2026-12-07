@@ -54,8 +54,19 @@ function readClaudeSettings(file) {
   let v;
   try { v = raw.trim() ? JSON.parse(raw) : {}; } catch { return { settings: null, raw, problem: `${file} is not valid JSON. Nothing was changed: fix it and run this again.` }; }
   if (!v || typeof v !== 'object' || Array.isArray(v)) return { settings: null, raw, problem: `${file} does not hold a settings object. Nothing was changed.` };
+  if ('hooks' in v && !hooksReadable(v.hooks)) return { settings: null, raw, problem: `The "hooks" entry in ${file} is not in the shape Claude Code reads (events, each a list of groups, each with a list of hooks). Nothing was changed: fix it and run this again.` };
   return { settings: /** @type {ClaudeSettings} */ (v), raw };
 }
+
+/** @param {unknown} v @returns {v is Record<string, unknown>} */
+const isPlain = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+/**
+ * Whether a settings file's hooks are the shape this file reads and writes: an object of events, each a list of
+ * groups, each group an object whose hooks (if any) are a list of objects.
+ * @param {unknown} hooks
+ */
+const hooksReadable = (hooks) => isPlain(hooks) && Object.values(hooks).every((groups) => Array.isArray(groups)
+  && groups.every((g) => isPlain(g) && (g.hooks === undefined || (Array.isArray(g.hooks) && g.hooks.every(isPlain)))));
 
 /** @param {unknown} cmd */
 const ours = (cmd) => typeof cmd === 'string' && cmd.includes(`"${SCRIPT}"`);

@@ -620,8 +620,8 @@ const WRITES = {
   undo: { page: true, run: (name, b) => undoLast(name, { ruling: typeof b.ruling === 'string' ? b.ruling : undefined }, env) },
   // read the project's pull requests from GitHub now; the answer comes once they are read
   refresh: { page: true, run: (name) => refreshPrs(name) },
-  // the owner's own Claude Code session, through hub/pair.mjs's hooks (the token): it is paired when it starts and
-  // gets the briefing, its next typed message collects what the page armed, and the status line says what is armed
+  // the owner's own Claude Code session, through hub/pair.mjs's hooks (the token): it is paired when it starts (or,
+  // started while the hub was down, when its status line or a message first shows it) and gets the briefing, its next typed message collects what the page armed, and the status line says what is armed
   'pair/start': { page: false, run: async (name, b) => {
     const started = await pairing.sessionStarted(name, /** @type {PairStartBody} */ ({ id: b.sessionId, source: b.source, pid: b.pid, remoteId: b.remoteId }), env);
     if (!started.ok) return { ...started, status: 400 };

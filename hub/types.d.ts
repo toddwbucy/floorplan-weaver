@@ -420,7 +420,7 @@ export type StagedKind = 'goal' | 'step' | 'card' | 'pr' | 'passage' | 'file';
 export interface StagedSelection { kind: StagedKind; id: string; label?: string }
 /** A thing in the tray. sent and sentWith are set once a message took it. */
 export interface StagedItem { ref: string; kind: StagedKind; id: string; label: string; staged: Moment; sent: Moment | null; sentWith: string | null }
-/** A collect handed out and not yet confirmed: it goes again with the next message. */
+/** A collect handed out and not yet confirmed. Its items stay armed, so what is armed then goes with the next message. */
 export interface PendingCollect { ticket: string; refs: string[]; at: Moment }
 /** staged.json: the tray, the refs armed for the next message, and a pending collect. */
 export interface StagedFile { items: StagedItem[]; armed: string[]; pending: PendingCollect | null }

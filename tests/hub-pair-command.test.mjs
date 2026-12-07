@@ -173,3 +173,19 @@ test('hook round trip', async (t) => {
     assert.equal(p2.stdout, '');
   }, { projects: [{ name: 'shop', root }] });
 });
+
+test('install, status and remove refuse settings whose hooks are not the shape Claude Code reads', (t) => {
+  const { settings, env } = folders(t);
+  for (const hooks of [[], 'x', { SessionStart: {} }, { SessionStart: [null] }, { SessionStart: [{ hooks: 'x' }] }]) {
+    const text = JSON.stringify({ model: 'opus', hooks });
+    write(settings, text);
+    for (const command of ['install', 'status', 'remove']) {
+      const r = pair(env, [command]);
+      assert.equal(r.status, 1, `${command} ${text}: ${r.stdout}`);
+      assert.match(r.stderr, /Nothing was changed/, `${command} ${text}`);
+      assert.doesNotMatch(r.stderr, /TypeError|at /, `${command} ${text}: no stack trace`);
+      assert.equal(fs.readFileSync(settings, 'utf8'), text, `${command} left the file`);
+    }
+    assert.ok(!fs.existsSync(settings + '.before-hub'));
+  }
+});
