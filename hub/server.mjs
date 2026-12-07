@@ -103,7 +103,7 @@ const inject = (html, value) => html.replace('</head>', () => `<script>window.FL
 const frontPage = withPolicy(inject(fs.readFileSync(path.join(here, 'front.html'), 'utf8'), { base: '/hub/', token, pageKey }), 'local');
 
 // A project without a map yet gets the map page itself, made from an empty map by this clone, so its goals,
-// approvals, strip, documents and Claude Code column are the full page's. Made once per project and folder at
+// approvals, strip, documents and tray are the full page's. Made once per project and folder at
 // each start; the settings go in and the policy is added for each request, as the map's own server does.
 /** @type {Map<string, { root: string, html: string }>} */
 const emptyPages = new Map();

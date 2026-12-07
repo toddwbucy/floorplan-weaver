@@ -379,13 +379,13 @@ function emptyPage(hubExtra, data = { ...plain(payload), map: false }) {
   return { win, stage, beside };
 }
 
-test('the empty page: the map area shows the folder, says to turn on Claude Code, and gives the way by hand', async () => {
+test('the empty page: the map area shows the folder, says to open Claude Code in the folder, and gives the way by hand', async () => {
   const { win, stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: null, clone: CLONE_SHOWN });
   await tick();
   const text = textOf(stage);
   assert.ok(text.includes(ROOT_SHOWN), 'the project\'s folder');
   assert.match(text, /no map yet/i);
-  assert.match(text, /turn on Claude Code in its column/i);
+  assert.match(text, /open Claude Code in this folder and ask it to draw the map/i);
   assert.match(text, /draw the map/i);
   // the by-hand way runs the hub clone's own scripts, by its full path, quoted as a shell reads it
   assert.ok(text.includes(CLONE_SHOWN), 'the clone\'s folder is shown');
@@ -405,7 +405,7 @@ test('the empty page with an older map gives the old-map line it is sent, word f
   const line = 'An older Floorplan map may be in floorplan/. Floorplan Weaver does not copy it. To keep its descriptions, copy its architecture.json and descriptions/ (and custom-flows.json, if it has one) into .floorplan_weaver/ yourself before the first build.';
   assert.ok(text.includes(line), text);
   // before the steps: a person decides about the old map before the first build
-  assert.ok(text.indexOf(line) < text.search(/turn on Claude Code in its column/i) && text.indexOf(line) < text.indexOf('scan.mjs'), text);
+  assert.ok(text.indexOf(line) < text.search(/open Claude Code in this folder/i) && text.indexOf(line) < text.indexOf('scan.mjs'), text);
   assert.doesNotMatch(text, /by hand first|If anything is missing|were copied/);
   // without an older map, no such line
   const none = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: null, clone: CLONE_SHOWN });
@@ -468,6 +468,9 @@ test('the empty page says Claude Code is told to follow the hub\'s skill, not th
   const { stage } = emptyPage({ empty: true, root: ROOT_SHOWN, oldMap: null, clone: CLONE_SHOWN });
   await tick();
   assert.match(textOf(stage), /It is told to follow the hub's own Floorplan skill\./);
+  assert.match(textOf(stage), /Open Claude Code in this folder and ask it to draw the map\./);
+  assert.match(textOf(stage), /hub's hooks/, 'it says what makes the session told');
+  assert.doesNotMatch(textOf(stage), /in its column/, 'there is no Claude Code column any more');
 });
 
 test('the empty page reloads once a plan says the map is there, and only then', async () => {

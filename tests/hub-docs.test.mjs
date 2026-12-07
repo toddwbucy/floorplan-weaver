@@ -77,11 +77,21 @@ test('the New project form and the guide say a blueprint is planned by an agent 
 
 test('the guide and the New project form say a project with no map gets the whole page, where Claude Code can draw the map', () => {
   assert.match(DOC, /whole page, with an empty map/);
-  assert.match(DOC, /turn on Claude Code in its column and ask it to draw the map/i);
+  assert.match(DOC, /open Claude Code in the project's folder and ask it to draw the map/i);
+  assert.doesNotMatch(DOC, /turn on Claude Code in its column/i, 'the column is gone');
   assert.doesNotMatch(DOC, /shows its plan as plain text/, 'the old plain page is gone');
   const front = read('hub', 'front.html');
   assert.doesNotMatch(front, /which is there once the project has a map/);
   assert.match(front, /ask it to draw the map/);
+});
+
+test('docs/hub.md names every pair.mjs command, and no retired chat part', () => {
+  const PAIR = read('hub', 'pair.mjs');
+  const named = [...new Set([...DOC.matchAll(/hub\/pair\.mjs['"]?\s+([a-z]+)/g)].map((m) => m[1]))].sort();
+  assert.deepEqual(named, ['install', 'remove', 'status'], 'the guide names install, remove and status');
+  for (const c of named) assert.ok(PAIR.includes(`'${c}'`), `pair.mjs has no command "${c}"`);
+  assert.match(DOC, /## Pairing your Claude Code session/);
+  assert.doesNotMatch(DOC, /Enable Claude Code|Continue in a terminal|session column|alacritty|FLOORPLAN_CLAUDE/i);
 });
 
 // A bare floorplan/ folder: not skills/floorplan/ or another path that ends in it, and not a schema id such as

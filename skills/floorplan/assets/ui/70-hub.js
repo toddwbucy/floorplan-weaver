@@ -138,7 +138,7 @@
         make('h2', '', 'No map yet'),
         ...(root ? [make('p', 'hub-nomap-dir', root)] : []),
         ...(old ? [make('p', '', old)] : []),
-        make('p', '', 'Turn on Claude Code in its column and ask it to draw the map of this folder. It is told to follow the hub\'s own Floorplan skill.'),
+        make('p', '', 'Open Claude Code in this folder and ask it to draw the map. It is told to follow the hub\'s own Floorplan skill. That needs the hub\'s hooks in Claude Code: the hub\'s guide, docs/hub.md, says how to add them.'),
         make('p', '', 'Or build it by hand with the hub\'s own scripts', ...(clone ? [', in ', code(clone)] : []), windows ? ' (in PowerShell):' : ':'),
         make('ol', '',
           make('li', '', 'Run ', code(run('scan.mjs'))),
