@@ -59,7 +59,14 @@ node .floorplan_weaver/serve.mjs
 
 ## Update or remove it
 
-In the app, open **Plugins**, find the Floorplan marketplace and choose **Upgrade** to get the latest version, or **Remove marketplace** to take it out. From a terminal:
+Installed from your clone: `codex plugin marketplace upgrade` has nothing to refresh for a folder, so update the clone first, then add the plugin again:
+
+```bash
+git -C /path/to/clone pull
+codex plugin add floorplan@floorplan
+```
+
+Installed from GitHub: in the app, open **Plugins**, find the Floorplan marketplace and choose **Upgrade** to get the latest version, or **Remove marketplace** to take it out. From a terminal:
 
 ```bash
 codex plugin marketplace upgrade floorplan

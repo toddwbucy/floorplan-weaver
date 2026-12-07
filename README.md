@@ -41,16 +41,18 @@ You need Node 18 or newer and nothing else. From a clone of this repository:
 node hub/server.mjs        # serves http://127.0.0.1:4370/ and opens it
 ```
 
+Port 4370 is the default. If another program holds it, the hub takes the next free port, up to 20 higher, and prints the address it chose.
+
 To run it every day as a systemd user service, see [the hub guide](docs/hub.md#every-day-as-a-user-service).
 
 **Your first project:** on the front page choose **New project** and pick a folder. The project's page opens straight away, with an empty map. Turn on Claude Code in its column and ask it to draw the map, or build it by hand with the commands the empty map shows. The page turns into the map by itself once the map is written.
 
-**What it does on your machine:** it listens on `127.0.0.1` only. Its only outside traffic is Claude Code's own, for projects where you turned it on, and read-only `gh` calls for pull requests. Its record lives in `~/.local/state/floorplan-weaver/`, outside every repository. The hub itself never writes in your project's repository. Claude Code, once you turn it on, can change files as its own permission settings allow, and a map build writes only `.floorplan_weaver/` and the clone's private `.git/info/exclude`, except that a Claude Code build also keeps the Floorplan section of `CLAUDE.local.md` current (when you asked for it, or it is already there), moves an old one out of `CLAUDE.md`, and lists `CLAUDE.local.md` in that exclude file. Programs start with an argument list, never a shell. More in [the hub guide](docs/hub.md).
+**What it does on your machine:** it listens on `127.0.0.1` only. Its only outside traffic is Claude Code's own, for projects where you turned it on, and read-only `gh` calls for pull requests. Its record lives in `~/.local/state/floorplan-weaver/`, outside every repository. The hub itself writes in your project's repository only through the map's own small server, and only inside `.floorplan_weaver/` (for example when you mark a Health issue as not a problem). Claude Code, once you turn it on, can change files as its own permission settings allow, and a map build writes only `.floorplan_weaver/` and the clone's private `.git/info/exclude`, except that a Claude Code build also keeps the Floorplan section of `CLAUDE.local.md` current (when you asked for it, or it is already there), moves an old one out of `CLAUDE.md`, and lists `CLAUDE.local.md` in that exclude file. Programs start with an argument list, never a shell. More in [the hub guide](docs/hub.md).
 
 ## What differs from Floorplan
 
 - **The hub**, above. It runs from a clone and is not part of the installed plugin.
-- **Maps go into `.floorplan_weaver/`** in place of `floorplan/`. The folder keeps itself out of git. Floorplan never copies, moves or deletes an old `floorplan/` map: it says one may be there, and to keep its descriptions you copy its `architecture.json` and `descriptions/` into `.floorplan_weaver/` yourself before `.floorplan_weaver/` holds an `architecture.json` (after that, compare and copy by hand without replacing newer files, then build). The scan leaves such a folder off the map. See [What it adds to your project](#what-it-adds-to-your-project).
+- **Maps go into `.floorplan_weaver/`** in place of `floorplan/`. The folder keeps itself out of git. Floorplan never copies, moves or deletes an old `floorplan/` map: it says one may be there, and to keep its descriptions you copy its `architecture.json` and `descriptions/` into `.floorplan_weaver/` yourself while `.floorplan_weaver/` holds neither an `architecture.json` nor a `graph.json` (after that, compare and copy by hand without replacing newer files, then build). The scan leaves such a folder off the map. See [What it adds to your project](#what-it-adds-to-your-project).
 - **To use this fork's skill outside the hub**, install the plugin from your clone instead of the upstream marketplace, as [Install](#install) shows. The hub's own Claude Code sessions already use the clone's skill, so the hub does not need this.
 
 Everything below is Floorplan's own guide to the map, kept from upstream with the map folder updated.

@@ -95,7 +95,14 @@ node .floorplan_weaver/serve.mjs --stop
 
 For Codex, see [Update or remove it](codex.md#update-or-remove-it).
 
-In Claude Code, plugins installed from GitHub don't update automatically unless you turn that on. To get the latest version:
+In Claude Code, installed from your clone (the way above): update the clone first, then update the plugin, since `claude plugin update` reads the clone as it is and fetches nothing:
+
+```bash
+git -C /path/to/clone pull
+claude plugin update floorplan@floorplan
+```
+
+Plugins installed from GitHub don't update automatically unless you turn that on. To get the latest version:
 
 ```bash
 claude plugin update floorplan@floorplan
