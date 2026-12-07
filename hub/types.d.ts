@@ -181,6 +181,8 @@ export interface Question {
 
 /** <state folder>/server.json: the running hub, for propose.mjs. */
 export interface ServerFile { pid: number; port: number; url: string; token: string; startedAt: Moment }
+/** What hub/lib/client.mjs callHub gives back when the hub answered: its status and its JSON body (null when none). */
+export interface HubAnswer { ok: boolean; status: number; data: unknown }
 /** <state folder>/hub.lock: one hub per state folder. url is null until the hub listens. */
 export interface HubLock { pid: number; url: string | null; startedAt: Moment }
 /** <state folder>/settings.json: the hub's own settings. */

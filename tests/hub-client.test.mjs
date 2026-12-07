@@ -1,0 +1,65 @@
+// The hub client shared by propose.mjs and pair.mjs (hub/lib/client.mjs): which project a folder is in, the
+// hub's address file, calling the hub without ever hanging, and the plan summary `propose.mjs show` prints.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { REPO, importFile, cleanup } from './helpers.mjs';
+
+const { findProject, readHubFile, callHub, planSummary } = await importFile(path.join(REPO, 'hub', 'lib', 'client.mjs'));
+const { defaultSettings, writeJsonAtomic, projectDir } = await importFile(path.join(REPO, 'hub', 'lib', 'state.mjs'));
+
+test('findProject resolves links and picks the deepest root', (t) => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-client-state-'));
+  const a = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-client-root-'));
+  const links = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-client-links-'));
+  t.after(() => { cleanup(state); cleanup(a); cleanup(links); });
+  const env = { FLOORPLAN_HUB_STATE: state };
+  fs.mkdirSync(path.join(a, 'sub', 'x'), { recursive: true });
+  writeJsonAtomic(path.join(projectDir('outer', env), 'hub.json'), defaultSettings('outer', a));
+  writeJsonAtomic(path.join(projectDir('inner', env), 'hub.json'), defaultSettings('inner', path.join(a, 'sub')));
+  const link = path.join(links, 'L');
+  try { fs.symlinkSync(path.join(a, 'sub', 'x'), link, 'dir'); } catch { t.skip('links cannot be made here'); return; }
+  assert.equal(findProject(link, env), 'inner');
+  assert.equal(findProject(a, env), 'outer');
+  assert.equal(findProject(os.tmpdir(), env), null);
+});
+
+test('readHubFile is null without a server file', () => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-client-state-'));
+  try {
+    assert.equal(readHubFile({ FLOORPLAN_HUB_STATE: state }), null);
+    // a file without a token is no use either
+    fs.writeFileSync(path.join(state, 'server.json'), JSON.stringify({ url: 'http://127.0.0.1:1' }));
+    assert.equal(readHubFile({ FLOORPLAN_HUB_STATE: state }), null);
+  } finally { cleanup(state); }
+});
+
+test('callHub gives null when nothing listens', async () => {
+  const started = Date.now();
+  const r = await callHub({ url: 'http://127.0.0.1:1', token: 'x' }, 'GET', '/hub/api/projects', undefined, { timeout: 200 });
+  assert.equal(r, null);
+  assert.ok(Date.now() - started < 5000);
+});
+
+test('planSummary prints goals, steps and approvals as show does', () => {
+  const p = {
+    project: { name: 'shop', root: '/tmp/shop' },
+    plan: {
+      goals: [{ id: 'g1', title: 'First' }],
+      steps: [{ id: 't1', goal: 'g1', title: 'Do it', history: { '2026-12-01': 'in work (started)' } }],
+    },
+    progress: { g1: { done: 0, total: 1 } },
+    approvals: [{ id: 'q1', kind: 'question', question: 'Should we stop?', recommendation: 'Keep going' }],
+    blockers: [],
+  };
+  const lines = planSummary(p);
+  assert.ok(Array.isArray(lines));
+  const text = lines.join('\n');
+  assert.match(text, /^Project: shop \(\/tmp\/shop\)/);
+  assert.match(text, /g1: First \(0 of 1 steps done\)/);
+  assert.match(text, /t1: Do it: In progress \(started\)/);
+  assert.match(text, /q1: Should we stop\?\n {4}Recommendation: Keep going/);
+  assert.match(text, /Blocked\n {2}none/);
+});
