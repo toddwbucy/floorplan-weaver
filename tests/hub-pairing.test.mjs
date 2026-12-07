@@ -1,0 +1,169 @@
+// The pairing record (hub/lib/pairing.mjs): which Claude Code session a project is paired with (session.json),
+// and the staging tray with what is armed for the next message (staged.json). Only armed items go, only to the
+// paired session, only with a typed message, and a collect the hub never heard confirmed goes again.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { REPO, importFile, cleanup } from './helpers.mjs';
+
+const PAIRING = path.join(REPO, 'hub', 'lib', 'pairing.mjs');
+const P = await importFile(PAIRING);
+const { defaultSettings, writeJsonAtomic, projectDir } = await importFile(path.join(REPO, 'hub', 'lib', 'state.mjs'));
+
+/** A fresh state folder holding one project, `shop`. */
+function setup(t) {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-pairing-'));
+  t.after(() => cleanup(state));
+  const env = { FLOORPLAN_HUB_STATE: state };
+  writeJsonAtomic(path.join(projectDir('shop', env), 'hub.json'), defaultSettings('shop', state));
+  return env;
+}
+const start = (env, id, source = 'startup', pid = null) => P.sessionStarted('shop', { id, source, pid }, env);
+
+test('a new start pairs and a later start takes over', async (t) => {
+  const env = setup(t);
+  await start(env, 'A');
+  await start(env, 'B');
+  const v = P.readPairing('shop', env);
+  assert.equal(v.paired.id, 'B');
+  assert.deepEqual(v.recent.map((s) => s.id), ['B', 'A']);
+});
+
+test('clear from the paired terminal moves the pairing, from another does not', async (t) => {
+  const env = setup(t);
+  await start(env, 'A', 'startup', 10);
+  await start(env, 'C', 'clear', 10);
+  assert.equal(P.readPairing('shop', env).paired.id, 'C');
+  await start(env, 'D', 'compact', 99);
+  const v = P.readPairing('shop', env);
+  assert.equal(v.paired.id, 'C');
+  assert.ok(v.recent.some((s) => s.id === 'D'));
+});
+
+test('a hand pick sticks until a new start', async (t) => {
+  const env = setup(t);
+  await start(env, 'A', 'startup', 10);
+  await start(env, 'B', 'startup', 20);
+  const r = await P.pick('shop', { id: 'A' }, env);
+  assert.equal(r.ok, true);
+  const raw = () => JSON.parse(fs.readFileSync(path.join(projectDir('shop', env), 'session.json'), 'utf8'));
+  assert.equal(raw().picked, true);
+  assert.equal(raw().paired.id, 'A');
+  await start(env, 'X', 'compact', 30);
+  assert.equal(raw().paired.id, 'A');
+  await start(env, 'E', 'startup', 40);
+  assert.equal(raw().paired.id, 'E');
+  assert.equal(raw().picked, false);
+});
+
+test('pick refuses a session not seen', async (t) => {
+  const env = setup(t);
+  await start(env, 'A');
+  const r = await P.pick('shop', { id: 'nobody' }, env);
+  assert.equal(r.ok, false);
+});
+
+test('stage normalises labels to one line and caps the reference', async (t) => {
+  const env = setup(t);
+  const label = 'say "hi"\nthen ' + 'x'.repeat(500);
+  const r = await P.stage('shop', { kind: 'step', id: 't1', label }, env);
+  assert.equal(r.ok, true);
+  assert.ok(r.ref.length <= 400);
+  assert.ok(!/\n/.test(r.ref));
+  assert.match(r.ref, /^\[step t1 "say 'hi' then x+"\]$/);
+  await P.stage('shop', { kind: 'step', id: 't1', label }, env);
+  assert.equal(P.readPairing('shop', env).items.length, 1);
+  const far = await P.stage('shop', { kind: 'passage', id: 'docs/' + 'd'.repeat(380) + '.md', label: 'some words' }, env);
+  assert.equal(far.ok, false);
+  assert.equal(P.readPairing('shop', env).items.length, 1);
+});
+
+test('only armed items are collected, once', async (t) => {
+  const env = setup(t);
+  await start(env, 'A');
+  const refs = [];
+  for (const id of ['g1', 'g2', 'g3']) refs.push((await P.stage('shop', { kind: 'goal', id, label: id }, env)).ref);
+  assert.equal((await P.send('shop', { refs: refs.slice(0, 2) }, env)).ok, true);
+  const c = await P.collect('shop', { id: 'A', prompt: 'why is this stuck?' }, env);
+  assert.deepEqual(c.items, refs.slice(0, 2));
+  assert.equal(typeof c.ticket, 'string');
+  assert.equal((await P.confirm('shop', { ticket: c.ticket, prompt: 'why is this stuck?' }, env)).ok, true);
+  const v = P.readPairing('shop', env);
+  assert.deepEqual(v.armed, []);
+  for (const it of v.items.slice(0, 2)) { assert.ok(it.sent); assert.equal(it.sentWith, 'why is this stuck?'); }
+  assert.equal(v.items[2].sent, null);
+  const again = await P.collect('shop', { id: 'A', prompt: 'and now?' }, env);
+  assert.deepEqual(again.items, []);
+  assert.equal(again.ticket, null);
+});
+
+test('another session, a notice or a built-in collects nothing', async (t) => {
+  const env = setup(t);
+  await start(env, 'B');
+  await start(env, 'A');
+  const { ref } = await P.stage('shop', { kind: 'goal', id: 'g1', label: 'One' }, env);
+  await P.send('shop', { refs: [ref] }, env);
+  assert.deepEqual((await P.collect('shop', { id: 'B', prompt: 'hello' }, env)).items, []);
+  // the other session is still seen to be alive
+  assert.ok(P.readPairing('shop', env).recent.find((s) => s.id === 'B').lastPrompt);
+  assert.deepEqual((await P.collect('shop', { id: 'A', prompt: '<task-notification>done</task-notification>' }, env)).items, []);
+  assert.deepEqual((await P.collect('shop', { id: 'A', prompt: '/compact keep the plan' }, env)).items, []);
+  assert.deepEqual((await P.collect('shop', { id: 'A', prompt: '/review-pr 4' }, env)).items, [ref]);
+});
+
+test('a pending collect survives a reload and is collected again', async (t) => {
+  const env = setup(t);
+  await start(env, 'A');
+  const { ref } = await P.stage('shop', { kind: 'pr', id: 'o/r#4', label: 'Four' }, env);
+  await P.send('shop', { refs: [ref] }, env);
+  const first = await P.collect('shop', { id: 'A', prompt: 'look' }, env);
+  assert.deepEqual(first.items, [ref]);
+  // a fresh copy of the module: nothing held in memory, only what is on disk
+  const fresh = await import(pathToFileURL(PAIRING).href + '?reload=' + Date.now());
+  const second = await fresh.collect('shop', { id: 'A', prompt: 'look again' }, env);
+  assert.deepEqual(second.items, [ref]);
+  assert.notEqual(second.ticket, first.ticket);
+  assert.equal((await fresh.confirm('shop', { ticket: first.ticket, prompt: 'look' }, env)).ok, false);
+  assert.equal((await fresh.confirm('shop', { ticket: second.ticket, prompt: 'look again' }, env)).ok, true);
+});
+
+test('clearSent drops sent items but keeps armed ones', async (t) => {
+  const env = setup(t);
+  await start(env, 'A');
+  const a = (await P.stage('shop', { kind: 'file', id: 'src/a.js', label: 'a.js' }, env)).ref;
+  const b = (await P.stage('shop', { kind: 'file', id: 'src/b.js', label: 'b.js' }, env)).ref;
+  assert.equal(a, '[file src/a.js]');
+  await P.send('shop', { refs: [a, b] }, env);
+  const c = await P.collect('shop', { id: 'A', prompt: 'go' }, env);
+  await P.confirm('shop', { ticket: c.ticket, prompt: 'go' }, env);
+  // b sent once and armed again: it stays; a sent and not armed: it goes
+  await P.send('shop', { refs: [b] }, env);
+  assert.equal((await P.clearSent('shop', env)).ok, true);
+  assert.deepEqual(P.readPairing('shop', env).items.map((i) => i.ref), [b]);
+});
+
+test('unstage takes an item out of the tray and out of what is armed', async (t) => {
+  const env = setup(t);
+  const { ref } = await P.stage('shop', { kind: 'goal', id: 'g1', label: 'One' }, env);
+  await P.send('shop', { refs: [ref] }, env);
+  await P.unstage('shop', { ref }, env);
+  const v = P.readPairing('shop', env);
+  assert.deepEqual(v.items, []);
+  assert.deepEqual(v.armed, []);
+  await P.stage('shop', { kind: 'goal', id: 'g1', label: 'One' }, env);
+  await P.send('shop', { refs: [ref] }, env);
+  await P.cancel('shop', env);
+  assert.deepEqual(P.readPairing('shop', env).armed, []);
+});
+
+test('isTyped skips notices and built-in commands only', () => {
+  assert.equal(P.isTyped('hello'), true);
+  assert.equal(P.isTyped('  <system-reminder>x'), false);
+  assert.equal(P.isTyped('/clear'), false);
+  assert.equal(P.isTyped('/model opus'), false);
+  assert.equal(P.isTyped('/loop 5m check'), true);
+  assert.equal(P.isTyped('/clearly not a command'), true);
+});

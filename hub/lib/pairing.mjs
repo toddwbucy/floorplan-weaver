@@ -1,0 +1,379 @@
+// @ts-check
+// The project's paired Claude Code session and its staging tray, in two files of the project's record folder:
+//   session.json: the paired session, the sessions seen in the project's folder in the last day, and whether
+//                 the owner picked the paired one by hand;
+//   staged.json:  what the owner staged for Claude Code, which of it is armed for the next message, and a
+//                 collect the hub has handed out and not yet heard confirmed.
+// This is the hub's own memory, not a ruling. Only the hub's process calls these; each project's writes queue.
+import crypto from 'node:crypto';
+import path from 'node:path';
+import { projectDir, readJson, writeJsonAtomic } from './state.mjs';
+
+/** @typedef {import('./state.mjs').Env} Env */
+/** @typedef {import('../types.js').SessionSeen} SessionSeen */
+/** @typedef {import('../types.js').SessionFile} SessionFile */
+/** @typedef {import('../types.js').SessionSource} SessionSource */
+/** @typedef {import('../types.js').StagedKind} StagedKind */
+/** @typedef {import('../types.js').StagedItem} StagedItem */
+/** @typedef {import('../types.js').StagedFile} StagedFile */
+/** @typedef {import('../types.js').StagedSelection} StagedSelection */
+/** @typedef {import('../types.js').PairingView} PairingView */
+/** @typedef {import('../types.js').CollectResult} CollectResult */
+/** @typedef {import('../types.js').WriteResult} WriteResult */
+/** @typedef {import('../types.js').StageResult} StageResult */
+
+export const MAX_REF = 400; // the longest reference that goes to Claude Code
+const LABEL = 200; // the most of a label a reference carries
+const PASSAGE = 300; // the most of a passage a reference carries
+const MAX_ITEMS = 100;
+const MAX_RECENT = 10;
+const DAY = 24 * 60 * 60 * 1000;
+const SENT_WITH = 60; // the first characters of the message that took the items
+/** @type {SessionSource[]} */
+const SOURCES = ['startup', 'resume', 'clear', 'compact'];
+/** @type {StagedKind[]} */
+export const STAGED_KINDS = ['goal', 'step', 'card', 'pr', 'passage', 'file'];
+// Claude Code's own commands: a message that is one of these was not typed for Claude
+const BUILT_IN = new Set(['/clear', '/compact', '/exit', '/quit', '/resume', '/rewind', '/model', '/effort', '/fast', '/config', '/login', '/logout', '/plugin', '/status', '/cost', '/context', '/help']);
+
+/**
+ * One line, quotes made single, at most n characters.
+ * @param {unknown} v
+ * @param {number} n
+ */
+const words = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().replace(/"/g, "'").slice(0, n);
+
+/**
+ * The reference a staged thing goes to Claude Code as: [goal g2 "..."], [pr owner/name#4], [passage docs/x.md "..."],
+ * [file src/a.js]. One line, at most MAX_REF characters; null for an unknown kind or one that cannot fit.
+ * The page's ui/77 refOf gives the same strings (tests/hub-page.test.mjs runs both).
+ * @param {Partial<StagedSelection> | null | undefined} sel
+ * @returns {string | null}
+ */
+export function refOf(sel) {
+  if (!sel || typeof sel !== 'object') return null;
+  const id = String(sel.id ?? '').replace(/\s+/g, ' ').trim();
+  if (!id) return null;
+  /** @type {string | null} */
+  let ref = null;
+  switch (sel.kind) {
+    case 'goal': case 'step': case 'card': ref = `[${sel.kind} ${id} "${words(sel.label ?? id, LABEL)}"]`; break;
+    case 'pr': ref = `[pr ${id}]`; break;
+    case 'file': ref = `[file ${id}]`; break;
+    case 'passage': {
+      // as much of the passage as fits; a path too long to leave room for 40 characters of it is no reference
+      const head = `[passage ${id} "`;
+      if (head.length + 2 + 40 > MAX_REF) return null;
+      ref = `${head}${words(sel.label, Math.min(PASSAGE, MAX_REF - head.length - 2))}"]`;
+      break;
+    }
+    default: return null;
+  }
+  return ref.length <= MAX_REF ? ref : null;
+}
+
+/**
+ * True for a message the owner typed: not a notice Claude Code wraps in a tag (an agent's report, a message from
+ * another session) and not one of Claude Code's own commands. A /loop round cannot be told apart, and counts.
+ * @param {string} prompt
+ * @returns {boolean}
+ */
+export function isTyped(prompt) {
+  const t = String(prompt ?? '').trim();
+  if (t.startsWith('<')) return false;
+  const first = t.split(/\s+/)[0];
+  return !BUILT_IN.has(first);
+}
+
+// ---------- the two files ----------
+/**
+ * @param {string} name
+ * @param {Env} [env]
+ */
+const files = (name, env) => ({ session: path.join(projectDir(name, env), 'session.json'), staged: path.join(projectDir(name, env), 'staged.json') });
+
+/** @param {unknown} v @returns {v is Record<string, unknown>} */
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+/** @param {unknown} v @returns {string | null} */
+const strOrNull = (v) => (typeof v === 'string' ? v : null);
+
+/**
+ * @param {unknown} v
+ * @returns {SessionSeen | null}
+ */
+function seenOf(v) {
+  if (!isObj(v) || typeof v.id !== 'string' || !v.id || typeof v.started !== 'string') return null;
+  const source = SOURCES.includes(/** @type {SessionSource} */ (v.source)) ? /** @type {SessionSource} */ (v.source) : 'startup';
+  return {
+    id: v.id, pid: typeof v.pid === 'number' ? v.pid : null, started: v.started, source,
+    lastPrompt: strOrNull(v.lastPrompt), remoteId: strOrNull(v.remoteId),
+  };
+}
+
+/**
+ * session.json as it is on disk; a missing or broken file reads as no session.
+ * @param {string} name
+ * @param {Env} [env]
+ * @returns {SessionFile}
+ */
+function readSession(name, env) {
+  /** @type {unknown} */
+  let raw = null;
+  try { raw = readJson(files(name, env).session); } catch { raw = null; }
+  if (!isObj(raw)) return { paired: null, picked: false, recent: [] };
+  const recent = Array.isArray(raw.recent) ? raw.recent.map(seenOf).filter((s) => s !== null) : [];
+  return { paired: seenOf(raw.paired), picked: raw.picked === true, recent: /** @type {SessionSeen[]} */ (recent) };
+}
+
+/**
+ * staged.json as it is on disk; a missing or broken file reads as an empty tray.
+ * @param {string} name
+ * @param {Env} [env]
+ * @returns {StagedFile}
+ */
+function readStaged(name, env) {
+  /** @type {unknown} */
+  let raw = null;
+  try { raw = readJson(files(name, env).staged); } catch { raw = null; }
+  if (!isObj(raw)) return { items: [], armed: [], pending: null };
+  /** @type {StagedItem[]} */
+  const items = [];
+  for (const v of Array.isArray(raw.items) ? raw.items : []) {
+    if (!isObj(v) || typeof v.ref !== 'string' || !STAGED_KINDS.includes(/** @type {StagedKind} */ (v.kind))) continue;
+    items.push({
+      ref: v.ref, kind: /** @type {StagedKind} */ (v.kind), id: String(v.id ?? ''), label: String(v.label ?? ''),
+      staged: String(v.staged ?? ''), sent: strOrNull(v.sent), sentWith: strOrNull(v.sentWith),
+    });
+  }
+  const refs = new Set(items.map((i) => i.ref));
+  const armed = (Array.isArray(raw.armed) ? raw.armed : []).filter((r) => typeof r === 'string' && refs.has(r));
+  const p = raw.pending;
+  const pending = isObj(p) && typeof p.ticket === 'string' && Array.isArray(p.refs)
+    ? { ticket: p.ticket, refs: p.refs.filter((r) => typeof r === 'string'), at: String(p.at ?? '') }
+    : null;
+  return { items, armed, pending };
+}
+
+/**
+ * What the page shows: the paired session, the others seen lately, the tray and what is armed.
+ * @param {string} name
+ * @param {Env} [env]
+ * @returns {PairingView}
+ */
+export function readPairing(name, env = process.env) {
+  const s = readSession(name, env);
+  const t = readStaged(name, env);
+  return { paired: s.paired, recent: s.recent, items: t.items, armed: t.armed };
+}
+
+// ---------- one queue per project ----------
+/** @type {Map<string, Promise<unknown>>} */
+const queues = new Map();
+/**
+ * Run fn after every earlier pairing write on this project; a failure does not stop the next one.
+ * @template T
+ * @param {string} name
+ * @param {() => T} fn
+ * @returns {Promise<T>}
+ */
+function queued(name, fn) {
+  const tail = queues.get(name) || Promise.resolve();
+  const run = tail.then(fn);
+  const next = run.catch(() => {});
+  queues.set(name, next);
+  next.then(() => { if (queues.get(name) === next) queues.delete(name); });
+  return run;
+}
+
+/**
+ * Keeps the last day's sessions, newest first, at most MAX_RECENT, with `seen` first in place of any older copy.
+ * @param {SessionSeen[]} recent
+ * @param {SessionSeen} seen
+ * @param {number} now
+ */
+function withRecent(recent, seen, now) {
+  const alive = (/** @type {SessionSeen} */ s) => now - Date.parse(s.lastPrompt || s.started) < DAY;
+  return [seen, ...recent.filter((s) => s.id !== seen.id && alive(s))].slice(0, MAX_RECENT);
+}
+
+/** @param {unknown} v */
+const okId = (v) => typeof v === 'string' && v.length > 0 && v.length <= 200;
+
+/**
+ * A session started in the project's folder (Claude Code's SessionStart). A new start or a resume takes the
+ * pairing; a clear or a compaction takes it only from the same terminal (pid), or when nothing is paired.
+ * @param {string} name
+ * @param {{ id: string, source: SessionSource, pid?: number | null, remoteId?: string | null, now?: Date }} seen
+ * @param {Env} [env]
+ * @returns {Promise<WriteResult>}
+ */
+export function sessionStarted(name, { id, source, pid = null, remoteId = null, now = new Date() }, env = process.env) {
+  return queued(name, () => {
+    if (!okId(id) || !SOURCES.includes(source)) return { ok: false, problems: ['A session needs its id and how it started.'] };
+    const s = readSession(name, env);
+    const old = s.recent.find((x) => x.id === id);
+    /** @type {SessionSeen} */
+    const seen = {
+      id, pid: typeof pid === 'number' && Number.isInteger(pid) ? pid : null, started: now.toISOString(), source,
+      lastPrompt: old ? old.lastPrompt : null, remoteId: typeof remoteId === 'string' && remoteId ? remoteId.slice(0, 200) : (old ? old.remoteId : null),
+    };
+    s.recent = withRecent(s.recent, seen, now.getTime());
+    if (source === 'startup' || source === 'resume') { s.paired = seen; s.picked = false; }
+    else if (!s.paired || (seen.pid !== null && seen.pid === s.paired.pid)) s.paired = seen;
+    writeJsonAtomic(files(name, env).session, s);
+    return { ok: true };
+  });
+}
+
+/**
+ * The owner pairs a session seen lately by hand; it stays paired until he picks again or a new session starts.
+ * @param {string} name
+ * @param {{ id: string }} body
+ * @param {Env} [env]
+ * @returns {Promise<WriteResult>}
+ */
+export function pick(name, { id }, env = process.env) {
+  return queued(name, () => {
+    const s = readSession(name, env);
+    const seen = s.recent.find((x) => x.id === id);
+    if (!seen) return { ok: false, problems: ['That session has not been seen in this project lately.'] };
+    s.paired = seen;
+    s.picked = true;
+    writeJsonAtomic(files(name, env).session, s);
+    return { ok: true };
+  });
+}
+
+/**
+ * Adds a thing to the tray. Staging the same reference again does nothing.
+ * @param {string} name
+ * @param {StagedSelection} sel
+ * @param {Env} [env]
+ * @returns {Promise<StageResult>}
+ */
+export function stage(name, sel, env = process.env) {
+  return queued(name, () => {
+    const ref = sel && STAGED_KINDS.includes(sel.kind) ? refOf(sel) : null;
+    if (!ref) return { ok: false, problems: ['That cannot be staged for Claude Code: it has no reference that fits.'] };
+    const t = readStaged(name, env);
+    if (t.items.some((i) => i.ref === ref)) return { ok: true, ref };
+    if (t.items.length >= MAX_ITEMS) return { ok: false, problems: [`The tray holds at most ${MAX_ITEMS} things. Remove some first.`] };
+    t.items.push({
+      ref, kind: sel.kind, id: String(sel.id).slice(0, MAX_REF), label: words(sel.label ?? sel.id, LABEL),
+      staged: new Date().toISOString(), sent: null, sentWith: null,
+    });
+    writeJsonAtomic(files(name, env).staged, t);
+    return { ok: true, ref };
+  });
+}
+
+/**
+ * Applies fn to the tray and writes it back.
+ * @param {string} name
+ * @param {Env} env
+ * @param {(t: StagedFile) => void} fn
+ * @returns {Promise<WriteResult>}
+ */
+const change = (name, env, fn) => queued(name, () => {
+  const t = readStaged(name, env);
+  fn(t);
+  writeJsonAtomic(files(name, env).staged, t);
+  return /** @type {WriteResult} */ ({ ok: true });
+});
+
+/**
+ * Takes a thing out of the tray, and out of what is armed.
+ * @param {string} name
+ * @param {{ ref: string }} body
+ * @param {Env} [env]
+ * @returns {Promise<WriteResult>}
+ */
+export function unstage(name, { ref }, env = process.env) {
+  return change(name, env, (t) => { t.items = t.items.filter((i) => i.ref !== ref); t.armed = t.armed.filter((r) => r !== ref); });
+}
+
+/**
+ * Arms the ticked things for the next message (only those in the tray), in place of what was armed.
+ * @param {string} name
+ * @param {{ refs: string[] }} body
+ * @param {Env} [env]
+ * @returns {Promise<WriteResult>}
+ */
+export function send(name, { refs }, env = process.env) {
+  const want = new Set(Array.isArray(refs) ? refs.filter((r) => typeof r === 'string') : []);
+  return change(name, env, (t) => { t.armed = t.items.map((i) => i.ref).filter((r) => want.has(r)); });
+}
+
+/**
+ * Nothing goes with the next message after all.
+ * @param {string} name
+ * @param {Env} [env]
+ * @returns {Promise<WriteResult>}
+ */
+export function cancel(name, env = process.env) {
+  return change(name, env, (t) => { t.armed = []; t.pending = null; });
+}
+
+/**
+ * Drops the things already sent, except any armed again.
+ * @param {string} name
+ * @param {Env} [env]
+ * @returns {Promise<WriteResult>}
+ */
+export function clearSent(name, env = process.env) {
+  return change(name, env, (t) => { t.items = t.items.filter((i) => !i.sent || t.armed.includes(i.ref)); });
+}
+
+/**
+ * A message from a session in the project's folder (Claude Code's UserPromptSubmit). Any session seen lately is
+ * marked alive. The paired session's typed message takes what is armed (or what an unconfirmed collect handed out
+ * before), under a new ticket; it is marked sent only when confirm comes back with that ticket.
+ * @param {string} name
+ * @param {{ id: string, prompt: string, now?: Date }} body
+ * @param {Env} [env]
+ * @returns {Promise<CollectResult>}
+ */
+export function collect(name, { id, prompt, now = new Date() }, env = process.env) {
+  return queued(name, () => {
+    /** @type {CollectResult} */
+    const none = { items: [], ticket: null };
+    const s = readSession(name, env);
+    const at = now.toISOString();
+    const seen = s.recent.find((x) => x.id === id);
+    if (seen) {
+      seen.lastPrompt = at;
+      if (s.paired && s.paired.id === id) s.paired.lastPrompt = at;
+      writeJsonAtomic(files(name, env).session, s);
+    }
+    if (!s.paired || s.paired.id !== id || !isTyped(prompt)) return none;
+    const t = readStaged(name, env);
+    const refs = t.pending ? t.pending.refs : t.armed;
+    if (!refs.length) return none;
+    const ticket = crypto.randomUUID();
+    t.pending = { ticket, refs: [...refs], at };
+    writeJsonAtomic(files(name, env).staged, t);
+    return { items: [...refs], ticket };
+  });
+}
+
+/**
+ * The hook printed what collect gave it: those things are sent, with the first words of the message.
+ * @param {string} name
+ * @param {{ ticket: string, prompt: string, now?: Date }} body
+ * @param {Env} [env]
+ * @returns {Promise<WriteResult>}
+ */
+export function confirm(name, { ticket, prompt, now = new Date() }, env = process.env) {
+  return queued(name, () => {
+    const t = readStaged(name, env);
+    if (!t.pending || typeof ticket !== 'string' || t.pending.ticket !== ticket) return { ok: false, problems: ['That collect is not the one waiting.'] };
+    const gone = new Set(t.pending.refs);
+    const at = now.toISOString();
+    const withWords = String(prompt ?? '').replace(/\s+/g, ' ').trim().slice(0, SENT_WITH);
+    for (const i of t.items) if (gone.has(i.ref)) { i.sent = at; i.sentWith = withWords; }
+    t.armed = t.armed.filter((r) => !gone.has(r));
+    t.pending = null;
+    writeJsonAtomic(files(name, env).staged, t);
+    return { ok: true };
+  });
+}
