@@ -450,6 +450,19 @@ export type PairLineResult = WriteResult<{ line: string }>;
 /** pair/collect's answer. */
 export type PairCollectResult = WriteResult<CollectResult>;
 
+// ---------- Claude Code's settings and hook input, as hub/pair.mjs reads them ----------
+
+/** One command hook in Claude Code's settings. */
+export interface HookEntry { type: 'command'; command: string; timeout?: number }
+/** A matcher group of hooks for one event. */
+export interface HookGroup { matcher?: string; hooks: HookEntry[] }
+/** The status line entry. */
+export interface StatusLineEntry { type: 'command'; command: string; refreshInterval?: number; padding?: number }
+/** The parts of Claude Code's settings.json that pair.mjs touches; every other key is kept as it is. */
+export interface ClaudeSettings { hooks?: Record<string, HookGroup[]>; statusLine?: StatusLineEntry; enabledPlugins?: Record<string, boolean>; [key: string]: unknown }
+/** What Claude Code writes on a hook's or the status line's stdin, as far as pair.mjs reads it. */
+export interface HookInput { session_id?: string; cwd?: string; source?: SessionSource; prompt?: string; hook_event_name?: string; workspace?: { current_dir?: string } }
+
 // ---------- sent: the conversation ----------
 
 /** One line of the conversation, from Claude Code's own record of it or from the chat. */
