@@ -377,3 +377,39 @@ export function confirm(name, { ticket, prompt, now = new Date() }, env = proces
     return { ok: true };
   });
 }
+
+/**
+ * Records a session's Remote Control id (the status line and the hooks see it once Remote Control is on). Writes
+ * only when it is new, so a status line asking every few seconds does not refresh every page.
+ * @param {string} name
+ * @param {{ id: string, remoteId: string }} body
+ * @param {Env} [env]
+ * @returns {Promise<WriteResult>}
+ */
+export function noteRemote(name, { id, remoteId }, env = process.env) {
+  return queued(name, () => {
+    if (typeof remoteId !== 'string' || !remoteId || remoteId.length > 200) return { ok: true };
+    const s = readSession(name, env);
+    const seen = s.recent.find((x) => x.id === id);
+    if (!seen || seen.remoteId === remoteId) return { ok: true };
+    seen.remoteId = remoteId;
+    if (s.paired && s.paired.id === id) s.paired.remoteId = remoteId;
+    writeJsonAtomic(files(name, env).session, s);
+    return { ok: true };
+  });
+}
+
+/**
+ * The status line's words for a session: what goes with its next message, or whether it is paired at all.
+ * @param {string} name
+ * @param {{ id: string }} body
+ * @param {Env} [env]
+ * @returns {string}
+ */
+export function statusLine(name, { id }, env = process.env) {
+  const v = readPairing(name, env);
+  if (!v.paired) return 'Planner: not paired';
+  if (v.paired.id !== id) return 'Planner: another session is paired';
+  const n = v.armed.length;
+  return n ? `Planner: ${n} item${n === 1 ? '' : 's'} go${n === 1 ? 'es' : ''} with your next message` : 'Planner: paired';
+}

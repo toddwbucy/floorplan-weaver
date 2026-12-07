@@ -363,6 +363,8 @@ export interface Payload {
   mapIds: Record<string, string | null>;
   /** Whether the project has a map (graph.json and index.html in its map folder); the empty page reloads once it does. */
   map: boolean;
+  /** The paired Claude Code session, the others seen lately, and the staging tray. */
+  pairing: PairingView;
 }
 
 // ---------- documents: the project's reports and its own Markdown docs ----------
@@ -439,6 +441,14 @@ export interface PairingView { paired: SessionSeen | null; recent: SessionSeen[]
 export interface CollectResult { items: string[]; ticket: string | null }
 /** staged/add */
 export type StageResult = WriteResult<{ ref: string }>;
+/** pair/start, from the SessionStart hook: the session's id, how it started, its terminal's Claude Code process and its Remote Control id. */
+export interface PairStartBody { id: string; source: SessionSource; pid?: number | null; remoteId?: string | null }
+/** pair/start's answer: the briefing to add to the session's context. */
+export type PairStartResult = WriteResult<{ briefing: string }>;
+/** pair/line's answer: the status line's words. */
+export type PairLineResult = WriteResult<{ line: string }>;
+/** pair/collect's answer. */
+export type PairCollectResult = WriteResult<CollectResult>;
 
 // ---------- sent: the conversation ----------
 

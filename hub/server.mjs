@@ -30,6 +30,8 @@ import { newProject, listFolders } from './lib/projects.mjs';
 import { openChat, chatFor, stopAllChats, stopAllChatsNow } from './lib/chat.mjs';
 import { findTranscript, follow, before } from './lib/transcript.mjs';
 import { indexDocuments, resolveDocument, openMarkdown, readDocument, metaOf } from './lib/documents.mjs';
+import * as pairing from './lib/pairing.mjs';
+import { briefing } from './lib/briefing.mjs';
 /** @typedef {import('node:http').IncomingMessage} IncomingMessage */
 /** @typedef {import('node:http').ServerResponse} ServerResponse */
 /** A page's event stream: chatReady once it has had the chat as it is. @typedef {ServerResponse & { chatReady?: boolean }} SseResponse */
@@ -46,6 +48,8 @@ import { indexDocuments, resolveDocument, openMarkdown, readDocument, metaOf } f
 /** @typedef {import('./types.js').ApproveBody} ApproveBody */
 /** @typedef {import('./types.js').DeclineBody} DeclineBody */
 /** @typedef {import('./types.js').AssistantBody} AssistantBody */
+/** @typedef {import('./types.js').PairStartBody} PairStartBody */
+/** @typedef {import('./types.js').StagedSelection} StagedSelection */
 /** @typedef {import('./types.js').ServerFile} ServerFile */
 /** @typedef {import('./types.js').HubLock} HubLock */
 /** @typedef {import('./types.js').DocumentsAnswer} DocumentsAnswer */
@@ -754,6 +758,27 @@ const WRITES = {
   refresh: { page: true, run: (name) => refreshPrs(name) },
   // Continue in a terminal
   window: { page: true, run: (name) => chatOf(name).continueInTerminal() },
+  // the owner's own Claude Code session, through hub/pair.mjs's hooks (the token): it is paired when it starts and
+  // gets the briefing, its next typed message collects what the page armed, and the status line says what is armed
+  'pair/start': { page: false, run: async (name, b) => {
+    const started = await pairing.sessionStarted(name, /** @type {PairStartBody} */ ({ id: b.sessionId, source: b.source, pid: b.pid, remoteId: b.remoteId }), env);
+    if (!started.ok) return { ...started, status: 400 };
+    return { ok: true, briefing: briefing(await payloadFor(name), CLONE) };
+  } },
+  'pair/collect': { page: false, run: async (name, b) => ({ ok: true, ...(await pairing.collect(name, { id: String(b.sessionId ?? ''), prompt: String(b.prompt ?? '') }, env)) }) },
+  'pair/confirm': { page: false, run: (name, b) => pairing.confirm(name, { ticket: String(b.ticket ?? ''), prompt: String(b.prompt ?? '') }, env) },
+  'pair/line': { page: false, run: async (name, b) => {
+    const id = String(b.sessionId ?? '');
+    if (typeof b.remoteId === 'string') await pairing.noteRemote(name, { id, remoteId: b.remoteId }, env);
+    return { ok: true, line: pairing.statusLine(name, { id }, env) };
+  } },
+  // only the page stages, arms and picks: the session can never arm what goes with its own next message
+  'pair/pick': { page: true, run: (name, b) => pairing.pick(name, { id: String(b.sessionId ?? '') }, env) },
+  'staged/add': { page: true, run: (name, b) => pairing.stage(name, /** @type {StagedSelection} */ ({ kind: b.kind, id: String(b.id ?? ''), label: typeof b.label === 'string' ? b.label : undefined }), env) },
+  'staged/remove': { page: true, run: (name, b) => pairing.unstage(name, { ref: String(b.ref ?? '') }, env) },
+  'staged/send': { page: true, run: (name, b) => pairing.send(name, { refs: Array.isArray(b.refs) ? b.refs.map(String) : [] }, env) },
+  'staged/cancel': { page: true, run: (name) => pairing.cancel(name, env) },
+  'staged/clear': { page: true, run: (name) => pairing.clearSent(name, env) },
 };
 
 /**
