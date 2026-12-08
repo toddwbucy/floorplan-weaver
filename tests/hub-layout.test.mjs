@@ -474,6 +474,30 @@ test('dragging the top edge of the strip resizes it', async () => {
   assert.equal(JSON.parse(win.localStorage.getItem('floorplan-hub:layout:shop')).strip, 396);
 });
 
+test('on a short window, an upward drag that cannot make the strip taller keeps the taller saved height', async () => {
+  const key = 'floorplan-hub:layout:shop';
+  const short = page({ height: 700, storage: { [key]: JSON.stringify({ widths: {}, folded: {}, strip: 500 }) } });
+  await tick();
+  const sep = stripGap(short.win);
+  const shown = stripOf(short.win).style.height;
+  sep.dispatch('pointerdown', { button: 0, clientY: 600, pointerId: 1 });
+  sep.dispatch('pointermove', { clientY: 500 });
+  sep.dispatch('pointerup', {});
+  await tick();
+  assert.equal(stripOf(short.win).style.height, shown, 'the strip was already as tall as this window allows');
+  assert.equal(JSON.parse(short.win.localStorage.getItem(key)).strip, 500, 'the taller saved height stays');
+});
+
+test('a key that cannot change the strip keeps the saved height', async () => {
+  const key = 'floorplan-hub:layout:shop';
+  // 642px tall: the window leaves less than the 160px floor, so the strip is at its floor and ArrowDown changes nothing
+  const low = page({ height: 642, storage: { [key]: JSON.stringify({ widths: {}, folded: {}, strip: 500 }) } });
+  await tick();
+  stripGap(low.win).dispatch('keydown', { key: 'ArrowDown' });
+  assert.equal(stripOf(low.win).style.height, '160px');
+  assert.equal(JSON.parse(low.win.localStorage.getItem(key)).strip, 500, 'the taller saved height stays');
+});
+
 test('the strip spans the map, so folding a column makes the timeline longer', async () => {
   const { win, calls } = page();
   await tick();

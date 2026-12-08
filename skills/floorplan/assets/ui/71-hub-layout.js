@@ -602,13 +602,16 @@
     const now = stripHeight(height);
     // at the top of what this window allows, ArrowUp changes nothing: a taller height saved on a taller window stays
     if (ev.key === 'ArrowUp' && now >= stripRoom(height)) return;
-    setState(withStrip(ev.key === 'Home' ? null : ev.key === 'ArrowUp' ? Math.min(now + STEP, stripRoom(height)) : now - STEP), true);
+    const next = withStrip(ev.key === 'Home' ? null : ev.key === 'ArrowUp' ? Math.min(now + STEP, stripRoom(height)) : now - STEP);
+    // a press that changes nothing on this window (ArrowDown at the floor) saves nothing either
+    if (ev.key !== 'Home' && stripHeight(height, next.strip) === now) return;
+    setState(next, true);
   });
   stripGap.addEventListener('dblclick', () => setState(withStrip(null), true));
   stripGap.addEventListener('pointerdown', (ev) => {
     if (ev.button !== undefined && ev.button !== 0) return;
     if (!document.body.classList.contains('hub-wide')) return;
-    const from = { y: ev.clientY, height: stripHeight(columnHeight()) };
+    const from = { y: ev.clientY, height: stripHeight(columnHeight()), strip: state.strip };
     let moved = false;
     try { stripGap.setPointerCapture?.(ev.pointerId); } catch { /* not a real pointer */ }
     /** @param {PointerEvent} e */
@@ -625,7 +628,13 @@
       stripGap.removeEventListener('pointercancel', end);
       document.body.classList.remove('hub-resizing-rows');
       stripGap.classList.remove('hub-dragging');
-      if (moved) { save(); apply(); }
+      if (!moved) return;
+      // a drag that ends where it began (up against the top of a short window) keeps a taller saved height
+      if (stripHeight(columnHeight()) === from.height) {
+        state = copy(state);
+        if (from.strip === undefined) delete state.strip; else state.strip = from.strip;
+      }
+      save(); apply();
     };
     stripGap.addEventListener('pointermove', move);
     stripGap.addEventListener('pointerup', end);
