@@ -630,7 +630,10 @@ export function skipWaited(name, rulings, env = process.env) {
     const at = new Map(items.map((x) => [x.id, x.at]));
     const keep = (s.waited || []).filter((w) => { const m = at.get(w.id); return m !== undefined && m > heard; });
     if (heard === before && keep.length === (s.waited || []).length) return /** @type {WriteResult} */ ({ ok: true });
+    // the same session in the recent list moves too, as markHeard does: a resume reads heard from there
     s.paired.heard = heard;
+    const pairedId = s.paired.id;
+    for (const x of s.recent) if (x && x.id === pairedId && heardSince(x) < heard) x.heard = heard;
     s.waited = keep;
     writeJsonAtomic(files(name, env).session, s);
     return /** @type {WriteResult} */ ({ ok: true });

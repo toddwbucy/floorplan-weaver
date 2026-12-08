@@ -82,6 +82,10 @@ test('planSummary lists the steps waiting on you before Blocked, in the status\'
   assert.match(text, /t1: Merge it: Waiting on you \(PR 9 ready to merge\)/);
   assert.match(text, /Waiting on you\n {2}t1: Merge it: PR 9 ready to merge\n\nBlocked\n {2}t2: Held for a decision/);
   assert.doesNotMatch(text, /Waiting for approval\n {2}t1/);
+  // a note over two lines is read as the page reads it
+  const two = { ...p, plan: { ...p.plan, steps: [{ id: 't1', goal: 'g1', title: 'Merge it', history: { '2026-12-01': 'waiting on you (Merge PR 9\nthen deploy)' } }] }, blockers: [] };
+  assert.match(planSummary(two).join('\n'), /Waiting on you\n {2}t1: Merge it: Merge PR 9\nthen deploy/);
+  assert.match(planSummary(two).join('\n'), /t1: Merge it: Waiting on you \(Merge PR 9\nthen deploy\)/);
 });
 
 test('callHub gives null when the answer starts but its body does not finish in time', async (t) => {

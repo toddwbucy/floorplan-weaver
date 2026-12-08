@@ -195,6 +195,20 @@ test('with nothing else unheard, a ruling wait printed moves heard past it, so i
   }, { projects: projects() });
 });
 
+test('a session that waited, then lost the pairing and resumed, is not told the waited ruling again', async () => {
+  await withHub(async (hub) => {
+    await start(hub, 's-a');
+    const a = ask(hub, GOAL, 'Waited by A?');
+    const w = waitFor(hub, a.id);
+    await pause(300);
+    await hub.post(`${API}/approve`, { id: a.id }, { page: true });
+    assert.equal((await w.done).status, 0);
+    await start(hub, 's-b');
+    assert.equal((await hub.post(`${API}/pair/start`, { sessionId: 's-a', source: 'resume', pid: process.pid })).status, 200);
+    assert.deepEqual((await collect(hub, 'back again', 's-a')).heard, [], 'A heard it through wait');
+  }, { projects: projects() });
+});
+
 test('pair/waited takes the ids the hub makes, -2 and all, and refuses anything else', async () => {
   await withHub(async (hub) => {
     await start(hub);
