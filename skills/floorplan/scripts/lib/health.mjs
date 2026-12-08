@@ -1308,7 +1308,8 @@ export function findIssues(src, f) {
     if (['typescript', 'javascript', 'vue', 'svelte', 'astro'].includes(f.lang)) findPublicEnv(src, f, out);
     if (['typescript', 'javascript', 'python', 'csharp'].includes(f.lang)) { findStripeWebhook(src, f, out); findCors(src, f, out); }
   }
-  if (['typescript', 'javascript', 'python'].includes(f.lang) && USES_SUPABASE.test(src)) out.push({ k: 'uses-supabase' });
+  // a test or an example that names Supabase (a tool's own sample apps, a mocked client) doesn't make the app use it
+  if (['typescript', 'javascript', 'python'].includes(f.lang) && !TEST_FILE.test(f.path) && !EXAMPLE_FILE.test(f.path) && USES_SUPABASE.test(src)) out.push({ k: 'uses-supabase' });
   // code that starts a server, for "What was checked" when no endpoints were found
   if (['typescript', 'javascript', 'python', 'go'].includes(f.lang) && !TEST_FILE.test(f.path) && !EXAMPLE_FILE.test(f.path)) {
     const sv = SERVER_CODE.exec(src);

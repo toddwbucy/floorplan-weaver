@@ -229,3 +229,18 @@ test('a dismissal the map server could not save keeps the list as it was and say
   assert.match(shown.at(-1), /Marked as not a problem <span class="c">1<\/span>/);
   assert.match(shown.at(-1), /data-hc-dismiss="1"/, 'the other issue is still listed');
 });
+
+test('Supabase named only in test and example files does not make the app a Supabase app', () => {
+  const root = makeProject({
+    'src/main.js': `export const hello = () => 'hi';\n`,
+    // a tool's own tests and examples hold sample Supabase apps as text
+    'tests/detect.test.mjs': "const sample = `import { createClient } from '@supabase/supabase-js';`;\nexport default sample;\n",
+    'examples/demo.js': `import { createClient } from '@supabase/supabase-js';\nexport const db = createClient('u', 'k');\n`,
+  }, { arch: ARCH });
+  try {
+    scanAndBuild(root);
+    const c = byCheck(readGraph(root));
+    assert.equal(c.supabase.text, 'no Supabase found');
+    assert.equal(c.supabase.loud, undefined, 'no alert');
+  } finally { cleanup(root); }
+});
