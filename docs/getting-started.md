@@ -12,16 +12,17 @@ Floorplan works in **Claude Code** and in **Codex**. Making and using a map is t
 
 ## Install
 
-**In Codex**, open **Plugins → Add a marketplace**, enter `haydenschmitty/floorplan`, and install Floorplan. Details in [Floorplan in Codex](codex.md#install).
+**In Codex**, install this fork from your clone with `codex plugin marketplace add /path/to/clone`, then `codex plugin add floorplan@floorplan` (remove upstream's marketplace first with `codex plugin marketplace remove floorplan` if you added it). The app's **Plugins > Add a marketplace** with `haydenschmitty/floorplan` installs upstream Floorplan instead, which writes its map into `floorplan/` and has no hub. Details in [Floorplan in Codex](codex.md#install).
 
-**In Claude Code**, run these once, in any terminal:
+**In Claude Code**, install this fork from your clone. Run these once, in any terminal:
 
 ```bash
-claude plugin marketplace add haydenschmitty/floorplan
+claude plugin marketplace remove floorplan   # only if you added upstream Floorplan's marketplace before
+claude plugin marketplace add /path/to/clone
 claude plugin install floorplan@floorplan
 ```
 
-The first command adds this repository as a plugin source. The second installs Floorplan for all your projects. The desktop app and the CLI share the same settings, so it shows up in both.
+The first command removes upstream's marketplace, which has the same name, if you added it. The second adds your clone as a plugin source. The third installs Floorplan for all your projects. (`claude plugin marketplace add haydenschmitty/floorplan` installs upstream Floorplan instead, which writes its map into `floorplan/` and has no hub.) The desktop app and the CLI share the same settings, so it shows up in both.
 
 **Start a new session** afterwards. Plugins load when a session starts.
 
@@ -94,7 +95,14 @@ node .floorplan_weaver/serve.mjs --stop
 
 For Codex, see [Update or remove it](codex.md#update-or-remove-it).
 
-In Claude Code, plugins installed from GitHub don't update automatically unless you turn that on. To get the latest version:
+In Claude Code, installed from your clone (the way above): update the clone first, then update the plugin, since `claude plugin update` reads the clone as it is and fetches nothing:
+
+```bash
+git -C /path/to/clone pull
+claude plugin update floorplan@floorplan
+```
+
+Plugins installed from GitHub don't update automatically unless you turn that on. To get the latest version:
 
 ```bash
 claude plugin update floorplan@floorplan
