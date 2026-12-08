@@ -10,6 +10,7 @@ Session pairing (2026-12-07-session-pairing-design.md, t24) retired the chat col
 
 In `skills/floorplan/assets/ui/71-hub-layout.js`:
 
+- The right side reads Details, Document, then the tray at the far right (the owner's order, 2026-12-08: it flows better).
 - The column is `tray` (it was `session`): `{ id: 'tray', width: 480, floor: 360 }`, a side column like Goals, Approvals, Details and Document. It folds to a 44px rail with its Fold button, resizes by its gap, and its rail reads "Claude Code" as its header does.
 - Its new id means a width saved for the old chat column is not used; the other columns' saved widths and folds are kept.
 - When the map needs room it gives way after Document and Details, before Goals and Approvals: `GIVE_WAY = ['document', 'details', 'tray', 'goals', 'approvals']`. As for every side column, the one opened last keeps its room longest.
