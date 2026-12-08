@@ -229,3 +229,77 @@ test('a dismissal the map server could not save keeps the list as it was and say
   assert.match(shown.at(-1), /Marked as not a problem <span class="c">1<\/span>/);
   assert.match(shown.at(-1), /data-hc-dismiss="1"/, 'the other issue is still listed');
 });
+
+test('Supabase named only in test and example files does not make the app a Supabase app', () => {
+  const root = makeProject({
+    'src/main.js': `export const hello = () => 'hi';\n`,
+    // a tool's own tests and examples hold sample Supabase apps as text
+    'tests/detect.test.mjs': "const sample = `import { createClient } from '@supabase/supabase-js';`;\nexport default sample;\n",
+    'examples/demo.js': `import { createClient } from '@supabase/supabase-js';\nexport const db = createClient('u', 'k');\n`,
+  }, { arch: ARCH });
+  try {
+    scanAndBuild(root);
+    const c = byCheck(readGraph(root));
+    assert.equal(c.supabase.text, 'no Supabase found');
+    assert.equal(c.supabase.loud, undefined, 'no alert');
+  } finally { cleanup(root); }
+});
+
+test('a supabase folder inside a test fixture or an example does not make the app a Supabase app', () => {
+  const root = makeProject({
+    'src/main.js': `export const hello = () => 'hi';\n`,
+    'tests/fixtures/shop/supabase/migrations/1_init.sql': 'create table orders (id int);\n',
+    'examples/with-supabase/supabase/config.toml': 'project_id = "demo"\n',
+  }, { arch: ARCH });
+  try {
+    scanAndBuild(root);
+    const c = byCheck(readGraph(root));
+    assert.equal(c.supabase.text, 'no Supabase found');
+    assert.equal(c.supabase.loud, undefined, 'no alert');
+  } finally { cleanup(root); }
+});
+
+test('a repository named demo in a workspace is the app, not an example: its Supabase still counts', () => {
+  const root = makeProject({
+    'demo/src/db.ts': `import { createClient } from '@supabase/supabase-js';\nexport const db = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_ANON_KEY!);\n`,
+    'web/src/main.js': `export const hello = () => 'hi';\n`,
+    // look-alike: a test folder inside that repository is still a test
+    'web/tests/sample.test.mjs': "const s = `import { createClient } from '@supabase/supabase-js';`;\nexport default s;\n",
+  }, { repos: ['demo', 'web'], arch: ARCH });
+  try {
+    scanAndBuild(root);
+    const c = byCheck(readGraph(root));
+    assert.match(c.supabase.text, /^not checked: the app uses Supabase, but no migrations that create tables were found/);
+  } finally { cleanup(root); }
+  const other = makeProject({
+    'web/src/main.js': `export const hello = () => 'hi';\n`,
+    'web/tests/sample.test.mjs': "const s = `import { createClient } from '@supabase/supabase-js';`;\nexport default s;\n",
+    'docs/supabase/config.toml': 'project_id = "real"\n',
+  }, { repos: ['docs', 'web'], arch: ARCH });
+  try {
+    scanAndBuild(other);
+    assert.match(byCheck(readGraph(other)).supabase.text, /^not checked: the app uses Supabase/, 'a supabase/ folder at the top of a repository named docs counts');
+  } finally { cleanup(other); }
+  // its migrations are read too: the table rules are checked, not reported missing
+  const withTables = makeProject({
+    'web/src/main.js': `export const hello = () => 'hi';\n`,
+    'docs/supabase/migrations/1_init.sql': 'create table orders (id int);\nalter table orders enable row level security;\n',
+  }, { repos: ['docs', 'web'], arch: ARCH });
+  try {
+    scanAndBuild(withTables);
+    assert.match(byCheck(readGraph(withTables)).supabase.text, /^checked 1 table in the migrations/);
+  } finally { cleanup(withTables); }
+  // look-alike: inside a repository, its own tests and demo folders are still not the app
+  const onlyTests = makeProject({
+    'web/src/main.js': `export const hello = () => 'hi';\n`,
+    'web/tests/sample.test.mjs': "const s = `import { createClient } from '@supabase/supabase-js';`;\nexport default s;\n",
+    'web/demo/x.js': `import { createClient } from '@supabase/supabase-js';\nexport const db = createClient('u', 'k');\n`,
+    'web/tests/fixtures/supabase/config.toml': 'project_id = "fixture"\n',
+    'apps/web2/examples/supabase/migrations/1.sql': 'create table t (id int);\n',
+    'apps/web2/src/a.js': `export const a = 1;\n`,
+  }, { repos: ['web', 'apps/web2'], arch: ARCH });
+  try {
+    scanAndBuild(onlyTests);
+    assert.equal(byCheck(readGraph(onlyTests)).supabase.text, 'no Supabase found');
+  } finally { cleanup(onlyTests); }
+});
