@@ -538,11 +538,11 @@ const ITEMS = [
   { ref: '[pr o/r#4]', kind: 'pr', id: 'o/r#4', label: 'Four', staged: '2026-12-07T15:01:30.000Z', sent: '2026-12-07T16:14:00.000Z', sentWith: 'why is this stuck?' },
 ];
 /** The tray in a stub page, with `pairing` in its payload. Every POST is logged with its body and headers. */
-async function tray(pairing, floorplan = {}) {
+async function tray(pairing, floorplan = {}, opts = {}) {
   const log = [];
   const p = { ...plain(payload), pairing };
   const win = loadUi(TRAY, {
-    hub: HUB, floorplan,
+    hub: HUB, floorplan, ...opts,
     fetch: (url, opts = {}) => {
       if (opts.method === 'POST') log.push({ url, body: JSON.parse(opts.body), headers: opts.headers || {} });
       const out = opts.method === 'POST' ? { ok: true, ref: '[x]' } : p;
@@ -676,6 +676,23 @@ test('a path that cannot be a reference gets no menu item, and staging it says w
   assert.doesNotMatch(text, /short enough/);
   assert.match(text, /double quote or an unpaired square bracket/);
   assert.deepEqual(log.filter((x) => /\/staged\/add$/.test(x.url)), []);
+});
+
+test('staging into a folded tray opens it, so the item or the reason is seen; its rail counts what waits', async () => {
+  const key = 'floorplan-hub:layout:shop';
+  const folded = { storage: { [key]: JSON.stringify({ widths: {}, folded: { tray: true }, opened: [] }) } };
+  const rail = (win) => all(win.document.body).find((n) => n.classList?.contains('hub-rail') && n.dataset.col === 'tray');
+  const { win } = await tray({ paired: SEEN, recent: [SEEN], items: ITEMS, armed: [] }, {}, folded);
+  assert.equal(rail(win).hidden, false, 'the tray starts folded');
+  assert.match(rail(win).getAttribute('aria-label'), /2 staged/, 'its rail counts the two not sent yet');
+  assert.equal(await win.FloorplanHub.lib.stage({ kind: 'goal', id: 'g1', label: 'One' }), true);
+  assert.equal(JSON.parse(win.localStorage.getItem(key)).folded.tray, false, 'staging opened the tray');
+  assert.equal(rail(win).hidden, true);
+  // a refusal opens it too, so its reason shows
+  const again = await tray({ paired: SEEN, recent: [SEEN], items: [], armed: [] }, {}, folded);
+  assert.equal(await again.win.FloorplanHub.lib.stage({ kind: 'file', id: 'a]b', label: 'x' }), false);
+  assert.equal(JSON.parse(again.win.localStorage.getItem(key)).folded.tray, false);
+  assert.match(textOf(again.col), /unpaired square bracket/);
 });
 
 test("refOf matches the hub's refOf", async () => {

@@ -80,6 +80,8 @@
    * @returns {Promise<boolean>}
    */
   async function stage(sel) {
+    // the tray can be folded to its rail: open it, so the owner sees the item land, or why it could not
+    if (L.showColumn) L.showColumn('tray');
     if (!refOf(sel)) { say(whyNot(sel)); return false; }
     const r = await H.write('staged/add', { kind: sel.kind, id: sel.id, label: sel.label ?? sel.id });
     if (!r.ok) { say(problemOf(r)); return false; }

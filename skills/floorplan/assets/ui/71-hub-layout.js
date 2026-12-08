@@ -197,13 +197,10 @@
    */
   function resizeColumn(state, id, width, totalWidth) {
     const c = def(id);
-    let w = Math.round(Number(width));
+    const w = Math.round(Number(width));
     if (!c || c.id === 'map' || !Number.isFinite(w)) return copy(state);
-    if (w < c.floor) {
-      if (!foldable(c)) w = c.floor;
-      else { const next = copy(state); next.folded[id] = true; return next; }
-    }
-    const next = foldable(c) ? openColumn(state, id) : copy(state);
+    if (w < c.floor) { const next = copy(state); next.folded[id] = true; return next; }
+    const next = openColumn(state, id);
     const lay = layoutColumns(totalWidth, next);
     const shown = lay.columns.find((x) => x.id === id);
     if (lay.mode !== 'wide' || !shown || shown.folded) { next.widths[id] = w; return next; }
@@ -241,7 +238,7 @@
     if (!c || c.id === 'map' || (key !== 'ArrowLeft' && key !== 'ArrowRight')) return copy(state);
     const grow = (key === 'ArrowRight') === leftOfMap(id);
     const shown = layoutColumns(totalWidth, state || {}).columns.find((x) => x.id === id);
-    const folded = foldable(c) && (state?.folded?.[id] === true || !!(shown && shown.folded));
+    const folded = state?.folded?.[id] === true || !!(shown && shown.folded);
     if (folded) {
       if (!grow) return copy(state);
       const open = openColumn(state, id);
@@ -507,10 +504,13 @@
     const goals = Array.isArray(p.plan?.goals) ? p.plan.goals : null;
     const notDone = goals ? goals.filter((g) => { const pr = p.progress?.[g.id]; return !(pr && pr.total > 0 && pr.done === pr.total); }).length : null;
     const waiting = Array.isArray(p.approvals) ? p.approvals.length : null;
-    return { goals: notDone, approvals: waiting, work: waiting };
+    // the tray's: what is staged and not sent yet
+    const items = p.pairing && Array.isArray(p.pairing.items) ? p.pairing.items : null;
+    const staged = items ? items.filter((i) => !i.sent).length : null;
+    return { goals: notDone, approvals: waiting, work: waiting, tray: staged };
   }
   /** @type {Record<string, string>} */
-  const WORDS = { goals: 'not done', approvals: 'waiting' };
+  const WORDS = { goals: 'not done', approvals: 'waiting', tray: 'staged' };
   /**
    * @param {number} k
    * @param {string} one
@@ -525,7 +525,7 @@
     const goalCount = Array.isArray(p.plan?.goals) ? p.plan.goals.length : 0;
     empties.goals.textContent = goalCount ? `The plan has ${plural(goalCount, 'goal', 'goals')}.` : EMPTY.goals;
     empties.approvals.textContent = n.approvals ? `${plural(n.approvals, 'approval waits', 'approvals wait')} for you.` : EMPTY.approvals;
-    for (const id of ['goals', 'approvals', 'work']) {
+    for (const id of ['goals', 'approvals', 'work', 'tray']) {
       for (const b of badges[id] || []) { b.textContent = n[id] ? String(n[id]) : ''; b.hidden = !n[id]; }
       if (rails[id]) rails[id].setAttribute('aria-label', `Open ${NAMES[id]}` + (n[id] ? `, ${n[id]} ${WORDS[id]}` : ''));
     }
