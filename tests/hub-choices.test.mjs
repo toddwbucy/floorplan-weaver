@@ -6,7 +6,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { importFile } from './helpers.mjs';
+import { spawn, spawnSync } from 'node:child_process';
+import { importFile, shopApp, cleanup, REPO } from './helpers.mjs';
+import { withHub } from './hub-helpers.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const hubLib = (f) => importFile(path.join(here, '..', 'hub', 'lib', f));
@@ -207,4 +209,155 @@ test('a session withdraws its own open choice; nothing is recorded', async () =>
     assert.deepEqual(fs.existsSync(path.join(dir, 'plan.json')) ? planOf(dir).rulings : [], []);
     assert.equal((await rec.withdrawChoice(name, { id: c.id }, env)).ok, false);
   });
+});
+
+// ---------- the hub and the session: routes, propose.mjs choose, wait and what the session is told ----------
+const { toldNote } = await importFile(path.join(REPO, 'hub', 'lib', 'client.mjs'));
+const PROPOSE = path.join(REPO, 'hub', 'propose.mjs');
+const API = '/hub/api/projects/shop';
+const FAST = { FLOORPLAN_HUB_WAIT_EVERY: '100' };
+let shop;
+const projects = () => { shop ||= shopApp(); return [{ name: 'shop', root: shop }]; };
+process.on('exit', () => { if (shop) cleanup(shop); });
+const propose = (hub, ...args) => spawnSync(process.execPath, [PROPOSE, ...args], { cwd: shop, env: { ...process.env, ...hub.env, ...FAST }, encoding: 'utf8', timeout: 20000 });
+const waitFor = (hub, id) => {
+  // a wait that is never answered (a test that failed) stops by itself, so it never holds the run open
+  const child = spawn(process.execPath, [PROPOSE, 'wait', id], { cwd: shop, env: { ...process.env, ...hub.env, ...FAST, FLOORPLAN_HUB_WAIT_LIMIT: '20000' } });
+  let stdout = '', stderr = '';
+  child.stdout.on('data', (d) => { stdout += d; });
+  child.stderr.on('data', (d) => { stderr += d; });
+  return new Promise((resolve) => child.on('close', (status) => resolve({ status, stdout, stderr })));
+};
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const SHOP_OPTIONS = [
+  { name: 'Its own goal', tradeoff: 'Kept apart from this week\'s work.', changes: [addGoal('m6', 'Code upkeep')] },
+  { name: 'Not now', tradeoff: 'Nothing changes yet.', changes: [] },
+];
+const chooseCmd = (hub, options = SHOP_OPTIONS, question = 'Where does the audit go?') => {
+  const r = propose(hub, 'choose', '--question', question, '--options', JSON.stringify(options));
+  assert.equal(r.status, 0, r.stderr);
+  return /Proposed as (c-[a-z0-9-]+)/.exec(r.stdout)[1];
+};
+const payloadOf = async (hub) => (await hub.get(API)).json();
+const rulingOf = async (hub, id) => (await hub.get(`${API}/ruling?question=${id}`)).json();
+
+test('propose.mjs choose puts a choice in the payload, each option drawn on the plan, and refuses a bad one', async () => {
+  await withHub(async (hub) => {
+    const r = propose(hub, 'choose', '--question', 'Where does the audit go?', '--options', JSON.stringify(SHOP_OPTIONS));
+    assert.equal(r.status, 0, r.stderr);
+    const id = /Proposed as (c-[a-z0-9-]+)\. It now waits for the owner's pick on the hub page\./.exec(r.stdout)[1];
+    assert.match(r.stdout, new RegExp(`run this in the background: node '.+propose\\.mjs' wait ${id}$`, 'm'));
+    const p = await payloadOf(hub);
+    assert.equal(p.choices.length, 1);
+    const c = p.choices[0];
+    assert.equal(c.id, id);
+    assert.equal(c.options[0].diff.added[0].id, 'm6');
+    assert.deepEqual(c.options[0].draft.goals.map((g) => g.id), ['m6']);
+    assert.deepEqual(c.options[1].diff, { added: [], changed: [], removed: [] });
+    assert.deepEqual(c.options[0].problems, []);
+    assert.deepEqual(p.approvals.filter((a) => a.kind === 'decision'), [], 'a choice is not an approval');
+    assert.equal((await rulingOf(hub, id)).state, 'open');
+    // the front page counts it as waiting
+    const list = await (await hub.get('/hub/api/projects')).json();
+    assert.equal(list.find((x) => x.name === 'shop').waiting, 1);
+    const bad = propose(hub, 'choose', '--question', 'Q?', '--options', JSON.stringify(SHOP_OPTIONS.slice(0, 1)));
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /two to four options/);
+    const notJson = propose(hub, 'choose', '--question', 'Q?', '--options', '[nope');
+    assert.equal(notJson.status, 1);
+    assert.match(notJson.stderr, /not valid JSON/);
+    const options = path.join(hub.stateDir, 'options.json');
+    fs.writeFileSync(options, JSON.stringify(SHOP_OPTIONS));
+    const fromFile = propose(hub, 'choose', '--question', 'From a file?', '--options-file', options);
+    assert.equal(fromFile.status, 0, fromFile.stderr);
+  }, { projects: projects() });
+});
+
+test('only the page picks; wait prints the pick and the approval it became, and the approval is waited on next', async () => {
+  await withHub(async (hub) => {
+    const id = chooseCmd(hub);
+    const w = waitFor(hub, id);
+    assert.equal((await hub.post(`${API}/choices/pick`, { id, option: 0 })).status, 403, 'the token alone cannot pick');
+    assert.equal((await hub.post(`${API}/choices/none`, { id })).status, 403);
+    assert.equal((await hub.post(`${API}/choices/pick`, { id, option: 'x' }, { page: true })).status, 400);
+    await pause(300);
+    const r = await hub.post(`${API}/choices/pick`, { id, option: 0 }, { page: true });
+    assert.equal(r.status, 200);
+    const { approval } = await r.json();
+    assert.match(approval, /^q-/);
+    const done = await w;
+    assert.equal(done.status, 0, done.stderr);
+    assert.match(done.stdout, new RegExp(`^Picked ${id} at .+: Where does the audit go\\?$`, 'm'));
+    assert.match(done.stdout, /^The owner picked "Its own goal"\.$/m);
+    assert.match(done.stdout, new RegExp(`^It became approval ${approval}, waiting in Approvals: wait on ${approval} to hear its ruling\\.$`, 'm'));
+    const read = await rulingOf(hub, id);
+    assert.equal(read.state, 'picked');
+    assert.equal(read.ruling.choice.approval, approval);
+    const p = await payloadOf(hub);
+    assert.deepEqual(p.choices, []);
+    const a = p.approvals.find((x) => x.id === approval);
+    assert.equal(a.fromChoice, id);
+    assert.equal(a.question, 'Where does the audit go? Picked: Its own goal');
+    assert.equal((await hub.post(`${API}/choices/pick`, { id, option: 1 }, { page: true })).status, 409, 'settled once');
+  }, { projects: projects() });
+});
+
+test('None of these and a pick with no changes are told plainly; the ruling read says which', async () => {
+  await withHub(async (hub) => {
+    const none = chooseCmd(hub, SHOP_OPTIONS, 'Neither?');
+    const w = waitFor(hub, none);
+    await pause(300);
+    assert.equal((await hub.post(`${API}/choices/none`, { id: none }, { page: true })).status, 200);
+    const out = await w;
+    assert.match(out.stdout, new RegExp(`^No option picked for ${none} at .+: Neither\\?$`, 'm'));
+    assert.match(out.stdout, /^The owner picked none of these\. Nothing in the plan changed\.$/m);
+    assert.equal((await rulingOf(hub, none)).state, 'none');
+    const plain = chooseCmd(hub, SHOP_OPTIONS, 'How, not what?');
+    assert.equal((await hub.post(`${API}/choices/pick`, { id: plain, option: 1 }, { page: true })).status, 200);
+    const late = await waitFor(hub, plain);
+    assert.match(late.stdout, /^The owner picked "Not now"\. It changes nothing in the plan\.$/m);
+    assert.equal((await rulingOf(hub, plain)).state, 'picked');
+  }, { projects: projects() });
+});
+
+test('the paired session is told a pick with its next message, and the terminal note counts it', async () => {
+  await withHub(async (hub) => {
+    await hub.post(`${API}/pair/start`, { sessionId: 's-1', source: 'startup', pid: process.pid });
+    await pause(20);
+    const id = chooseCmd(hub);
+    await hub.post(`${API}/choices/pick`, { id, option: 1 }, { page: true });
+    const c = await (await hub.post(`${API}/pair/collect`, { sessionId: 's-1', prompt: 'next?' })).json();
+    const told = c.heard.join('\n');
+    assert.match(told, new RegExp(`Picked ${id} at [^\\n]+: Where does the audit go\\?\\nThe owner picked "Not now"\\.`));
+    assert.equal(toldNote(c.heard), `The planner told this session: the owner ruled on ${id}.`);
+    assert.equal(toldNote(['No option picked for c-2 at x: Q?']), 'The planner told this session: the owner ruled on c-2.');
+    // pair/waited takes a choice's id
+    assert.equal((await hub.post(`${API}/pair/waited`, { question: id })).status, 200);
+  }, { projects: projects() });
+});
+
+test('a session withdraws its own choice with propose.mjs withdraw, and wait says so', async () => {
+  await withHub(async (hub) => {
+    const id = chooseCmd(hub);
+    const r = propose(hub, 'withdraw', id);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, new RegExp(`^Withdrew ${id}: Where does the audit go\\?\\. Nothing in the plan changed`, 'm'));
+    assert.equal((await rulingOf(hub, id)).state, 'withdrawn');
+    assert.deepEqual((await payloadOf(hub)).choices, []);
+    const w = await waitFor(hub, id);
+    assert.match(w.stdout, new RegExp(`^Withdrawn ${id} at `, 'm'));
+  }, { projects: projects() });
+});
+
+test('a choice and a question that change the same goal name each other', async () => {
+  await withHub(async (hub) => {
+    const id = chooseCmd(hub);
+    const ask = propose(hub, 'ask', '--question', 'Add m6 now?', '--recommendation', 'Yes', '--changes', JSON.stringify([addGoal('m6', 'Upkeep')]));
+    assert.equal(ask.status, 0, ask.stderr);
+    const qid = /Proposed as (q-[a-z0-9-]+)/.exec(ask.stdout)[1];
+    const p = await payloadOf(hub);
+    const a = p.approvals.find((x) => x.id === qid);
+    assert.deepEqual(a.conflicts.filter((x) => x.kind === 'overlap').map((x) => [x.question, x.ids]), [[id, ['m6']]]);
+    assert.deepEqual(p.choices[0].overlaps, [{ question: qid, ids: ['m6'] }]);
+  }, { projects: projects() });
 });

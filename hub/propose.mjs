@@ -5,9 +5,10 @@
 //
 // usage (run from anywhere inside the project's folder):
 //   node <clone>/hub/propose.mjs ask --question <text> --recommendation <text> [--changes <json> | --changes-file <file>] [--by <name>]
+//   node <clone>/hub/propose.mjs choose --question <text> [--options <json> | --options-file <file>] [--by <name>]   (a choice between 2 to 4 options)
 //   node <clone>/hub/propose.mjs status <step id> "<status>" [--note <text>]   (waiting on you needs --note)
-//   node <clone>/hub/propose.mjs wait <question id>
-//   node <clone>/hub/propose.mjs withdraw <question id>   (take back your own open question, to ask a better one)
+//   node <clone>/hub/propose.mjs wait <question or choice id>
+//   node <clone>/hub/propose.mjs withdraw <question or choice id>   (take back your own open question or choice, to ask a better one)
 //   node <clone>/hub/propose.mjs show
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,14 +21,16 @@ import { findProject, readHubFile, callHub, planSummary, rulingLines, declinedLi
 /** @typedef {import('./types.js').Status} Status */
 /** @typedef {import('./types.js').Ruling} Ruling */
 /** @typedef {import('./types.js').DeclinedQuestion} DeclinedQuestion */
+/** @typedef {import('./types.js').ChoiceOption} ChoiceOption */
 
 const clone = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const env = process.env;
 const USAGE = `Usage:
   node ${clone}/hub/propose.mjs ask --question <text> --recommendation <text> [--changes <json> | --changes-file <file>] [--by <name>]
+  node ${clone}/hub/propose.mjs choose --question <text> [--options <json> | --options-file <file>] [--by <name>]   (2 to 4 options, each { "name", "tradeoff", "changes" })
   node ${clone}/hub/propose.mjs status <step id> "<status>" [--note <text>]   (waiting on you needs --note: what the owner is to do)
-  node ${clone}/hub/propose.mjs wait <question id>
-  node ${clone}/hub/propose.mjs withdraw <question id>   (take back your own open question, to ask a better one)
+  node ${clone}/hub/propose.mjs wait <question or choice id>
+  node ${clone}/hub/propose.mjs withdraw <question or choice id>   (take back your own open question or choice, to ask a better one)
   node ${clone}/hub/propose.mjs show`;
 
 /**
@@ -45,7 +48,7 @@ const flags = {};
 const rest = [];
 // the flags each command takes: any other is refused, so a mistyped one never drops what it carried
 /** @type {Record<string, string[]>} */
-const FLAGS = { ask: ['question', 'recommendation', 'changes', 'changes-file', 'by'], status: ['note'], wait: [], withdraw: [], show: [] };
+const FLAGS = { ask: ['question', 'recommendation', 'changes', 'changes-file', 'by'], choose: ['question', 'options', 'options-file', 'by'], status: ['note'], wait: [], withdraw: [], show: [] };
 for (let i = 0; i < args.length; i++) {
   if (args[i].startsWith('--')) {
     const k = args[i].slice(2);
@@ -107,7 +110,7 @@ async function wait(id) {
     const s = readHubFile(env);
     const r = s ? await callHub(s, 'GET', `${base}/ruling?question=${encodeURIComponent(id)}`, undefined, { timeout: 10000 }) : null;
     const data = /** @type {{ state?: string, ruling?: Ruling, declined?: DeclinedQuestion, withdrawn?: DeclinedQuestion } | null} */ (r && r.ok ? r.data : null);
-    if (data && data.state === 'approved' && data.ruling) { console.log(rulingLines(data.ruling).join('\n')); await heard(s, id); return; }
+    if (data && (data.state === 'approved' || data.state === 'picked' || data.state === 'none') && data.ruling) { console.log(rulingLines(data.ruling).join('\n')); await heard(s, id); return; }
     if (data && data.state === 'declined' && data.declined) { console.log(declinedLine(data.declined)); await heard(s, id); return; }
     if (data && data.state === 'withdrawn' && data.withdrawn) { console.log(`Withdrawn ${id} at ${momentWords(data.withdrawn.at)}: ${data.withdrawn.question}. Nothing in the plan changed.`); return; }
     if (data && data.state === 'gone') {
@@ -136,11 +139,11 @@ async function heard(s, id) {
   if (s) await callHub(s, 'POST', `${base}/pair/waited`, { question: id }, { timeout: 5000 });
 }
 
-if (command !== 'ask' && command !== 'status' && command !== 'wait' && command !== 'withdraw' && command !== 'show') fail(USAGE);
+if (command !== 'ask' && command !== 'choose' && command !== 'status' && command !== 'wait' && command !== 'withdraw' && command !== 'show') fail(USAGE);
 // a word outside the flags (a changes file named without --changes-file, say) would be dropped without a word
 if (command !== 'status' && command !== 'wait' && command !== 'withdraw' && rest.length) fail(`${command} takes no words outside its flags: ${rest.join(' ')}\n${USAGE}`);
-if (command === 'wait' && rest.length !== 1) fail(`wait needs one question id.\n${USAGE}`);
-if (command === 'withdraw' && rest.length !== 1) fail(`withdraw needs one question id.\n${USAGE}`);
+if (command === 'wait' && rest.length !== 1) fail(`wait needs one question or choice id.\n${USAGE}`);
+if (command === 'withdraw' && rest.length !== 1) fail(`withdraw needs one question or choice id.\n${USAGE}`);
 
 const name = findProject(process.cwd(), env);
 if (!name) fail(`No project found: ${process.cwd()} is not inside any project the hub knows. Run this from inside a project's folder.`);
@@ -168,6 +171,23 @@ if (command === 'ask') {
   // each path in single quotes, as a shell reads it, like the briefing's
   const self = `'${path.join(clone, 'hub', 'propose.mjs').replace(/'/g, `'\\''`)}'`;
   console.log(`Proposed as ${id}. It now waits for approval on the hub page. To hear the ruling as soon as the owner makes it, run this in the background: node ${self} wait ${id}`);
+} else if (command === 'choose') {
+  if (!flags.question) fail(`choose needs --question.\n${USAGE}`);
+  if ((flags.options === undefined) === (flags['options-file'] === undefined)) fail('Give --options or --options-file (one of them).');
+  const file = flags['options-file'];
+  const raw = file !== undefined ? (() => { try { return fs.readFileSync(file, 'utf8'); } catch { return fail(`Cannot read ${file}.`); } })() : flags.options;
+  /** @type {unknown} */
+  let options = null;
+  try { options = JSON.parse(raw); } catch { fail('The options are not valid JSON.'); }
+  if (!Array.isArray(options)) fail('The options must be a JSON list of { "name", "tradeoff", "changes" }.');
+  /** @type {import('./types.js').ChoiceBody} */
+  const body = { question: flags.question, options: /** @type {ChoiceOption[]} */ (options) };
+  if (flags.by) body.by = flags.by;
+  const r = await call(hub, 'POST', `${base}/choices`, body);
+  if (!r.ok) fail(words(r.data, r.status));
+  const id = /** @type {{ id: string }} */ (r.data).id;
+  const self = `'${path.join(clone, 'hub', 'propose.mjs').replace(/'/g, `'\\''`)}'`;
+  console.log(`Proposed as ${id}. It now waits for the owner's pick on the hub page. To hear the pick as soon as the owner makes it, run this in the background: node ${self} wait ${id}`);
 } else if (command === 'status') {
   if (rest.length !== 2) fail(`status needs a step id and a status.\n${USAGE}`);
   // the status is as typed: the hub checks it is one of the five

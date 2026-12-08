@@ -294,6 +294,18 @@ export interface DecisionApproval extends Question {
   conflicts: Conflict[];
   problems: string[];
 }
+/** A choice's option as the page shows it: drawn on the plan as an approval's changes are. */
+export interface OptionCard extends ChoiceOption {
+  draft: Plan;
+  diff: Diff;
+  conflicts: Conflict[];
+  problems: string[];
+}
+/** An open choice as the page shows it: each option drawn, and the open questions and choices that change the same goals or steps. */
+export interface ChoiceCard extends Omit<Choice, 'options'> {
+  options: OptionCard[];
+  overlaps: { question: string; ids: ItemId[] }[];
+}
 /** An open pull request into another one's branch, riding inside its stack's merge approval. */
 export interface StackedPr {
   number: number;
@@ -356,6 +368,8 @@ export interface Payload {
   plan: Plan;
   progress: Record<ItemId, Progress>;
   approvals: Approval[];
+  /** The open choices (2026-12-08). */
+  choices: ChoiceCard[];
   blockers: Blocker[];
   outside: Outside | null;
   problems: string[];
