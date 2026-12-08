@@ -141,7 +141,7 @@ function readSession(name, env) {
   /** @type {unknown} */
   let raw = null;
   try { raw = readJson(files(name, env).session); } catch { raw = null; }
-  if (!isObj(raw)) return { paired: null, picked: false, recent: [], declined: [], waited: [] };
+  if (!isObj(raw)) return { paired: null, picked: false, recent: [], declined: [], waited: [], withdrawn: [] };
   const recent = Array.isArray(raw.recent) ? raw.recent.map(seenOf).filter((s) => s !== null) : [];
   /** @type {DeclinedQuestion[]} */
   const declined = [];
@@ -155,7 +155,12 @@ function readSession(name, env) {
   for (const w of Array.isArray(raw.waited) ? raw.waited : []) {
     if (isObj(w) && typeof w.id === 'string' && typeof w.at === 'string' && now - Date.parse(w.at) < WAITED_DAYS * DAY) waited.push({ id: w.id, at: w.at });
   }
-  return { paired: seenOf(raw.paired), picked: raw.picked === true, recent: /** @type {SessionSeen[]} */ (recent), declined, waited };
+  /** @type {DeclinedQuestion[]} */
+  const withdrawn = [];
+  for (const d of Array.isArray(raw.withdrawn) ? raw.withdrawn : []) {
+    if (isObj(d) && typeof d.id === 'string' && typeof d.at === 'string' && now - Date.parse(d.at) < DAY) withdrawn.push({ id: d.id, question: String(d.question ?? ''), at: d.at });
+  }
+  return { paired: seenOf(raw.paired), picked: raw.picked === true, recent: /** @type {SessionSeen[]} */ (recent), declined, waited, withdrawn };
 }
 
 /**
@@ -552,6 +557,32 @@ const heardSince = (seen) => seen.heard || seen.started;
 export function declinedAfter(name, since, env = process.env) {
   return readSession(name, env).declined.filter((d) => d.at > since);
 }
+
+/**
+ * A session withdrew a question: kept a day (at most MAX_DECLINED), so wait says Withdrawn, not Declined. Never told.
+ * @param {string} name
+ * @param {{ id: string, question: string, now?: Date }} body
+ * @param {Env} [env]
+ * @returns {Promise<WriteResult>}
+ */
+export function noteWithdrawn(name, { id, question, now: given }, env = process.env) {
+  return queued(name, () => {
+    const now = given || new Date();
+    const s = readSession(name, env);
+    s.withdrawn = [{ id, question: String(question).slice(0, 500), at: now.toISOString() }, ...(s.withdrawn || []).filter((d) => d.id !== id)].slice(0, MAX_DECLINED);
+    writeJsonAtomic(files(name, env).session, s);
+    return /** @type {WriteResult} */ ({ ok: true });
+  });
+}
+
+/**
+ * A question a session withdrew in the last day, or null.
+ * @param {string} name
+ * @param {string} id
+ * @param {Env} [env]
+ * @returns {DeclinedQuestion | null}
+ */
+export const withdrawnOf = (name, id, env = process.env) => (readSession(name, env).withdrawn || []).find((d) => d.id === id) || null;
 
 /**
  * A question the page declined in the last day, or null.

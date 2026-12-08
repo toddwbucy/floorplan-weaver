@@ -35,6 +35,7 @@
     .hub-appr.hub-sel { outline: 2px solid var(--ring); outline-offset: 2px; }
     .hub-appr h3 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.35; }
     .hub-appr .hub-what { margin: 0; font-size: 16px; color: var(--text-2); line-height: 1.5; }
+    .hub-appr .hub-overlap { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--raise-2); box-shadow: inset 3px 0 0 var(--ring); color: var(--text); font-size: 16px; line-height: 1.5; }
     .hub-appr dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; font-size: 15px; align-items: start; }
     .hub-appr dt { color: var(--text-2); padding-top: 3px; }
     .hub-appr dd { margin: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -165,6 +166,14 @@
     const asked = L.dateWords(a.asked, tz);
     top.appendChild(make('span', 'hub-asked', `Asked by ${String(a.by || 'Claude Code')}${asked ? ', ' + asked : ''}`));
     card.append(top, make('h3', '', String(a.question || 'A question with no words')));
+
+    // another open question changes the same goal or step: said first, naming it, since approving one can change
+    // what the other does (the two are not alternatives the page knows of)
+    const overlaps = list(a.conflicts).filter((c) => c && c.kind === 'overlap' && c.question);
+    for (const c of overlaps) {
+      const what = list(c.ids).length === 1 ? 'the same step or goal' : 'the same steps or goals';
+      card.appendChild(make('p', 'hub-overlap', `${String(c.question)} changes ${what} (${list(c.ids).join(', ')}): approving one can change what the other does. Read them together.`));
+    }
 
     const what = [a.recommendation ? String(a.recommendation) : '', ...progressWords(payload, a)].filter(Boolean).join(' ');
     if (what) card.appendChild(make('p', 'hub-what', what));

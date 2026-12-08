@@ -20,7 +20,7 @@ import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/pa
 import { MAP_DIR, oldMapDir, oldMapLineFor } from '../skills/floorplan/scripts/lib/common.mjs';
 import { renderPage, emptyGraph } from '../skills/floorplan/scripts/lib/page.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
-import { readRecord, askQuestion, approve, decline, undoLast, setStatus } from './lib/record.mjs';
+import { readRecord, askQuestion, approve, decline, undoLast, setStatus, withdraw as withdrawQuestion } from './lib/record.mjs';
 import { today as dateIn } from './lib/plan.mjs';
 import { loadMap } from './lib/maplookup.mjs';
 import { computeProject, pullRequests, prsByStep, stripRange, rangeProblem, addDays, STRIP_MAX_DAYS } from './lib/computed.mjs';
@@ -637,6 +637,13 @@ const WRITES = {
     if (result.ok && noted && typeof b.id === 'string') { try { await pairing.noteDeclined(name, { id: b.id, question }, env); } catch (e) { console.error(`The decline of ${b.id} in ${name} could not be noted for the paired session: ${messageOf(e)}`); } }
     return result;
   } },
+  // a session takes back its own open question, to ask a better one; nothing in the plan changes
+  withdraw: { page: false, run: async (name, b) => {
+    const id = typeof b.id === 'string' ? b.id : '';
+    const r = await withdrawQuestion(name, { id }, env);
+    if (r.ok) { try { await pairing.noteWithdrawn(name, { id, question: r.question || '' }, env); } catch (e) { console.error(`The withdrawal of ${id} in ${name} could not be noted: ${messageOf(e)}`); } }
+    return r;
+  } },
   undo: { page: true, run: (name, b) => undoLast(name, { ruling: typeof b.ruling === 'string' ? b.ruling : undefined }, env) },
   // read the project's pull requests from GitHub now; the answer comes once they are read
   refresh: { page: true, run: (name) => refreshPrs(name) },
@@ -787,6 +794,8 @@ async function rulingRoute(res, name, id) {
   if (id && rec.questions.some((q) => q.id === id)) return json(res, 200, { state: 'open' });
   const declined = id ? pairing.declinedOf(name, id, env) : null;
   if (declined) return json(res, 200, { state: 'declined', declined });
+  const withdrawn = id ? pairing.withdrawnOf(name, id, env) : null;
+  if (withdrawn) return json(res, 200, { state: 'withdrawn', withdrawn });
   // unsure only when a ruling or the open question could be there unseen: the plan or the question file cannot be
   // read whole. Then it says so, never "gone", which wait would take for a decline. A bad entry beside the
   // questions is not that: it stays, and would keep wait asking all day

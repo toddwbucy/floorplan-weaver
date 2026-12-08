@@ -402,6 +402,31 @@ export function decline(name, { id } = {}, env = process.env) {
 }
 
 /**
+ * withdraw(name, { id }, env): a session takes back its own open question (to ask a better one). Like a decline it
+ * drops the question and records nothing in the plan; unlike one it needs no page key, and the session is not told.
+ * @param {string} name
+ * @param {{ id?: string }} [body]
+ * @param {Env} [env]
+ * @returns {Promise<WriteResult & { question?: string }>}
+ */
+export function withdraw(name, { id } = {}, env = process.env) {
+  return queued(name, () => {
+    const f = files(name, env);
+    const { problem } = settingsFor(f);
+    if (problem) return { ok: false, problems: [problem] };
+    const read = readQuestionFile(f);
+    const q = read.questions.find((x) => x.id === id);
+    if (!q) return { ok: false, error: `There is no open question ${typeof id === 'string' ? id : ''} to withdraw: it was approved, declined or withdrawn already.` };
+    const { plan, problems: planProblems } = loadPlan(f);
+    if (planProblems.length) return { ok: false, problems: planProblems };
+    // a question still listed beside its ruling (the hub stopped between the two writes) was approved: not withdrawn
+    if (plan.rulings.some((r) => r.questionId === q.id)) return { ok: false, error: `Question ${q.id} was approved already.` };
+    writeJsonAtomic(f.questions, read.entries.filter((x) => x !== q));
+    return { ok: true, question: String(q.question || '') };
+  });
+}
+
+/**
  * @param {string} iso
  * @param {string} timeZone
  */

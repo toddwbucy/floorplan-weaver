@@ -263,6 +263,35 @@ test('the briefing tells the session to wait for each ruling in the background',
     const r = await (await start(hub)).json();
     assert.match(r.briefing, /Right after each ask, run node '[^']+\/hub\/propose\.mjs' wait <question id> in the background/);
     assert.match(r.briefing, /A ruling you were not waiting for comes with the owner's next message\./);
+    // one open question per decision: change your own by withdrawing it, never by asking another beside it
+    assert.match(r.briefing, /propose\.mjs' withdraw <question id>/);
+    assert.match(r.briefing, /never ask a second question beside it/);
+  }, { projects: projects() });
+});
+
+test('a session withdraws its open question: it leaves Approvals, the plan does not change, and wait says Withdrawn', async () => {
+  await withHub(async (hub) => {
+    await start(hub);
+    const a = ask(hub, GOAL, 'Add the first goal?');
+    const w = waitFor(hub, a.id);
+    await pause(300);
+    const r = propose(hub, 'withdraw', a.id);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, new RegExp(`^Withdrew ${a.id}: Add the first goal\\?`, 'm'));
+    const done = await w.done;
+    assert.equal(done.status, 0, done.stderr);
+    assert.match(done.stdout, new RegExp(`^Withdrawn ${a.id} at .+: Add the first goal\\?\\. Nothing in the plan changed\\.$`, 'm'));
+    const p = await (await hub.get(API)).json();
+    assert.deepEqual(p.approvals.filter((x) => x.id === a.id), [], 'gone from Approvals');
+    assert.deepEqual(p.plan.goals, [], 'nothing in the plan changed');
+    assert.equal((await (await hub.get(`${API}/ruling?question=${a.id}`)).json()).state, 'withdrawn');
+    // the session did it itself: nothing to tell it
+    assert.deepEqual((await collect(hub, 'next')).heard, []);
+    assert.equal(await line(hub), 'Planner: paired');
+    const again = propose(hub, 'withdraw', a.id);
+    assert.notEqual(again.status, 0);
+    assert.match(again.stderr, /no open question/);
+    assert.equal((await hub.post(`${API}/withdraw`, { id: 'q-nope' })).status, 409);
   }, { projects: projects() });
 });
 

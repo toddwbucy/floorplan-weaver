@@ -147,6 +147,23 @@ test('a goal held up only by one stuck step leaves its healthy steps\' cards unm
   assert.deepEqual(plain(lib.cardMarks(data)[ordersId] || []), [], 'the healthy sibling\'s card is not marked blocked');
 });
 
+test('two open questions that change the same thing say so at the top of each card, naming the other', async () => {
+  const one = (id, other) => ({
+    ...plain(payload.approvals[0]), id, question: `Question ${id}?`, changes: [],
+    draft: plain(payload.plan), diff: { added: [], changed: [], removed: [] }, problems: [],
+    conflicts: [{ kind: 'overlap', ids: ['s1'], question: other, message: `Question ${other} also proposes changes to step s1.` }],
+  });
+  const { H } = await page({ data: { ...plain(payload), approvals: [one('q-a', 'q-b'), one('q-b', 'q-a')] } });
+  for (const [id, other] of [['q-a', 'q-b'], ['q-b', 'q-a']]) {
+    const card = all(H.slots.approvals).find((e) => e.dataset && e.dataset.approval === id);
+    const banner = all(card).find((e) => e.classList && e.classList.contains('hub-overlap'));
+    assert.ok(banner, `${id} has the overlap line`);
+    assert.match(textOf(banner), new RegExp(`${other} changes the same step`));
+    assert.match(textOf(banner), /approving one can change what the other does/);
+    assert.ok(all(card).indexOf(banner) < all(card).findIndex((e) => e.tagName === 'DL'), 'above the details');
+  }
+});
+
 test('a goal only the reviewed proposal adds draws its lines from the proposal, not the current plan', async () => {
   const draftPlan = { ...plain(payload.plan), goals: [...plain(payload.plan.goals), { id: 'g7', title: 'New goal', touches: ['GET /api/orders'] }] };
   const data = {
