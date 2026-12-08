@@ -505,17 +505,20 @@
   H.lib.body = (id) => bodies[id] || slots[id] || null;
   // a column opened from another part (a document chosen in Details): a folded one opens; on a laptop the
   // document column is the Documents view
-  // With { behind: true } the column opens without taking priority: the one opened last (the column the owner is
-  // working in, such as the document a passage was staged from) keeps its room, and this one gives way before it.
+  // With { ifRoom: true } it opens only where no other side column folds or shrinks for it, so the column the
+  // owner is working in (the document a passage was staged from, the list right-clicked) is never moved; where
+  // there is no room it stays folded and its rail's count says what arrived.
   H.lib.showColumn = (id, opts) => {
     const lay = layoutNow();
     if (lay.mode === 'laptop') { if (id === 'document' && state.view !== 'documents') setState({ ...copy(state), view: 'documents' }, true); return; }
     const c = lay.columns.find((x) => x.id === id);
     if (!c || !c.folded) return;
     const next = openColumn(state, id);
-    if (opts && opts.behind && next.opened.length > 1) {
-      const rest = next.opened.filter((x) => x !== id);
-      next.opened = [...rest.slice(0, -1), id, ...rest.slice(-1)];
+    if (opts && opts.ifRoom) {
+      const after = layoutColumns(window.innerWidth, next).columns;
+      const room = (x) => (x.folded ? 0 : x.width);
+      const squeezed = lay.columns.some((b) => b.id !== id && b.id !== 'map' && room(after.find((a) => a.id === b.id) || { folded: true, width: 0 }) < room(b));
+      if (squeezed) return;
     }
     setState(next, true);
   };

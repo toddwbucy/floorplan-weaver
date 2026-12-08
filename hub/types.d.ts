@@ -628,7 +628,7 @@ export interface HubLib {
   // ui/73-hub-approvals.js
   approvalBuilders?: { decision: (a: DecisionApproval, payload: Payload) => HTMLElement; merge: (a: MergeApproval, payload: Payload) => HTMLElement };
   // ui/71-hub-layout.js: opens a folded column (on a laptop, the Documents view for the document column)
-  showColumn?: (id: ColumnId, opts?: { behind?: boolean }) => void;
+  showColumn?: (id: ColumnId, opts?: { ifRoom?: boolean }) => void;
   // ui/76-hub-documents.js
   searchDocs?: <D extends DocMeta & { text?: string }>(docs: D[], query: string) => D[];
   /** A listed document as the session reads it in a passage chip: docs/<path>, or "hub report <file> <full path>". */

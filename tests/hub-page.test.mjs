@@ -695,22 +695,30 @@ test('staging into a folded tray opens it, so the item or the reason is seen; it
   assert.match(textOf(again.col), /unpaired square bracket/);
 });
 
-test('staging opens the tray without taking the room of the column it was staged from', async () => {
+test('staging opens a folded tray only where no other column folds or shrinks for it', async () => {
   const key = 'floorplan-hub:layout:shop';
-  for (const width of [1920, 2200, 2560]) {
-    const st = { widths: {}, folded: { tray: true }, opened: ['document'] };
-    const { win } = await tray({ paired: SEEN, recent: [SEEN], items: [], armed: [] }, {}, { width, storage: { [key]: JSON.stringify(st) } });
-    const lib = win.FloorplanHub.lib;
-    const doc = (state) => lib.layoutColumns(width, state).columns.find((c) => c.id === 'document');
-    const before = doc(st);
-    assert.equal(before.folded, false, `${width}: Document is open`);
-    assert.equal(await lib.stage({ kind: 'passage', id: 'docs/guide.md', label: 'A passage' }), true);
-    const saved = JSON.parse(win.localStorage.getItem(key));
-    assert.equal(saved.folded.tray, false, `${width}: the tray was asked to open`);
-    const after = doc(saved);
-    assert.equal(after.folded, false, `${width}: Document stays open`);
-    assert.equal(after.width, before.width, `${width}: Document keeps its width`);
-    assert.equal(saved.opened.at(-1), 'document', `${width}: Document keeps its priority`);
+  // the states a review found: Document then Details opened, nothing opened (a right-click in Approvals), a stale
+  // folded last entry, and the tray opened then folded again by hand
+  const states = [
+    { widths: {}, folded: { tray: true }, opened: ['document'] },
+    { widths: {}, folded: { tray: true }, opened: ['document', 'details'] },
+    { widths: {}, folded: { tray: true }, opened: [] },
+    { widths: {}, folded: { tray: true, document: true }, opened: ['goals', 'document'] },
+    { widths: {}, folded: { tray: true }, opened: ['document', 'tray'] },
+  ];
+  for (const width of [1920, 2200, 2560, 5120]) {
+    for (const st of states) {
+      const { win } = await tray({ paired: SEEN, recent: [SEEN], items: [], armed: [] }, {}, { width, storage: { [key]: JSON.stringify(st) } });
+      const lib = win.FloorplanHub.lib;
+      const shown = (state) => Object.fromEntries(lib.layoutColumns(width, state).columns.map((c) => [c.id, c.folded ? 0 : c.width]));
+      const before = shown(st);
+      assert.equal(await lib.stage({ kind: 'passage', id: 'docs/guide.md', label: 'A passage' }), true);
+      const raw = win.localStorage.getItem(key);
+      const after = shown(raw ? JSON.parse(raw) : st);
+      const what = `${width} ${JSON.stringify(st.opened)}`;
+      for (const id of Object.keys(before)) if (id !== 'tray' && id !== 'map') assert.ok(after[id] >= before[id], `${what}: ${id} kept its room (${before[id]} -> ${after[id]})`);
+      if (width === 5120) assert.ok(after.tray > 0, `${what}: with room, the tray opens`);
+    }
   }
 });
 
