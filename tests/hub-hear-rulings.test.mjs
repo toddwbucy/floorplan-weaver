@@ -363,3 +363,27 @@ test('declining a question that already has its ruling (left behind when the hub
     assert.match(told.heard[0], new RegExp(`^Approved ${id}`));
   }, { projects: projects() });
 });
+
+test('with the plan unreadable, a decline is refused and nothing is guessed; once it reads again the approval shows', async () => {
+  await withHub(async (hub) => {
+    await start(hub);
+    const { id } = ask(hub);
+    const dir = path.join(hub.env.FLOORPLAN_HUB_STATE, 'projects', 'shop');
+    const questions = fs.readFileSync(path.join(dir, 'questions.json'), 'utf8');
+    const writtenFile = path.join(dir, '.written.json');
+    const written = fs.existsSync(writtenFile) ? fs.readFileSync(writtenFile, 'utf8') : null;
+    await hub.post(`${API}/approve`, { id }, { page: true });
+    const good = fs.readFileSync(path.join(dir, 'plan.json'), 'utf8');
+    // the hub stopped after writing plan.json, before its own copy and the question's removal; then plan.json broke
+    fs.writeFileSync(path.join(dir, 'questions.json'), questions);
+    if (written === null) fs.rmSync(writtenFile, { force: true }); else fs.writeFileSync(writtenFile, written);
+    fs.writeFileSync(path.join(dir, 'plan.json'), '{ broken');
+    const refused = await hub.post(`${API}/decline`, { id }, { page: true });
+    assert.equal(refused.status, 409, 'refused while the plan cannot be read');
+    assert.ok((await refused.json()).problems.length);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'session.json'), 'utf8')).declined, [], 'no decline noted');
+    assert.equal((await (await hub.get(`${API}/ruling?question=${id}`)).json()).state, 'open', 'still waiting, never declined');
+    fs.writeFileSync(path.join(dir, 'plan.json'), good);
+    assert.equal((await (await hub.get(`${API}/ruling?question=${id}`)).json()).state, 'approved');
+  }, { projects: projects() });
+});

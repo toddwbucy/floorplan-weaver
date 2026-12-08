@@ -379,7 +379,8 @@ export function approve(name, { id, note } = {}, ctx, env = process.env) {
 }
 
 /**
- * decline(name, { id }, env) -> { ok }: drops the question; nothing is recorded.
+ * decline(name, { id }, env) -> { ok }: drops the question; nothing is recorded. Refused while plan.json cannot be
+ * read whole, as ask and approve are: the question may have been approved already, and that must show first.
  * @param {string} name
  * @param {Partial<import('../types.js').DeclineBody>} [body]
  * @param {Env} [env]
@@ -393,6 +394,8 @@ export function decline(name, { id } = {}, env = process.env) {
     const read = readQuestionFile(f);
     const q = read.questions.find((x) => x.id === id);
     if (!q) return { ok: false, error: `There is no open question ${typeof id === 'string' ? id : ''} to decline: it was approved or declined already.` };
+    const { problems: planProblems } = loadPlan(f);
+    if (planProblems.length) return { ok: false, problems: planProblems };
     writeJsonAtomic(f.questions, read.entries.filter((x) => x !== q));
     return { ok: true };
   });

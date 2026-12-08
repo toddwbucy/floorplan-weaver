@@ -620,17 +620,19 @@ const WRITES = {
   decline: { page: true, run: async (name, b) => {
     // the question's words first: a decline drops it and records nothing in the plan
     let question = '';
-    let ruled = false;
+    // whether it is truly declined: not when it already has its ruling (a question left beside it when the hub
+    // stopped between the two writes, so declining only clears it). A decline is refused while the plan cannot be
+    // read whole (record.mjs), and nothing is noted then either.
+    let noted = false;
     try {
       const rec = await readRecord(name, env);
       const q = rec.questions.find((x) => x.id === b.id);
       question = q ? q.question : '';
-      // a question left beside its ruling (the hub stopped between the two writes) was approved: declining only clears it
-      ruled = rec.plan.rulings.some((r) => r.questionId === b.id);
-    } catch { question = ''; }
+      noted = !rec.planBad && !rec.plan.rulings.some((r) => r.questionId === b.id);
+    } catch { noted = false; }
     const result = await decline(name, /** @type {Partial<DeclineBody>} */ ({ id: b.id }), env);
     // the paired session is told with its next message
-    if (result.ok && !ruled && typeof b.id === 'string') await pairing.noteDeclined(name, { id: b.id, question }, env);
+    if (result.ok && noted && typeof b.id === 'string') await pairing.noteDeclined(name, { id: b.id, question }, env);
     return result;
   } },
   undo: { page: true, run: (name, b) => undoLast(name, { ruling: typeof b.ruling === 'string' ? b.ruling : undefined }, env) },
@@ -756,7 +758,8 @@ async function writeRoute(req, res, name, action) {
 
 // GET .../ruling?question=<id>, for propose.mjs wait: { state: 'open' } while the question waits, { state: 'approved',
 // ruling } once the page approved it, { state: 'declined', declined } for a decline in the last day (the pairing's
-// note; the plan records nothing for a decline), { state: 'gone' } otherwise.
+// note; the plan records nothing for a decline), { state: 'gone' } otherwise. A 500 when the record cannot be read
+// whole and none of those is certain: wait asks again.
 /**
  * @param {ServerResponse} res
  * @param {string} name
