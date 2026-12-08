@@ -632,7 +632,9 @@ const WRITES = {
     } catch { noted = false; }
     const result = await decline(name, /** @type {Partial<DeclineBody>} */ ({ id: b.id }), env);
     // the paired session is told with its next message
-    if (result.ok && noted && typeof b.id === 'string') await pairing.noteDeclined(name, { id: b.id, question }, env);
+    // the decline went through whatever happens to its note: a note that cannot be written (the disk refuses) leaves
+    // the paired session to hear it from wait, which sees the question go
+    if (result.ok && noted && typeof b.id === 'string') { try { await pairing.noteDeclined(name, { id: b.id, question }, env); } catch (e) { console.error(`The decline of ${b.id} in ${name} could not be noted for the paired session: ${messageOf(e)}`); } }
     return result;
   } },
   undo: { page: true, run: (name, b) => undoLast(name, { ruling: typeof b.ruling === 'string' ? b.ruling : undefined }, env) },
