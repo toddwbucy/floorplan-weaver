@@ -11,13 +11,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findProject, readHubFile, callHub, planSummary, rulingLines } from './lib/client.mjs';
+import { findProject, readHubFile, callHub, planSummary, rulingLines, declinedLine } from './lib/client.mjs';
 /** @typedef {import('./types.js').Payload} Payload */
 /** @typedef {import('./types.js').ServerFile} ServerFile */
 /** @typedef {import('./types.js').WriteRefusal} WriteRefusal */
 /** @typedef {import('./types.js').Change} Change */
 /** @typedef {import('./types.js').Status} Status */
 /** @typedef {import('./types.js').Ruling} Ruling */
+/** @typedef {import('./types.js').DeclinedQuestion} DeclinedQuestion */
 
 const clone = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const env = process.env;
@@ -103,10 +104,11 @@ async function wait(id) {
   for (;;) {
     const s = readHubFile(env);
     const r = s ? await callHub(s, 'GET', `${base}/ruling?question=${encodeURIComponent(id)}`, undefined, { timeout: 10000 }) : null;
-    const data = /** @type {{ state?: string, ruling?: Ruling } | null} */ (r && r.ok ? r.data : null);
+    const data = /** @type {{ state?: string, ruling?: Ruling, declined?: DeclinedQuestion } | null} */ (r && r.ok ? r.data : null);
     if (data && data.state === 'approved' && data.ruling) { console.log(rulingLines(data.ruling).join('\n')); return; }
+    if (data && data.state === 'declined' && data.declined) { console.log(declinedLine(data.declined)); return; }
     if (data && data.state === 'gone') {
-      if (!seenOpen) fail(`There is no open question ${id}: it was never asked, or it was ruled on before this started. ${'node ' + JSON.stringify(path.join(clone, 'hub', 'propose.mjs'))} show has the plan and its rulings.`);
+      if (!seenOpen) fail(`There is no open question ${id}: it was never asked in this project, or it was declined more than a day ago.`);
       console.log(`Declined ${id}: ${question}. Nothing in the plan changed.`);
       return;
     }
@@ -139,7 +141,8 @@ if (command === 'wait' && rest.length !== 1) fail(`wait needs one question id.\n
 
 const name = findProject(process.cwd(), env);
 if (!name) fail(`No project found: ${process.cwd()} is not inside any project the hub knows. Run this from inside a project's folder.`);
-const hub = hubFile();
+// wait asks for the hub's address on every round, so it can start while the hub is down or restarting
+const hub = command === 'wait' ? /** @type {ServerFile} */ (/** @type {unknown} */ (null)) : hubFile();
 const base = `/hub/api/projects/${encodeURIComponent(name)}`;
 
 if (command === 'ask') {

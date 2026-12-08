@@ -634,21 +634,13 @@ const WRITES = {
   'pair/start': { page: false, run: async (name, b) => {
     const started = await pairing.sessionStarted(name, /** @type {PairStartBody} */ ({ id: b.sessionId, source: b.source, pid: b.pid, remoteId: b.remoteId }), env);
     if (!started.ok) return { ...started, status: 400 };
-    return { ok: true, briefing: briefing(await payloadFor(name), CLONE) };
+    const told = await toldSince(name, started.since, started.declined);
+    const heard = told.length ? `\n\nSince the planner last told this session, the owner ruled:\n${told.join('\n\n')}` : '';
+    return { ok: true, briefing: briefing(await payloadFor(name), CLONE) + heard };
   } },
   'pair/collect': { page: false, run: async (name, b) => {
     const c = await pairing.collect(name, { id: String(b.sessionId ?? ''), prompt: String(b.prompt ?? ''), pid: typeof b.pid === 'number' ? b.pid : null }, env);
-    // what was ruled since the paired session last heard, oldest first, a block of lines each
-    /** @type {{ at: string, lines: string }[]} */
-    const told = [];
-    const since = c.since;
-    if (since) {
-      const rec = await readRecord(name, env);
-      for (const r of rec.plan.rulings) if (r.at > since) told.push({ at: r.at, lines: rulingLines(r).join('\n') });
-      for (const d of c.declined) told.push({ at: d.at, lines: declinedLine(d) });
-      told.sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0));
-    }
-    return { ok: true, items: c.items, ticket: c.ticket, heard: told.map((x) => x.lines) };
+    return { ok: true, items: c.items, ticket: c.ticket, heard: await toldSince(name, c.since, c.declined) };
   } },
   'pair/confirm': { page: false, run: (name, b) => pairing.confirm(name, { ticket: String(b.ticket ?? ''), prompt: String(b.prompt ?? '') }, env) },
   'pair/line': { page: false, run: async (name, b) => {
@@ -657,7 +649,9 @@ const WRITES = {
     if (typeof b.remoteId === 'string') await pairing.noteRemote(name, { id, remoteId: b.remoteId }, env);
     /** @type {import('./types.js').Ruling[]} */
     let rulings = [];
-    try { rulings = (await readRecord(name, env)).plan.rulings; } catch { rulings = []; }
+    // the record is read only for the paired session, whose line names a ruling it has not heard
+    const v = pairing.readPairing(name, env);
+    if (v.paired && v.paired.id === id) { try { rulings = (await readRecord(name, env)).plan.rulings; } catch { rulings = []; } }
     return { ok: true, line: pairing.statusLine(name, { id, rulings }, env) };
   } },
   // only the page stages, arms and picks: the session can never arm what goes with its own next message
@@ -742,7 +736,8 @@ async function writeRoute(req, res, name, action) {
 }
 
 // GET .../ruling?question=<id>, for propose.mjs wait: { state: 'open' } while the question waits, { state: 'approved',
-// ruling } once the page approved it, { state: 'gone' } otherwise (a decline records nothing in the plan).
+// ruling } once the page approved it, { state: 'declined', declined } for a decline in the last day (the pairing's
+// note; the plan records nothing for a decline), { state: 'gone' } otherwise.
 /**
  * @param {ServerResponse} res
  * @param {string} name
@@ -752,9 +747,34 @@ async function writeRoute(req, res, name, action) {
 async function rulingRoute(res, name, id) {
   let rec;
   try { rec = await readRecord(name, env); } catch (e) { return json(res, 500, { error: messageOf(e) }); }
+  // a record that cannot be read whole says so, never "gone": wait would take that for a decline
+  if (rec.problems.length) return json(res, 500, { error: rec.problems.join(' ') });
   if (id && rec.questions.some((q) => q.id === id)) return json(res, 200, { state: 'open' });
   const ruling = id ? rec.plan.rulings.find((r) => r.questionId === id) : undefined;
-  return json(res, 200, ruling ? { state: 'approved', ruling } : { state: 'gone' });
+  if (ruling) return json(res, 200, { state: 'approved', ruling });
+  const declined = id ? pairing.declinedOf(name, id, env) : null;
+  return json(res, 200, declined ? { state: 'declined', declined } : { state: 'gone' });
+}
+
+/**
+ * What was ruled since a session last heard (since), with the declines since then: oldest first, a block of lines
+ * each. Nothing when since is null, or when the record cannot be read (the hook then says nothing, as ever).
+ * @param {string} name
+ * @param {string | null} since
+ * @param {import('./types.js').DeclinedQuestion[]} declined
+ * @returns {Promise<string[]>}
+ */
+async function toldSince(name, since, declined) {
+  if (!since) return [];
+  /** @type {{ at: string, lines: string }[]} */
+  const told = [];
+  try {
+    const rec = await readRecord(name, env);
+    for (const r of rec.plan.rulings) if (r.at > since) told.push({ at: r.at, lines: rulingLines(r).join('\n') });
+  } catch { /* the record cannot be read: the declines still go */ }
+  for (const d of declined) told.push({ at: d.at, lines: declinedLine(d) });
+  told.sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0));
+  return told.map((x) => x.lines);
 }
 
 // A new project from a folder the page names: { dir } -> { ok, name }.

@@ -67,7 +67,7 @@ test('wait ends when the page declines', async () => {
     assert.equal((await hub.post('/hub/api/projects/shop/decline', { id }, { page: true })).status, 200);
     const r = await w.done;
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, new RegExp(`^Declined ${id}: Add the first goal\\?\\. Nothing in the plan changed\\.$`, 'm'));
+    assert.match(r.stdout, new RegExp(`^Declined ${id} at .+: Add the first goal\\?\\. Nothing in the plan changed\\.$`, 'm'));
   }, { projects: projects() });
 });
 
@@ -191,5 +191,41 @@ test('the briefing tells the session to wait for each ruling in the background',
     const r = await (await start(hub)).json();
     assert.match(r.briefing, /Right after each ask, run node '[^']+\/hub\/propose\.mjs' wait <question id> in the background/);
     assert.match(r.briefing, /A ruling you were not waiting for comes with the owner's next message\./);
+  }, { projects: projects() });
+});
+
+test('a compaction is briefed with what was ruled since the session last heard', async () => {
+  await withHub(async (hub) => {
+    await start(hub);
+    const a = ask(hub, GOAL, 'Before the compaction?');
+    await hub.post(`${API}/approve`, { id: a.id }, { page: true });
+    const d = ask(hub, [], 'Decline this?');
+    await hub.post(`${API}/decline`, { id: d.id }, { page: true });
+    const r = await (await hub.post(`${API}/pair/start`, { sessionId: 's-1', source: 'compact', pid: process.pid })).json();
+    assert.match(r.briefing, new RegExp(`Since the planner last told this session, the owner ruled:\\nApproved ${a.id} at [^\\n]+: Before the compaction\\?\\n[\\s\\S]*Declined ${d.id} at `));
+    assert.equal(await line(hub), 'Planner: paired');
+    assert.deepEqual((await collect(hub, 'go on')).heard, [], 'told once');
+  }, { projects: projects() });
+});
+
+test('wait keeps asking while the hub is down, and a decline made before wait started is still told', async () => {
+  await withHub(async (hub) => {
+    const { id } = ask(hub);
+    const server = path.join(hub.env.FLOORPLAN_HUB_STATE, 'server.json');
+    const away = server + '.away';
+    fs.renameSync(server, away);
+    const w = waitFor(hub, id);
+    await pause(400);
+    assert.equal(w.child.exitCode, null, 'still waiting with the hub down');
+    fs.renameSync(away, server);
+    await hub.post(`${API}/approve`, { id }, { page: true });
+    const r = await w.done;
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, new RegExp(`^Approved ${id}`));
+    const d = ask(hub, [], 'Gone before wait?');
+    await hub.post(`${API}/decline`, { id: d.id }, { page: true });
+    const late = await waitFor(hub, d.id).done;
+    assert.equal(late.status, 0, late.stderr);
+    assert.match(late.stdout, new RegExp(`^Declined ${d.id} at .+: Gone before wait\\?\\. Nothing in the plan changed\\.$`, 'm'));
   }, { projects: projects() });
 });
