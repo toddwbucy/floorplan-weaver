@@ -665,6 +665,12 @@ const WRITES = {
     if (!upTo || Number.isNaN(t) || new Date(t).toISOString() !== upTo) return { ok: false, status: 400, problems: ['pair/heard needs the moment it was given (heardUpTo).'] };
     return pairing.markHeard(name, { id: String(b.sessionId ?? ''), upTo: new Date(Math.min(t, Date.now())).toISOString() }, env);
   } },
+  // propose.mjs wait printed this question's ruling or decline: the hook leaves it out of what it tells
+  'pair/waited': { page: false, run: (name, b) => {
+    const id = typeof b.question === 'string' ? b.question : '';
+    if (!/^q-[a-z0-9]{1,40}$/.test(id)) return { ok: false, status: 400, problems: ['pair/waited needs the question id wait printed.'] };
+    return pairing.noteWaited(name, { id }, env);
+  } },
   'pair/confirm': { page: false, run: (name, b) => pairing.confirm(name, { ticket: String(b.ticket ?? ''), prompt: String(b.prompt ?? '') }, env) },
   'pair/line': { page: false, run: async (name, b) => {
     const id = String(b.sessionId ?? '');
@@ -803,7 +809,10 @@ async function toldSince(name, since, budget) {
   try { rec = await readRecord(name, env); } catch { return none; }
   if (rec.planBad) return none;
   // the declines read after the record, so a decline made meanwhile is told too, never skipped
-  const t = toldLines(rec.plan.rulings, pairing.declinedAfter(name, since, env), since, budget - 80);
+  // a ruling or decline wait already printed to the session is left out; the others are told
+  const waited = pairing.waitedIds(name, env);
+  const rulings = rec.plan.rulings.filter((r) => !(r.questionId && waited.has(r.questionId)));
+  const t = toldLines(rulings, pairing.declinedAfter(name, since, env).filter((d) => !waited.has(d.id)), since, budget - 80);
   const more = t.more ? [`(${t.more} more ${t.more === 1 ? 'ruling comes' : 'rulings come'} with the owner's next message.)`] : [];
   return { lines: [...t.lines, ...more], upTo: t.upTo };
 }

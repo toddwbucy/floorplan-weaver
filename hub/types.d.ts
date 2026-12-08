@@ -416,7 +416,9 @@ export interface SessionSeen { id: string; pid: number | null; started: Moment; 
 /** A question the page declined, kept a day so the paired session is told (the plan records nothing for a decline). */
 export interface DeclinedQuestion { id: string; question: string; at: Moment }
 /** session.json: the paired session, whether the owner picked it by hand, the last day's sessions (newest first, at most 10) and the last day's declined questions (at most 20). */
-export interface SessionFile { paired: SessionSeen | null; picked: boolean; recent: SessionSeen[]; declined: DeclinedQuestion[] }
+export interface SessionFile { paired: SessionSeen | null; picked: boolean; recent: SessionSeen[]; declined: DeclinedQuestion[]; waited?: WaitedQuestion[] }
+/** A question whose ruling (or decline) propose.mjs wait printed to the session: kept a day, so the hook does not tell it again. */
+export interface WaitedQuestion { id: string; at: Moment }
 /** What can be staged for Claude Code. */
 export type StagedKind = 'goal' | 'step' | 'card' | 'pr' | 'passage' | 'file';
 /** A thing the page stages: its kind, its id (a path for a passage or a file) and its words. */

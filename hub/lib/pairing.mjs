@@ -22,6 +22,7 @@ import { projectDir, readJson, writeJsonAtomic } from './state.mjs';
 /** @template {object} [T={}] @typedef {import('../types.js').WriteResult<T>} WriteResult */
 /** @typedef {import('../types.js').StageResult} StageResult */
 /** @typedef {import('../types.js').DeclinedQuestion} DeclinedQuestion */
+/** @typedef {import('../types.js').WaitedQuestion} WaitedQuestion */
 /** @typedef {import('../types.js').Ruling} Ruling */
 
 export const MAX_REF = 400; // the longest reference that goes to Claude Code
@@ -30,6 +31,7 @@ const PASSAGE = 300; // the most of a passage a reference carries
 const MAX_ITEMS = 100;
 const MAX_RECENT = 10;
 const MAX_DECLINED = 20;
+const MAX_WAITED = 50;
 const DAY = 24 * 60 * 60 * 1000;
 const SENT_WITH = 60; // the first characters of the message that took the items
 /** @type {SessionSource[]} */
@@ -138,7 +140,7 @@ function readSession(name, env) {
   /** @type {unknown} */
   let raw = null;
   try { raw = readJson(files(name, env).session); } catch { raw = null; }
-  if (!isObj(raw)) return { paired: null, picked: false, recent: [], declined: [] };
+  if (!isObj(raw)) return { paired: null, picked: false, recent: [], declined: [], waited: [] };
   const recent = Array.isArray(raw.recent) ? raw.recent.map(seenOf).filter((s) => s !== null) : [];
   /** @type {DeclinedQuestion[]} */
   const declined = [];
@@ -147,7 +149,12 @@ function readSession(name, env) {
   for (const d of Array.isArray(raw.declined) ? raw.declined : []) {
     if (isObj(d) && typeof d.id === 'string' && typeof d.at === 'string' && now - Date.parse(d.at) < DAY) declined.push({ id: d.id, question: String(d.question ?? ''), at: d.at });
   }
-  return { paired: seenOf(raw.paired), picked: raw.picked === true, recent: /** @type {SessionSeen[]} */ (recent), declined };
+  /** @type {WaitedQuestion[]} */
+  const waited = [];
+  for (const w of Array.isArray(raw.waited) ? raw.waited : []) {
+    if (isObj(w) && typeof w.id === 'string' && typeof w.at === 'string' && now - Date.parse(w.at) < DAY) waited.push({ id: w.id, at: w.at });
+  }
+  return { paired: seenOf(raw.paired), picked: raw.picked === true, recent: /** @type {SessionSeen[]} */ (recent), declined, waited };
 }
 
 /**
@@ -515,10 +522,11 @@ export function statusLine(name, { id, rulings = [] }, env = process.env) {
   const n = readStaged(name, env).armed.length;
   const head = n ? `Planner: ${n} item${n === 1 ? '' : 's'} go${n === 1 ? 'es' : ''} with your next message` : 'Planner: paired';
   const since = heardSince(s.paired);
+  const waited = new Set((s.waited || []).map((w) => w.id));
   /** @type {{ at: string, words: string, id: string }[]} */
   const unheard = [
-    ...rulings.filter((r) => r.at > since).map((r) => ({ at: r.at, id: r.questionId || '', words: r.undoes ? 'undid an earlier ruling' : r.questionId ? `approved ${r.questionId}` : 'made a ruling' })),
-    ...s.declined.filter((d) => d.at > since).map((d) => ({ at: d.at, id: d.id, words: `declined ${d.id}` })),
+    ...rulings.filter((r) => r.at > since && !(r.questionId && waited.has(r.questionId))).map((r) => ({ at: r.at, id: r.questionId || '', words: r.undoes ? 'undid an earlier ruling' : r.questionId ? `approved ${r.questionId}` : 'made a ruling' })),
+    ...s.declined.filter((d) => d.at > since && !waited.has(d.id)).map((d) => ({ at: d.at, id: d.id, words: `declined ${d.id}` })),
   ].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   if (!unheard.length) return head;
   if (unheard.length === 1) return `${head} · the owner ${unheard[0].words}`;
@@ -574,6 +582,32 @@ export function markHeard(name, { id, upTo }, env = process.env) {
     return /** @type {WriteResult} */ ({ ok: true });
   });
 }
+
+/**
+ * propose.mjs wait printed the ruling (or decline) of this question to the session: kept a day (at most MAX_WAITED),
+ * so the hook and the status line leave it out. Only this question: any other ruling not heard is still told.
+ * @param {string} name
+ * @param {{ id: string, now?: Date }} body
+ * @param {Env} [env]
+ * @returns {Promise<WriteResult>}
+ */
+export function noteWaited(name, { id, now: given }, env = process.env) {
+  return queued(name, () => {
+    const now = given || new Date();
+    const s = readSession(name, env);
+    s.waited = [{ id, at: now.toISOString() }, ...(s.waited || []).filter((w) => w.id !== id)].slice(0, MAX_WAITED);
+    writeJsonAtomic(files(name, env).session, s);
+    return /** @type {WriteResult} */ ({ ok: true });
+  });
+}
+
+/**
+ * The question ids whose ruling wait already printed (the last day's).
+ * @param {string} name
+ * @param {Env} [env]
+ * @returns {Set<string>}
+ */
+export const waitedIds = (name, env = process.env) => new Set((readSession(name, env).waited || []).map((w) => w.id));
 
 /**
  * The page declined a question: kept a day (at most MAX_DECLINED), so the paired session is told with its next

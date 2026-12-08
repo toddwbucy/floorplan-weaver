@@ -91,7 +91,7 @@ Claude Code's status line says what is armed ("Planner: 2 items go with your nex
 
 You never have to tell the session what you decided. When a session proposes a change, it is told to run `propose.mjs wait` with the question's id in the background. That command ends the moment you approve or decline on the page, and Claude Code wakes the session with your ruling: what you decided, your own words if you wrote any, and each goal and step it added or changed. The session can then log steps and start the work.
 
-A ruling the session was not waiting for (a question another session asked, or one asked before it was restarted) goes with the next message you type there, and the status line says it is waiting ("Planner: paired · the owner approved q-…"). A session that starts, resumes, clears or compacts is told those rulings in its briefing instead; a new session hears what the session paired before it had not. Declines are kept a day for this, in the pairing's own record; the plan still records nothing for a decline.
+A ruling `wait` printed is not told again. A ruling the session was not waiting for (a question another session asked, or one asked before it was restarted) goes with the next message you type there, and the status line says it is waiting ("Planner: paired · the owner approved q-…"). A session that starts, resumes, clears or compacts is told those rulings in its briefing instead; a new session hears what the session paired before it had not. Declines are kept a day for this, in the pairing's own record; the plan still records nothing for a decline.
 
 ### Changing a plan from a terminal
 

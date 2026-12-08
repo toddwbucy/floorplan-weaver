@@ -151,6 +151,27 @@ test('the next typed message carries rulings made since the session last heard, 
   }, { projects: projects() });
 });
 
+test('a ruling or decline wait already printed is not told again; the others still are', async () => {
+  await withHub(async (hub) => {
+    await start(hub);
+    const early = ask(hub, GOAL, 'Ruled before, not waited on?');
+    await hub.post(`${API}/approve`, { id: early.id }, { page: true });
+    const a = ask(hub, [{ op: 'add', kind: 'step', id: 's8', value: { goal: 'g1', title: 'Waited' } }], 'Waited on?');
+    const d = ask(hub, [], 'Declined while waited on?');
+    const wa = waitFor(hub, a.id);
+    const wd = waitFor(hub, d.id);
+    await pause(300);
+    await hub.post(`${API}/approve`, { id: a.id }, { page: true });
+    await hub.post(`${API}/decline`, { id: d.id }, { page: true });
+    for (const w of [await wa.done, await wd.done]) assert.equal(w.status, 0, w.stderr);
+    assert.equal(await line(hub), `Planner: paired · the owner approved ${early.id}`, 'the status line names only the one not heard');
+    const told = await collect(hub, 'what now?');
+    assert.equal(told.heard.length, 1, told.heard.join('\n---\n'));
+    assert.match(told.heard[0], new RegExp(`^Approved ${early.id} at `));
+    assert.deepEqual((await collect(hub, 'and?')).heard, [], 'told once');
+  }, { projects: projects() });
+});
+
 test('one unheard ruling names its question in the status line', async () => {
   await withHub(async (hub) => {
     await start(hub);
