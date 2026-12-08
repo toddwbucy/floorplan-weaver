@@ -36,6 +36,10 @@ function entropy(s) {
 
 // Files where keys are usually fake: tests, fixtures, examples, docs.
 const TEST_FILE = /(^|\/)(tests?|__tests__|__mocks__|spec|specs|e2e|fixtures?|testdata|mocks?)\/|\.(test|spec|stories)\.[a-z]+$|(^|\/)test_[^/]*\.py$|_test\.(py|go)$|(^|\/)conftest\.py$/i;
+// A file's path inside its own repository: in a workspace of several, a path starts with the repository's folder,
+// whose name (demo, docs, examples) says nothing about whether the file is a test or an example.
+/** @param {{ path: string, repo?: string }} f */
+const pathInRepo = (f) => (f.repo && f.repo !== '.' && f.path.startsWith(f.repo + '/') ? f.path.slice(f.repo.length + 1) : f.path);
 const EXAMPLE_FILE = /(^|\/)(examples?|samples?|docs?|demo)\/|\.(example|sample|template|dist|tmpl)(\.|$)|(^|\/)[^/]*example[^/]*$/i;
 // The same "your key here" and "change this" words in Portuguese, Spanish, French and German, whole words only
 // (between separators), so a random key that happens to hold the letters "sua" or "ici" is still a key.
@@ -1308,7 +1312,8 @@ export function findIssues(src, f) {
     if (['typescript', 'javascript', 'vue', 'svelte', 'astro'].includes(f.lang)) findPublicEnv(src, f, out);
     if (['typescript', 'javascript', 'python', 'csharp'].includes(f.lang)) { findStripeWebhook(src, f, out); findCors(src, f, out); }
   }
-  if (['typescript', 'javascript', 'python'].includes(f.lang) && USES_SUPABASE.test(src)) out.push({ k: 'uses-supabase' });
+  // a test or an example that names Supabase (a tool's own sample apps, a mocked client) doesn't make the app use it
+  if (['typescript', 'javascript', 'python'].includes(f.lang) && !TEST_FILE.test(pathInRepo(f)) && !EXAMPLE_FILE.test(pathInRepo(f)) && USES_SUPABASE.test(src)) out.push({ k: 'uses-supabase' });
   // code that starts a server, for "What was checked" when no endpoints were found
   if (['typescript', 'javascript', 'python', 'go'].includes(f.lang) && !TEST_FILE.test(f.path) && !EXAMPLE_FILE.test(f.path)) {
     const sv = SERVER_CODE.exec(src);
@@ -1550,11 +1555,12 @@ export function buildHealth({ graph, scan, arch, root }) {
   }
 
   // ---------- Supabase tables anyone can read and change ----------
-  const usesSupabase = scan.files.some((f) => /(^|\/)supabase\/(migrations\/|config\.toml$|functions\/)/.test(f.path) || findings(f.path).some((x) => x.k === 'uses-supabase'));
+  // a supabase/ folder inside a test fixture or an example is not the app's own, as for the tables read below
+  const usesSupabase = scan.files.some((f) => (live(pathInRepo(f)) && /(^|\/)supabase\/(migrations\/|config\.toml$|functions\/)/.test(f.path)) || findings(f.path).some((x) => x.k === 'uses-supabase'));
   let supabaseTables = 0; // for "What was checked"
   if (usesSupabase) {
     const byRepo = new Map(); // repo -> [file, …] in path order (migrations are named by timestamp)
-    for (const f of scan.files) if (f.lang === 'sql' && live(f.path) && findings(f.path).some((x) => x.k.startsWith('sql-'))) { const k = f.repo ?? ''; if (!byRepo.has(k)) byRepo.set(k, []); byRepo.get(k).push(f.path); }
+    for (const f of scan.files) if (f.lang === 'sql' && live(pathInRepo(f)) && findings(f.path).some((x) => x.k.startsWith('sql-'))) { const k = f.repo ?? ''; if (!byRepo.has(k)) byRepo.set(k, []); byRepo.get(k).push(f.path); }
     for (const [repo, sqlFiles] of byRepo) {
       const tables = new Map(); // table -> { file, line, rls, off }
       const policies = [];
