@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findProject, readHubFile, callHub } from './lib/client.mjs';
+import { findProject, readHubFile, callHub, toldNote } from './lib/client.mjs';
 import { writeJsonAtomic } from './lib/state.mjs';
 /** @typedef {import('./types.js').HookGroup} HookGroup */
 /** @typedef {import('./types.js').HookEntry} HookEntry */
@@ -294,9 +294,11 @@ async function sessionStart(input) {
   if (!w) return;
   const source = ['startup', 'resume', 'clear', 'compact'].includes(String(input.source)) ? input.source : 'startup';
   const r = await callHub(w.hub, 'POST', `${w.base}/pair/start`, { sessionId: w.id, source, pid: terminalPid(), remoteId: remoteId() }, { timeout: HUB_WAIT });
-  const data = /** @type {{ briefing?: unknown } | null} */ (r && r.ok ? r.data : null);
+  const data = /** @type {{ briefing?: unknown, heardUpTo?: unknown } | null} */ (r && r.ok ? r.data : null);
   if (!data || typeof data.briefing !== 'string') return;
   await print(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: data.briefing } }));
+  // printed first, and only then told to the hub: rulings in a briefing that never printed are told again
+  if (typeof data.heardUpTo === 'string') await callHub(w.hub, 'POST', `${w.base}/pair/heard`, { sessionId: w.id, upTo: data.heardUpTo }, { timeout: HUB_WAIT });
 }
 
 /** @param {HookInput} input */
@@ -304,15 +306,34 @@ async function prompt(input) {
   const w = where(input);
   if (!w || typeof input.prompt !== 'string') return;
   const r = await callHub(w.hub, 'POST', `${w.base}/pair/collect`, { sessionId: w.id, pid: terminalPid(), prompt: input.prompt }, { timeout: HUB_WAIT });
-  const data = /** @type {{ items?: unknown, ticket?: unknown } | null} */ (r && r.ok ? r.data : null);
-  if (!data || !Array.isArray(data.items) || !data.items.length || typeof data.ticket !== 'string') return;
-  const items = data.items.map(String);
+  const data = /** @type {{ items?: unknown, ticket?: unknown, heard?: unknown, heardUpTo?: unknown } | null} */ (r && r.ok ? r.data : null);
+  if (!data) return;
+  const items = Array.isArray(data.items) && typeof data.ticket === 'string' ? data.items.map(String) : [];
+  const heard = Array.isArray(data.heard) ? data.heard.map(String) : [];
+  if (!items.length && !heard.length) return;
+  /** @type {string[]} */
+  const context = [];
+  /** @type {string[]} */
+  const said = [];
+  if (heard.length) {
+    context.push('Since the planner last told you, the owner ruled:\n' + heard.join('\n\n'));
+    const blocks = heard.filter((h) => !h.startsWith('('));
+    if (blocks.length) said.push(toldNote(blocks));
+  }
+  if (items.length) {
+    context.push('From the planner, the owner attached:\n' + items.join('\n'));
+    said.push('Sent with this message from the planner: ' + items.map(shortName).join(', '));
+  }
   // printed first, and only then told to the hub: if Claude Code cuts the hook off in between, they go again
   await print(JSON.stringify({
-    hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'From the planner, the owner attached:\n' + items.join('\n') },
-    systemMessage: 'Sent with this message from the planner: ' + items.map(shortName).join(', '),
+    hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: context.join('\n\n') },
+    systemMessage: said.join(' '),
   }));
-  await callHub(w.hub, 'POST', `${w.base}/pair/confirm`, { ticket: data.ticket, prompt: input.prompt }, { timeout: HUB_WAIT });
+  // both at once, so one slow answer does not cut the other off
+  await Promise.all([
+    items.length ? callHub(w.hub, 'POST', `${w.base}/pair/confirm`, { ticket: data.ticket, prompt: input.prompt }, { timeout: HUB_WAIT }) : null,
+    heard.length && typeof data.heardUpTo === 'string' ? callHub(w.hub, 'POST', `${w.base}/pair/heard`, { sessionId: w.id, upTo: data.heardUpTo }, { timeout: HUB_WAIT }) : null,
+  ]);
 }
 
 /** @param {HookInput} input */

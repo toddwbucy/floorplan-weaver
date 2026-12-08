@@ -10,6 +10,8 @@ import { STATUS_WORDS, STATUSES } from './plan.mjs';
 /** @typedef {import('../types.js').ServerFile} ServerFile */
 /** @typedef {import('../types.js').Settings} Settings */
 /** @typedef {import('../types.js').HubAnswer} HubAnswer */
+/** @typedef {import('../types.js').Ruling} Ruling */
+/** @typedef {import('../types.js').Change} Change */
 
 /** @param {string} p */
 const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
@@ -123,3 +125,119 @@ export function planSummary(p) {
   for (const b of p.blockers || []) out.push(`  ${[b.step, b.reason].filter(Boolean).join(': ') || JSON.stringify(b)}`);
   return out;
 }
+
+/**
+ * A moment in words, in this machine's time: "Dec 7, 2026, 7:00 PM".
+ * @param {string} at
+ */
+const momentWords = (at) => {
+  const d = new Date(at);
+  return Number.isNaN(d.getTime()) ? String(at) : d.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+};
+
+/**
+ * One change a ruling made, in a line: Added step t9 "New step" under m5, Updated step t3: status, note, Removed goal g2.
+ * @param {Change} c
+ */
+function changeLine(c) {
+  const kind = c.kind === 'goal' ? 'goal' : 'step';
+  const v = /** @type {Record<string, unknown>} */ (c.value && typeof c.value === 'object' ? c.value : {});
+  if (c.op === 'add') {
+    const title = typeof v.title === 'string' && v.title ? ` "${v.title}"` : '';
+    const under = kind === 'step' && typeof v.goal === 'string' && v.goal ? ` under ${v.goal}` : '';
+    return `Added ${kind} ${c.id}${title}${under}`;
+  }
+  if (c.op === 'remove') return `Removed ${kind} ${c.id}`;
+  const fields = Array.isArray(c.fields) && c.fields.length ? c.fields.map(String) : Object.keys(v);
+  return `Updated ${kind} ${c.id}${fields.length ? `: ${fields.join(', ')}` : ''}`;
+}
+
+/**
+ * A question the page declined, in a line, as the paired session is told it.
+ * @param {{ id: string, question: string, at: string }} d
+ * @returns {string}
+ */
+export const declinedLine = (d) => `Declined ${d.id} at ${momentWords(d.at)}: ${d.question}. Nothing in the plan changed.`;
+
+/**
+ * A ruling in lines, as the paired session is told it: what was decided and when, the owner's own words when they
+ * are more than "Approved", then one line per change (at most maxChanges, then how many more).
+ * @param {Ruling} r
+ * @param {number} [maxChanges]
+ * @returns {string[]}
+ */
+export function rulingLines(r, maxChanges = Infinity) {
+  const when = momentWords(r.at);
+  const head = r.undoes ? `Undid ruling ${r.undoes} at ${when}: ${r.question}`
+    : r.questionId ? `Approved ${r.questionId} at ${when}: ${r.question}`
+    : `Ruled at ${when}: ${r.question}`;
+  const out = [head];
+  if (typeof r.answer === 'string' && r.answer && r.answer !== 'Approved' && !r.undoes) out.push(`The owner's words: ${r.answer}`);
+  const changes = Array.isArray(r.changes) ? r.changes : [];
+  for (const c of changes.slice(0, maxChanges)) out.push(changeLine(c));
+  if (changes.length > maxChanges) out.push(`… and ${changes.length - maxChanges} more changes`);
+  return out;
+}
+
+const TOLD_CHANGES = 10; // the most change lines a ruling carries when a session is told it
+
+/**
+ * What a session is told: the rulings and declines after since, oldest first, a block of lines each, while they fit
+ * in budget characters. upTo is the moment of the last one told (the session has heard up to there; the rest come
+ * next time), more how many did not fit.
+ * @param {Ruling[]} rulings
+ * @param {{ id: string, question: string, at: string }[]} declined
+ * @param {string | null} since
+ * @param {number} budget
+ * @returns {{ lines: string[], upTo: string | null, more: number }}
+ */
+export function toldLines(rulings, declined, since, budget) {
+  if (!since) return { lines: [], upTo: null, more: 0 };
+  const all = [
+    ...rulings.filter((r) => r.at > since).map((r) => ({ at: r.at, text: rulingLines(r, TOLD_CHANGES).join('\n') })),
+    ...declined.filter((d) => d.at > since).map((d) => ({ at: d.at, text: declinedLine(d) })),
+  ].sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0));
+  // taken a moment at a time, so the limit never falls between two of the same moment: heard moves to a moment,
+  // and one left out of it would never be told
+  /** @type {{ at: string, text: string }[][]} */
+  const moments = [];
+  for (const x of all) {
+    const last = moments.at(-1);
+    if (last && last[0].at === x.at) last.push(x); else moments.push([x]);
+  }
+  /** @type {string[]} */
+  const lines = [];
+  let used = 0;
+  let upTo = null;
+  for (const group of moments) {
+    const cost = group.reduce((n, x) => n + x.text.length + 2, 0) - (lines.length ? 0 : 2);
+    if (used + cost <= budget) { for (const x of group) lines.push(x.text); used += cost; upTo = group[0].at; continue; }
+    // the first moment always goes, each of its blocks cut to fit: one long ruling never holds up the rest
+    if (!lines.length) {
+      const each = Math.max(1, Math.floor((budget - 2 * (group.length - 1)) / group.length));
+      for (const x of group) lines.push(x.text.length > each ? x.text.slice(0, Math.max(0, each - 1)) + '…' : x.text);
+      upTo = group[0].at;
+    }
+    break;
+  }
+  return { lines, upTo, more: all.length - lines.length };
+}
+
+/**
+ * The note the owner sees in the terminal when a message carried rulings: the questions they answered, from each
+ * block's first line; a ruling's own id never shows.
+ * @param {string[]} lines
+ * @returns {string}
+ */
+export function toldNote(lines) {
+  const ids = lines.map((l) => (/^(?:Approved|Declined) (q-\S+)/.exec(l) || [])[1]).filter(Boolean);
+  const undos = lines.filter((l) => l.startsWith('Undid ruling ')).length;
+  const others = lines.length - ids.length - undos;
+  /** @type {string[]} */
+  const parts = [];
+  if (ids.length) parts.push(`ruled on ${ids.length > 1 ? `${ids.slice(0, -1).join(', ')} and ${ids.at(-1)}` : ids[0]}`);
+  if (undos) parts.push(undos === 1 ? 'undid an earlier ruling' : `undid ${undos} earlier rulings`);
+  if (others) parts.push(others === 1 ? 'made a ruling' : `made ${others} rulings`);
+  return `The planner told this session: the owner ${parts.join(', and ')}.`;
+}
+

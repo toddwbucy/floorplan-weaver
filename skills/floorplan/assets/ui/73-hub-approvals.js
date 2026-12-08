@@ -235,8 +235,9 @@
     card.appendChild(make('p', 'hub-note', `Approve records a ruling: Decided by ${L.personOf(payload)}, with the date.`));
     return card;
   }
-  // a pull request into main: shown with its review and checks; merging from the hub waits for write access
-  const NO_WRITE = 'Merging from the hub needs write access to GitHub, which stage one does not have';
+  // a pull request into main: shown with its review and checks
+  // the hub only reads GitHub (stage one has no write access), so a pull request is merged there
+  const MERGE_THERE = 'Merge it on GitHub: the hub only reads GitHub.';
   /** @type {Record<string, string>} */
   const REVIEW_MARK = { approved: 'hub-ok', 'changes requested': 'hub-fail', waiting: 'hub-hold', none: 'hub-absent' };
   /** @type {Record<string, string>} */
@@ -260,10 +261,13 @@
     card.dataset.approval = a.id;
     Object.assign(card.dataset, { hubKind: 'pr', hubId: a.id, hubLabel: String(a.title || a.id) });
     const top = make('div', 'hub-row');
-    top.append(make('span', 'hub-mk', 'pull request'), make('span', 'hub-mono', `${String(a.repo || '')} #${String(a.number)}`), make('span', 'hub-mk', 'into main'));
+    top.append(make('span', 'hub-mk', 'pull request'), make('span', 'hub-mk', 'into main'));
     const opened = L.dateWords(a.opened, L.timeZoneOf(payload));
     if (opened) top.appendChild(make('span', 'hub-asked', `Opened ${opened}`));
-    card.append(top, make('h3', '', String(a.title || `Pull request #${a.number}`)));
+    // the title says which pull request it is at a glance: the repository's own name and the number lead
+    const repo = String(a.repo || '');
+    const which = `${repo.slice(repo.lastIndexOf('/') + 1)} #${String(a.number)}`;
+    card.append(top, make('h3', '', a.title ? `${which}: ${String(a.title)}` : which));
     const steps = list(a.steps).map((id) => L.itemOf(payload && payload.plan, 'step', id)).filter(/** @returns {s is Step} */ (s) => !!s);
     if (steps.length) card.appendChild(make('p', 'hub-what', `For ${steps.length === 1 ? 'step' : 'steps'}: ${steps.map((s) => String(s.title || s.id)).join('; ')}.`));
 
@@ -274,22 +278,20 @@
     card.appendChild(dl);
 
     const acts = make('div', 'hub-acts');
-    const approve = button('Approve', 'primary', () => {});
-    approve.disabled = true;
-    approve.title = NO_WRITE;
-    const review2 = button('Review on map', 'soft', () => H.select(selected ? null : { kind: 'pr', id: a.id, label: String(a.title || a.id) }));
-    review2.setAttribute('aria-pressed', String(selected));
-    acts.append(approve, review2);
+    // Open on GitHub leads: the merge happens there
     const url = githubUrl(a.url);
     if (url) {
-      const link = make('a', 'btn', 'Open on GitHub');
+      const link = make('a', 'btn primary', 'Open on GitHub');
       link.setAttribute('href', url);
       link.setAttribute('target', '_blank');
       link.setAttribute('rel', 'noopener noreferrer');
       acts.appendChild(link);
     }
+    const review2 = button('Review on map', 'soft', () => H.select(selected ? null : { kind: 'pr', id: a.id, label: String(a.title || a.id) }));
+    review2.setAttribute('aria-pressed', String(selected));
+    acts.appendChild(review2);
     card.appendChild(acts);
-    card.appendChild(make('p', 'hub-note', NO_WRITE + '.'));
+    card.appendChild(make('p', 'hub-note', MERGE_THERE));
 
     for (const c of list(a.stacked)) {
       const child = make('div', 'hub-child');

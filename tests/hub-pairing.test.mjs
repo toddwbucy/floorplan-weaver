@@ -292,3 +292,81 @@ test('a new arming while a message takes items: what went is marked, what is arm
   assert.equal(v.items.find((i) => i.ref === a).sent, null, 'a, armed again, is not marked by the old confirm');
   assert.deepEqual(v.armed, [a]);
 });
+
+test('a paired session that fell out of the last day keeps its pairing and what it has not heard', async (t) => {
+  const env = setup(t);
+  const day = 24 * 60 * 60 * 1000;
+  const then = new Date(Date.now() - day - 3600000);
+  await P.sessionStarted('shop', { id: 'A', source: 'startup', pid: 10, now: then }, env);
+  const ruling = { id: 'r-1', at: new Date(Date.now() - 1800000).toISOString(), questionId: 'q-1', question: 'Q?', answer: 'Approved', changes: [] };
+  assert.equal(P.statusLine('shop', { id: 'A', rulings: [ruling] }, env), 'Planner: paired · the owner approved q-1');
+  // another session starts in another terminal, which drops A from the last day's list
+  await P.sessionStarted('shop', { id: 'B', source: 'clear', pid: 20 }, env);
+  await P.noteSeen('shop', { id: 'A', pid: 10, alive: () => true }, env);
+  const v = P.readPairing('shop', env);
+  assert.equal(v.paired.id, 'A');
+  assert.equal(v.paired.started, then.toISOString(), 'its start and what it heard are kept');
+  assert.ok(v.recent.some((x) => x.id === 'A'), 'it is listed again');
+  assert.equal(P.statusLine('shop', { id: 'A', rulings: [ruling] }, env), 'Planner: paired · the owner approved q-1');
+});
+
+test('a start says what was ruled since the session, or the paired one before it, last heard; heard moves only as far as told', async (t) => {
+  const env = setup(t);
+  const t0 = Date.now();
+  const at = (ms) => new Date(t0 + ms);
+  const r1 = await P.sessionStarted('shop', { id: 'A', source: 'startup', pid: 10, now: at(-60000) }, env);
+  assert.equal(r1.since, null, 'a first session has nothing to hear');
+  await P.noteDeclined('shop', { id: 'q-9', question: 'No?', now: at(-30000) }, env);
+  // compaction keeps the session: it hears from where it was
+  const r2 = await P.sessionStarted('shop', { id: 'A', source: 'compact', pid: 10, now: at(-20000) }, env);
+  assert.equal(r2.since, at(-60000).toISOString(), 'from its own start');
+  assert.deepEqual(r2.declined.map((d) => d.id), ['q-9']);
+  // until the hub says it told it, it has not heard it
+  const again = await P.sessionStarted('shop', { id: 'A', source: 'compact', pid: 10, now: at(-15000) }, env);
+  assert.deepEqual(again.declined.map((d) => d.id), ['q-9']);
+  await P.markHeard('shop', { id: 'A', upTo: at(-30000).toISOString() }, env);
+  const r3 = await P.sessionStarted('shop', { id: 'A', source: 'clear', pid: 10, now: at(-10000) }, env);
+  assert.deepEqual(r3.declined, []);
+  // a new session in a new terminal hears from where the paired one left off
+  await P.noteDeclined('shop', { id: 'q-8', question: 'Also no?', now: at(-5000) }, env);
+  const r4 = await P.sessionStarted('shop', { id: 'B', source: 'startup', pid: 20, now: at(0) }, env);
+  assert.deepEqual(r4.declined.map((d) => d.id), ['q-8']);
+  assert.equal(P.readPairing('shop', env).paired.heard, at(-30000).toISOString(), 'it carries on from the paired one');
+  // markHeard never moves heard back
+  await P.markHeard('shop', { id: 'B', upTo: at(-40000).toISOString() }, env);
+  assert.equal(P.readPairing('shop', env).paired.heard, at(-30000).toISOString());
+});
+
+test('a session found running that takes the pairing carries on from what the paired one heard', async (t) => {
+  const env = setup(t);
+  const t0 = Date.now();
+  await P.sessionStarted('shop', { id: 'A', source: 'startup', pid: 10, now: new Date(t0 - 60000) }, env);
+  await P.markHeard('shop', { id: 'A', upTo: new Date(t0 - 50000).toISOString() }, env);
+  // /clear while the hub was down: a new id in the same terminal, found by its status line
+  await P.noteSeen('shop', { id: 'A2', pid: 10, now: new Date(t0), alive: () => true }, env);
+  const v = P.readPairing('shop', env);
+  assert.equal(v.paired.id, 'A2');
+  assert.equal(v.paired.heard, new Date(t0 - 50000).toISOString());
+});
+
+test('a decline older than a day is never told or shown', async (t) => {
+  const env = setup(t);
+  const t0 = Date.now();
+  await P.sessionStarted('shop', { id: 'A', source: 'startup', pid: 10, now: new Date(t0 - 3 * 86400000) }, env);
+  await P.noteDeclined('shop', { id: 'q-old', question: 'Old?', now: new Date(t0 - 2 * 86400000) }, env);
+  assert.deepEqual(P.declinedAfter('shop', new Date(t0 - 3 * 86400000).toISOString(), env), []);
+  assert.equal(P.statusLine('shop', { id: 'A', rulings: [] }, env), 'Planner: paired');
+});
+
+test('a decline is noted at the moment it is written, not when it was asked for, so heard never passes it unseen', async (t) => {
+  const env = setup(t);
+  await P.sessionStarted('shop', { id: 'A', source: 'startup', pid: 10 }, env);
+  const pending = P.noteDeclined('shop', { id: 'q-1', question: 'No?' }, env);
+  // the queue has not reached it yet; meanwhile time passes (a ruling could be written and told in this gap)
+  const until = Date.now() + 5;
+  while (Date.now() < until) { /* wait */ }
+  const after = new Date().toISOString();
+  await pending;
+  const note = JSON.parse(fs.readFileSync(path.join(env.FLOORPLAN_HUB_STATE, 'projects', 'shop', 'session.json'), 'utf8')).declined;
+  assert.ok(note[0].at >= after, `the moment ${note[0].at} was taken before the queue reached it (${after})`);
+});

@@ -48,7 +48,7 @@ The hub reads a map only from `.floorplan_weaver/`. A project whose map is only 
 
 - **The map**, in the middle, with the project's goals as a row of cards above it.
 - **Goals**, with each goal's steps and their status: To do, In progress, In review, Waiting for approval, Done. A step that is held up shows a "Blocked" chip. Blocked is never a status you set.
-- **Approvals**: what waits for you, with Approve (and an optional note), Review on map and Decline. Each ruling records who decided it ("Decided by" the person named in `hub.json`) and when. Rulings are never edited or removed.
+- **Approvals**: what waits for you, with Approve (and an optional note), Review on map and Decline. Each ruling records who decided it ("Decided by" the person named in `hub.json`) and when. Rulings are never edited or removed. A pull request into main is a card too, its title led by the repository and number ("shop #12: …"), with its review and checks, **Open on GitHub** to merge it there (the hub only reads GitHub) and Review on map.
 - **The strip** under the map: pull requests as bars by day, and rulings and reports as dots. Buttons choose 1 week, 2 weeks (the default) or 4 weeks ending today, and Custom takes a From day and a To day. A range is 1 to 182 days and ends today at the latest. The choice is remembered for each project. When a range goes back further than the hub has read, it reads GitHub once more, read-only.
 - **Details** for what you select, **Document**, and the **tray** of what you stage for Claude Code.
 - **All projects**, at the left of the top bar, goes back to the hub's front page.
@@ -87,17 +87,24 @@ Right-click a goal, a step, an approval, a pull request, a card on the map or a 
 
 Claude Code's status line says what is armed ("Planner: 2 items go with your next message"), and after you send, a note in the terminal says what went with it. The tray marks each item sent, with the start of the message it went with; **Clear sent** removes those.
 
+### When you approve or decline
+
+You never have to tell the session what you decided. When a session proposes a change, it is told to run `propose.mjs wait` with the question's id in the background. That command ends the moment you approve or decline on the page, and Claude Code wakes the session with your ruling: what you decided, your own words if you wrote any, and each goal and step it added or changed. The session can then log steps and start the work.
+
+A ruling the session was not waiting for (a question another session asked, or one asked before it was restarted) goes with the next message you type there, and the status line says it is waiting ("Planner: paired · the owner approved q-…"). A session that starts, resumes, clears or compacts is told those rulings in its briefing instead; a new session hears what the session paired before it had not. Declines are kept a day for this, in the pairing's own record; the plan still records nothing for a decline.
+
 ### Changing a plan from a terminal
 
-Inside a project folder, a Claude Code session or you can run these, with the full path to this clone (`/path/to/clone` below). The hub must be running, because they talk to it:
+Inside a project folder, a Claude Code session or you can run these, with the full path to this clone (`/path/to/clone` below). The hub must be running, because they talk to it (`wait` keeps asking until it is):
 
 ```bash
 node /path/to/clone/hub/propose.mjs show
 node /path/to/clone/hub/propose.mjs ask --question "..." --recommendation "..." --changes-file changes.json
 node /path/to/clone/hub/propose.mjs status <step id> "in work" --note "..."
+node /path/to/clone/hub/propose.mjs wait <question id>
 ```
 
-`show` prints the goals, steps and open approvals. `ask` puts a question in the Approvals column; it changes nothing until you approve it on the page. To clear a step's or goal's block, propose an update that sets `block` to `null`, for example `[{"op":"update","kind":"step","id":"s1","value":{"block":null}}]`. A question carries at most 200 changes. `status` logs a step's status (`not started`, `in work`, `in review`, `waiting on you` or `done`). The same requests go to `/hub/api/projects/<project>/questions` and `/hub/api/projects/<project>/status` with the hub's token. Approving, declining and undoing (`approve`, `decline`, `undo`), and staging for Claude Code (`staged/*`, `pair/pick`), also need the page's own key, which the hub never writes to disk (a guard against mistakes, not a lock). The page reads `/hub/api/projects/<project>`, its `events` stream, `strip` and `documents`.
+`show` prints the goals, steps and open approvals. `ask` puts a question in the Approvals column; it changes nothing until you approve it on the page. To clear a step's or goal's block, propose an update that sets `block` to `null`, for example `[{"op":"update","kind":"step","id":"s1","value":{"block":null}}]`. A question carries at most 200 changes. `status` logs a step's status (`not started`, `in work`, `in review`, `waiting on you` or `done`). `wait` ends when you approve or decline that question and prints your ruling; it gives up after a day, saying the question is still open. It reads `/hub/api/projects/<project>/ruling` with the hub's token. The same requests go to `/hub/api/projects/<project>/questions` and `/hub/api/projects/<project>/status` with the hub's token. Approving, declining and undoing (`approve`, `decline`, `undo`), and staging for Claude Code (`staged/*`, `pair/pick`), also need the page's own key, which the hub never writes to disk (a guard against mistakes, not a lock). The page reads `/hub/api/projects/<project>`, its `events` stream, `strip` and `documents`.
 
 ## Where the record lives
 
