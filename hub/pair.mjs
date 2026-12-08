@@ -145,17 +145,24 @@ function remove() {
   if (raw === null) { console.log('Nothing to remove: there is no settings file.'); return; }
   const s = settings;
   let changed = false;
+  /** @type {Set<string>} */
+  const ownHooks = new Set();
   for (const event of Object.keys(s.hooks || {})) {
     const hooks = /** @type {Record<string, HookGroup[]>} */ (s.hooks);
     const groups = hooks[event];
     if (!Array.isArray(groups)) continue;
     /** @type {HookGroup[]} */
     const kept = [];
+    // only the exact entry install writes for this event; a hook of the owner's that names or wraps the script is his
+    const entry = ENTRIES.find(([e]) => e === event);
+    /** @param {unknown} cmd */
+    const installed = (cmd) => !!entry && cmd === `${CMD} ${entry[1]}`;
     for (const g of groups) {
       const list = Array.isArray(g.hooks) ? g.hooks : null;
-      if (!list || !list.some((h) => ours(h.command))) { kept.push(g); continue; }
+      if (list) for (const h of list) if (ours(h.command) && !installed(h.command)) ownHooks.add(event);
+      if (!list || !list.some((h) => installed(h.command))) { kept.push(g); continue; }
       changed = true;
-      const left = list.filter((h) => !ours(h.command));
+      const left = list.filter((h) => !installed(h.command));
       if (left.length) kept.push({ ...g, hooks: left });
     }
     if (kept.length) hooks[event] = kept; else delete hooks[event];
@@ -163,7 +170,8 @@ function remove() {
   if (s.hooks && !Object.keys(s.hooks).length) delete s.hooks;
   // only the status line install set; one the owner composed around the planner's line is his to change
   const composed = !!s.statusLine && s.statusLine.command !== `${CMD} statusline` && ours(s.statusLine.command);
-  const note = composed ? `\nYour own status line also runs ${CMD} statusline; it was left as it is. Take that part out of it yourself.` : '';
+  const note = (composed ? `\nYour own status line also runs ${CMD} statusline; it was left as it is. Take that part out of it yourself.` : '')
+    + (ownHooks.size ? `\nA hook of your own on ${[...ownHooks].join(' and ')} names this clone's pair.mjs; it was left as it is. Edit it yourself if it runs the planner.` : '');
   if (s.statusLine && s.statusLine.command === `${CMD} statusline`) { delete s.statusLine; changed = true; }
   if (!changed) { console.log('Nothing to remove: the hub\'s hooks and status line are not in ' + file + '.' + note); return; }
   writeJsonAtomic(file, s);

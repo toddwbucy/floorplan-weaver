@@ -241,3 +241,16 @@ test('a status line the owner composed does not make a reinstall a repair', (t) 
   assert.equal(pair(env, ['install']).status, 0);
   assert.equal(fs.readFileSync(settings + '.before-hub', 'utf8'), now);
 });
+
+test('remove takes out only the entries install wrote, not hooks that mention or wrap the script', (t) => {
+  const { settings, env } = folders(t);
+  const script = `"${fs.realpathSync(REPO)}/hub/pair.mjs"`;
+  const mention = { hooks: [{ type: 'command', command: `echo ${script}` }] };
+  const wrapped = { hooks: [{ type: 'command', command: `${CMD} hook prompt; my-other-step` }] };
+  write(settings, { hooks: { SessionStart: [mention], UserPromptSubmit: [wrapped] } });
+  pair(env, ['install']);
+  const r = pair(env, ['remove']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(readSettings(settings), { hooks: { SessionStart: [mention], UserPromptSubmit: [wrapped] } });
+  assert.match(r.stdout, /left as it is/, 'it says a hook of his still runs the planner');
+});
