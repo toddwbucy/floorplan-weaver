@@ -576,6 +576,22 @@ export function noteWithdrawn(name, { id, question, now: given }, env = process.
 }
 
 /**
+ * The note of a withdrawal that did not happen (the question was approved or declined meanwhile) goes again.
+ * @param {string} name
+ * @param {string} id
+ * @param {Env} [env]
+ * @returns {Promise<WriteResult>}
+ */
+export function forgetWithdrawn(name, id, env = process.env) {
+  return queued(name, () => {
+    const s = readSession(name, env);
+    const left = (s.withdrawn || []).filter((d) => d.id !== id);
+    if (left.length !== (s.withdrawn || []).length) { s.withdrawn = left; writeJsonAtomic(files(name, env).session, s); }
+    return /** @type {WriteResult} */ ({ ok: true });
+  });
+}
+
+/**
  * A question a session withdrew in the last day, or null.
  * @param {string} name
  * @param {string} id

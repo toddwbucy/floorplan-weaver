@@ -153,14 +153,21 @@ test('two open questions that change the same thing say so at the top of each ca
     draft: plain(payload.plan), diff: { added: [], changed: [], removed: [] }, problems: [],
     conflicts: [{ kind: 'overlap', ids: ['s1'], question: other, message: `Question ${other} also proposes changes to step s1.` }],
   });
-  const { H } = await page({ data: { ...plain(payload), approvals: [one('q-a', 'q-b'), one('q-b', 'q-a')] } });
+  const data = { ...plain(payload), approvals: [one('q-a', 'q-b'), one('q-b', 'q-a')] };
+  const s1 = data.plan.steps.find((s) => s.id === 's1');
+  const { H } = await page({ data });
   for (const [id, other] of [['q-a', 'q-b'], ['q-b', 'q-a']]) {
     const card = all(H.slots.approvals).find((e) => e.dataset && e.dataset.approval === id);
     const banner = all(card).find((e) => e.classList && e.classList.contains('hub-overlap'));
     assert.ok(banner, `${id} has the overlap line`);
-    assert.match(textOf(banner), new RegExp(`${other} changes the same step`));
+    // named as the owner sees it: the other question's words, and the step's title, never the ids alone
+    assert.match(textOf(banner), new RegExp(`"Question ${other}\\?" changes the same step`));
+    if (s1 && s1.title) assert.match(textOf(banner), new RegExp(s1.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.doesNotMatch(textOf(banner), new RegExp(`\\b${other}\\b changes`));
     assert.match(textOf(banner), /approving one can change what the other does/);
     assert.ok(all(card).indexOf(banner) < all(card).findIndex((e) => e.tagName === 'DL'), 'above the details');
+    // said once: not again under Conflicts
+    assert.doesNotMatch(textOf(card), /also proposes changes to/);
   }
 });
 

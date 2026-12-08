@@ -285,6 +285,9 @@ test('a session withdraws its open question: it leaves Approvals, the plan does 
     assert.deepEqual(p.approvals.filter((x) => x.id === a.id), [], 'gone from Approvals');
     assert.deepEqual(p.plan.goals, [], 'nothing in the plan changed');
     assert.equal((await (await hub.get(`${API}/ruling?question=${a.id}`)).json()).state, 'withdrawn');
+    // a wait started after the withdrawal says so too
+    const late = await waitFor(hub, a.id).done;
+    assert.match(late.stdout, new RegExp(`^Withdrawn ${a.id} at `, 'm'));
     // the session did it itself: nothing to tell it
     assert.deepEqual((await collect(hub, 'next')).heard, []);
     assert.equal(await line(hub), 'Planner: paired');

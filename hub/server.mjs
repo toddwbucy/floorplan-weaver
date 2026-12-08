@@ -640,8 +640,14 @@ const WRITES = {
   // a session takes back its own open question, to ask a better one; nothing in the plan changes
   withdraw: { page: false, run: async (name, b) => {
     const id = typeof b.id === 'string' ? b.id : '';
+    // the note first, while the question is still open (the ruling read checks a ruling and the open question
+    // before it, so an early note is never read): a wait that looks in between says Withdrawn, never Declined
+    /** @type {import('./types.js').Question | undefined} */
+    let q;
+    try { q = (await readRecord(name, env)).questions.find((x) => x.id === id); } catch { q = undefined; }
+    if (q) await pairing.noteWithdrawn(name, { id, question: String(q.question || '') }, env);
     const r = await withdrawQuestion(name, { id }, env);
-    if (r.ok) { try { await pairing.noteWithdrawn(name, { id, question: r.question || '' }, env); } catch (e) { console.error(`The withdrawal of ${id} in ${name} could not be noted: ${messageOf(e)}`); } }
+    if (!r.ok && q) await pairing.forgetWithdrawn(name, id, env);
     return r;
   } },
   undo: { page: true, run: (name, b) => undoLast(name, { ruling: typeof b.ruling === 'string' ? b.ruling : undefined }, env) },
@@ -777,7 +783,8 @@ async function writeRoute(req, res, name, action) {
 
 // GET .../ruling?question=<id>, for propose.mjs wait: { state: 'open' } while the question waits, { state: 'approved',
 // ruling } once the page approved it, { state: 'declined', declined } for a decline in the last day (the pairing's
-// note; the plan records nothing for a decline), { state: 'gone' } otherwise. A 500 when the record cannot be read
+// note; the plan records nothing for a decline), { state: 'withdrawn', withdrawn } for a question a session took
+// back in the last day, { state: 'gone' } otherwise. A 500 when the record cannot be read
 // whole and none of those is certain: wait asks again.
 /**
  * @param {ServerResponse} res

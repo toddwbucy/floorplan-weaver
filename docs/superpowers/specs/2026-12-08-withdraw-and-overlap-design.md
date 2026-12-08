@@ -5,7 +5,7 @@
 ## Withdraw
 
 - `propose.mjs withdraw <question id>` takes back an open question. It needs the hub's token, not the page key: approving and declining stay the page's alone.
-- Like a decline, it drops the question and records nothing in the plan. Unlike one, the session is not told (it did it), and a `wait` on that question prints "Withdrawn q-… at …: … Nothing in the plan changed." The pairing keeps the withdrawal a day, in `session.json`'s `withdrawn`, for that; the ruling read answers `{ state: 'withdrawn' }`.
+- Like a decline, it drops the question and records nothing in the plan. Unlike one, the session is not told (it did it), and a `wait` on that question prints "Withdrawn q-… at …: … Nothing in the plan changed." The pairing keeps the withdrawal a day, in `session.json`'s `withdrawn`, for that; the ruling read answers `{ state: 'withdrawn', withdrawn }`. The note is written before the question goes (and taken back if the withdrawal fails), so a `wait` that looks in between never says Declined.
 - A question that already has its ruling (left listed when the hub stopped between two writes) cannot be withdrawn: it was approved.
 - `wait` cannot know which session asked, so any session can withdraw any open question. Sessions are told to withdraw only their own.
 
@@ -15,7 +15,7 @@ The briefing tells every paired session: to change your own open question, withd
 
 ## Overlaps
 
-The hub already found two open questions that change the same goal or step, as one line among a card's Conflicts. Now each such card says it first, above its details, naming the other question and the goals or steps they share: approving one can change what the other does, so read them together. The overlap conflict carries the other question's id (`question`).
+The hub already found two open questions that change the same goal or step, as one line among a card's Conflicts. Now each such card says it first, above its details, quoting the other question's words and naming the goals or steps they share by title (the cards show no ids): approving one can change what the other does, so read them together. It is said once: the overlap leaves the card's Conflicts list. The overlap conflict carries the other question's id (`question`).
 
 ## Not in this
 

@@ -169,10 +169,23 @@
 
     // another open question changes the same goal or step: said first, naming it, since approving one can change
     // what the other does (the two are not alternatives the page knows of)
+    // named as the owner sees them: the other question's words, and the goals or steps by title (ids only when
+    // nothing else is known)
     const overlaps = list(a.conflicts).filter((c) => c && c.kind === 'overlap' && c.question);
+    const plan = (payload && payload.plan) || { goals: [], steps: [] };
     for (const c of overlaps) {
-      const what = list(c.ids).length === 1 ? 'the same step or goal' : 'the same steps or goals';
-      card.appendChild(make('p', 'hub-overlap', `${String(c.question)} changes ${what} (${list(c.ids).join(', ')}): approving one can change what the other does. Read them together.`));
+      const other = list(payload && payload.approvals).find((x) => x && x.id === c.question);
+      const words = other && 'question' in other && other.question ? `"${String(other.question)}"` : `Question ${String(c.question)}`;
+      const items = list(c.ids).map((id) => {
+        const step = L.itemOf(plan, 'step', id);
+        const goal = step ? null : L.itemOf(plan, 'goal', id);
+        const it = step || goal;
+        return { kind: step ? 'step' : goal ? 'goal' : 'item', name: it && it.title ? `"${String(it.title)}"` : String(id) };
+      });
+      const kinds = new Set(items.map((x) => x.kind));
+      const noun = kinds.size === 1 && !kinds.has('item') ? [...kinds][0] : 'goal or step';
+      const what = items.length === 1 ? `the same ${noun}` : `the same ${noun}s`;
+      card.appendChild(make('p', 'hub-overlap', `${words} changes ${what} (${items.map((x) => x.name).join(', ')}): approving one can change what the other does. Read them together.`));
     }
 
     const what = [a.recommendation ? String(a.recommendation) : '', ...progressWords(payload, a)].filter(Boolean).join(' ');
@@ -183,9 +196,11 @@
     const cw = changeWords(a.diff);
     changes.appendChild(cw ? make('span', 'hub-mk', cw) : make('span', 'hub-mk hub-absent', 'no change to the plan'));
     const conflicts = make('dd');
-    if (list(a.conflicts).length) {
+    // an overlap is said at the top of the card, not again here
+    const rest = list(a.conflicts).filter((c) => !overlaps.includes(c));
+    if (rest.length) {
       const ul = make('ul');
-      for (const c of list(a.conflicts)) ul.appendChild(make('li', '', String((c && c.message) || '')));
+      for (const c of rest) ul.appendChild(make('li', '', String((c && c.message) || '')));
       conflicts.appendChild(ul);
     } else conflicts.appendChild(make('span', 'hub-mk hub-absent', 'none'));
     dl.append(make('dt', '', 'Changes'), changes, make('dt', '', 'Conflicts'), conflicts);
