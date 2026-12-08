@@ -565,8 +565,12 @@
    * @param {number} height
    * @param {number} [want]
    */
-  const stripHeight = (height, want = state.strip ?? BANDS.wide.strip) =>
-    Math.max(STRIP_MIN, Math.min(want, height - BANDS.wide.goalRow - 2 * GAP - MAP_MIN_H));
+  const stripHeight = (height, want = state.strip ?? BANDS.wide.strip) => Math.max(STRIP_MIN, Math.min(want, stripRoom(height)));
+  /**
+   * The most the strip can take in columns of the given height, leaving the map MAP_MIN_H.
+   * @param {number} height
+   */
+  const stripRoom = (height) => height - BANDS.wide.goalRow - 2 * GAP - MAP_MIN_H;
   /**
    * A new state with the strip at this height (kept within its limits), or at its default with null.
    * @param {number | null} want
@@ -582,8 +586,11 @@
     if (!['ArrowUp', 'ArrowDown', 'Home'].includes(ev.key)) return;
     ev.preventDefault();
     ev.stopPropagation(); // the map's own keys stay out of it
-    const now = stripHeight(columnHeight());
-    setState(withStrip(ev.key === 'Home' ? null : now + (ev.key === 'ArrowUp' ? STEP : -STEP)), true);
+    const height = columnHeight();
+    const now = stripHeight(height);
+    // at the top of what this window allows, ArrowUp changes nothing: a taller height saved on a taller window stays
+    if (ev.key === 'ArrowUp' && now >= stripRoom(height)) return;
+    setState(withStrip(ev.key === 'Home' ? null : ev.key === 'ArrowUp' ? Math.min(now + STEP, stripRoom(height)) : now - STEP), true);
   });
   stripGap.addEventListener('dblclick', () => setState(withStrip(null), true));
   stripGap.addEventListener('pointerdown', (ev) => {

@@ -483,3 +483,21 @@ test('the strip spans the map, so folding a column makes the timeline longer', a
   assert.equal(stripOf(win).style.width, `${2268 + 660 - 44}px`);
   assert.equal(stripOf(win).style.left, `${calls.stage.at(-1).left}px`);
 });
+
+test('a key pressed on a short window does not save the squeezed height for a tall one', async () => {
+  const key = 'floorplan-hub:layout:shop';
+  const short = page({ height: 700, storage: { [key]: JSON.stringify({ widths: {}, folded: {}, strip: 500 }) } });
+  await tick();
+  stripGap(short.win).dispatch('keydown', { key: 'ArrowDown' });
+  const kept = JSON.parse(short.win.localStorage.getItem(key)).strip;
+  // the window only had room for a shorter strip, so the press is from what was shown; the window is not saved
+  assert.ok(kept >= 160, `saved ${kept}`);
+  const tall = page({ storage: { [key]: short.win.localStorage.getItem(key) } });
+  await tick();
+  assert.equal(stripOf(tall.win).style.height, `${kept}px`, 'a tall window shows what was saved');
+  // ArrowUp on a short window at its limit keeps a saved taller height
+  const up = page({ height: 700, storage: { [key]: JSON.stringify({ widths: {}, folded: {}, strip: 500 }) } });
+  await tick();
+  stripGap(up.win).dispatch('keydown', { key: 'ArrowUp' });
+  assert.ok(JSON.parse(up.win.localStorage.getItem(key)).strip >= 500, 'taller is never saved as shorter');
+});
