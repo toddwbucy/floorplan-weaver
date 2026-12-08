@@ -244,3 +244,17 @@ test('Supabase named only in test and example files does not make the app a Supa
     assert.equal(c.supabase.loud, undefined, 'no alert');
   } finally { cleanup(root); }
 });
+
+test('a supabase folder inside a test fixture or an example does not make the app a Supabase app', () => {
+  const root = makeProject({
+    'src/main.js': `export const hello = () => 'hi';\n`,
+    'tests/fixtures/shop/supabase/migrations/1_init.sql': 'create table orders (id int);\n',
+    'examples/with-supabase/supabase/config.toml': 'project_id = "demo"\n',
+  }, { arch: ARCH });
+  try {
+    scanAndBuild(root);
+    const c = byCheck(readGraph(root));
+    assert.equal(c.supabase.text, 'no Supabase found');
+    assert.equal(c.supabase.loud, undefined, 'no alert');
+  } finally { cleanup(root); }
+});

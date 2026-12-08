@@ -1551,7 +1551,8 @@ export function buildHealth({ graph, scan, arch, root }) {
   }
 
   // ---------- Supabase tables anyone can read and change ----------
-  const usesSupabase = scan.files.some((f) => /(^|\/)supabase\/(migrations\/|config\.toml$|functions\/)/.test(f.path) || findings(f.path).some((x) => x.k === 'uses-supabase'));
+  // a supabase/ folder inside a test fixture or an example is not the app's own, as for the tables read below
+  const usesSupabase = scan.files.some((f) => (live(f.path) && /(^|\/)supabase\/(migrations\/|config\.toml$|functions\/)/.test(f.path)) || findings(f.path).some((x) => x.k === 'uses-supabase'));
   let supabaseTables = 0; // for "What was checked"
   if (usesSupabase) {
     const byRepo = new Map(); // repo -> [file, …] in path order (migrations are named by timestamp)
