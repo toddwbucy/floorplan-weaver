@@ -10,6 +10,7 @@
   /** @typedef {import('../../../../hub/types.js').HubLib} HubLib */
   /** @typedef {import('../../../../hub/types.js').Payload} Payload */
   /** @typedef {import('../../../../hub/types.js').Step} Step */
+  /** @typedef {import('../../../../hub/types.js').Plan} Plan */
   /** @typedef {import('../../../../hub/types.js').Diff} Diff */
   /** @typedef {import('../../../../hub/types.js').DiffItem} DiffItem */
   /** @typedef {import('../../../../hub/types.js').DecisionApproval} DecisionApproval */
@@ -176,15 +177,39 @@
     for (const c of overlaps) {
       const other = list(payload && payload.approvals).find((x) => x && x.id === c.question);
       const words = other && 'question' in other && other.question ? `"${String(other.question)}"` : `Question ${String(c.question)}`;
-      // an item both questions add is not in the plan yet: its title is in their drafts
-      const plans = [plan, a.draft, other && 'draft' in other ? other.draft : null].filter(Boolean);
-      const find = (/** @type {'step' | 'goal'} */ kind, /** @type {string} */ id) => plans.map((pl) => L.itemOf(pl, kind, id)).find(Boolean) || null;
-      const items = list(c.ids).map((id) => {
-        const step = find('step', id);
-        const goal = step ? null : find('goal', id);
+      // an item both questions add is not in the plan yet: its title is in their drafts. A titled one wins over an
+      // untitled one (a plan step may have no title that a draft gives it)
+      const otherDraft = other && 'draft' in other ? other.draft : null;
+      const plans = [plan, a.draft, otherDraft].filter(Boolean);
+      /** @param {'step' | 'goal'} kind @param {string} id @param {unknown[]} [where] */
+      const find = (kind, id, where = plans) => {
+        const found = where.map((pl) => L.itemOf(/** @type {Plan} */ (pl), kind, id)).filter(Boolean);
+        return found.find((it) => it && it.title) || found[0] || null;
+      };
+      /** @param {string} id @param {unknown[]} [where] */
+      const named = (id, where) => {
+        const step = find('step', id, where);
+        const goal = step ? null : find('goal', id, where);
         const it = step || goal;
         return { kind: step ? 'step' : goal ? 'goal' : 'item', name: it && it.title ? `"${String(it.title)}"` : String(id) };
-      });
+      };
+      // one question has the id as a step, the other as a goal: not the same item, but the plan cannot hold both. A
+      // draft is a whole plan holding one kind for an id, so its kind wins; the plan's only when the draft lacks it
+      /** @param {unknown} pl @param {string} id */
+      const kindIn = (pl, id) => (!pl ? null : L.itemOf(/** @type {Plan} */ (pl), 'step', id) ? 'step' : L.itemOf(/** @type {Plan} */ (pl), 'goal', id) ? 'goal' : null);
+      /** @param {unknown} draft @param {string} id */
+      const side = (draft, id) => {
+        const kind = kindIn(draft, id) || kindIn(plan, id);
+        const it = kind ? L.itemOf(/** @type {Plan} */ (kindIn(draft, id) ? draft : plan), /** @type {'step' | 'goal'} */ (kind), id) : null;
+        return { kind: kind || 'item', name: it && it.title ? `"${String(it.title)}"` : named(id).name };
+      };
+      const clash = list(c.ids).map((id) => ({ id, here: side(a.draft, id), there: side(otherDraft, id) }))
+        .find((x) => x.here.kind !== 'item' && x.there.kind !== 'item' && x.here.kind !== x.there.kind);
+      if (clash) {
+        card.appendChild(make('p', 'hub-overlap', `${words} uses the same id (${clash.id}) for a ${clash.there.kind} (${clash.there.name}) that this question uses for a ${clash.here.kind} (${clash.here.name}): the plan cannot hold both, so approving one stops the other. Read them together.`));
+        continue;
+      }
+      const items = list(c.ids).map((id) => named(id));
       const kinds = new Set(items.map((x) => x.kind));
       const one = kinds.size === 1 && !kinds.has('item') ? [...kinds][0] : null;
       const what = items.length === 1 ? `the same ${one || 'goal or step'}` : `the same ${one ? one + 's' : 'goals or steps'}`;

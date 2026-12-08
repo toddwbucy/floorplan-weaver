@@ -186,6 +186,40 @@ test('an overlap on a step both questions add names it by the title in their dra
   assert.match(textOf(banner), /changes the same step \("Ship refunds"\)/);
 });
 
+test('an overlap names an untitled step by the title a draft gives it, and a step and a goal with one id say they clash', async () => {
+  const base = plain(payload.plan);
+  const gid = base.goals[0].id;
+  // the plan's step u1 has no title; both questions give it one
+  const plan = { ...base, steps: [...base.steps, { id: 'u1', goal: gid, touches: [], history: {} }] };
+  const titled = { ...plan, steps: plan.steps.map((s) => (s.id === 'u1' ? { ...s, title: 'Named now' } : s)) };
+  const card = (id, other, draft, ids) => ({
+    ...plain(payload.approvals[0]), id, question: `Question ${id}?`, changes: [], draft,
+    diff: { added: [], changed: [], removed: [] }, problems: [],
+    conflicts: [{ kind: 'overlap', ids, question: other, message: `Question ${other} also proposes changes to ${ids.join(', ')}.` }],
+  });
+  let r = await page({ data: { ...plain(payload), plan, approvals: [card('q-a', 'q-b', titled, ['u1']), card('q-b', 'q-a', titled, ['u1'])] } });
+  let banner = all(r.H.slots.approvals).find((e) => e.classList && e.classList.contains('hub-overlap'));
+  assert.match(textOf(banner), /the same step \("Named now"\)/);
+  // one question adds step X, the other goal X: not the same item, but the plan refuses both at once
+  const withStep = { ...plan, steps: [...plan.steps, { id: 'X', goal: gid, title: 'Step X', touches: [], history: {} }] };
+  const withGoal = { ...plan, goals: [...plan.goals, { id: 'X', title: 'Goal X', touches: [] }] };
+  r = await page({ data: { ...plain(payload), plan, approvals: [card('q-s', 'q-g', withStep, ['X']), card('q-g', 'q-s', withGoal, ['X'])] } });
+  const cardS = all(r.H.slots.approvals).find((e) => e.dataset && e.dataset.approval === 'q-s');
+  banner = all(cardS).find((e) => e.classList && e.classList.contains('hub-overlap'));
+  assert.match(textOf(banner), /"Question q-g\?" uses the same id \(X\) for a goal \("Goal X"\) that this question uses for a step \("Step X"\)/);
+  assert.match(textOf(banner), /approving one stops the other/);
+  // the plan has step X; the other question turns it into a goal: still a clash, seen from either card
+  const planX = withStep;
+  const keeps = { ...planX, steps: planX.steps.map((s) => (s.id === 'X' ? { ...s, title: 'Step X kept' } : s)) };
+  const turns = { ...planX, steps: planX.steps.filter((s) => s.id !== 'X'), goals: [...planX.goals, { id: 'X', title: 'Goal X now', touches: [] }] };
+  r = await page({ data: { ...plain(payload), plan: planX, approvals: [card('q-k', 'q-t', keeps, ['X']), card('q-t', 'q-k', turns, ['X'])] } });
+  for (const id of ['q-k', 'q-t']) {
+    const c = all(r.H.slots.approvals).find((e) => e.dataset && e.dataset.approval === id);
+    const b = all(c).find((e) => e.classList && e.classList.contains('hub-overlap'));
+    assert.match(textOf(b), /uses the same id \(X\)/, `${id} sees the clash`);
+  }
+});
+
 test('a goal only the reviewed proposal adds draws its lines from the proposal, not the current plan', async () => {
   const draftPlan = { ...plain(payload.plan), goals: [...plain(payload.plan.goals), { id: 'g7', title: 'New goal', touches: ['GET /api/orders'] }] };
   const data = {

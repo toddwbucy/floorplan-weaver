@@ -212,14 +212,27 @@ test('a session that waited, then lost the pairing and resumed, is not told the 
 test('wait that saw a question open and then finds it gone with no note says so plainly, not Declined', async () => {
   await withHub(async (hub) => {
     const a = ask(hub, GOAL, 'Taken away by hand?');
-    const w = waitFor(hub, a.id);
-    await pause(300);
-    // the question goes with no ruling, decline or withdrawal noted (a hand edit, say)
-    fs.writeFileSync(path.join(hub.stateDir, 'projects', 'shop', 'questions.json'), '[]');
-    const r = await w.done;
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, new RegExp(`^${a.id} is no longer open: it was declined or withdrawn\\. Nothing in the plan changed\\.$`, 'm'));
-    assert.doesNotMatch(r.stdout, /^Declined/m);
+    // a preload in the wait process marks the moment it first sees the question open: removed only after that,
+    // however slowly the process starts
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-wait-seen-'));
+    const marker = path.join(tmpDir, 'seen-open');
+    const preload = path.join(tmpDir, 'mark.cjs');
+    fs.writeFileSync(preload, `const fs = require('fs'); const real = globalThis.fetch;
+globalThis.fetch = async (...args) => { const r = await real(...args);
+  if (String(args[0]).includes('/ruling?')) { try { const d = await r.clone().json(); if (d && d.state === 'open') fs.writeFileSync(${JSON.stringify(marker)}, '1'); } catch {} }
+  return r; };`);
+    // quoted as NODE_OPTIONS reads it: a path with a space or a backslash stays one path
+    try {
+      const w = waitFor(hub, a.id, { NODE_OPTIONS: `--require ${JSON.stringify(preload)}` });
+      for (let i = 0; i < 200 && !fs.existsSync(marker); i++) await pause(50);
+      assert.ok(fs.existsSync(marker), 'wait saw the question open');
+      // the question goes with no ruling, decline or withdrawal noted (a hand edit, say)
+      fs.writeFileSync(path.join(hub.stateDir, 'projects', 'shop', 'questions.json'), '[]');
+      const r = await w.done;
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, new RegExp(`^${a.id} is no longer open: it was declined or withdrawn\\. Nothing in the plan changed\\.$`, 'm'));
+      assert.doesNotMatch(r.stdout, /^Declined/m);
+    } finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
   }, { projects: projects() });
 });
 

@@ -648,7 +648,13 @@ const WRITES = {
     // a record that cannot be read stops it: the question stays, to withdraw once it reads again
     try { q = (await readRecord(name, env)).questions.find((x) => x.id === id); } catch (e) { return { ok: false, problems: [`The record cannot be read, so nothing was withdrawn: ${messageOf(e)}`] }; }
     if (q) await pairing.noteWithdrawn(name, { id, question: String(q.question || '') }, env);
-    const r = await withdrawQuestion(name, { id }, env);
+    /** @type {Awaited<ReturnType<typeof withdrawQuestion>>} */
+    let r;
+    // a withdrawal that fails (refused, or a write that throws) takes its note back
+    try { r = await withdrawQuestion(name, { id }, env); } catch (e) {
+      if (q) { try { await pairing.forgetWithdrawn(name, id, env); } catch (f) { console.error(`The note of the failed withdrawal of ${id} in ${name} could not be taken back: ${messageOf(f)}`); } }
+      throw e;
+    }
     if (!r.ok && q) await pairing.forgetWithdrawn(name, id, env);
     return r;
   } },
