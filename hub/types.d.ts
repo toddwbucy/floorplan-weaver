@@ -555,6 +555,8 @@ export interface LayoutState {
   folded: Record<string, boolean>;
   opened: string[];
   view?: 'map' | 'documents' | 'work';
+  /** The timeline strip's height on a wide screen, when the owner changed it. */
+  strip?: number;
 }
 export interface Box { left: number; top: number; width: number; height: number }
 export interface LayoutEvent extends Layout { stage: Box }
