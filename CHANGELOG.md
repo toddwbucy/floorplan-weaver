@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The timeline strip resizes:** on a wide screen, drag the top edge of the strip under the map (or use the arrow keys on it) to make it taller or shorter; Home or a double-click puts it back. The height is remembered for each project, the map keeps at least 240px wherever the window allows, and the strip now spans the map's whole width, so folding a column beside the map makes the timeline longer.
 - **The tray is a narrow side column that folds:** the tray of what you stage for Claude Code took over the retired chat's column and kept its size, 892px wide and never folding. It is now a side column like the others, at the far right after Details and Document: it opens at 480px, folds to a rail, resizes by its edge and gives way when the map needs room (after Document and Details). On a laptop it takes at most 480px, and the wide layout starts at a 1848px window (it was 2696px). A width saved for the old chat column is not used.
 - **Pull request cards say which pull request they are:** in Approvals, a card's title leads with the repository and number ("shop #12: …"), and **Open on GitHub** leads in place of the Approve button that was always greyed out.
 - **A paired session hears your ruling at once:** a Claude Code session hears your ruling the moment you approve or decline its question on the page. It waits for it in the background (`propose.mjs wait`), and a ruling it was not waiting for goes with your next message, with the status line saying one is waiting.

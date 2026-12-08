@@ -257,7 +257,7 @@ test('the page has one pane per column, the slots later parts fill, and the map 
   assert.ok(box.top > 64 + 16 && box.height > 600 && box.top + box.height < 1440 - 16, JSON.stringify(box));
   // five gaps that resize, each a focusable separator named for its column
   const seps = nodes.filter((n) => n.getAttribute?.('role') === 'separator');
-  assert.deepEqual(plain(seps.map((n) => n.getAttribute('aria-label'))), ['Resize Goals', 'Resize Approvals', 'Resize Details', 'Resize Document', 'Resize Claude Code']);
+  assert.deepEqual(plain(seps.map((n) => n.getAttribute('aria-label'))), ['Resize Goals', 'Resize Approvals', 'Resize Details', 'Resize Document', 'Resize Claude Code', 'Resize the timeline']);
   for (const s of seps) assert.equal(s.getAttribute('tabindex'), '0');
   assert.ok(seps.every((s) => s.children.some((k) => k.textContent === s.getAttribute('aria-label'))), 'each gap carries its "Resize" mark');
 });
@@ -414,4 +414,90 @@ test('a wide window too short for the wide layout uses the laptop layout, so the
   const tall = page({ width: 3000, height: 1000 });
   await tick();
   assert.ok(tall.win.document.body.classList.contains('hub-wide'));
+});
+
+// ---------- the timeline strip resizes (t29) ----------
+// the stub window is 5120 x 1440: the columns start 64 + 16 down and end 16 above the bottom, so 1344 tall
+const COLUMN_H = 1440 - (64 + 16) - 16;
+const stageH = (strip) => COLUMN_H - 116 - strip - 2 * 16;
+const stripOf = (win) => all(win.document.body).find((n) => n.classList?.contains('hub-strip'));
+const stripGap = (win) => all(win.document.body).find((n) => n.getAttribute?.('aria-label') === 'Resize the timeline');
+
+test('the timeline strip grows taller and shorter by its top edge, with the keyboard, and Home puts it back', async () => {
+  const { win, calls } = page();
+  await tick();
+  const sep = stripGap(win);
+  assert.ok(sep, 'a separator above the strip');
+  assert.equal(sep.getAttribute('role'), 'separator');
+  assert.equal(sep.getAttribute('aria-orientation'), 'horizontal');
+  assert.equal(calls.stage.at(-1).height, stageH(296));
+  sep.dispatch('keydown', { key: 'ArrowUp' });
+  assert.equal(calls.stage.at(-1).height, stageH(312), 'ArrowUp: the strip 16px taller, the map 16px shorter');
+  assert.equal(stripOf(win).style.height, '312px');
+  assert.equal(JSON.parse(win.localStorage.getItem('floorplan-hub:layout:shop')).strip, 312, 'remembered');
+  sep.dispatch('keydown', { key: 'ArrowDown' });
+  sep.dispatch('keydown', { key: 'ArrowDown' });
+  assert.equal(stripOf(win).style.height, '280px');
+  sep.dispatch('keydown', { key: 'Home' });
+  assert.equal(stripOf(win).style.height, '296px');
+  assert.equal(JSON.parse(win.localStorage.getItem('floorplan-hub:layout:shop')).strip, undefined);
+});
+
+test('the strip stays between its 160px and a map at least 240px tall, and a saved height is read back', async () => {
+  const { win, calls } = page();
+  await tick();
+  const sep = stripGap(win);
+  for (let i = 0; i < 100; i++) sep.dispatch('keydown', { key: 'ArrowUp' });
+  assert.equal(calls.stage.at(-1).height, 240, 'the map keeps 240px');
+  for (let i = 0; i < 100; i++) sep.dispatch('keydown', { key: 'ArrowDown' });
+  assert.equal(stripOf(win).style.height, '160px');
+  const key = 'floorplan-hub:layout:shop';
+  const saved = page({ storage: { [key]: JSON.stringify({ widths: {}, folded: {}, strip: 500 }) } });
+  await tick();
+  assert.equal(saved.calls.stage.at(-1).height, stageH(500));
+  for (const bad of ['tall', -5, 99999]) {
+    const p = page({ storage: { [key]: JSON.stringify({ widths: {}, folded: {}, strip: bad }) } });
+    await tick();
+    assert.equal(p.calls.stage.at(-1).height, stageH(296), String(bad));
+  }
+});
+
+test('dragging the top edge of the strip resizes it', async () => {
+  const { win } = page();
+  await tick();
+  const sep = stripGap(win);
+  sep.dispatch('pointerdown', { button: 0, clientY: 1000, pointerId: 1 });
+  sep.dispatch('pointermove', { clientY: 900 });
+  sep.dispatch('pointerup', {});
+  await tick();
+  assert.equal(stripOf(win).style.height, '396px', 'dragged 100px up');
+  assert.equal(JSON.parse(win.localStorage.getItem('floorplan-hub:layout:shop')).strip, 396);
+});
+
+test('the strip spans the map, so folding a column makes the timeline longer', async () => {
+  const { win, calls } = page();
+  await tick();
+  assert.equal(stripOf(win).style.width, '2268px');
+  all(win.document.body).find((n) => n.getAttribute?.('aria-label') === 'Fold Goals').dispatch('click');
+  assert.equal(calls.stage.at(-1).width, 2268 + 660 - 44);
+  assert.equal(stripOf(win).style.width, `${2268 + 660 - 44}px`);
+  assert.equal(stripOf(win).style.left, `${calls.stage.at(-1).left}px`);
+});
+
+test('a key pressed on a short window does not save the squeezed height for a tall one', async () => {
+  const key = 'floorplan-hub:layout:shop';
+  const short = page({ height: 700, storage: { [key]: JSON.stringify({ widths: {}, folded: {}, strip: 500 }) } });
+  await tick();
+  stripGap(short.win).dispatch('keydown', { key: 'ArrowDown' });
+  const kept = JSON.parse(short.win.localStorage.getItem(key)).strip;
+  // the window only had room for a shorter strip, so the press is from what was shown; the window is not saved
+  assert.ok(kept >= 160, `saved ${kept}`);
+  const tall = page({ storage: { [key]: short.win.localStorage.getItem(key) } });
+  await tick();
+  assert.equal(stripOf(tall.win).style.height, `${kept}px`, 'a tall window shows what was saved');
+  // ArrowUp on a short window at its limit keeps a saved taller height
+  const up = page({ height: 700, storage: { [key]: JSON.stringify({ widths: {}, folded: {}, strip: 500 }) } });
+  await tick();
+  stripGap(up.win).dispatch('keydown', { key: 'ArrowUp' });
+  assert.ok(JSON.parse(up.win.localStorage.getItem(key)).strip >= 500, 'taller is never saved as shorter');
 });
