@@ -63,7 +63,7 @@ The hub starts no Claude Code of its own. You run Claude Code yourself, in a ter
 
 ### Installing the hooks
 
-If the old Floorplan plugin is installed in Claude Code, uninstall it first (`claude plugin uninstall floorplan@floorplan`). It draws maps into its own old folder, where the hub does not look. Then, from anywhere:
+If upstream Floorplan's plugin is installed in Claude Code, uninstall it first (`claude plugin uninstall floorplan@floorplan`). It draws maps into its own old folder, where the hub does not look. This fork's own plugin, installed from your clone, can stay. Then, from anywhere:
 
 ```bash
 node /path/to/clone/hub/pair.mjs install
@@ -71,7 +71,7 @@ node /path/to/clone/hub/pair.mjs status
 node /path/to/clone/hub/pair.mjs remove
 ```
 
-`install` adds two hooks and a status line to Claude Code's own settings (`~/.claude/settings.json`, or `settings.json` in `CLAUDE_CONFIG_DIR` when that is set) and keeps a copy of the file as it was, beside it, ending in `.before-hub`. An install that only repairs the hub's own entries keeps the copy it already made; an install after `remove` makes a fresh one. It keeps everything else in the file (though it writes the file back with its own spacing), refuses a file it cannot read or whose hooks are not in the shape Claude Code reads, and adds nothing twice. If you already have a status line, it leaves yours alone and says how to add the planner's line to it. `status` says what is installed, and warns you if a Floorplan plugin is still switched on. `remove` takes out exactly the entries that run this clone's `hub/pair.mjs`; a status line of your own that also runs the planner's line is left for you to change. Restart Claude Code sessions that were open, so they pick up the change.
+`install` adds two hooks and a status line to Claude Code's own settings (`~/.claude/settings.json`, or `settings.json` in `CLAUDE_CONFIG_DIR` when that is set) and keeps a copy of the file as it was, beside it, ending in `.before-hub`. An install that only repairs the hub's own entries keeps the copy it already made; an install after `remove` makes a fresh one. It keeps everything else in the file (though it writes the file back with its own spacing), refuses a file it cannot read or whose hooks are not in the shape Claude Code reads, and adds nothing twice. If you already have a status line, it leaves yours alone and says how to add the planner's line to it. `status` says what is installed, and warns you if a Floorplan plugin is switched on (upstream Floorplan should go; this fork's own plugin, installed from your clone, can stay). `remove` takes out exactly the entries that run this clone's `hub/pair.mjs`; a status line of your own that also runs the planner's line is left for you to change. Restart Claude Code sessions that were open, so they pick up the change.
 
 The hooks never get in Claude Code's way. Outside a hub project, while the hub is not running, or when the hub is slow, they say nothing and Claude Code goes on as usual.
 

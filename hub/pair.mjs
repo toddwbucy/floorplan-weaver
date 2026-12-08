@@ -84,7 +84,7 @@ const hasHook = (s, event, words) => (s.hooks?.[event] || []).some((g) => (g.hoo
  */
 function pluginWarning(s) {
   const on = Object.entries(s.enabledPlugins || {}).filter(([k, v]) => /^floorplan@/.test(k) && v === true).map(([k]) => k);
-  return on.length ? `A Floorplan plugin is switched on in Claude Code. Uninstall it (claude plugin uninstall ${on[0]}), or it may draw maps where the hub does not look.` : null;
+  return on.length ? `A Floorplan plugin is switched on in Claude Code. If it is upstream Floorplan, which draws maps in its old folder, uninstall it (claude plugin uninstall ${on[0]}), or it may draw maps where the hub does not look; this fork's own plugin, installed from your clone, can stay.` : null;
 }
 
 /**

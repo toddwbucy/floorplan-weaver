@@ -129,8 +129,11 @@ test('hooks print nothing and exit 0 with the hub down, outside a project, and o
 test('the plugin warning shows', (t) => {
   const { settings, env } = folders(t);
   write(settings, { enabledPlugins: { 'floorplan@floorplan': true } });
-  assert.match(pair(env, ['install']).stdout, /Uninstall it/);
-  assert.match(pair(env, ['status']).stdout, /Uninstall it/);
+  for (const command of ['install', 'status']) {
+    const out = pair(env, [command]).stdout;
+    assert.match(out, /If it is upstream Floorplan, which draws maps in its old folder, uninstall it \(claude plugin uninstall floorplan@floorplan\)/);
+    assert.match(out, /this fork's own plugin, installed from your clone, can stay/);
+  }
 });
 
 test('status says what is installed', (t) => {
