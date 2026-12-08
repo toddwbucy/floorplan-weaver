@@ -254,3 +254,34 @@ test('remove takes out only the entries install wrote, not hooks that mention or
   assert.deepEqual(readSettings(settings), { hooks: { SessionStart: [mention], UserPromptSubmit: [wrapped] } });
   assert.match(r.stdout, /left as it is/, 'it says a hook of his still runs the planner');
 });
+
+test("an owner's group with a matcher that runs the planner is his: install adds its own, remove leaves his", (t) => {
+  const { settings, env } = folders(t);
+  const his = { matcher: 'startup', hooks: [{ type: 'command', command: `${CMD} hook session-start` }] };
+  write(settings, { hooks: { SessionStart: [his] } });
+  const first = pair(env, ['install']);
+  assert.match(first.stdout, /SessionStart hook: installed\./, 'his matcher can leave out /clear, so the hub needs its own group');
+  let s = readSettings(settings);
+  assert.equal(s.hooks.SessionStart.length, 2);
+  assert.deepEqual(s.hooks.SessionStart[0], his);
+  assert.equal(s.hooks.SessionStart[1].matcher, undefined);
+  assert.match(pair(env, ['status']).stdout, /SessionStart hook: installed/);
+  const r = pair(env, ['remove']);
+  assert.equal(r.status, 0, r.stderr);
+  s = readSettings(settings);
+  assert.deepEqual(s.hooks, { SessionStart: [his] });
+  assert.match(r.stdout, /A hook of your own on SessionStart/);
+});
+
+test('a status line that only names the script is the owner\'s, not the planner\'s', (t) => {
+  const { settings, env } = folders(t);
+  const line = { type: 'command', command: `echo "${fs.realpathSync(REPO)}/hub/pair.mjs"` };
+  write(settings, { statusLine: line });
+  const first = pair(env, ['install']);
+  assert.match(first.stdout, /Status line: you have your own/);
+  assert.doesNotMatch(first.stdout, /Status line: already installed/);
+  assert.match(pair(env, ['status']).stdout, /Status line: your own/);
+  const r = pair(env, ['remove']);
+  assert.doesNotMatch(r.stdout, /also runs/);
+  assert.deepEqual(readSettings(settings).statusLine, line);
+});
