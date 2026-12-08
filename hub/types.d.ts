@@ -8,9 +8,7 @@
 // When the hub moves into Weaver-Web (stage two), Weaver-Web's Rust structs lead and generate these definitions
 // (ts-rs or specta), and this file is replaced. So the shapes are ones serde maps cleanly:
 //   - every union of objects is tagged by a `kind` string (serde: #[serde(tag = "kind")]), except these:
-//       - the lines of Claude Code's own stream-json (StreamLine, HubLine), tagged by `type`, and inside them
-//         ControlResponse.response, tagged by `subtype`, and PermissionResult, tagged by `behavior`, all as
-//         Claude Code's format has them;
+//       - Claude Code's own settings and hook input (ClaudeSettings, HookInput), as Claude Code's format has them;
 //       - WriteResult, tagged by `ok` (true, or false with the problems);
 //       - GhResult, tagged by `ok`, as the hub's call to gh answers;
 //   - ids and dates are strings: a Day is YYYY-MM-DD, a Moment is ISO-8601 (new Date().toISOString());
@@ -58,16 +56,6 @@ export interface RepoLink { path: string; github: RepoName }
 /** A repository in hub.json: written by the hub as a RepoLink; a bare "owner/name" written by hand also reads. */
 export type RepoEntry = RepoLink | RepoName;
 
-/** hub.json's assistant: Claude Code, turned on per project by the person from the page. */
-export interface Assistant {
-  /** The engine's key in hub/lib/engines.mjs: 'claude-code'. */
-  engine: string;
-  enabled: boolean;
-  /** Who turned it on last, and when (set on each enabling, kept when it is turned off). */
-  enabledBy?: string;
-  enabledAt?: Moment;
-}
-
 /** hub.json: a project's settings. */
 export interface Settings {
   /** Absent in files written before 2026-12-04, which read as version 1; every write sets it. */
@@ -82,9 +70,9 @@ export interface Settings {
   timeZone: string;
   /** Days a step may keep its status before it counts as stuck. */
   stuckDays: number;
-  assistant: Assistant;
-  /** The Claude Code conversation the chat resumes, a UUID; null until the first message. */
-  sessionId: string | null;
+  /** Retired 2026-12-07 with the hub's chat: files written before keep them, and nothing reads them. */
+  assistant?: unknown;
+  sessionId?: unknown;
 }
 
 /** A block marked by hand on a goal or step: who decided it and when are stamped by the hub, never proposed. */
@@ -181,6 +169,8 @@ export interface Question {
 
 /** <state folder>/server.json: the running hub, for propose.mjs. */
 export interface ServerFile { pid: number; port: number; url: string; token: string; startedAt: Moment }
+/** What hub/lib/client.mjs callHub gives back when the hub answered: its status and its JSON body (null when none). */
+export interface HubAnswer { ok: boolean; status: number; data: unknown }
 /** <state folder>/hub.lock: one hub per state folder. url is null until the hub listens. */
 export interface HubLock { pid: number; url: string | null; startedAt: Moment }
 /** <state folder>/settings.json: the hub's own settings. */
@@ -337,7 +327,7 @@ export interface StripAnswer extends Strip { today: Day; reading: boolean; parti
 export interface Outside { summary: string; since: Moment }
 
 /** The project as the page needs it. */
-export interface ProjectInfo { name: string; root: string; person: string; timeZone: string; assistant: Assistant }
+export interface ProjectInfo { name: string; root: string; person: string; timeZone: string }
 
 export interface Progress { done: number; total: number }
 
@@ -361,6 +351,8 @@ export interface Payload {
   mapIds: Record<string, string | null>;
   /** Whether the project has a map (graph.json and index.html in its map folder); the empty page reloads once it does. */
   map: boolean;
+  /** The paired Claude Code session, the others seen lately, and the staging tray. */
+  pairing: PairingView;
 }
 
 // ---------- documents: the project's reports and its own Markdown docs ----------
@@ -404,7 +396,8 @@ export interface ProjectSummary {
   root: string | null;
   /** Open questions. */
   waiting: number;
-  session: 'off' | 'stopped' | 'running' | 'terminal';
+  /** Whether a Claude Code session is paired with the project. */
+  paired: boolean;
   map: boolean;
   /** Why the project's record could not be read. */
   problem?: string;
@@ -413,50 +406,51 @@ export interface ProjectSummary {
 /** GET /hub/api/folders: the folders a new project can be made from. */
 export interface FolderList { root: string | null; folders: string[]; error?: string }
 
-// ---------- sent: the conversation ----------
+// ---------- the paired Claude Code session and the staging tray (hub/lib/pairing.mjs) ----------
 
-/** One line of the conversation, from Claude Code's own record of it or from the chat. */
-export interface Entry {
-  id: string;
-  /** Null when the record had no time. */
-  at: Moment | null;
-  who: 'you' | 'claude' | 'tool';
-  text: string;
-}
+/** How Claude Code says a session started: SessionStart's `source`. */
+export type SessionSource = 'startup' | 'resume' | 'clear' | 'compact';
+/** A Claude Code session seen in a project's folder. pid is its terminal's Claude Code process, when known. */
+export interface SessionSeen { id: string; pid: number | null; started: Moment; source: SessionSource; lastPrompt: Moment | null; remoteId: string | null }
+/** session.json: the paired session, whether the owner picked it by hand, and the last day's sessions (newest first, at most 10). */
+export interface SessionFile { paired: SessionSeen | null; picked: boolean; recent: SessionSeen[] }
+/** What can be staged for Claude Code. */
+export type StagedKind = 'goal' | 'step' | 'card' | 'pr' | 'passage' | 'file';
+/** A thing the page stages: its kind, its id (a path for a passage or a file) and its words. */
+export interface StagedSelection { kind: StagedKind; id: string; label?: string }
+/** A thing in the tray. sent and sentWith are set once a message took it. */
+export interface StagedItem { ref: string; kind: StagedKind; id: string; label: string; staged: Moment; sent: Moment | null; sentWith: string | null }
+/** A collect handed out and not yet confirmed. Its items stay armed, so what is armed then goes with the next message. */
+export interface PendingCollect { ticket: string; refs: string[]; at: Moment }
+/** staged.json: the tray, the refs armed for the next message, and a pending collect. */
+export interface StagedFile { items: StagedItem[]; armed: string[]; pending: PendingCollect | null }
+/** What the page is told about pairing (Payload.pairing). */
+export interface PairingView { paired: SessionSeen | null; recent: SessionSeen[]; items: StagedItem[]; armed: string[] }
+/** What a collect gives the hook: the refs to attach, and the ticket to confirm them with (null when none). */
+export interface CollectResult { items: string[]; ticket: string | null }
+/** staged/add */
+export type StageResult = WriteResult<{ ref: string }>;
+/** pair/start, from the SessionStart hook: the session's id, how it started, its terminal's Claude Code process and its Remote Control id. */
+export interface PairStartBody { id: string; source: SessionSource; pid?: number | null; remoteId?: string | null }
+/** pair/start's answer: the briefing to add to the session's context. */
+export type PairStartResult = WriteResult<{ briefing: string }>;
+/** pair/line's answer: the status line's words. */
+export type PairLineResult = WriteResult<{ line: string }>;
+/** pair/collect's answer. */
+export type PairCollectResult = WriteResult<CollectResult>;
 
-/** The chat's state: 'stopped' has no process (the next message starts one). */
-export type ChatState = 'idle' | 'working' | 'asking' | 'terminal' | 'stopped';
+// ---------- Claude Code's settings and hook input, as hub/pair.mjs reads them ----------
 
-/** How a permission question's input is drawn on its card. */
-export interface QuestionDetail { kind: 'command' | 'content' | 'diff'; field: string; text: string }
-/** A standing permission Claude Code suggests, in words; its id is "s<index in Claude Code's list>". */
-export interface Suggestion { id: string; label: string }
-
-export interface ChatText { kind: 'text'; id: string; delta: string; whole?: true }
-export interface ChatMessage { kind: 'message'; entry: Entry; replaces?: string }
-export interface ChatTool { kind: 'tool'; id: string; name: string; subject: string }
-export interface ChatQuestion {
-  kind: 'question';
-  requestId: string;
-  /** The name Claude Code shows for the tool (its display_name, else its tool_name). */
-  tool: string;
-  /** The tool's own name (tool_name): the card shows it too when it differs from `tool`. */
-  toolName: string;
-  subject: string;
-  subjectKey?: string;
-  description: string;
-  detail?: QuestionDetail;
-  said?: string;
-  other?: string;
-  /** The id of its tool line in the conversation file: held back until Allow. */
-  toolEntry?: string;
-  suggestions: Suggestion[];
-}
-export interface ChatAnswered { kind: 'answered'; requestId: string; behavior: 'allow' | 'deny' | 'cancelled' }
-export interface ChatStateEvent { kind: 'state'; state: ChatState }
-export interface ChatProblem { kind: 'problem'; text: string }
-/** One event of the session's chat, on the project's event stream as `chat`. */
-export type ChatEvent = ChatText | ChatMessage | ChatTool | ChatQuestion | ChatAnswered | ChatStateEvent | ChatProblem;
+/** One command hook in Claude Code's settings. */
+export interface HookEntry { type: 'command'; command: string; timeout?: number }
+/** A matcher group of hooks for one event. */
+export interface HookGroup { matcher?: string; hooks: HookEntry[] }
+/** The status line entry. */
+export interface StatusLineEntry { type: 'command'; command: string; refreshInterval?: number; padding?: number }
+/** The parts of Claude Code's settings.json that pair.mjs touches; every other key is kept as it is. */
+export interface ClaudeSettings { hooks?: Record<string, HookGroup[]>; statusLine?: StatusLineEntry; enabledPlugins?: Record<string, boolean>; [key: string]: unknown }
+/** What Claude Code writes on a hook's or the status line's stdin, as far as pair.mjs reads it. */
+export interface HookInput { session_id?: string; cwd?: string; source?: SessionSource; prompt?: string; hook_event_name?: string; workspace?: { current_dir?: string } }
 
 // ---------- sent: the project's event stream (GET /hub/api/projects/<name>/events) ----------
 
@@ -464,83 +458,8 @@ export type ChatEvent = ChatText | ChatMessage | ChatTool | ChatQuestion | ChatA
 export type PlanEvent = Payload;
 /** event: problem, when the payload could not be made. */
 export interface ProblemEvent { error: string }
-/** event: history: entries from Claude Code's record. reset: these replace what the page had; more: earlier ones exist. */
-export interface HistoryEvent { entries: Entry[]; reset: boolean; more: boolean }
 /** Each event's name and its data. */
-export interface StreamEvents { plan: PlanEvent; problem: ProblemEvent; chat: ChatEvent; history: HistoryEvent }
-
-/** GET /hub/api/projects/<name>/history?before=<entry id> */
-export interface HistoryAnswer { entries: Entry[]; more: boolean }
-
-// ---------- the chat's process: Claude Code's stream-json lines (hub/lib/chat.mjs) ----------
-// Claude Code's own format, not documented as a public interface; measured on 2026-12-04 with Claude Code 2.1.337.
-// Every field is checked before it is used, so each is optional or unknown here.
-
-/** A content block in a message Claude Code writes. */
-export interface ContentBlock {
-  type?: string;
-  text?: unknown;
-  id?: unknown;
-  name?: unknown;
-  input?: unknown;
-  tool_use_id?: unknown;
-  is_error?: unknown;
-}
-export interface SystemLine { type: 'system'; subtype?: unknown; session_id?: unknown }
-export interface StreamEventLine {
-  type: 'stream_event';
-  parent_tool_use_id?: string | null;
-  event?: { type?: unknown; index?: unknown; message?: { id?: unknown }; delta?: { type?: unknown; text?: unknown } } | null;
-}
-export interface AssistantLine { type: 'assistant'; parent_tool_use_id?: string | null; uuid?: unknown; message?: { id?: unknown; content?: unknown } | null }
-export interface UserLine { type: 'user'; parent_tool_use_id?: string | null; message?: { content?: unknown } | null }
-/** A permission question Claude Code asks (subtype can_use_tool), or another request the hub refuses. */
-export interface CanUseTool {
-  subtype?: unknown;
-  tool_name?: unknown;
-  display_name?: unknown;
-  input?: unknown;
-  description?: unknown;
-  tool_use_id?: unknown;
-  permission_suggestions?: unknown;
-}
-export interface ControlRequestLine { type: 'control_request'; request_id?: unknown; request?: CanUseTool | null }
-export interface ControlCancelLine { type: 'control_cancel_request'; request_id?: unknown }
-export interface ResultLine { type: 'result'; subtype?: unknown; is_error?: unknown; result?: unknown; errors?: unknown }
-/** A line Claude Code writes on stdout that the hub reads. Lines of any other type are not shown. */
-export type StreamLine = SystemLine | StreamEventLine | AssistantLine | UserLine | ControlRequestLine | ControlCancelLine | ResultLine;
-
-/** A request the hub sends Claude Code. */
-export interface ControlRequest { type: 'control_request'; request_id: string; request: { subtype: 'initialize' | 'interrupt' } }
-/** Claude Code's suggestion of a standing permission, sent back as it came when the person chooses it. */
-export interface PermissionUpdate {
-  type?: unknown;
-  destination?: unknown;
-  mode?: unknown;
-  behavior?: unknown;
-  rules?: unknown;
-  directories?: unknown;
-}
-/** Allow (with the input as asked, and the suggestion chosen) or Deny (with the reason Claude Code reads). */
-export type PermissionResult =
-  | { behavior: 'allow'; updatedInput: Record<string, unknown>; updatedPermissions?: PermissionUpdate[] }
-  | { behavior: 'deny'; message: string };
-/** The hub's answer to a request of Claude Code's. */
-export interface ControlResponse {
-  type: 'control_response';
-  response:
-    | { subtype: 'success'; request_id: string; response: PermissionResult }
-    | { subtype: 'error'; request_id: string; error: string };
-}
-/** A message the person sends. */
-export interface UserMessageLine {
-  type: 'user';
-  message: { role: 'user'; content: string };
-  parent_tool_use_id: null;
-  session_id: string | null;
-}
-/** A line the hub writes on Claude Code's stdin. */
-export type HubLine = UserMessageLine | ControlRequest | ControlResponse;
+export interface StreamEvents { plan: PlanEvent; problem: ProblemEvent }
 
 // ---------- API request and response bodies (POST /hub/api/projects/<name>/<action>) ----------
 
@@ -554,12 +473,6 @@ export interface ApproveBody { id: string; note?: string }
 export interface DeclineBody { id: string }
 /** undo (page only): with ruling, only when that ruling is the newest one that can be undone. */
 export interface UndoBody { ruling?: string }
-/** assistant (page only). */
-export interface AssistantBody { enabled: boolean }
-/** chat/send (page only): the message, with the chips before it. */
-export interface ChatSendBody { text: string; refs?: string[] }
-/** chat/answer (page only). suggestion: the id of one the card offered. */
-export interface ChatAnswerBody { requestId: string; behavior: 'allow' | 'deny'; message?: string; suggestion?: string }
 /** POST /hub/api/projects (page only): a new project from a folder in the projects folder. */
 export interface CreateBody { dir: string }
 
@@ -569,10 +482,8 @@ export interface WriteRefusal { ok: false; problems?: string[]; error?: string; 
 export type WriteResult<T extends object = {}> = ({ ok: true } & T) | WriteRefusal;
 /** questions */
 export type AskResult = WriteResult<{ id: string }>;
-/** approve, undo, assistant */
+/** approve, undo */
 export type RulingResult = WriteResult<{ ruling: Ruling }>;
-/** window (Continue in a terminal): waiting while the turn in progress ends first. */
-export type WindowResult = WriteResult<{ waiting?: true }>;
 /** POST /hub/api/projects */
 export type CreateResult = WriteResult<{ name: string }>;
 /** Any other answer the API gives when it cannot act: { error }. */
@@ -711,18 +622,17 @@ export interface HubLib {
   searchDocs?: <D extends DocMeta & { text?: string }>(docs: D[], query: string) => D[];
   /** A listed document as the session reads it in a passage chip: docs/<path>, or "hub report <file> <full path>". */
   docRef?: (id: string) => string | null;
-  // ui/77-hub-chat.js
-  chipText?: (sel: Partial<Selection> | null) => string | null;
+  // ui/77-hub-tray.js: a staged thing's reference (hub/lib/pairing.mjs refOf gives the same), and staging one
+  refOf?: (sel: Partial<StagedSelection> | null | undefined) => string | null;
+  stage?: (sel: StagedSelection) => Promise<boolean>;
 }
 
-/** The page's events: the payload, a lost touch with the hub, the selection, the layout, and the stream's chat and history. */
+/** The page's events: the payload, a lost touch with the hub, the selection and the layout. */
 export interface HubPageEvents {
   payload: Payload;
   problem: string;
   select: Selection | null;
   layout: LayoutEvent;
-  chat: ChatEvent;
-  history: HistoryEvent;
   /** The empty page is about to reload into the map page: each part keeps what would be lost. */
   leaving: null;
 }
@@ -740,6 +650,8 @@ export interface FloorplanHub {
   decline(id: string): Promise<WriteResult>;
   undo(rulingId?: string): Promise<RulingResult>;
   refresh(): Promise<WriteResult>;
+  /** Any other write the page makes with its key (the staging tray's). */
+  write<T extends object = {}>(action: string, body: object): Promise<WriteResult<T>>;
   strip(from: Day, to: Day): Promise<({ ok: true } & StripAnswer) | { ok: false; error: string }>;
   lib: HubLib;
 }
@@ -767,7 +679,15 @@ export interface FloorplanPage {
   /** Text as shown to people: invisible and reordering characters become visible [U+202E] markers. */
   revealHidden(text: unknown): string;
   setStageBox(box: Box): void;
+  /** A card's right-click menu gains what build gives for it (null for nothing). */
+  addMenuItem?: (build: (id: string, info: CardInfo | null) => MenuItem | null) => void;
+  /** Opens the map's own right-click menu with these items. */
+  openMenu?: (ev: MouseEvent, items: Array<MenuItem | MenuTitle | '-' | null>) => void;
 }
+/** An item of the map's right-click menu. icon is one of the map's icon names. */
+export interface MenuItem { label: string; icon?: string; hint?: string; run: () => void }
+/** The menu's title line. */
+export interface MenuTitle { title: string }
 
 declare global {
   interface Window {

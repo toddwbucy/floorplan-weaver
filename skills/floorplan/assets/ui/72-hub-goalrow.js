@@ -464,6 +464,8 @@
       el.type = 'button';
       el.setAttribute('role', 'listitem');
       el.dataset.goal = c.id;
+      // Stage for Claude Code on a right-click (ui/77)
+      Object.assign(el.dataset, { hubKind: 'goal', hubId: c.id, hubLabel: c.title });
       el.classList.toggle('hub-blocked', c.blocked);
       el.classList.toggle('hub-sel', picked === c.id);
       el.setAttribute('aria-pressed', String(picked === c.id));

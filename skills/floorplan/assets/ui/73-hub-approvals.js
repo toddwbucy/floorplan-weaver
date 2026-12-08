@@ -258,6 +258,7 @@
     const selected = !!(H.selection && H.selection.kind === 'pr' && H.selection.id === a.id);
     const card = make('article', 'hub-appr' + (selected ? ' hub-sel' : ''));
     card.dataset.approval = a.id;
+    Object.assign(card.dataset, { hubKind: 'pr', hubId: a.id, hubLabel: String(a.title || a.id) });
     const top = make('div', 'hub-row');
     top.append(make('span', 'hub-mk', 'pull request'), make('span', 'hub-mono', `${String(a.repo || '')} #${String(a.number)}`), make('span', 'hub-mk', 'into main'));
     const opened = L.dateWords(a.opened, L.timeZoneOf(payload));

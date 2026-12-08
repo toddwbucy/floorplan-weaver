@@ -20,32 +20,30 @@ import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/pa
 import { MAP_DIR, oldMapDir, oldMapLineFor } from '../skills/floorplan/scripts/lib/common.mjs';
 import { renderPage, emptyGraph } from '../skills/floorplan/scripts/lib/page.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
-import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setAssistant } from './lib/record.mjs';
+import { readRecord, askQuestion, approve, decline, undoLast, setStatus } from './lib/record.mjs';
 import { today as dateIn } from './lib/plan.mjs';
 import { loadMap } from './lib/maplookup.mjs';
 import { computeProject, pullRequests, prsByStep, stripRange, rangeProblem, addDays, STRIP_MAX_DAYS } from './lib/computed.mjs';
 import { fetchPrs, repoNames, stopGh, DEFAULT_LIMIT, MAX_LIMIT } from './lib/github.mjs';
 import { configureMaps, forward, hasMap, graphFile, stopAll, stopAllNow, FRAME_POLICY } from './lib/maps.mjs';
 import { newProject, listFolders } from './lib/projects.mjs';
-import { openChat, chatFor, stopAllChats, stopAllChatsNow } from './lib/chat.mjs';
-import { findTranscript, follow, before } from './lib/transcript.mjs';
 import { indexDocuments, resolveDocument, openMarkdown, readDocument, metaOf } from './lib/documents.mjs';
+import * as pairing from './lib/pairing.mjs';
+import { briefing } from './lib/briefing.mjs';
 /** @typedef {import('node:http').IncomingMessage} IncomingMessage */
 /** @typedef {import('node:http').ServerResponse} ServerResponse */
-/** A page's event stream: chatReady once it has had the chat as it is. @typedef {ServerResponse & { chatReady?: boolean }} SseResponse */
 /** @typedef {import('./types.js').Settings} Settings */
 /** @typedef {import('./types.js').Payload} Payload */
 /** @typedef {import('./types.js').PrsHeld} PrsHeld */
 /** @typedef {import('./types.js').PrFetch} PrFetch */
-/** @typedef {import('./types.js').Entry} Entry */
-/** @typedef {import('./types.js').ChatEvent} ChatEvent */
 /** @typedef {import('./types.js').StreamEvents} StreamEvents */
 /** @typedef {import('./types.js').WriteResult} WriteResult */
 /** @typedef {import('./types.js').MapLookup} MapLookup */
 /** @typedef {import('./types.js').StatusBody} StatusBody */
 /** @typedef {import('./types.js').ApproveBody} ApproveBody */
 /** @typedef {import('./types.js').DeclineBody} DeclineBody */
-/** @typedef {import('./types.js').AssistantBody} AssistantBody */
+/** @typedef {import('./types.js').PairStartBody} PairStartBody */
+/** @typedef {import('./types.js').StagedSelection} StagedSelection */
 /** @typedef {import('./types.js').ServerFile} ServerFile */
 /** @typedef {import('./types.js').HubLock} HubLock */
 /** @typedef {import('./types.js').DocumentsAnswer} DocumentsAnswer */
@@ -57,9 +55,8 @@ import { indexDocuments, resolveDocument, openMarkdown, readDocument, metaOf } f
  *   again: boolean, wishes: Array<{ from: string, at: number }> }} PrEntry
  */
 /**
- * The watches and history of a project with a page open.
- * @typedef {{ clients: Set<SseResponse>, dir: fs.FSWatcher | null, reports: fs.FSWatcher | null, graph: fs.FSWatcher | null, timer: ReturnType<typeof setTimeout> | null,
- *   stopFollow: (() => void) | null, finder: ReturnType<typeof setTimeout> | null, entries: Entry[] | null, more: boolean }} Stream
+ * The watches of a project with a page open.
+ * @typedef {{ clients: Set<ServerResponse>, dir: fs.FSWatcher | null, reports: fs.FSWatcher | null, graph: fs.FSWatcher | null, timer: ReturnType<typeof setTimeout> | null }} Stream
  */
 /**
  * A request body as sent: unchecked JSON, like a serde parse; each record function checks every field it reads.
@@ -106,7 +103,7 @@ const inject = (html, value) => html.replace('</head>', () => `<script>window.FL
 const frontPage = withPolicy(inject(fs.readFileSync(path.join(here, 'front.html'), 'utf8'), { base: '/hub/', token, pageKey }), 'local');
 
 // A project without a map yet gets the map page itself, made from an empty map by this clone, so its goals,
-// approvals, strip, documents and Claude Code column are the full page's. Made once per project and folder at
+// approvals, strip, documents and tray are the full page's. Made once per project and folder at
 // each start; the settings go in and the policy is added for each request, as the map's own server does.
 /** @type {Map<string, { root: string, html: string }>} */
 const emptyPages = new Map();
@@ -157,12 +154,9 @@ function summary(name) {
     const qFile = path.join(projectDir(name, env), 'questions.json');
     let waiting = 0;
     try { const q = fs.existsSync(qFile) ? readJson(qFile) : []; waiting = Array.isArray(q) ? q.length : 0; } catch { /* counted as none */ }
-    const chat = chatFor(name);
-    const session = settings.assistant && settings.assistant.enabled === true
-      ? (chat && chat.state === 'terminal' ? 'terminal' : chat && chat.running ? 'running' : 'stopped') : 'off';
-    return { name, root: settings.root, waiting, session, map: hasMap(settings.root) };
+    return { name, root: settings.root, waiting, paired: !!pairing.readPairing(name, env).paired, map: hasMap(settings.root) };
   } catch (e) {
-    return { name, root: null, waiting: 0, session: 'off', map: false, problem: messageOf(e) };
+    return { name, root: null, waiting: 0, paired: false, map: false, problem: messageOf(e) };
   }
 }
 
@@ -455,10 +449,9 @@ function documentsRoute(res, name, rawId, key) {
 }
 
 // ---------- live events: one set of watches per project with an open stream ----------
-// The same stream carries the plan, the session's chat (chat.mjs) and the conversation's history (read from
-// Claude Code's own conversation file, only while Claude Code is on for the project).
+// The stream carries the plan: a fresh payload whenever the project's record or map changes.
 /** @type {Map<string, Stream>} */
-const streams = new Map(); // name -> { clients: Set<res>, dir, graph, timer, stopFollow, finder, entries, more }
+const streams = new Map(); // name -> { clients: Set<res>, dir, reports, graph, timer }
 
 /** @param {fs.FSWatcher | null} w */
 const closeQuiet = (w) => { try { if (w) w.close(); } catch { /* already closed */ } };
@@ -540,10 +533,6 @@ async function flush(s, name) {
   if (!s.clients.size) return;
   armDir(s, name);
   armGraph(s, name);
-  historyFor(s, name);
-  // Claude Code turned off by hand in hub.json: its chat stops as it does when turned off from the page
-  const chat = chatFor(name);
-  if (chat && chat.running) { let on = true; try { on = settingsOf(name).assistant?.enabled === true; } catch { /* unreadable for now: left as it is */ } if (!on) chat.stop(); }
   let payload;
   try { payload = await payloadFor(name); } catch (e) {
     for (const res of s.clients) send(res, 'problem', { error: messageOf(e) });
@@ -554,7 +543,7 @@ async function flush(s, name) {
 
 /**
  * @param {IncomingMessage} req
- * @param {SseResponse} res
+ * @param {ServerResponse} res
  * @param {string} name
  * @returns {Promise<void>}
  */
@@ -562,9 +551,8 @@ async function openStream(req, res, name) {
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
   res.write('retry: 1000\n\n');
   const have = streams.get(name);
-  const joining = !!have;
   /** @type {Stream} */
-  const s = have || { clients: new Set(), dir: null, reports: null, graph: null, timer: null, stopFollow: null, finder: null, entries: null, more: false };
+  const s = have || { clients: new Set(), dir: null, reports: null, graph: null, timer: null };
   if (!have) {
     streams.set(name, s);
     armDir(s, name);
@@ -574,121 +562,13 @@ async function openStream(req, res, name) {
     if (!entry || (!entry.running && Date.now() - entry.at > PR_FRESH)) refreshPrs(name).catch(() => {});
   }
   s.clients.add(res);
-  res.chatReady = false; // the chat's events reach this page once it has had the chat as it is (below)
   req.on('close', () => {
     s.clients.delete(res);
     if (!s.clients.size && streams.get(name) === s) {
-      clearTimeout(s.timer ?? undefined); closeQuiet(s.dir); closeQuiet(s.reports); closeQuiet(s.graph); historyFor(s, name, false); streams.delete(name);
+      clearTimeout(s.timer ?? undefined); closeQuiet(s.dir); closeQuiet(s.reports); closeQuiet(s.graph); streams.delete(name);
     }
   });
   try { send(res, 'plan', await payloadFor(name)); } catch (e) { send(res, 'problem', { error: messageOf(e) }); }
-  // the chat as it is now (its state, the turn so far, its open questions), and the history already read
-  const chat = chatFor(name);
-  /** @type {ChatEvent[]} */
-  const now = chat ? chat.replay() : [{ kind: 'state', state: 'stopped' }];
-  for (const e of now) send(res, 'chat', e);
-  res.chatReady = true;
-  // what was read is sent only while Claude Code is still on (turning it off forgets it a moment later)
-  if (joining && s.entries && enabledOf(name)) send(res, 'history', { entries: s.entries.slice(-HISTORY), reset: true, more: s.more || s.entries.length > HISTORY });
-  historyFor(s, name);
-}
-
-/**
- * tellChat(name, event): a chat event to every page with the project's stream open and the chat replayed.
- * @param {string} name
- * @param {ChatEvent} event
- */
-function tellChat(name, event) {
-  const s = streams.get(name);
-  if (s) for (const res of s.clients) if (res.chatReady) send(res, 'chat', event);
-}
-
-// The project's chat, its events going to the project's pages. chat.mjs keeps one per project; the hub listens once.
-/**
- * @param {string} name
- * @returns {ReturnType<typeof openChat>}
- */
-function chatOf(name) {
-  let chat = chatFor(name);
-  if (!chat) {
-    chat = openChat(name, settingsOf(name), env);
-    chat.on('event', (e) => tellChat(name, e));
-  }
-  return chat;
-}
-
-// ---------- the conversation's history, one watcher per project with an open stream ----------
-const KEEP = 1000; // entries kept for a page that joins; it is sent the last HISTORY of them
-const HISTORY = 200;
-/**
- * @param {string} name
- * @returns {string | null}
- */
-const sessionIdOf = (name) => { try { return settingsOf(name).sessionId; } catch { return null; } };
-
-// Claude Code writes the conversation file once the conversation has started: look for it until it is there.
-/**
- * @param {Stream} s
- * @param {string} name
- */
-function findHistory(s, name) {
-  const file = findTranscript(sessionIdOf(name), env);
-  if (!file) { s.finder = setTimeout(() => findHistory(s, name), 2000); return; }
-  s.finder = null;
-  s.stopFollow = follow(file, (entries, { reset, more }) => {
-    if (reset) { s.entries = entries.slice(); s.more = more; } else if (s.entries) s.entries.push(...entries); else return; // not reached: the first call is a reset
-    if (s.entries.length > KEEP) { s.entries.splice(0, s.entries.length - KEEP); s.more = true; }
-    for (const res of s.clients) send(res, 'history', { entries, reset, more: reset ? more : s.more });
-  });
-}
-
-// The conversation file is read only while Claude Code is on for the project: off stops following it (and forgets
-// what was read); on again starts afresh. It is asked again whenever the project's folder changes (hub.json is in
-// it), so this is safe to repeat. on: true or false, or read from hub.json when not given.
-/**
- * @param {Stream} s
- * @param {string} name
- * @param {boolean} [on]
- */
-function historyFor(s, name, on) {
-  if (on === undefined) on = enabledOf(name);
-  if (!on) {
-    clearTimeout(s.finder ?? undefined);
-    s.finder = null;
-    if (s.stopFollow) s.stopFollow();
-    s.stopFollow = null;
-    s.entries = null;
-    s.more = false;
-    return;
-  }
-  if (!s.stopFollow && !s.finder && streams.get(name) === s) findHistory(s, name);
-}
-
-/**
- * Whether Claude Code is on for the project, read from its hub.json now (false when it cannot be read).
- * @param {string} name
- */
-function enabledOf(name) {
-  try { return settingsOf(name).assistant?.enabled === true; } catch { return false; }
-}
-
-// The entries before one the page has: { entries, more }. With Claude Code off the conversation file is not read.
-/**
- * @param {ServerResponse} res
- * @param {string} name
- * @param {URL} url
- */
-function historyRoute(res, name, url) {
-  const id = url.searchParams.get('before');
-  if (typeof id !== 'string' || !id || id.length > 200) return json(res, 400, { error: 'Say which entry the history should end before (?before=<entry id>).' });
-  /** @type {import('./types.js').HistoryAnswer} */
-  const none = { entries: [], more: false };
-  if (!enabledOf(name)) return json(res, 200, none);
-  const file = findTranscript(sessionIdOf(name), env);
-  const entries = file ? before(file, id, HISTORY) : [];
-  /** @type {import('./types.js').HistoryAnswer} */
-  const answer = { entries, more: entries.length === HISTORY };
-  return json(res, 200, answer);
 }
 
 // keeps idle streams open through anything that drops quiet connections
@@ -738,22 +618,30 @@ const WRITES = {
   } },
   decline: { page: true, run: (name, b) => decline(name, /** @type {Partial<DeclineBody>} */ ({ id: b.id }), env) },
   undo: { page: true, run: (name, b) => undoLast(name, { ruling: typeof b.ruling === 'string' ? b.ruling : undefined }, env) },
-  // off means nothing runs Claude Code for the project: its chat process is stopped too, and its open questions dropped
-  assistant: { page: true, run: async (name, b) => {
-    const result = await setAssistant(name, /** @type {Partial<AssistantBody>} */ ({ enabled: b.enabled }), env);
-    if (!result.ok || b.enabled === true) return result;
-    const chat = chatFor(name);
-    if (chat) await chat.stop();
-    return result;
-  } },
-  // the session's chat: only the page sends messages and answers questions, so the session cannot answer its own
-  'chat/send': { page: true, run: (name, b) => chatOf(name).send(b.text, b.refs) },
-  'chat/answer': { page: true, run: (name, b) => chatOf(name).answer(b.requestId, { behavior: b.behavior, message: b.message, suggestion: b.suggestion }) },
-  'chat/stop': { page: true, run: (name) => chatOf(name).interrupt() },
   // read the project's pull requests from GitHub now; the answer comes once they are read
   refresh: { page: true, run: (name) => refreshPrs(name) },
-  // Continue in a terminal
-  window: { page: true, run: (name) => chatOf(name).continueInTerminal() },
+  // the owner's own Claude Code session, through hub/pair.mjs's hooks (the token): it is paired when it starts (or,
+  // started while the hub was down, when its status line or a message first shows it) and gets the briefing, its next typed message collects what the page armed, and the status line says what is armed
+  'pair/start': { page: false, run: async (name, b) => {
+    const started = await pairing.sessionStarted(name, /** @type {PairStartBody} */ ({ id: b.sessionId, source: b.source, pid: b.pid, remoteId: b.remoteId }), env);
+    if (!started.ok) return { ...started, status: 400 };
+    return { ok: true, briefing: briefing(await payloadFor(name), CLONE) };
+  } },
+  'pair/collect': { page: false, run: async (name, b) => ({ ok: true, ...(await pairing.collect(name, { id: String(b.sessionId ?? ''), prompt: String(b.prompt ?? ''), pid: typeof b.pid === 'number' ? b.pid : null }, env)) }) },
+  'pair/confirm': { page: false, run: (name, b) => pairing.confirm(name, { ticket: String(b.ticket ?? ''), prompt: String(b.prompt ?? '') }, env) },
+  'pair/line': { page: false, run: async (name, b) => {
+    const id = String(b.sessionId ?? '');
+    await pairing.noteSeen(name, { id, pid: typeof b.pid === 'number' ? b.pid : null }, env);
+    if (typeof b.remoteId === 'string') await pairing.noteRemote(name, { id, remoteId: b.remoteId }, env);
+    return { ok: true, line: pairing.statusLine(name, { id }, env) };
+  } },
+  // only the page stages, arms and picks: the session can never arm what goes with its own next message
+  'pair/pick': { page: true, run: (name, b) => pairing.pick(name, { id: String(b.sessionId ?? '') }, env) },
+  'staged/add': { page: true, run: (name, b) => pairing.stage(name, /** @type {StagedSelection} */ ({ kind: b.kind, id: String(b.id ?? ''), label: typeof b.label === 'string' ? b.label : undefined }), env) },
+  'staged/remove': { page: true, run: (name, b) => pairing.unstage(name, { ref: String(b.ref ?? '') }, env) },
+  'staged/send': { page: true, run: (name, b) => pairing.send(name, { refs: Array.isArray(b.refs) ? b.refs.map(String) : [] }, env) },
+  'staged/cancel': { page: true, run: (name) => pairing.cancel(name, env) },
+  'staged/clear': { page: true, run: (name) => pairing.clearSent(name, env) },
 };
 
 /**
@@ -887,11 +775,6 @@ async function handle(req, res) {
       return json(res, 200, listFolders(env));
     }
     if (!m) return json(res, 404, { error: 'The hub has nothing at this address.' });
-    if (m[2] === 'history' && m[1]) {
-      if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });
-      if (!projectExists(m[1])) return json(res, 404, { error: noProject(m[1]) });
-      return historyRoute(res, m[1], url);
-    }
     if (m[2] === 'strip' && m[1]) {
       if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });
       if (!projectExists(m[1])) return json(res, 404, { error: noProject(m[1]) });
@@ -932,7 +815,7 @@ const server = http.createServer((req, res) => {
 });
 
 // ---------- one hub per state folder ----------
-// Two hubs on one record would each keep their own write queue, chats and page key. The first takes hub.lock (made
+// Two hubs on one record would each keep their own write queue and page key. The first takes hub.lock (made
 // with O_EXCL, naming its pid and, once it listens, its address); a later one finds it and stops. A lock whose pid
 // is gone, or where nothing listens at its address, was left by a hub that stopped without removing it, and is taken
 // over. A live hub that is only slow to answer keeps its lock.
@@ -1024,7 +907,7 @@ async function leave() {
   forget();
   stopGh();
   setTimeout(() => process.exit(0), 4000).unref();
-  await Promise.all([stopAll(), stopAllChats()]);
+  await stopAll();
   process.exit(0);
 }
 
@@ -1035,7 +918,7 @@ server.on('listening', () => {
   const lock = { pid: process.pid, url: u, startedAt };
   writeJsonAtomic(LOCK_FILE, lock);
   writeJsonAtomic(SERVER_FILE, { pid: process.pid, port, url: u, token, startedAt });
-  process.on('exit', () => { stopGh(); stopAllNow(); stopAllChatsNow(); forget(); });
+  process.on('exit', () => { stopGh(); stopAllNow(); forget(); });
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, leave);
   console.log(`Hub: ${u}`);
   // pull requests: read once now, without holding up the start, then every 15 minutes

@@ -54,7 +54,7 @@
       <span id="new-why" class="why">Choose a folder or type its path.</span>
     </div>
     <p id="new-problem" class="problem" hidden></p>
-    <p class="note">The project's page opens at once, with an empty map until the map is drawn. The hub's own Claude Code session stays off for a new project until you turn it on in the Claude Code column of that page; then you can ask it to draw the map. Turning it on lets Claude Code read and change the project's files, asking you first as its own settings say.</p>
+    <p class="note">The project's page opens at once, with an empty map until the map is drawn. To draw the map, open Claude Code in the project's folder and ask it to draw the map; with the hub's hooks installed (docs/hub.md), it knows how.</p>
   </section>
   <p id="status">Loading the projects...</p>
   <ul id="projects" aria-label="Projects"></ul>
@@ -64,7 +64,7 @@
   const HUB = window.FLOORPLAN_HUB;
   const list = document.getElementById('projects');
   const status = document.getElementById('status');
-  const SESSION = { running: 'Session running', stopped: 'Session stopped', terminal: 'Session in a terminal', off: 'Claude Code off' };
+
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const $ = (id) => document.getElementById(id);
 
@@ -74,7 +74,7 @@
     const name = el('a', 'name', p.name);
     name.href = href;
     const waiting = p.waiting > 0 ? p.waiting + ' waiting' : 'Nothing waiting';
-    const session = SESSION[p.session] || p.session;
+    const session = p.paired ? 'Paired' : 'No session paired';
     const open = el('a', 'open', 'Open');
     open.href = href;
     open.setAttribute('aria-label', 'Open ' + p.name);

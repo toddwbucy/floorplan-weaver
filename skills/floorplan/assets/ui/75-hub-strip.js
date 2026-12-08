@@ -517,6 +517,7 @@
         el.setAttribute('title', words);
         el.setAttribute('aria-label', words);
         el.addEventListener('click', () => H.select(isSel ? null : { kind: 'pr', id, label: title }));
+        Object.assign(el.dataset, { hubKind: 'pr', hubId: id, hubLabel: title });
         kids.push(place(el, `${bar.startDay + 2} / ${bar.endDay + 3}`, String(row + (bar.row || 0)))); // every bar got its row above
       }
       row += lane.rows;

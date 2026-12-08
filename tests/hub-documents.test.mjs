@@ -401,7 +401,7 @@ test('the payload lists the documents without their text; the documents route ha
 
 // ---------- the column ----------
 
-const FILES = ['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '76-hub-documents.js', '77-hub-chat.js'];
+const FILES = ['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '76-hub-documents.js', '77-hub-tray.js'];
 const HUB = { base: '/hub/', token: 'tok', project: 'shop', pageKey: 'pk', mapBase: '/p/shop/' };
 const pause = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const all = (el) => [el, ...(el.children || []).flatMap(all)];
@@ -415,7 +415,7 @@ const DOCS = [
 ];
 const TEXTS = { 'd:guide.md': 'How to use it. A morning walk.', 'r:2026-12-02-morning-review.html': 'Morning. Two pull requests landed overnight.', 'r:2026-12-03-refunds.md': 'Customers asked for a review of refunds.' };
 const PAYLOAD = {
-  project: { name: 'shop', timeZone: 'America/Chicago', person: 'Todd', assistant: { engine: 'claude-code', enabled: true } },
+  project: { name: 'shop', timeZone: 'America/Chicago', person: 'Todd' },
   today: '2026-12-04',
   plan: { goals: [{ id: 'g1', title: 'Customers see their refunds' }], steps: [{ id: 's1', goal: 'g1', title: 'List refunds' }], rulings: [] },
   approvals: [], blockers: [], progress: {}, events: [], prs: {},
@@ -426,12 +426,14 @@ async function column({ docs = DOCS, failTexts = false } = {}) {
   const sections = { overview: [], item: [] };
   const revealed = [];
   const asked = [];
+  const posts = [];
   const payload = { ...PAYLOAD, documents: docs };
   const win = loadUi(FILES, {
     hub: HUB, payload,
     floorplan: { addPanelSection: (where, fn) => sections[where].push(fn), reveal: (id) => revealed.push(id) },
-    fetch: (url) => {
+    fetch: (url, opts = {}) => {
       asked.push(url);
+      if (opts.method === 'POST') { posts.push({ url, body: JSON.parse(opts.body) }); const ok = { ok: true }; return { ok: true, status: 200, json: async () => ok, text: async () => '{"ok":true}' }; }
       let out = payload;
       if (/\/documents$/.test(url) && failTexts) return { ok: false, status: 500, json: async () => ({ error: 'no' }), text: async () => '' };
       if (/\/documents$/.test(url)) out = { documents: docs.map((d) => ({ ...d, text: TEXTS[d.id] || '' })) };
@@ -440,7 +442,7 @@ async function column({ docs = DOCS, failTexts = false } = {}) {
     },
   });
   await pause();
-  return { win, H: win.FloorplanHub, col: win.FloorplanHub.slots.document, sections, revealed, asked };
+  return { win, H: win.FloorplanHub, col: win.FloorplanHub.slots.document, sections, revealed, asked, posts };
 }
 
 test('FloorplanHub.lib.searchDocs matches only documents with every word, in title, summary or text', async () => {
@@ -480,8 +482,8 @@ test('the column lists documents newest first, reports and docs marked apart, ev
   assert.ok(!all(col).some((x) => /<img/.test(x.innerHTML || '')), 'nothing from the list is put in as HTML');
 });
 
-test('a Markdown document opens in the column at 18px through the viewer\'s md; selecting text offers Add to message', async () => {
-  const { win, H, col } = await column();
+test('a Markdown document opens in the column at 18px through the viewer\'s md; selecting text offers Stage for Claude Code', async () => {
+  const { win, H, col, posts } = await column();
   const item = all(col).find((x) => x.dataset && x.dataset.doc === 'r:2026-12-03-refunds.md');
   item.dispatch('click');
   await pause();
@@ -499,8 +501,8 @@ test('a Markdown document opens in the column at 18px through the viewer\'s md; 
   goal.dispatch('click');
   assert.deepEqual({ ...H.selection }, { kind: 'goal', id: 'g1', label: 'Customers see their refunds' });
 
-  const add = buttons(col, 'Add to message')[0];
-  assert.ok(add, 'Add to message is offered');
+  const add = buttons(col, 'Stage for Claude Code')[0];
+  assert.ok(add, 'Stage for Claude Code is offered');
   assert.equal(add.disabled, true, 'disabled with nothing selected');
   assert.match(textOf(col), /Select some text in the document first/);
   win.getSelection = () => ({ toString: () => 'The list of refunds shipped.', rangeCount: 1, anchorNode: prose, focusNode: prose });
@@ -508,15 +510,17 @@ test('a Markdown document opens in the column at 18px through the viewer\'s md; 
   prose.dispatch('mouseup'); // as a selection made with the mouse ends
   assert.equal(add.disabled, false, 'a selection in the document enables it');
   add.dispatch('click');
-  assert.deepEqual({ ...H.selection }, { kind: 'passage', id: 'r:2026-12-03-refunds.md', label: 'The list of refunds shipped.' });
-  assert.equal(H.lib.chipText(H.selection), '[passage hub report 2026-12-03-refunds.md /state/projects/shop/reports/2026-12-03-refunds.md "The list of refunds shipped."]', 'a report passage names the report and its full path');
+  await pause();
+  const staged = posts.filter((x) => /\/staged\/add$/.test(x.url)).map((x) => x.body);
+  assert.deepEqual(staged, [{ kind: 'passage', id: 'hub report 2026-12-03-refunds.md /state/projects/shop/reports/2026-12-03-refunds.md', label: 'The list of refunds shipped.' }], 'staged by the path Claude Code reads it at');
+  const refOf = (docId, label) => H.lib.refOf({ kind: 'passage', id: H.lib.docRef(docId), label });
+  assert.equal(refOf('r:2026-12-03-refunds.md', 'The list of refunds shipped.'), '[passage hub report 2026-12-03-refunds.md /state/projects/shop/reports/2026-12-03-refunds.md "The list of refunds shipped."]', 'a report passage names the report and its full path');
   const long = 'word '.repeat(100);
-  assert.equal(H.lib.chipText({ kind: 'passage', id: 'd:guide.md', label: long }), `[passage docs/guide.md "${long.trim().slice(0, 300)}"]`, 'a doc passage names its path in the project and carries up to 300 characters');
-  const ref = H.lib.chipText({ kind: 'passage', id: 'r:2026-12-03-refunds.md', label: long });
-  assert.ok(ref.length <= 400, 'within what the chat accepts for one reference');
+  assert.equal(refOf('d:guide.md', long), `[passage docs/guide.md "${long.trim().slice(0, 300)}"]`, 'a doc passage names its path in the project and carries up to 300 characters');
+  assert.ok(refOf('r:2026-12-03-refunds.md', long).length <= 400, 'within what goes to Claude Code as one reference');
 });
 
-test('an HTML report opens in a sandboxed frame without same-origin; Add to message says why it is off', async () => {
+test('an HTML report opens in a sandboxed frame without same-origin; Stage for Claude Code says why it is off', async () => {
   const { col } = await column();
   all(col).find((x) => x.dataset && x.dataset.doc === 'r:2026-12-02-morning-review.html').dispatch('click');
   await pause();
@@ -525,7 +529,7 @@ test('an HTML report opens in a sandboxed frame without same-origin; Add to mess
   assert.equal(frame.getAttribute('sandbox'), 'allow-scripts');
   assert.equal(frame.src, '/hub/api/projects/shop/documents/r%3A2026-12-02-morning-review.html?key=abc123', 'opened by its own key, never the token');
   assert.match(textOf(col), /This report runs in a sealed frame: it cannot reach the hub, and a link it follows opens inside the frame\./);
-  const add = buttons(col, 'Add to message')[0];
+  const add = buttons(col, 'Stage for Claude Code')[0];
   assert.equal(add.disabled, true);
   assert.match(textOf(col), /Passages can be added from Markdown documents only/);
 });
@@ -547,24 +551,23 @@ test('Details lists the documents about the selected goal, step or card', async 
 });
 
 test('the session is told both passage forms: a project doc by its path, a hub report by its full path', async () => {
-  const { ENGINES } = await importFile(path.join(REPO, 'hub', 'lib', 'engines.mjs'));
-  const args = ENGINES['claude-code'].args({ sessionId: 'x', first: true, clone: '/clone' });
-  const words = args[args.indexOf('--append-system-prompt') + 1];
+  const { briefing } = await importFile(path.join(REPO, 'hub', 'lib', 'briefing.mjs'));
+  const words = briefing({ ...PAYLOAD, project: { name: 'shop', root: '/shop' }, plan: { goals: [], steps: [], rulings: [] }, progress: {}, approvals: [], blockers: [] }, '/clone');
   assert.match(words, /\[passage docs\/<path> "\.\.\."\]/);
   assert.match(words, /\[passage hub report <file> <full path> "\.\.\."\]/);
 });
 
-test('a passage whose path cannot fit in one reference is not offered: Add to message says why', async () => {
+test('a passage whose path cannot fit in one reference is not offered: Stage for Claude Code says why', async () => {
   const long = { id: 'd:' + 'a'.repeat(390) + '.md', source: 'docs', file: 'docs/' + 'a'.repeat(390) + '.md', path: 'docs/' + 'a'.repeat(390) + '.md', key: 'k9', title: 'Long name', date: '2026-12-04', about: [], summary: '', kind: 'md' };
   const { win, H, col } = await column({ docs: [...DOCS, long] });
-  assert.equal(H.lib.chipText({ kind: 'passage', id: long.id, label: 'some words' }), null, 'never the raw id in its place');
+  assert.equal(H.lib.refOf({ kind: 'passage', id: H.lib.docRef(long.id), label: 'some words' }), null, 'never cut short');
   all(col).find((x) => x.dataset && x.dataset.doc === long.id).dispatch('click');
   await pause();
   const prose = all(col).find((x) => x.classList.contains('hub-prose'));
   win.getSelection = () => ({ toString: () => 'The list of refunds shipped.', rangeCount: 1, anchorNode: prose, focusNode: prose });
   prose.contains = () => true;
   prose.dispatch('mouseup');
-  const add = buttons(col, 'Add to message')[0];
+  const add = buttons(col, 'Stage for Claude Code')[0];
   assert.equal(add.disabled, true);
   assert.match(textOf(col), /This file's path is too long to send as a passage/);
 });

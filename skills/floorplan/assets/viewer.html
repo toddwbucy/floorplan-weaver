@@ -1223,6 +1223,8 @@ function itemMenu(id) {
     state.container === 'q:answer' && !id.startsWith('x:') ? { label: 'Show on the map', icon: 'external', run: () => reveal(real) } : null,
     HOST_ASK ? { label: 'Ask about this', icon: 'spark', run: () => askHost([real]) } : null,
     { label: 'Show details', icon: 'panel', run: () => { setPanel(true); if (id.startsWith('x:')) reveal(real); else select(id); } },
+    // what an add-on adds for this card (Floorplan.addMenuItem): one that fails is left out
+    ...ext.menu.map((build) => { try { return build(real, i) || null; } catch (e) { console.error('floorplan extension', e); return null; } }),
     '-',
     path ? { label: i.type === 'route' ? 'Copy endpoint' : 'Copy path', icon: 'copy', run: () => copy(path) } : null,
     { label: 'Copy name', icon: 'copy', run: () => copy(i.name) },
@@ -2122,7 +2124,7 @@ function markCards(marks) {
   cardMarks = marks && typeof marks === 'object' ? { ...marks } : {};
   applyMarks();
 }
-const ext = { sections: { overview: [], item: [] }, listeners: {} };
+const ext = { sections: { overview: [], item: [] }, listeners: {}, menu: [] };
 const custom = { panel: null };
 function emit(event, data) { for (const fn of ext.listeners[event] || []) { try { fn(data); } catch (e) { console.error('floorplan extension', e); } } }
 window.Floorplan = Object.freeze({
@@ -2150,6 +2152,10 @@ window.Floorplan = Object.freeze({
     return b;
   },
   addPanelSection(where, fn) { (ext.sections[where] ||= []).push(fn); },
+  // a card's right-click menu: build(id, info) gives { label, icon, run } or null, added after Show details
+  addMenuItem(build) { if (typeof build === 'function') ext.menu.push(build); },
+  // the same menu, opened by an add-on for its own elements: items as itemMenu gives them
+  openMenu: (ev, items) => { hideTip(); openMenu(ev, items); },
   showPanel(html, bind) { custom.panel = { html, bind }; setPanel(true); renderPanel(); },
   closePanel() { custom.panel = null; renderPanel(); },
   modal: showModal, toast, copy: (text, o) => copy(text, o), openWindow: (url, o) => openWindow(url, o), showAddress: (url) => showAddress(url),

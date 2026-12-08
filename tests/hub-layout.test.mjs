@@ -245,7 +245,7 @@ test('the page has one pane per column, the slots later parts fill, and the map 
   // empty columns say what will appear there
   assert.match(textOf(slots.goals), /Goals will appear here when the plan has some\./);
   assert.match(textOf(slots.approvals), /Nothing waits for your approval\./);
-  assert.match(textOf(slots.session), /The Claude Code session appears here when it is turned on for this project\./);
+  assert.match(textOf(slots.session), /Things you stage for Claude Code wait here\./);
   assert.match(textOf(slots.document), /Open a report or document to read it here\./);
   // with goals and approvals in the plan, the line says how many until their column is drawn
   const full = page();

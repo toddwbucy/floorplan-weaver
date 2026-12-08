@@ -1,8 +1,8 @@
 // @ts-check
 // The hub's link to its own server, for a map page opened through the hub (window.FLOORPLAN_HUB is set by the
 // hub when it serves the page). It reads the project's payload, keeps it fresh from the project's events stream,
-// holds the one selection every column shares, and sends Approve, Decline, Undo and Refresh with the page key. The same
-// stream's session events (chat and history) are passed on as FloorplanHub events of those names.
+// holds the one selection every column shares, and sends Approve, Decline, Undo, Refresh and the staging tray's writes
+// with the page key.
 // Every hub page gets an "All projects" link back to the front page beside the map's name. A project with no map
 // yet gets this page made from an empty map (FLOORPLAN_HUB.empty): its map area says how to draw the map, and the
 // page reloads into the map page once a payload says the map is there.
@@ -48,6 +48,8 @@
     undo: (rulingId) => send('undo', typeof rulingId === 'string' ? { ruling: rulingId } : {}),
     /** reads the project's pull requests from GitHub again; the fresh payload comes on the events stream */
     refresh: () => send('refresh', {}),
+    /** any other write the page makes with its key (the staging tray's): the hub's answer, never a throw */
+    write: (action, body) => send(action, body),
     /** the strip for a range of days (YYYY-MM-DD): { ok: true, from, to, today, days, bars, rulings, reading, partial } or { ok: false, error } */
     strip: async (from, to) => {
       try {
@@ -136,7 +138,7 @@
         make('h2', '', 'No map yet'),
         ...(root ? [make('p', 'hub-nomap-dir', root)] : []),
         ...(old ? [make('p', '', old)] : []),
-        make('p', '', 'Turn on Claude Code in its column and ask it to draw the map of this folder. It is told to follow the hub\'s own Floorplan skill.'),
+        make('p', '', 'Open Claude Code in this folder and ask it to draw the map. It is told to follow the hub\'s own Floorplan skill. That needs the hub\'s hooks in Claude Code: the hub\'s guide, docs/hub.md, says how to add them.'),
         make('p', '', 'Or build it by hand with the hub\'s own scripts', ...(clone ? [', in ', code(clone)] : []), windows ? ' (in PowerShell):' : ':'),
         make('ol', '',
           make('li', '', 'Run ', code(run('scan.mjs'))),
@@ -156,7 +158,7 @@
     hub.payload = /** @type {Payload} */ (p); // the payload as the hub sent it
     const payload = hub.payload;
     // the map was written: the hub now serves the map page at this address
-    // (the parts keep what would be lost first: the session column its unsent message)
+    // (the parts keep what would be lost first)
     if (EMPTY && payload.map === true && !reloading) { reloading = true; emit('leaving', null); window.location.reload(); return; }
     hub.problem = null;
     emit('payload', payload);
@@ -200,11 +202,6 @@
     const events = new EventSource(API + '/events?token=' + encodeURIComponent(HUB.token));
     events.addEventListener('plan', (ev) => { try { const p = JSON.parse(ev.data); streamed = true; take(p); } catch { /* a broken message is skipped */ } });
     events.addEventListener('problem', (ev) => { try { trouble(JSON.parse(ev.data).error); } catch { /* skipped */ } });
-    /** @type {Array<'chat' | 'history'>} */
-    const kinds = ['chat', 'history'];
-    for (const type of kinds) {
-      events.addEventListener(type, (ev) => { let d; try { d = JSON.parse(ev.data); } catch { return; } if (d && typeof d === 'object') emit(type, d); });
-    }
     // while it reconnects by itself the error is passing; once the browser gives up (CLOSED, 2) the page says so
     events.addEventListener('error', () => { if (events.readyState === 2) trouble('Lost touch with the hub. Reload the page to reconnect.'); });
   }

@@ -39,3 +39,26 @@ test('the empty graph has nothing on it, and names the project and its folder', 
   for (const k of ['nodes', 'files', 'routes', 'links', 'flows', 'tour', 'screens']) assert.deepEqual(g[k], [], k);
   assert.equal(g.health, undefined);
 });
+
+test("an add-on's menu items appear in a card's right-click menu, after Show details", async () => {
+  const vm = await import('node:vm');
+  const viewer = fs.readFileSync(path.join(SKILL, 'assets', 'viewer.html'), 'utf8');
+  const itemMenu = /^function itemMenu\(id\) \{[\s\S]*?^\}$/m.exec(viewer);
+  assert.ok(itemMenu, 'viewer.html has itemMenu');
+  assert.match(viewer, /addMenuItem\(build\) \{ if \(typeof build === 'function'\) ext\.menu\.push\(build\); \},/, 'window.Floorplan.addMenuItem keeps what it is given');
+  const seen = [];
+  const ext = { menu: [
+    (id, info) => { seen.push([id, info.type]); return { label: 'Stage for Claude Code', icon: 'spark', run() {} }; },
+    () => null,
+    () => { throw new Error('a broken add-on'); },
+  ] };
+  const ctx = {
+    ext, console: { error() {} }, state: { container: null }, HOST_ASK: false,
+    info: () => ({ type: 'file', name: 'a.js', path: 'src/a.js', f: { p: 'src/a.js' } }),
+    connEntity: (x) => x, drillable: () => false, editorUrl: () => null,
+  };
+  const items = vm.runInNewContext(`${itemMenu[0]}; itemMenu('f:src/a.js')`, ctx);
+  const labels = JSON.parse(JSON.stringify(items.filter(Boolean).map((x) => (x === '-' ? '-' : x.title || x.label))));
+  assert.deepEqual(labels.slice(0, 4), ['a.js', 'Show details', 'Stage for Claude Code', '-']);
+  assert.deepEqual(seen, [['f:src/a.js', 'file']]);
+});

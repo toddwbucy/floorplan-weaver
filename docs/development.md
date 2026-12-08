@@ -141,7 +141,7 @@ When you fix a bug in what Floorplan detects, add a sample that shows it, and ch
 
 ### The hub's types
 
-Every shape the hub stores (`hub.json`, `plan.json`, `questions.json`) or sends (the payload, the event stream, the chat's lines, the answer to each request) has a type in `hub/types.d.ts`. The hub's files stay plain JavaScript. Each one starts with `// @ts-check`, and each exported function says in JSDoc what it takes and returns. `hub/jsconfig.json` asks for a strict check of every `.mjs` under `hub/` and of the page's `skills/floorplan/assets/ui/7*-hub*.js`.
+Every shape the hub stores (`hub.json`, `plan.json`, `questions.json`) or sends (the payload, the event stream, the answer to each request), the pairing and the staging tray (`session.json`, `staged.json`), and what `hub/pair.mjs` reads from Claude Code (its settings file and hook input) has a type in `hub/types.d.ts`. The hub's files stay plain JavaScript. Each one starts with `// @ts-check`, and each exported function says in JSDoc what it takes and returns. `hub/jsconfig.json` asks for a strict check of every `.mjs` under `hub/` and of the page's `skills/floorplan/assets/ui/7*-hub*.js`.
 
 The TypeScript compiler does the check. It is not a dependency: npx fetches it, with Node's type definitions, each time the check runs.
 

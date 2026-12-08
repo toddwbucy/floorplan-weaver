@@ -4,8 +4,8 @@
 // column (headings and code as text, every other block through the viewer's md, which escapes first); an HTML
 // report is its own page in a frame with scripts but no same-origin, served by the hub under an exported map's
 // policy. Its links to the goals, steps and cards it is about are buttons; Details lists, for the selected goal,
-// step or card, the documents about it. Selected text in a Markdown document becomes a passage chip for the
-// session with "Add to message".
+// step or card, the documents about it. Selected text in a Markdown document is staged for the paired Claude Code
+// session with "Stage for Claude Code" (ui/77's tray); right-clicking a listed document stages the whole file.
 //
 // The payload lists the documents without their text. The search reads titles and summaries at once, and the
 // text (at most 20,000 characters a document, from the hub's documents route) once it has loaded.
@@ -150,7 +150,7 @@
   let openSeq = 0;
   /** @type {HTMLElement | null} */
   let prose = null;
-  let picked = ''; // the last text selected in the open document, kept for the click on Add to message
+  let picked = ''; // the last text selected in the open document, kept for the click on Stage for Claude Code
 
   const tz = () => (L.timeZoneOf ? L.timeZoneOf(H.payload) : 'America/Chicago');
   /** @param {DocMeta} d */
@@ -179,6 +179,8 @@
     listEl.replaceChildren(...shown.map((d) => {
       const li = make('li');
       const b = make('button', 'hub-ditem' + (d.id === openId ? ' hub-sel' : ''));
+      // the whole document, staged by its path (ui/77)
+      Object.assign(b.dataset, { hubKind: 'file', hubId: String(d.path || d.file), hubLabel: d.title });
       b.type = 'button';
       b.dataset.doc = d.id;
       b.setAttribute('aria-pressed', String(d.id === openId));
@@ -226,11 +228,15 @@
   });
 
   // ---------- one document ----------
-  const addBtn = button('Add to message', 'btn soft', () => {
+  /** A passage of a listed document, by the path Claude Code opens it at (docRef): null when the document is gone. */
+  /** @param {string} docId @param {string} text */
+  const passageOf = (docId, text) => { const ref = L.docRef ? L.docRef(docId) : null; return ref ? { kind: /** @type {'passage'} */ ('passage'), id: ref, label: text } : null; };
+  const addBtn = button('Stage for Claude Code', 'btn soft', () => {
     const doc = current();
     const t = selectedText() || picked;
-    if (!doc || doc.kind !== 'md' || !t) { updateAdd(); return; }
-    H.select({ kind: 'passage', id: doc.id, label: t.slice(0, 2000) });
+    const sel = doc && doc.kind === 'md' && t ? passageOf(doc.id, t.slice(0, 2000)) : null;
+    if (!sel || !L.stage) { updateAdd(); return; }
+    L.stage(sel);
   });
   // pressing the button must not clear the selection it adds
   addBtn.addEventListener('mousedown', (ev) => ev.preventDefault());
@@ -248,7 +254,7 @@
     let reason = '';
     if (doc && doc.kind === 'html') reason = 'Passages can be added from Markdown documents only';
     // the chat takes one reference of at most 400 characters: a path that leaves no room for the passage cannot go
-    else if (doc && L.chipText && !L.chipText({ kind: 'passage', id: doc.id, label: 'x'.repeat(40) })) reason = 'This file\'s path is too long to send as a passage';
+    else if (doc && L.refOf && !L.refOf(passageOf(doc.id, 'x'.repeat(40)))) reason = 'This file\'s path is too long to send as a passage';
     else if (!prose) reason = 'The document is still loading';
     else {
       const t = selectedText();
@@ -271,9 +277,9 @@
     const p = H.payload;
     const plan = p ? p.plan : null;
     const goal = L.itemOf(plan, 'goal', ref);
-    if (goal) { const label = String(goal.title || goal.id); return button(`Goal: ${label}`, 'btn soft', () => H.select({ kind: 'goal', id: goal.id, label })); }
+    if (goal) { const label = String(goal.title || goal.id); const b = button(`Goal: ${label}`, 'btn soft', () => H.select({ kind: 'goal', id: goal.id, label })); Object.assign(b.dataset, { hubKind: 'goal', hubId: goal.id, hubLabel: label }); return b; }
     const step = L.itemOf(plan, 'step', ref);
-    if (step) { const label = String(step.title || step.id); return button(`Step: ${label}`, 'btn soft', () => H.select({ kind: 'step', id: step.id, label })); }
+    if (step) { const label = String(step.title || step.id); const b = button(`Step: ${label}`, 'btn soft', () => H.select({ kind: 'step', id: step.id, label })); Object.assign(b.dataset, { hubKind: 'step', hubId: step.id, hubLabel: label }); return b; }
     const card = L.cardIdOf ? L.cardIdOf(p, ref) : null;
     if (card) return button(`Card: ${ref}`, 'btn soft', () => { if (typeof SC.reveal === 'function') SC.reveal(card); });
     return make('span', 'hub-why', `${ref}: nothing in the plan or on the map has this name`);
