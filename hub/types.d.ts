@@ -435,12 +435,14 @@ export interface CollectResult { items: string[]; ticket: string | null; since: 
 export type StageResult = WriteResult<{ ref: string }>;
 /** pair/start, from the SessionStart hook: the session's id, how it started, its terminal's Claude Code process and its Remote Control id. */
 export interface PairStartBody { id: string; source: SessionSource; pid?: number | null; remoteId?: string | null }
-/** pair/start's answer: the briefing to add to the session's context. */
-export type PairStartResult = WriteResult<{ briefing: string }>;
+/** pair/start's answer: the briefing to add to the session's context, and the moment of the last ruling it tells (null when none), for pair/heard once the hook printed it. */
+export type PairStartResult = WriteResult<{ briefing: string; heardUpTo: Moment | null }>;
+/** pair/heard, from a hook that printed the rulings it was given: the session has heard up to upTo. */
+export interface PairHeardBody { sessionId: string; upTo: Moment }
 /** pair/line's answer: the status line's words. */
 export type PairLineResult = WriteResult<{ line: string }>;
 /** pair/collect's answer to the hook: the refs, the ticket, and the rulings to tell the session, one block of lines each. */
-export type PairCollectResult = WriteResult<{ items: string[]; ticket: string | null; heard: string[] }>;
+export type PairCollectResult = WriteResult<{ items: string[]; ticket: string | null; heard: string[]; heardUpTo: Moment | null }>;
 
 // ---------- Claude Code's settings and hook input, as hub/pair.mjs reads them ----------
 
@@ -500,6 +502,8 @@ export interface RecordRead {
   questions: Question[];
   problems: string[];
   outside: Outside | null;
+  /** plan.json could not be read whole: plan is the last plan the hub wrote (or an empty one). */
+  planBad: boolean;
 }
 
 // ---------- the map, as the hub looks references up in it (hub/lib/maplookup.mjs) ----------

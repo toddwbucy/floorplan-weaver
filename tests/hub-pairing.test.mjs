@@ -348,3 +348,12 @@ test('a session found running that takes the pairing carries on from what the pa
   assert.equal(v.paired.id, 'A2');
   assert.equal(v.paired.heard, new Date(t0 - 50000).toISOString());
 });
+
+test('a decline older than a day is never told or shown', async (t) => {
+  const env = setup(t);
+  const t0 = Date.now();
+  await P.sessionStarted('shop', { id: 'A', source: 'startup', pid: 10, now: new Date(t0 - 3 * 86400000) }, env);
+  await P.noteDeclined('shop', { id: 'q-old', question: 'Old?', now: new Date(t0 - 2 * 86400000) }, env);
+  assert.deepEqual(P.declinedAfter('shop', new Date(t0 - 3 * 86400000).toISOString(), env), []);
+  assert.equal(P.statusLine('shop', { id: 'A', rulings: [] }, env), 'Planner: paired');
+});

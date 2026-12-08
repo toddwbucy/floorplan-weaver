@@ -620,10 +620,17 @@ const WRITES = {
   decline: { page: true, run: async (name, b) => {
     // the question's words first: a decline drops it and records nothing in the plan
     let question = '';
-    try { const q = (await readRecord(name, env)).questions.find((x) => x.id === b.id); question = q ? q.question : ''; } catch { question = ''; }
+    let ruled = false;
+    try {
+      const rec = await readRecord(name, env);
+      const q = rec.questions.find((x) => x.id === b.id);
+      question = q ? q.question : '';
+      // a question left beside its ruling (the hub stopped between the two writes) was approved: declining only clears it
+      ruled = rec.plan.rulings.some((r) => r.questionId === b.id);
+    } catch { question = ''; }
     const result = await decline(name, /** @type {Partial<DeclineBody>} */ ({ id: b.id }), env);
     // the paired session is told with its next message
-    if (result.ok && typeof b.id === 'string') await pairing.noteDeclined(name, { id: b.id, question }, env);
+    if (result.ok && !ruled && typeof b.id === 'string') await pairing.noteDeclined(name, { id: b.id, question }, env);
     return result;
   } },
   undo: { page: true, run: (name, b) => undoLast(name, { ruling: typeof b.ruling === 'string' ? b.ruling : undefined }, env) },
@@ -635,15 +642,24 @@ const WRITES = {
     const started = await pairing.sessionStarted(name, /** @type {PairStartBody} */ ({ id: b.sessionId, source: b.source, pid: b.pid, remoteId: b.remoteId }), env);
     if (!started.ok) return { ...started, status: 400 };
     // kept short: Claude Code shows a hook's context whole only up to 10,000 characters, and the briefing is up to 6,000
-    const told = await toldSince(name, String(b.sessionId ?? ''), started.since, 3000);
-    const heard = told.length ? `\n\nSince the planner last told this session, the owner ruled:\n${told.join('\n\n')}` : '';
-    return { ok: true, briefing: briefing(await payloadFor(name), CLONE) + heard };
+    const told = await toldSince(name, started.since, 3000);
+    const heard = told.lines.length ? `\n\nSince the planner last told this session, the owner ruled:\n${told.lines.join('\n\n')}` : '';
+    // heard moves once the hook says it printed this (pair/heard)
+    return { ok: true, briefing: briefing(await payloadFor(name), CLONE) + heard, heardUpTo: told.upTo };
   } },
   'pair/collect': { page: false, run: async (name, b) => {
     const c = await pairing.collect(name, { id: String(b.sessionId ?? ''), prompt: String(b.prompt ?? ''), pid: typeof b.pid === 'number' ? b.pid : null }, env);
     // the armed items share the hook's 10,000 characters with the rulings
     const room = 6000 - c.items.join('\n').length;
-    return { ok: true, items: c.items, ticket: c.ticket, heard: room > 500 ? await toldSince(name, String(b.sessionId ?? ''), c.since, room) : [] };
+    const told = room > 500 ? await toldSince(name, c.since, room) : { lines: [], upTo: null };
+    return { ok: true, items: c.items, ticket: c.ticket, heard: told.lines, heardUpTo: told.upTo };
+  } },
+  // the hook printed the rulings it was given: the session has heard up to there (never later than now)
+  'pair/heard': { page: false, run: (name, b) => {
+    const upTo = typeof b.upTo === 'string' ? b.upTo : '';
+    const t = Date.parse(upTo);
+    if (!upTo || Number.isNaN(t) || new Date(t).toISOString() !== upTo) return { ok: false, status: 400, problems: ['pair/heard needs the moment it was given (heardUpTo).'] };
+    return pairing.markHeard(name, { id: String(b.sessionId ?? ''), upTo: new Date(Math.min(t, Date.now())).toISOString() }, env);
   } },
   'pair/confirm': { page: false, run: (name, b) => pairing.confirm(name, { ticket: String(b.ticket ?? ''), prompt: String(b.prompt ?? '') }, env) },
   'pair/line': { page: false, run: async (name, b) => {
@@ -750,9 +766,10 @@ async function writeRoute(req, res, name, action) {
 async function rulingRoute(res, name, id) {
   let rec;
   try { rec = await readRecord(name, env); } catch (e) { return json(res, 500, { error: messageOf(e) }); }
-  if (id && rec.questions.some((q) => q.id === id)) return json(res, 200, { state: 'open' });
+  // a ruling first: a question still listed beside it (the hub stopped between the two writes) is approved
   const ruling = id ? rec.plan.rulings.find((r) => r.questionId === id) : undefined;
   if (ruling) return json(res, 200, { state: 'approved', ruling });
+  if (id && rec.questions.some((q) => q.id === id)) return json(res, 200, { state: 'open' });
   const declined = id ? pairing.declinedOf(name, id, env) : null;
   if (declined) return json(res, 200, { state: 'declined', declined });
   // a record that cannot be read whole says so, never "gone": wait would take that for a decline
@@ -762,24 +779,26 @@ async function rulingRoute(res, name, id) {
 
 /**
  * What was ruled since a session last heard (since), with the declines since then: oldest first, a block of lines
- * each, kept within budget characters. The session has then heard up to the last one told (markHeard): one not
- * told yet (still being written, or past the budget) comes next time. Nothing when since is null, or when the
- * record cannot be read (then nothing moves, and it is all told once it can).
+ * each, kept within budget characters, and upTo, the moment of the last one told. The session has heard up to
+ * there only once its hook says it printed them (pair/heard): one not told yet (still being written, past the
+ * budget, or in an answer that was lost) comes next time. Nothing when since is null, or when the plan cannot be
+ * read whole (then nothing moves, and it is all told once it can).
  * @param {string} name
- * @param {string} id the session
  * @param {string | null} since
  * @param {number} budget
- * @returns {Promise<string[]>}
+ * @returns {Promise<{ lines: string[], upTo: string | null }>}
  */
-async function toldSince(name, id, since, budget) {
-  if (!since) return [];
-  /** @type {import('./types.js').Ruling[]} */
-  let rulings;
-  try { rulings = (await readRecord(name, env)).plan.rulings; } catch { return []; }
+async function toldSince(name, since, budget) {
+  const none = { lines: [], upTo: null };
+  if (!since) return none;
+  /** @type {import('./types.js').RecordRead} */
+  let rec;
+  try { rec = await readRecord(name, env); } catch { return none; }
+  if (rec.planBad) return none;
   // the declines read after the record, so a decline made meanwhile is told too, never skipped
-  const t = toldLines(rulings, pairing.declinedAfter(name, since, env), since, budget - 80);
-  if (t.upTo) await pairing.markHeard(name, { id, upTo: t.upTo }, env);
-  return t.more ? [...t.lines, `(${t.more} more ${t.more === 1 ? 'ruling comes' : 'rulings come'} with the owner's next message.)`] : t.lines;
+  const t = toldLines(rec.plan.rulings, pairing.declinedAfter(name, since, env), since, budget - 80);
+  const more = t.more ? [`(${t.more} more ${t.more === 1 ? 'ruling comes' : 'rulings come'} with the owner's next message.)`] : [];
+  return { lines: [...t.lines, ...more], upTo: t.upTo };
 }
 
 // A new project from a folder the page names: { dir } -> { ok, name }.

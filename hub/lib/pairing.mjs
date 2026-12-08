@@ -142,8 +142,10 @@ function readSession(name, env) {
   const recent = Array.isArray(raw.recent) ? raw.recent.map(seenOf).filter((s) => s !== null) : [];
   /** @type {DeclinedQuestion[]} */
   const declined = [];
+  const now = Date.now();
+  // a decline is kept a day: an older one is never told or shown, even before a new decline trims the list
   for (const d of Array.isArray(raw.declined) ? raw.declined : []) {
-    if (isObj(d) && typeof d.id === 'string' && typeof d.at === 'string') declined.push({ id: d.id, question: String(d.question ?? ''), at: d.at });
+    if (isObj(d) && typeof d.id === 'string' && typeof d.at === 'string' && now - Date.parse(d.at) < DAY) declined.push({ id: d.id, question: String(d.question ?? ''), at: d.at });
   }
   return { paired: seenOf(raw.paired), picked: raw.picked === true, recent: /** @type {SessionSeen[]} */ (recent), declined };
 }
@@ -249,7 +251,7 @@ export function sessionStarted(name, { id, source, pid = null, remoteId = null, 
     // its briefing tells it what was ruled since it (or the session paired before it) last heard; then it has heard
     const since = takes && prev ? heardSince(prev) : null;
     const declined = since ? s.declined.filter((d) => d.at > since) : [];
-    // heard moves on only when the hub says what it told (markHeard); a first session has nothing to hear
+    // heard moves on only when the hook says it printed what it was told (pair/heard → markHeard); a first session has nothing to hear
     if (takes) seen.heard = since || at;
     s.recent = withRecent(s.recent, seen, now.getTime());
     if (takes) { s.paired = seen; if (source === 'startup' || source === 'resume') s.picked = false; }
@@ -555,7 +557,7 @@ export function declinedOf(name, id, env = process.env, now = Date.now()) {
 }
 
 /**
- * The hub told a session the rulings and declines up to upTo: it has heard up to there. Never moves heard back.
+ * A session's hook printed the rulings and declines up to upTo (pair/heard): it has heard up to there. Never moves heard back.
  * @param {string} name
  * @param {{ id: string, upTo: string }} body
  * @param {Env} [env]

@@ -255,7 +255,7 @@ export async function readRecord(name, env = process.env) {
     const summary = pendingOutside(f, plan);
     if (summary) outside = { summary, since: fs.statSync(f.plan).mtime.toISOString() };
   }
-  return { settings, plan, questions: read.questions, problems: [...problems, ...read.problems], outside };
+  return { settings, plan, questions: read.questions, problems: [...problems, ...read.problems], outside, planBad: !!bad };
 }
 
 /**

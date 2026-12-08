@@ -294,9 +294,11 @@ async function sessionStart(input) {
   if (!w) return;
   const source = ['startup', 'resume', 'clear', 'compact'].includes(String(input.source)) ? input.source : 'startup';
   const r = await callHub(w.hub, 'POST', `${w.base}/pair/start`, { sessionId: w.id, source, pid: terminalPid(), remoteId: remoteId() }, { timeout: HUB_WAIT });
-  const data = /** @type {{ briefing?: unknown } | null} */ (r && r.ok ? r.data : null);
+  const data = /** @type {{ briefing?: unknown, heardUpTo?: unknown } | null} */ (r && r.ok ? r.data : null);
   if (!data || typeof data.briefing !== 'string') return;
   await print(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: data.briefing } }));
+  // printed first, and only then told to the hub: rulings in a briefing that never printed are told again
+  if (typeof data.heardUpTo === 'string') await callHub(w.hub, 'POST', `${w.base}/pair/heard`, { sessionId: w.id, upTo: data.heardUpTo }, { timeout: HUB_WAIT });
 }
 
 /** @param {HookInput} input */
@@ -304,7 +306,7 @@ async function prompt(input) {
   const w = where(input);
   if (!w || typeof input.prompt !== 'string') return;
   const r = await callHub(w.hub, 'POST', `${w.base}/pair/collect`, { sessionId: w.id, pid: terminalPid(), prompt: input.prompt }, { timeout: HUB_WAIT });
-  const data = /** @type {{ items?: unknown, ticket?: unknown, heard?: unknown } | null} */ (r && r.ok ? r.data : null);
+  const data = /** @type {{ items?: unknown, ticket?: unknown, heard?: unknown, heardUpTo?: unknown } | null} */ (r && r.ok ? r.data : null);
   if (!data) return;
   const items = Array.isArray(data.items) && typeof data.ticket === 'string' ? data.items.map(String) : [];
   const heard = Array.isArray(data.heard) ? data.heard.map(String) : [];
@@ -322,12 +324,16 @@ async function prompt(input) {
     context.push('From the planner, the owner attached:\n' + items.join('\n'));
     said.push('Sent with this message from the planner: ' + items.map(shortName).join(', '));
   }
-  // printed first, and only then told to the hub: if Claude Code cuts the hook off in between, the items go again
+  // printed first, and only then told to the hub: if Claude Code cuts the hook off in between, they go again
   await print(JSON.stringify({
     hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: context.join('\n\n') },
     systemMessage: said.join(' '),
   }));
-  if (items.length) await callHub(w.hub, 'POST', `${w.base}/pair/confirm`, { ticket: data.ticket, prompt: input.prompt }, { timeout: HUB_WAIT });
+  // both at once, so one slow answer does not cut the other off
+  await Promise.all([
+    items.length ? callHub(w.hub, 'POST', `${w.base}/pair/confirm`, { ticket: data.ticket, prompt: input.prompt }, { timeout: HUB_WAIT }) : null,
+    heard.length && typeof data.heardUpTo === 'string' ? callHub(w.hub, 'POST', `${w.base}/pair/heard`, { sessionId: w.id, upTo: data.heardUpTo }, { timeout: HUB_WAIT }) : null,
+  ]);
 }
 
 /** @param {HookInput} input */
