@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findProject, readHubFile, callHub } from './lib/client.mjs';
+import { findProject, readHubFile, callHub, toldNote } from './lib/client.mjs';
 import { writeJsonAtomic } from './lib/state.mjs';
 /** @typedef {import('./types.js').HookGroup} HookGroup */
 /** @typedef {import('./types.js').HookEntry} HookEntry */
@@ -315,9 +315,7 @@ async function prompt(input) {
   const said = [];
   if (heard.length) {
     context.push('Since the planner last told you, the owner ruled:\n' + heard.join('\n\n'));
-    // the question (or ruling) each block names, from its first line
-    const ids = heard.map((h) => (/^(?:Approved|Declined) (\S+)|^Undid ruling (\S+)/.exec(h) || []).slice(1).find(Boolean)).filter(Boolean);
-    said.push(`The planner told this session: the owner ruled on ${ids.length ? ids.join(', ') : 'the plan'}.`);
+    said.push(toldNote(heard.filter((h) => !h.startsWith('('))));
   }
   if (items.length) {
     context.push('From the planner, the owner attached:\n' + items.join('\n'));

@@ -249,7 +249,8 @@ export function sessionStarted(name, { id, source, pid = null, remoteId = null, 
     // its briefing tells it what was ruled since it (or the session paired before it) last heard; then it has heard
     const since = takes && prev ? heardSince(prev) : null;
     const declined = since ? s.declined.filter((d) => d.at > since) : [];
-    if (takes) seen.heard = at;
+    // heard moves on only when the hub says what it told (markHeard); a first session has nothing to hear
+    if (takes) seen.heard = since || at;
     s.recent = withRecent(s.recent, seen, now.getTime());
     if (takes) { s.paired = seen; if (source === 'startup' || source === 'resume') s.picked = false; }
     writeJsonAtomic(files(name, env).session, s);
@@ -391,6 +392,8 @@ function recordFound(s, { id, pid, at, alive }) {
   s.recent = withRecent(s.recent, seen, Date.parse(at));
   // the paired terminal gone, or this is that terminal (a clear made while the hub was down: same pid, new id)
   const gone = !!s.paired && s.paired.pid !== null && (pid === s.paired.pid || !alive(s.paired.pid));
+  // it carries on from what the paired session had heard, as a start would
+  if (gone && s.paired) seen.heard = heardSince(s.paired);
   if (!s.paired || gone) { s.paired = seen; s.picked = false; }
   return true;
 }
@@ -433,13 +436,12 @@ export function collect(name, { id, prompt, pid = null, now = new Date(), alive 
     recordFound(s, { id, pid: pidOf(pid), at, alive });
     const seen = s.recent.find((x) => x.id === id);
     const typed = !!s.paired && s.paired.id === id && isTyped(prompt);
-    // the paired session's typed message hears what was ruled since it last heard, once
+    // the paired session's typed message hears what was ruled since it last heard; markHeard moves heard on
     const since = typed && s.paired ? heardSince(s.paired) : null;
     const declined = since ? s.declined.filter((d) => d.at > since) : [];
     if (seen) {
       seen.lastPrompt = at;
-      if (typed) seen.heard = at;
-      if (s.paired && s.paired.id === id) { s.paired.lastPrompt = at; if (typed) s.paired.heard = at; }
+      if (s.paired && s.paired.id === id) s.paired.lastPrompt = at;
       writeJsonAtomic(files(name, env).session, s);
     }
     if (!typed) return none;
@@ -534,10 +536,30 @@ const heardSince = (seen) => seen.heard || seen.started;
  * @param {string} name
  * @param {string} id
  * @param {Env} [env]
+ * @param {number} [now]
  * @returns {DeclinedQuestion | null}
  */
-export function declinedOf(name, id, env = process.env) {
-  return readSession(name, env).declined.find((d) => d.id === id) || null;
+export function declinedOf(name, id, env = process.env, now = Date.now()) {
+  return readSession(name, env).declined.find((d) => d.id === id && now - Date.parse(d.at) < DAY) || null;
+}
+
+/**
+ * The hub told a session the rulings and declines up to upTo: it has heard up to there. Never moves heard back.
+ * @param {string} name
+ * @param {{ id: string, upTo: string }} body
+ * @param {Env} [env]
+ * @returns {Promise<WriteResult>}
+ */
+export function markHeard(name, { id, upTo }, env = process.env) {
+  return queued(name, () => {
+    const s = readSession(name, env);
+    let changed = false;
+    for (const x of [s.paired, ...s.recent]) {
+      if (x && x.id === id && heardSince(x) < upTo) { x.heard = upTo; changed = true; }
+    }
+    if (changed) writeJsonAtomic(files(name, env).session, s);
+    return /** @type {WriteResult} */ ({ ok: true });
+  });
 }
 
 /**

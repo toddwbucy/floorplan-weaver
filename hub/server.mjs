@@ -30,7 +30,7 @@ import { newProject, listFolders } from './lib/projects.mjs';
 import { indexDocuments, resolveDocument, openMarkdown, readDocument, metaOf } from './lib/documents.mjs';
 import * as pairing from './lib/pairing.mjs';
 import { briefing } from './lib/briefing.mjs';
-import { rulingLines, declinedLine } from './lib/client.mjs';
+import { toldLines } from './lib/client.mjs';
 /** @typedef {import('node:http').IncomingMessage} IncomingMessage */
 /** @typedef {import('node:http').ServerResponse} ServerResponse */
 /** @typedef {import('./types.js').Settings} Settings */
@@ -634,13 +634,14 @@ const WRITES = {
   'pair/start': { page: false, run: async (name, b) => {
     const started = await pairing.sessionStarted(name, /** @type {PairStartBody} */ ({ id: b.sessionId, source: b.source, pid: b.pid, remoteId: b.remoteId }), env);
     if (!started.ok) return { ...started, status: 400 };
-    const told = await toldSince(name, started.since, started.declined);
+    // kept short: Claude Code shows a hook's context whole only up to 10,000 characters, and the briefing is up to 6,000
+    const told = await toldSince(name, String(b.sessionId ?? ''), started.since, started.declined, 3000);
     const heard = told.length ? `\n\nSince the planner last told this session, the owner ruled:\n${told.join('\n\n')}` : '';
     return { ok: true, briefing: briefing(await payloadFor(name), CLONE) + heard };
   } },
   'pair/collect': { page: false, run: async (name, b) => {
     const c = await pairing.collect(name, { id: String(b.sessionId ?? ''), prompt: String(b.prompt ?? ''), pid: typeof b.pid === 'number' ? b.pid : null }, env);
-    return { ok: true, items: c.items, ticket: c.ticket, heard: await toldSince(name, c.since, c.declined) };
+    return { ok: true, items: c.items, ticket: c.ticket, heard: await toldSince(name, String(b.sessionId ?? ''), c.since, c.declined, 6000) };
   } },
   'pair/confirm': { page: false, run: (name, b) => pairing.confirm(name, { ticket: String(b.ticket ?? ''), prompt: String(b.prompt ?? '') }, env) },
   'pair/line': { page: false, run: async (name, b) => {
@@ -747,34 +748,36 @@ async function writeRoute(req, res, name, action) {
 async function rulingRoute(res, name, id) {
   let rec;
   try { rec = await readRecord(name, env); } catch (e) { return json(res, 500, { error: messageOf(e) }); }
-  // a record that cannot be read whole says so, never "gone": wait would take that for a decline
-  if (rec.problems.length) return json(res, 500, { error: rec.problems.join(' ') });
   if (id && rec.questions.some((q) => q.id === id)) return json(res, 200, { state: 'open' });
   const ruling = id ? rec.plan.rulings.find((r) => r.questionId === id) : undefined;
   if (ruling) return json(res, 200, { state: 'approved', ruling });
   const declined = id ? pairing.declinedOf(name, id, env) : null;
-  return json(res, 200, declined ? { state: 'declined', declined } : { state: 'gone' });
+  if (declined) return json(res, 200, { state: 'declined', declined });
+  // a record that cannot be read whole says so, never "gone": wait would take that for a decline
+  if (rec.problems.length) return json(res, 500, { error: rec.problems.join(' ') });
+  return json(res, 200, { state: 'gone' });
 }
 
 /**
  * What was ruled since a session last heard (since), with the declines since then: oldest first, a block of lines
- * each. Nothing when since is null, or when the record cannot be read (the hook then says nothing, as ever).
+ * each, kept within budget characters. The session has then heard up to the last one told (markHeard): one not
+ * told yet (still being written, or past the budget) comes next time. Nothing when since is null; a record that
+ * cannot be read tells only the declines.
  * @param {string} name
+ * @param {string} id the session
  * @param {string | null} since
  * @param {import('./types.js').DeclinedQuestion[]} declined
+ * @param {number} budget
  * @returns {Promise<string[]>}
  */
-async function toldSince(name, since, declined) {
+async function toldSince(name, id, since, declined, budget) {
   if (!since) return [];
-  /** @type {{ at: string, lines: string }[]} */
-  const told = [];
-  try {
-    const rec = await readRecord(name, env);
-    for (const r of rec.plan.rulings) if (r.at > since) told.push({ at: r.at, lines: rulingLines(r).join('\n') });
-  } catch { /* the record cannot be read: the declines still go */ }
-  for (const d of declined) told.push({ at: d.at, lines: declinedLine(d) });
-  told.sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0));
-  return told.map((x) => x.lines);
+  /** @type {import('./types.js').Ruling[]} */
+  let rulings = [];
+  try { rulings = (await readRecord(name, env)).plan.rulings; } catch { rulings = []; }
+  const t = toldLines(rulings, declined, since, budget - 80);
+  if (t.upTo) await pairing.markHeard(name, { id, upTo: t.upTo }, env);
+  return t.more ? [...t.lines, `(${t.more} more ${t.more === 1 ? 'ruling comes' : 'rulings come'} with the owner's next message.)`] : t.lines;
 }
 
 // A new project from a folder the page names: { dir } -> { ok, name }.

@@ -95,7 +95,7 @@ A ruling the session was not waiting for (a question another session asked, or o
 
 ### Changing a plan from a terminal
 
-Inside a project folder, a Claude Code session or you can run these, with the full path to this clone (`/path/to/clone` below). The hub must be running, because they talk to it:
+Inside a project folder, a Claude Code session or you can run these, with the full path to this clone (`/path/to/clone` below). The hub must be running, because they talk to it (`wait` keeps asking until it is):
 
 ```bash
 node /path/to/clone/hub/propose.mjs show

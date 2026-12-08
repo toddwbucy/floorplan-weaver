@@ -310,22 +310,41 @@ test('a paired session that fell out of the last day keeps its pairing and what 
   assert.equal(P.statusLine('shop', { id: 'A', rulings: [ruling] }, env), 'Planner: paired · the owner approved q-1');
 });
 
-test('a start says what was ruled since the session, or the paired one before it, last heard; heard moves to then', async (t) => {
+test('a start says what was ruled since the session, or the paired one before it, last heard; heard moves only as far as told', async (t) => {
   const env = setup(t);
-  const at = (ms) => new Date(Date.now() + ms);
+  const t0 = Date.now();
+  const at = (ms) => new Date(t0 + ms);
   const r1 = await P.sessionStarted('shop', { id: 'A', source: 'startup', pid: 10, now: at(-60000) }, env);
   assert.equal(r1.since, null, 'a first session has nothing to hear');
   await P.noteDeclined('shop', { id: 'q-9', question: 'No?', now: at(-30000) }, env);
   // compaction keeps the session: it hears from where it was
   const r2 = await P.sessionStarted('shop', { id: 'A', source: 'compact', pid: 10, now: at(-20000) }, env);
-  assert.equal(r2.since, at(-60000).toISOString(), 'from its own start, when its briefing last told it');
+  assert.equal(r2.since, at(-60000).toISOString(), 'from its own start');
   assert.deepEqual(r2.declined.map((d) => d.id), ['q-9']);
-  // and has heard it now
+  // until the hub says it told it, it has not heard it
+  const again = await P.sessionStarted('shop', { id: 'A', source: 'compact', pid: 10, now: at(-15000) }, env);
+  assert.deepEqual(again.declined.map((d) => d.id), ['q-9']);
+  await P.markHeard('shop', { id: 'A', upTo: at(-30000).toISOString() }, env);
   const r3 = await P.sessionStarted('shop', { id: 'A', source: 'clear', pid: 10, now: at(-10000) }, env);
   assert.deepEqual(r3.declined, []);
   // a new session in a new terminal hears from where the paired one left off
   await P.noteDeclined('shop', { id: 'q-8', question: 'Also no?', now: at(-5000) }, env);
   const r4 = await P.sessionStarted('shop', { id: 'B', source: 'startup', pid: 20, now: at(0) }, env);
   assert.deepEqual(r4.declined.map((d) => d.id), ['q-8']);
-  assert.equal(P.readPairing('shop', env).paired.heard, at(0).toISOString());
+  assert.equal(P.readPairing('shop', env).paired.heard, at(-30000).toISOString(), 'it carries on from the paired one');
+  // markHeard never moves heard back
+  await P.markHeard('shop', { id: 'B', upTo: at(-40000).toISOString() }, env);
+  assert.equal(P.readPairing('shop', env).paired.heard, at(-30000).toISOString());
+});
+
+test('a session found running that takes the pairing carries on from what the paired one heard', async (t) => {
+  const env = setup(t);
+  const t0 = Date.now();
+  await P.sessionStarted('shop', { id: 'A', source: 'startup', pid: 10, now: new Date(t0 - 60000) }, env);
+  await P.markHeard('shop', { id: 'A', upTo: new Date(t0 - 50000).toISOString() }, env);
+  // /clear while the hub was down: a new id in the same terminal, found by its status line
+  await P.noteSeen('shop', { id: 'A2', pid: 10, now: new Date(t0), alive: () => true }, env);
+  const v = P.readPairing('shop', env);
+  assert.equal(v.paired.id, 'A2');
+  assert.equal(v.paired.heard, new Date(t0 - 50000).toISOString());
 });

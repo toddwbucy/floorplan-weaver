@@ -161,18 +161,71 @@ export const declinedLine = (d) => `Declined ${d.id} at ${momentWords(d.at)}: ${
 
 /**
  * A ruling in lines, as the paired session is told it: what was decided and when, the owner's own words when they
- * are more than "Approved", then one line per change.
+ * are more than "Approved", then one line per change (at most maxChanges, then how many more).
  * @param {Ruling} r
+ * @param {number} [maxChanges]
  * @returns {string[]}
  */
-export function rulingLines(r) {
+export function rulingLines(r, maxChanges = Infinity) {
   const when = momentWords(r.at);
   const head = r.undoes ? `Undid ruling ${r.undoes} at ${when}: ${r.question}`
     : r.questionId ? `Approved ${r.questionId} at ${when}: ${r.question}`
     : `Ruled at ${when}: ${r.question}`;
   const out = [head];
   if (typeof r.answer === 'string' && r.answer && r.answer !== 'Approved' && !r.undoes) out.push(`The owner's words: ${r.answer}`);
-  for (const c of Array.isArray(r.changes) ? r.changes : []) out.push(changeLine(c));
+  const changes = Array.isArray(r.changes) ? r.changes : [];
+  for (const c of changes.slice(0, maxChanges)) out.push(changeLine(c));
+  if (changes.length > maxChanges) out.push(`… and ${changes.length - maxChanges} more changes`);
   return out;
+}
+
+const TOLD_CHANGES = 10; // the most change lines a ruling carries when a session is told it
+
+/**
+ * What a session is told: the rulings and declines after since, oldest first, a block of lines each, while they fit
+ * in budget characters. upTo is the moment of the last one told (the session has heard up to there; the rest come
+ * next time), more how many did not fit.
+ * @param {Ruling[]} rulings
+ * @param {{ id: string, question: string, at: string }[]} declined
+ * @param {string | null} since
+ * @param {number} budget
+ * @returns {{ lines: string[], upTo: string | null, more: number }}
+ */
+export function toldLines(rulings, declined, since, budget) {
+  if (!since) return { lines: [], upTo: null, more: 0 };
+  const all = [
+    ...rulings.filter((r) => r.at > since).map((r) => ({ at: r.at, text: rulingLines(r, TOLD_CHANGES).join('\n') })),
+    ...declined.filter((d) => d.at > since).map((d) => ({ at: d.at, text: declinedLine(d) })),
+  ].sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0));
+  /** @type {string[]} */
+  const lines = [];
+  let used = 0;
+  let upTo = null;
+  for (const x of all) {
+    const cost = x.text.length + (lines.length ? 2 : 0);
+    if (used + cost > budget) break;
+    lines.push(x.text);
+    used += cost;
+    upTo = x.at;
+  }
+  return { lines, upTo, more: all.length - lines.length };
+}
+
+/**
+ * The note the owner sees in the terminal when a message carried rulings: the questions they answered, from each
+ * block's first line; a ruling's own id never shows.
+ * @param {string[]} lines
+ * @returns {string}
+ */
+export function toldNote(lines) {
+  const ids = lines.map((l) => (/^(?:Approved|Declined) (q-\S+)/.exec(l) || [])[1]).filter(Boolean);
+  const undos = lines.filter((l) => l.startsWith('Undid ruling ')).length;
+  const others = lines.length - ids.length - undos;
+  /** @type {string[]} */
+  const parts = [];
+  if (ids.length) parts.push(`ruled on ${ids.length > 1 ? `${ids.slice(0, -1).join(', ')} and ${ids.at(-1)}` : ids[0]}`);
+  if (undos) parts.push(undos === 1 ? 'undid an earlier ruling' : `undid ${undos} earlier rulings`);
+  if (others) parts.push(others === 1 ? 'made a ruling' : `made ${others} rulings`);
+  return `The planner told this session: the owner ${parts.join(', and ')}.`;
 }
 

@@ -229,3 +229,31 @@ test('wait keeps asking while the hub is down, and a decline made before wait st
     assert.match(late.stdout, new RegExp(`^Declined ${d.id} at .+: Gone before wait\\?\\. Nothing in the plan changed\\.$`, 'm'));
   }, { projects: projects() });
 });
+
+test('what a session is told is kept short: change lines per ruling, then rulings, and the rest come next time', async () => {
+  const { toldLines, toldNote } = await importFile(path.join(REPO, 'hub', 'lib', 'client.mjs'));
+  const many = Array.from({ length: 40 }, (_, i) => ({ op: 'add', kind: 'step', id: `s${i}`, value: { goal: 'g1', title: `Step number ${i} with a fairly long title` } }));
+  const rulings = Array.from({ length: 30 }, (_, i) => ({ id: `r-${i}`, at: new Date(Date.UTC(2026, 11, 7, 12, i)).toISOString(), question: `Question ${i}?`, answer: 'Approved', questionId: `q-${i}`, changes: many }));
+  const declined = [{ id: 'q-d', question: 'Declined one?', at: new Date(Date.UTC(2026, 11, 7, 11, 0)).toISOString() }];
+  const t = toldLines(rulings, declined, '2026-12-07T00:00:00.000Z', 3000);
+  const text = t.lines.join('\n\n');
+  assert.ok(text.length <= 3000, `${text.length} characters`);
+  assert.match(t.lines[0], /^Declined q-d at /, 'oldest first');
+  assert.match(t.lines[1], /\nAdded step s9 [^\n]+\n… and 30 more changes$/, 'at most 10 change lines a ruling');
+  assert.ok(t.more > 0);
+  assert.equal(t.upTo, rulings[t.lines.length - 2].at, 'heard moves only to the last one told');
+  assert.deepEqual(toldLines([], [], null, 3000), { lines: [], upTo: null, more: 0 });
+  assert.equal(toldNote(['Approved q-1 at x: Q?', 'Declined q-2 at y: R?. Nothing in the plan changed.', 'Undid ruling r-5 at z: S?']), 'The planner told this session: the owner ruled on q-1 and q-2, and undid an earlier ruling.');
+  assert.equal(toldNote(['Ruled at z: S?']), 'The planner told this session: the owner made a ruling.');
+});
+
+test('the ruling read answers open and approved even with an unrelated bad entry in the questions file', async () => {
+  await withHub(async (hub) => {
+    const { id } = ask(hub);
+    const file = path.join(hub.env.FLOORPLAN_HUB_STATE, 'projects', 'shop', 'questions.json');
+    const list = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, JSON.stringify([...list, { nonsense: true }]));
+    assert.deepEqual(await (await hub.get(`${API}/ruling?question=${id}`)).json(), { state: 'open' });
+    assert.equal((await hub.get(`${API}/ruling?question=q-nothere`)).status, 500, 'gone is never said with a record it cannot read whole');
+  }, { projects: projects() });
+});

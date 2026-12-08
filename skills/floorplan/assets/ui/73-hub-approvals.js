@@ -235,7 +235,7 @@
     card.appendChild(make('p', 'hub-note', `Approve records a ruling: Decided by ${L.personOf(payload)}, with the date.`));
     return card;
   }
-  // a pull request into main: shown with its review and checks; merging from the hub waits for write access
+  // a pull request into main: shown with its review and checks
   // the hub only reads GitHub (stage one has no write access), so a pull request is merged there
   const MERGE_THERE = 'Merge it on GitHub: the hub only reads GitHub.';
   /** @type {Record<string, string>} */
