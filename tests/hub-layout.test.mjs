@@ -484,7 +484,7 @@ test('the strip spans the map, so folding a column makes the timeline longer', a
   assert.equal(stripOf(win).style.left, `${calls.stage.at(-1).left}px`);
 });
 
-test('a key pressed on a short window does not save the squeezed height for a tall one', async () => {
+test('on a short window, ArrowUp at the limit keeps a taller saved height, and what a key saves shows on a tall window', async () => {
   const key = 'floorplan-hub:layout:shop';
   const short = page({ height: 700, storage: { [key]: JSON.stringify({ widths: {}, folded: {}, strip: 500 }) } });
   await tick();

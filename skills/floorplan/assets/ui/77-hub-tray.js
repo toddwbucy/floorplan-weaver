@@ -80,8 +80,9 @@
    * @returns {Promise<boolean>}
    */
   async function stage(sel) {
-    // the tray can be folded to its rail: open it, so the owner sees the item land, or why it could not
-    if (L.showColumn) L.showColumn('tray');
+    // the tray can be folded to its rail: open it, so the owner sees the item land, or why it could not. Behind
+    // the column the owner is working in, which keeps its room (where there is none, the tray's rail counts it)
+    if (L.showColumn) L.showColumn('tray', { behind: true });
     if (!refOf(sel)) { say(whyNot(sel)); return false; }
     const r = await H.write('staged/add', { kind: sel.kind, id: sel.id, label: sel.label ?? sel.id });
     if (!r.ok) { say(problemOf(r)); return false; }

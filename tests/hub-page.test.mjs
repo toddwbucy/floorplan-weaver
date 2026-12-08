@@ -695,6 +695,25 @@ test('staging into a folded tray opens it, so the item or the reason is seen; it
   assert.match(textOf(again.col), /unpaired square bracket/);
 });
 
+test('staging opens the tray without taking the room of the column it was staged from', async () => {
+  const key = 'floorplan-hub:layout:shop';
+  for (const width of [1920, 2200, 2560]) {
+    const st = { widths: {}, folded: { tray: true }, opened: ['document'] };
+    const { win } = await tray({ paired: SEEN, recent: [SEEN], items: [], armed: [] }, {}, { width, storage: { [key]: JSON.stringify(st) } });
+    const lib = win.FloorplanHub.lib;
+    const doc = (state) => lib.layoutColumns(width, state).columns.find((c) => c.id === 'document');
+    const before = doc(st);
+    assert.equal(before.folded, false, `${width}: Document is open`);
+    assert.equal(await lib.stage({ kind: 'passage', id: 'docs/guide.md', label: 'A passage' }), true);
+    const saved = JSON.parse(win.localStorage.getItem(key));
+    assert.equal(saved.folded.tray, false, `${width}: the tray was asked to open`);
+    const after = doc(saved);
+    assert.equal(after.folded, false, `${width}: Document stays open`);
+    assert.equal(after.width, before.width, `${width}: Document keeps its width`);
+    assert.equal(saved.opened.at(-1), 'document', `${width}: Document keeps its priority`);
+  }
+});
+
 test("refOf matches the hub's refOf", async () => {
   const { win } = await tray({ paired: null, recent: [], items: [], armed: [] });
   const long = 'word "quoted"\n'.repeat(60);

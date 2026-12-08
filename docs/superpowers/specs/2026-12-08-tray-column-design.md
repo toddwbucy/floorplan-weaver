@@ -18,7 +18,7 @@ In `skills/floorplan/assets/ui/71-hub-layout.js`:
 - On a laptop the tray is beside the map at 40% of the width, at most its 480px.
 - `neverFolds` goes from `ColumnDef` in `hub/types.d.ts`, since no column uses it.
 
-The tray's contents do not change; the slot it fills is named `tray`. Since it can now fold, staging something (from a right-click or a document passage) opens it, so the owner sees the item land or the reason it could not, and its rail counts the items staged and not sent yet.
+The tray's contents do not change; the slot it fills is named `tray`. Since it can now fold, staging something (from a right-click or a document passage) opens it, so the owner sees the item land or the reason it could not, and its rail counts the items staged and not sent yet. It opens behind the column the owner is working in, which keeps its room: staging a passage never folds the document it came from.
 
 ## Tests
 

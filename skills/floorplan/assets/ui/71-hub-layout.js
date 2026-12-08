@@ -505,11 +505,19 @@
   H.lib.body = (id) => bodies[id] || slots[id] || null;
   // a column opened from another part (a document chosen in Details): a folded one opens; on a laptop the
   // document column is the Documents view
-  H.lib.showColumn = (id) => {
+  // With { behind: true } the column opens without taking priority: the one opened last (the column the owner is
+  // working in, such as the document a passage was staged from) keeps its room, and this one gives way before it.
+  H.lib.showColumn = (id, opts) => {
     const lay = layoutNow();
     if (lay.mode === 'laptop') { if (id === 'document' && state.view !== 'documents') setState({ ...copy(state), view: 'documents' }, true); return; }
     const c = lay.columns.find((x) => x.id === id);
-    if (c && c.folded) setState(openColumn(state, id), true);
+    if (!c || !c.folded) return;
+    const next = openColumn(state, id);
+    if (opts && opts.behind && next.opened.length > 1) {
+      const rest = next.opened.filter((x) => x !== id);
+      next.opened = [...rest.slice(0, -1), id, ...rest.slice(-1)];
+    }
+    setState(next, true);
   };
   SC.movePanel(slots.details);
 
