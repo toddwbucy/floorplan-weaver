@@ -659,17 +659,21 @@ const WRITES = {
     return { ok: true, items: c.items, ticket: c.ticket, heard: told.lines, heardUpTo: told.upTo };
   } },
   // the hook printed the rulings it was given: the session has heard up to there (never later than now)
-  'pair/heard': { page: false, run: (name, b) => {
+  'pair/heard': { page: false, run: async (name, b) => {
     const upTo = typeof b.upTo === 'string' ? b.upTo : '';
     const t = Date.parse(upTo);
     if (!upTo || Number.isNaN(t) || new Date(t).toISOString() !== upTo) return { ok: false, status: 400, problems: ['pair/heard needs the moment it was given (heardUpTo).'] };
-    return pairing.markHeard(name, { id: String(b.sessionId ?? ''), upTo: new Date(Math.min(t, Date.now())).toISOString() }, env);
+    const r = await pairing.markHeard(name, { id: String(b.sessionId ?? ''), upTo: new Date(Math.min(t, Date.now())).toISOString() }, env);
+    if (r.ok) await skipWaitedIn(name);
+    return r;
   } },
   // propose.mjs wait printed this question's ruling or decline: the hook leaves it out of what it tells
-  'pair/waited': { page: false, run: (name, b) => {
+  'pair/waited': { page: false, run: async (name, b) => {
     const id = typeof b.question === 'string' ? b.question : '';
-    if (!/^q-[a-z0-9]{1,40}$/.test(id)) return { ok: false, status: 400, problems: ['pair/waited needs the question id wait printed.'] };
-    return pairing.noteWaited(name, { id }, env);
+    if (!/^q-[a-z0-9]{1,40}(?:-[0-9]{1,6})?$/.test(id)) return { ok: false, status: 400, problems: ['pair/waited needs the question id wait printed.'] };
+    const noted = await pairing.noteWaited(name, { id }, env);
+    if (noted.ok) await skipWaitedIn(name);
+    return noted;
   } },
   'pair/confirm': { page: false, run: (name, b) => pairing.confirm(name, { ticket: String(b.ticket ?? ''), prompt: String(b.prompt ?? '') }, env) },
   'pair/line': { page: false, run: async (name, b) => {
@@ -815,6 +819,18 @@ async function toldSince(name, since, budget) {
   const t = toldLines(rulings, pairing.declinedAfter(name, since, env).filter((d) => !waited.has(d.id)), since, budget - 80);
   const more = t.more ? [`(${t.more} more ${t.more === 1 ? 'ruling comes' : 'rulings come'} with the owner's next message.)`] : [];
   return { lines: [...t.lines, ...more], upTo: t.upTo };
+}
+
+/**
+ * Heard moves past the rulings wait printed (pairing.skipWaited). Nothing moves when the plan cannot be read whole.
+ * @param {string} name
+ */
+async function skipWaitedIn(name) {
+  /** @type {import('./types.js').RecordRead} */
+  let rec;
+  try { rec = await readRecord(name, env); } catch { return; }
+  if (rec.planBad) return;
+  await pairing.skipWaited(name, rec.plan.rulings.map((r) => ({ id: r.questionId || '', at: r.at })), env);
 }
 
 // A new project from a folder the page names: { dir } -> { ok, name }.

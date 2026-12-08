@@ -126,7 +126,7 @@ export function planSummary(p) {
   for (const s of p.plan.steps) {
     const last = Object.keys(s.history || {}).sort().pop();
     const entry = last ? String((s.history || {})[last]) : '';
-    if (entry === 'waiting on you' || entry.startsWith('waiting on you (')) waiting.push(`  ${s.id}: ${(/\((.*)\)\s*$/.exec(entry) || [])[1] || s.title || s.id}`);
+    if (entry === 'waiting on you' || entry.startsWith('waiting on you (')) waiting.push(`  ${s.id}: ${s.title || s.id}: ${(/\((.*)\)\s*$/.exec(entry) || [])[1] || 'no note'}`);
   }
   out.push(...(waiting.length ? waiting : ['  none']));
   out.push('');

@@ -40,6 +40,7 @@
     .hub-step .hub-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
     .hub-step .hub-t b { font-weight: 500; font-size: 17px; line-height: 1.35; }
     .hub-step .hub-t span { font-family: var(--mono); font-size: 14px; color: var(--text-2); }
+    .hub-step .hub-t span.hub-why { font-family: inherit; font-size: 15px; color: var(--text); }
     .hub-gcard.hub-one { padding: 10px 16px; }
     .hub-gcard .hub-gh .hub-num { font-family: var(--mono); font-size: 15px; white-space: nowrap; }
     .hub-gcard.hub-one .hub-gname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -100,6 +101,9 @@
     const t = make('span', 'hub-t');
     const where = [step.id, ...list(step.repos).map(String)].join(' ');
     t.append(make('b', '', String(step.title || step.id)), make('span', '', where));
+    // a step waiting on you says what it waits on, under its title
+    const st = L.statusOf(step);
+    if (st.status === 'waiting on you' && st.note) t.appendChild(make('span', 'hub-why', String(st.note)));
     b.append(make('span', 'hub-n', String(n)), t, ...L.stepChips(step, payload.blockers).map(chip));
     b.addEventListener('click', () => pick('step', step.id, String(step.title || step.id)));
     Object.assign(b.dataset, { hubKind: 'step', hubId: step.id, hubLabel: String(step.title || step.id) });
@@ -125,8 +129,9 @@
       const steps = L.stepsOf(p.plan, c.id);
       const waiting = L.approvalsFor(p, 'goal', c.id);
       const hasLit = steps.some((s) => lit.has(s.id));
-      // a goal opens by itself when it needs you, or when a selected pull request lights one of its steps
-      const needs = c.blocked || waiting.length > 0 || hasLit;
+      // a goal opens by itself when it needs you (blocked, a question on it, a step waiting on you), or when a
+      // selected pull request lights one of its steps
+      const needs = c.blocked || waiting.length > 0 || hasLit || steps.some((s) => L.statusOf(s).status === 'waiting on you');
       const open = toggled.has(c.id) ? toggled.get(c.id) : needs;
       const card = make('article', 'hub-gcard' + (c.blocked ? ' hub-blocked' : '') + (isSel('goal', c.id) || (selStep && selStep.goal === c.id) || hasLit ? ' hub-sel' : ''));
       card.dataset.goal = c.id;

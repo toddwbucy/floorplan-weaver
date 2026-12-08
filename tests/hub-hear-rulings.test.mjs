@@ -169,6 +169,37 @@ test('a ruling or decline wait already printed is not told again; the others sti
     assert.equal(told.heard.length, 1, told.heard.join('\n---\n'));
     assert.match(told.heard[0], new RegExp(`^Approved ${early.id} at `));
     assert.deepEqual((await collect(hub, 'and?')).heard, [], 'told once');
+    // heard moved past the waited ones too, so their notes are no longer needed: a day later they are not told
+    const file = path.join(hub.stateDir, 'projects', 'shop', 'session.json');
+    const s = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.deepEqual(s.waited, [], 'the notes go once heard has passed them');
+    assert.equal(await line(hub), 'Planner: paired');
+  }, { projects: projects() });
+});
+
+test('with nothing else unheard, a ruling wait printed moves heard past it, so it never comes back', async () => {
+  await withHub(async (hub) => {
+    await start(hub);
+    const a = ask(hub, GOAL, 'Only this one?');
+    const w = waitFor(hub, a.id);
+    await pause(300);
+    await hub.post(`${API}/approve`, { id: a.id }, { page: true });
+    assert.equal((await w.done).status, 0);
+    const file = path.join(hub.stateDir, 'projects', 'shop', 'session.json');
+    const s = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.ok(s.paired.heard >= JSON.parse(fs.readFileSync(path.join(hub.stateDir, 'projects', 'shop', 'plan.json'), 'utf8')).rulings.at(-1).at, 'heard moved to the ruling');
+    // even with its note gone (a day passed), it is not told
+    fs.writeFileSync(file, JSON.stringify({ ...s, waited: [] }));
+    assert.equal(await line(hub), 'Planner: paired');
+    assert.deepEqual((await collect(hub, 'next day')).heard, []);
+  }, { projects: projects() });
+});
+
+test('pair/waited takes the ids the hub makes, -2 and all, and refuses anything else', async () => {
+  await withHub(async (hub) => {
+    await start(hub);
+    for (const id of ['q-mxf25ey5', 'q-mxf25ey5-2']) assert.equal((await hub.post(`${API}/pair/waited`, { question: id })).status, 200, id);
+    for (const id of ['', 'x', 'q-../../etc', 'q-ABC']) assert.equal((await hub.post(`${API}/pair/waited`, { question: id })).status, 400, id);
   }, { projects: projects() });
 });
 

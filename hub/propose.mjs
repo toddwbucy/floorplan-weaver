@@ -5,7 +5,7 @@
 //
 // usage (run from anywhere inside the project's folder):
 //   node <clone>/hub/propose.mjs ask --question <text> --recommendation <text> [--changes <json> | --changes-file <file>] [--by <name>]
-//   node <clone>/hub/propose.mjs status <step id> "<status>" [--note <text>]
+//   node <clone>/hub/propose.mjs status <step id> "<status>" [--note <text>]   (waiting on you needs --note)
 //   node <clone>/hub/propose.mjs wait <question id>
 //   node <clone>/hub/propose.mjs show
 import fs from 'node:fs';
@@ -24,7 +24,7 @@ const clone = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const env = process.env;
 const USAGE = `Usage:
   node ${clone}/hub/propose.mjs ask --question <text> --recommendation <text> [--changes <json> | --changes-file <file>] [--by <name>]
-  node ${clone}/hub/propose.mjs status <step id> "<status>" [--note <text>]
+  node ${clone}/hub/propose.mjs status <step id> "<status>" [--note <text>]   (waiting on you needs --note: what the owner is to do)
   node ${clone}/hub/propose.mjs wait <question id>
   node ${clone}/hub/propose.mjs show`;
 

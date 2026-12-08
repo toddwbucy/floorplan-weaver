@@ -332,6 +332,22 @@ test('the Goals column: every goal, the blocked one open with its steps and thei
   assert.match(textOf(H.slots.goals), /Save a note/);
 });
 
+test('the Goals column: a goal with a step waiting on you opens by itself, though it is not blocked', async () => {
+  const data = {
+    ...plain(payload),
+    plan: { goals: [{ id: 'gw', title: 'Waits on you', touches: [] }], steps: [
+      { id: 'sw1', goal: 'gw', title: 'Merge the pull request', touches: [], history: { '2026-12-03': 'waiting on you (PR 9 ready to merge)' } },
+    ], rulings: [] },
+    blockers: [], approvals: [],
+  };
+  const { H } = await page({ data });
+  const text = textOf(H.slots.goals);
+  assert.match(text, /Merge the pull request/, 'its steps show without a click');
+  assert.match(text, /Waiting on you/);
+  assert.match(text, /PR 9 ready to merge/);
+  assert.doesNotMatch(text, /Blocked/);
+});
+
 test('Details: a selected goal shows its steps, blockers, approvals and the rulings that shaped it', async () => {
   const { win, H, sections } = await page();
   H.select({ kind: 'goal', id: 'g1', label: 'Customers see their refunds' });

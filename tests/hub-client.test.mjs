@@ -80,7 +80,7 @@ test('planSummary lists the steps waiting on you before Blocked, in the status\'
   };
   const text = planSummary(p).join('\n');
   assert.match(text, /t1: Merge it: Waiting on you \(PR 9 ready to merge\)/);
-  assert.match(text, /Waiting on you\n {2}t1: PR 9 ready to merge\n\nBlocked\n {2}t2: Held for a decision/);
+  assert.match(text, /Waiting on you\n {2}t1: Merge it: PR 9 ready to merge\n\nBlocked\n {2}t2: Held for a decision/);
   assert.doesNotMatch(text, /Waiting for approval\n {2}t1/);
 });
 

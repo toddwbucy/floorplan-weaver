@@ -32,6 +32,7 @@ const MAX_ITEMS = 100;
 const MAX_RECENT = 10;
 const MAX_DECLINED = 20;
 const MAX_WAITED = 50;
+const WAITED_DAYS = 7; // a waited note goes once heard passes its ruling; this only bounds one that never is
 const DAY = 24 * 60 * 60 * 1000;
 const SENT_WITH = 60; // the first characters of the message that took the items
 /** @type {SessionSource[]} */
@@ -152,7 +153,7 @@ function readSession(name, env) {
   /** @type {WaitedQuestion[]} */
   const waited = [];
   for (const w of Array.isArray(raw.waited) ? raw.waited : []) {
-    if (isObj(w) && typeof w.id === 'string' && typeof w.at === 'string' && now - Date.parse(w.at) < DAY) waited.push({ id: w.id, at: w.at });
+    if (isObj(w) && typeof w.id === 'string' && typeof w.at === 'string' && now - Date.parse(w.at) < WAITED_DAYS * DAY) waited.push({ id: w.id, at: w.at });
   }
   return { paired: seenOf(raw.paired), picked: raw.picked === true, recent: /** @type {SessionSeen[]} */ (recent), declined, waited };
 }
@@ -602,7 +603,42 @@ export function noteWaited(name, { id, now: given }, env = process.env) {
 }
 
 /**
- * The question ids whose ruling wait already printed (the last day's).
+ * Moves the paired session's heard past the rulings and declines wait already printed, as far as nothing it has not
+ * heard lies between, and drops the waited notes heard has passed (those are never told again, note or not). Called
+ * when wait says it printed one, and when the hook says it printed what it was told.
+ * @param {string} name
+ * @param {{ id: string, at: string }[]} rulings the plan's rulings, as question id and moment
+ * @param {Env} [env]
+ * @returns {Promise<WriteResult>}
+ */
+export function skipWaited(name, rulings, env = process.env) {
+  return queued(name, () => {
+    const s = readSession(name, env);
+    if (!s.paired) return /** @type {WriteResult} */ ({ ok: true });
+    const waited = new Set((s.waited || []).map((w) => w.id));
+    const before = heardSince(s.paired);
+    let heard = before;
+    const items = [...rulings, ...s.declined].filter((x) => x.at > before).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+    // rulings at one moment move together: heard passes a moment only when every one there was waited
+    for (let i = 0; i < items.length;) {
+      let j = i;
+      while (j < items.length && items[j].at === items[i].at) j++;
+      if (!items.slice(i, j).every((x) => x.id && waited.has(x.id))) break;
+      heard = items[i].at;
+      i = j;
+    }
+    const at = new Map(items.map((x) => [x.id, x.at]));
+    const keep = (s.waited || []).filter((w) => { const m = at.get(w.id); return m !== undefined && m > heard; });
+    if (heard === before && keep.length === (s.waited || []).length) return /** @type {WriteResult} */ ({ ok: true });
+    s.paired.heard = heard;
+    s.waited = keep;
+    writeJsonAtomic(files(name, env).session, s);
+    return /** @type {WriteResult} */ ({ ok: true });
+  });
+}
+
+/**
+ * The question ids whose ruling wait printed and heard has not passed yet.
  * @param {string} name
  * @param {Env} [env]
  * @returns {Set<string>}
