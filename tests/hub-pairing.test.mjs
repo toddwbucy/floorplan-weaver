@@ -234,3 +234,61 @@ test('a session found running in the paired terminal takes the pairing, as a cle
   await P.noteSeen('shop', { id: 'A2', pid: 10, alive: () => true }, env);
   assert.equal(P.readPairing('shop', env).paired.id, 'A2');
 });
+
+test('a path keeps its own spaces, and a line break in an id is refused', () => {
+  assert.equal(P.refOf({ kind: 'file', id: 'docs/one  two.md', label: 'x' }), '[file docs/one  two.md]');
+  assert.notEqual(P.refOf({ kind: 'file', id: 'docs/one two.md' }), P.refOf({ kind: 'file', id: 'docs/one  two.md' }));
+  for (const id of ['docs/a\nb.md', 'a\rb', 'a\tb', 'a b']) assert.equal(P.refOf({ kind: 'file', id, label: 'x' }), null, JSON.stringify(id));
+  // spaces at the ends are not part of what was meant
+  assert.equal(P.refOf({ kind: 'file', id: '  src/a.js ', label: 'x' }), '[file src/a.js]');
+});
+
+test('a confirm for a collect the owner has since changed does not take his new arming', async (t) => {
+  const env = setup(t);
+  await start(env, 'A');
+  const a = (await P.stage('shop', { kind: 'file', id: 'src/a.js', label: 'a.js' }, env)).ref;
+  await P.send('shop', { refs: [a] }, env);
+  const c = await P.collect('shop', { id: 'A', prompt: 'look' }, env);
+  // before the confirm comes back, he removes a, stages it again and sends it
+  await P.unstage('shop', { ref: a }, env);
+  await P.stage('shop', { kind: 'file', id: 'src/a.js', label: 'a.js' }, env);
+  await P.send('shop', { refs: [a] }, env);
+  await P.confirm('shop', { ticket: c.ticket, prompt: 'look' }, env);
+  const v = P.readPairing('shop', env);
+  assert.deepEqual(v.armed, [a], 'his new arming stands');
+  assert.equal(v.items[0].sent, null);
+  assert.deepEqual((await P.collect('shop', { id: 'A', prompt: 'now' }, env)).items, [a]);
+});
+
+test('removing one item while a message takes them still marks the others sent, once', async (t) => {
+  const env = setup(t);
+  await start(env, 'A');
+  const a = (await P.stage('shop', { kind: 'file', id: 'src/a.js', label: 'a.js' }, env)).ref;
+  const b = (await P.stage('shop', { kind: 'file', id: 'src/b.js', label: 'b.js' }, env)).ref;
+  await P.send('shop', { refs: [a, b] }, env);
+  const c = await P.collect('shop', { id: 'A', prompt: 'look' }, env);
+  assert.deepEqual(c.items, [a, b]);
+  // the hook has printed both; before its confirm lands, the owner removes a
+  await P.unstage('shop', { ref: a }, env);
+  assert.equal((await P.confirm('shop', { ticket: c.ticket, prompt: 'look' }, env)).ok, true);
+  const v = P.readPairing('shop', env);
+  assert.ok(v.items.find((i) => i.ref === b).sent, 'b went and is marked sent');
+  assert.deepEqual(v.armed, []);
+  assert.deepEqual((await P.collect('shop', { id: 'A', prompt: 'next' }, env)).items, [], 'b does not go twice');
+});
+
+test('a new arming while a message takes items: what went is marked, what is armed again waits', async (t) => {
+  const env = setup(t);
+  await start(env, 'A');
+  const a = (await P.stage('shop', { kind: 'file', id: 'src/a.js', label: 'a.js' }, env)).ref;
+  const b = (await P.stage('shop', { kind: 'file', id: 'src/b.js', label: 'b.js' }, env)).ref;
+  await P.send('shop', { refs: [a, b] }, env);
+  const c = await P.collect('shop', { id: 'A', prompt: 'look' }, env);
+  // another page arms a again before the confirm
+  await P.send('shop', { refs: [a] }, env);
+  assert.equal((await P.confirm('shop', { ticket: c.ticket, prompt: 'look' }, env)).ok, true);
+  const v = P.readPairing('shop', env);
+  assert.ok(v.items.find((i) => i.ref === b).sent, 'b went and is marked sent');
+  assert.equal(v.items.find((i) => i.ref === a).sent, null, 'a, armed again, is not marked by the old confirm');
+  assert.deepEqual(v.armed, [a]);
+});

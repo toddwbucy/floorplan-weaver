@@ -63,3 +63,13 @@ test('planSummary prints goals, steps and approvals as show does', () => {
   assert.match(text, /q1: Should we stop\?\n {4}Recommendation: Keep going/);
   assert.match(text, /Blocked\n {2}none/);
 });
+
+test('callHub gives null when the answer starts but its body does not finish in time', async (t) => {
+  const http = await import('node:http');
+  const server = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.write('{"ok":'); });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => { server.closeAllConnections?.(); server.close(); });
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const r = await callHub({ url, token: 't' }, 'GET', '/hub/api/x', undefined, { timeout: 300 });
+  assert.equal(r, null);
+});

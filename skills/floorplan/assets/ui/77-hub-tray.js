@@ -32,6 +32,9 @@
    * @param {number} n
    */
   const words = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().replace(/"/g, "'").slice(0, n);
+  // a line break or other control character in an id would split its reference; spaces inside it are its own
+  const BREAKS = /[\u0000-\u001f\u007f\u2028\u2029]/;
+
   /**
    * An id stays inside its reference: no double quote, and square brackets only in pairs (app/[slug]/page.tsx).
    * @param {string} id
@@ -49,8 +52,8 @@
    */
   function refOf(sel) {
     if (!sel || typeof sel !== 'object') return null;
-    const id = String(sel.id ?? '').replace(/\s+/g, ' ').trim();
-    if (!id || !fitsBrackets(id)) return null;
+    const id = String(sel.id ?? '').trim();
+    if (!id || BREAKS.test(id) || !fitsBrackets(id)) return null;
     /** @type {string | null} */
     let ref = null;
     switch (sel.kind) {
@@ -87,9 +90,12 @@
    * Why a thing has no reference: its id has a double quote or an unpaired square bracket, or it is too long.
    * @param {StagedSelection} sel
    */
-  const whyNot = (sel) => (fitsBrackets(String(sel.id ?? '').replace(/\s+/g, ' ').trim())
-    ? 'That cannot be staged: its reference would be too long.'
-    : 'That cannot be staged: its name has a double quote or an unpaired square bracket, which would break its reference.');
+  const whyNot = (sel) => {
+    const id = String(sel.id ?? '').trim();
+    return id && !BREAKS.test(id) && fitsBrackets(id)
+      ? 'That cannot be staged: its reference would be too long.'
+      : 'That cannot be staged: its name has a line break, a double quote or an unpaired square bracket, which would break its reference.';
+  };
   /** @param {{ problems?: string[], error?: string }} r */
   const problemOf = (r) => (r.problems && r.problems.length ? r.problems.join(' ') : r.error || 'The hub refused that.');
   Object.assign(L, { refOf, stage });
@@ -196,8 +202,12 @@
   /** @param {number} n */
   const goWords = (n) => `${n} item${n === 1 ? ' goes' : 's go'} with your next message`;
 
-  /** the refs ticked and not yet sent: kept across redraws, dropped once gone from the tray */
+  /** the refs ticked and not yet sent: kept across redraws, dropped once gone from the tray or once sent */
   const ticked = new Set();
+  /** @type {Map<string, string | null>} each item's sent time as last drawn, to see a send made from another page */
+  const sentSeen = new Map();
+  /** @type {Map<string, HTMLInputElement>} the boxes as last drawn, by ref, to keep the keyboard on a ticked one */
+  let boxes = new Map();
   /** @type {PairingView} */
   const NONE = { paired: null, recent: [], items: [], armed: [] };
 
@@ -206,6 +216,14 @@
     const v = p && p.pairing ? p.pairing : NONE;
     const refs = new Set(v.items.map((i) => i.ref));
     for (const r of [...ticked]) if (!refs.has(r)) ticked.delete(r);
+    // an item sent since the last draw (perhaps from another page) loses its tick, so Send cannot send it twice
+    // by accident; ticking it again afterwards is a deliberate resend and stays
+    for (const it of v.items) {
+      if (it.sent && sentSeen.has(it.ref) && sentSeen.get(it.ref) !== it.sent) ticked.delete(it.ref);
+      sentSeen.set(it.ref, it.sent);
+    }
+    for (const r of [...sentSeen.keys()]) if (!refs.has(r)) sentSeen.delete(r);
+    boxes = new Map();
     const armed = new Set(v.armed);
     const kids = [];
 
@@ -237,7 +255,13 @@
         box.checked = armed.size ? armed.has(it.ref) : ticked.has(it.ref);
         box.disabled = armed.size > 0;
         box.setAttribute('aria-label', `Send ${it.label || it.id}`);
-        box.addEventListener('change', () => { if (box.checked) ticked.add(it.ref); else ticked.delete(it.ref); draw(H.payload); });
+        box.addEventListener('change', () => {
+          if (box.checked) ticked.add(it.ref); else ticked.delete(it.ref);
+          draw(H.payload);
+          const again = boxes.get(it.ref);
+          if (again) again.focus();
+        });
+        boxes.set(it.ref, box);
         const t = make('span', 'hub-tr-t');
         t.appendChild(make('b', '', it.label || it.id));
         t.appendChild(make('span', '', `${KIND_WORD[it.kind] || it.kind} ${it.id}`));

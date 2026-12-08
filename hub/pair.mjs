@@ -98,6 +98,14 @@ function install() {
   const { settings, raw, problem } = readClaudeSettings(file);
   if (!settings) return fail(problem || `${file} cannot be read.`);
   const s = settings;
+  const copy = file + '.before-hub';
+  /** @type {fs.Stats | null} */
+  let copyStat = null;
+  try { copyStat = fs.lstatSync(copy); } catch { copyStat = null; }
+  if (copyStat && !copyStat.isFile() && !copyStat.isSymbolicLink()) return fail(`${copy} is there and is not a file. Nothing was changed: move it away and run this again.`);
+  // a repair (the hub's entries are partly there) keeps the copy from before the hub; a first install, or one
+  // after remove, makes a fresh copy of the file as it is now
+  const repair = ENTRIES.some(([event, words]) => hasHook(s, event, words)) || (!!s.statusLine && ours(s.statusLine.command));
   const said = [];
   let changed = false;
   for (const [event, words] of ENTRIES) {
@@ -115,9 +123,13 @@ function install() {
   } else if (ours(s.statusLine.command)) said.push('Status line: already installed.');
   else said.push(`Status line: you have your own, so it was left alone. To show the planner's line in it too, have it run ${CMD} statusline with the same input and print what that prints.`);
   if (changed) {
-    if (raw !== null) fs.writeFileSync(file + '.before-hub', raw, { mode: 0o600 });
+    const keep = repair && !!copyStat && copyStat.isFile();
+    if (raw !== null && !keep) {
+      if (copyStat && copyStat.isSymbolicLink()) fs.unlinkSync(copy); // never written through a link
+      fs.writeFileSync(copy, raw, { mode: 0o600 });
+    }
     writeJsonAtomic(file, s);
-    said.push(`Written to ${file}${raw !== null ? ` (the file as it was is in ${file}.before-hub)` : ''}.`);
+    said.push(`Written to ${file}${keep ? ` (the file as it was before the hub is still in ${copy})` : raw !== null ? ` (the file as it was is in ${copy})` : ''}.`);
   }
   const warn = pluginWarning(s);
   if (warn) said.push(warn);
@@ -148,10 +160,13 @@ function remove() {
     if (kept.length) hooks[event] = kept; else delete hooks[event];
   }
   if (s.hooks && !Object.keys(s.hooks).length) delete s.hooks;
-  if (s.statusLine && ours(s.statusLine.command)) { delete s.statusLine; changed = true; }
-  if (!changed) { console.log('Nothing to remove: the hub\'s hooks and status line are not in ' + file + '.'); return; }
+  // only the status line install set; one the owner composed around the planner's line is his to change
+  const composed = !!s.statusLine && s.statusLine.command !== `${CMD} statusline` && ours(s.statusLine.command);
+  const note = composed ? `\nYour own status line also runs ${CMD} statusline; it was left as it is. Take that part out of it yourself.` : '';
+  if (s.statusLine && s.statusLine.command === `${CMD} statusline`) { delete s.statusLine; changed = true; }
+  if (!changed) { console.log('Nothing to remove: the hub\'s hooks and status line are not in ' + file + '.' + note); return; }
   writeJsonAtomic(file, s);
-  console.log(`The hub's hooks and status line are out of ${file}.`);
+  console.log(`The hub's hooks and status line are out of ${file}.${note}`);
 }
 
 async function status() {

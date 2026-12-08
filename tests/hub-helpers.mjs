@@ -182,7 +182,7 @@ export function element(tag) {
     dispatch: (type, ev = {}) => { for (const f of listeners[type] || []) f({ type, target: el, preventDefault() {}, stopPropagation() {}, ...ev }); },
     querySelector: () => null, querySelectorAll: () => [],
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }),
-    focus: () => {}, closest: () => null, contains: () => false,
+    focus: () => { el.focused = true; }, closest: () => null, contains: () => false,
     attrs, listeners,
   };
   return el;

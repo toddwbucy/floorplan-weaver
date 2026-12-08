@@ -29,7 +29,7 @@ const pairAsync = (env, args, { input = '', cwd = os.tmpdir() } = {}) => new Pro
   let stdout = '', stderr = '';
   child.stdout.on('data', (d) => { stdout += d; });
   child.stderr.on('data', (d) => { stderr += d; });
-  child.on('exit', (status) => resolve({ status, stdout, stderr }));
+  child.on('close', (status) => resolve({ status, stdout, stderr }));
   child.stdin.end(input);
 });
 const readSettings = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
@@ -188,4 +188,37 @@ test('install, status and remove refuse settings whose hooks are not the shape C
     }
     assert.ok(!fs.existsSync(settings + '.before-hub'));
   }
+});
+
+test('a second install keeps the first copy, and remove leaves a status line the owner composed', (t) => {
+  const { settings, env } = folders(t);
+  write(settings, { model: 'opus' });
+  const original = fs.readFileSync(settings, 'utf8');
+  pair(env, ['install']);
+  // one hub hook taken out by hand, then install again to repair it
+  const s = readSettings(settings);
+  delete s.hooks.SessionStart;
+  write(settings, s);
+  assert.equal(pair(env, ['install']).status, 0);
+  assert.equal(fs.readFileSync(settings + '.before-hub', 'utf8'), original, 'the copy is still the file from before the hub');
+  // the owner folds the planner's line into a status line of his own
+  const mine = readSettings(settings);
+  mine.statusLine = { type: 'command', command: `my-line; ${CMD} statusline` };
+  write(settings, mine);
+  const r = pair(env, ['remove']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readSettings(settings).statusLine.command, `my-line; ${CMD} statusline`);
+  assert.match(r.stdout, /left as it is/);
+});
+
+test('an install after remove makes a fresh copy of the file as it then is', (t) => {
+  const { settings, env } = folders(t);
+  write(settings, { model: 'opus' });
+  pair(env, ['install']);
+  pair(env, ['remove']);
+  // weeks of the owner's own edits, then the hub's entries again
+  write(settings, { model: 'sonnet', permissions: { allow: ['Bash(ls)'] } });
+  const now = fs.readFileSync(settings, 'utf8');
+  assert.equal(pair(env, ['install']).status, 0);
+  assert.equal(fs.readFileSync(settings + '.before-hub', 'utf8'), now);
 });

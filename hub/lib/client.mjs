@@ -73,7 +73,8 @@ export async function callHub(s, method, apiPath, body, { timeout } = {}) {
     });
     /** @type {unknown} */
     let data = null;
-    try { data = await r.json(); } catch { /* no body */ }
+    // no body, or one that is not JSON, is data null; a body cut off by the timeout is no answer at all
+    try { data = await r.json(); } catch { if (ctl && ctl.signal.aborted) return null; }
     return { ok: r.ok, status: r.status, data };
   } catch {
     return null;

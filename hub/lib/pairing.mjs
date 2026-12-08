@@ -43,6 +43,9 @@ const BUILT_IN = new Set(['/clear', '/compact', '/exit', '/quit', '/resume', '/r
  */
 const words = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().replace(/"/g, "'").slice(0, n);
 
+// a line break or other control character in an id would split its reference; spaces inside it are its own
+const BREAKS = /[\u0000-\u001f\u007f\u2028\u2029]/;
+
 /**
  * An id stays inside its reference: no double quote, and square brackets only in pairs, as in a route folder
  * (app/[slug]/page.tsx). A file path from a repository is not the owner's own text.
@@ -64,8 +67,8 @@ const fitsBrackets = (id) => {
  */
 export function refOf(sel) {
   if (!sel || typeof sel !== 'object') return null;
-  const id = String(sel.id ?? '').replace(/\s+/g, ' ').trim();
-  if (!id || !fitsBrackets(id)) return null;
+  const id = String(sel.id ?? '').trim();
+  if (!id || BREAKS.test(id) || !fitsBrackets(id)) return null;
   /** @type {string | null} */
   let ref = null;
   switch (sel.kind) {
@@ -301,7 +304,13 @@ const change = (name, env, fn) => queued(name, () => {
  * @returns {Promise<WriteResult>}
  */
 export function unstage(name, { ref }, env = process.env) {
-  return change(name, env, (t) => { t.items = t.items.filter((i) => i.ref !== ref); t.armed = t.armed.filter((r) => r !== ref); });
+  return change(name, env, (t) => {
+    t.items = t.items.filter((i) => i.ref !== ref);
+    t.armed = t.armed.filter((r) => r !== ref);
+    // a collect in flight no longer counts it: its late confirm leaves it alone if it is staged again, and still
+    // marks the rest, which the hook has already handed to Claude Code
+    if (t.pending) t.pending.refs = t.pending.refs.filter((r) => r !== ref);
+  });
 }
 
 /**
@@ -313,7 +322,12 @@ export function unstage(name, { ref }, env = process.env) {
  */
 export function send(name, { refs }, env = process.env) {
   const want = new Set(Array.isArray(refs) ? refs.filter((r) => typeof r === 'string') : []);
-  return change(name, env, (t) => { t.armed = t.items.map((i) => i.ref).filter((r) => want.has(r)); });
+  // a collect in flight keeps only what is not armed again: its late confirm marks what went and leaves the new
+  // arming alone, so what is armed again goes with the next message
+  return change(name, env, (t) => {
+    t.armed = t.items.map((i) => i.ref).filter((r) => want.has(r));
+    if (t.pending) t.pending.refs = t.pending.refs.filter((r) => !t.armed.includes(r));
+  });
 }
 
 /**
