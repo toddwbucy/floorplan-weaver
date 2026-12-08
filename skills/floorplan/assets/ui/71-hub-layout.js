@@ -516,8 +516,9 @@
     const next = openColumn(state, id);
     if (opts && opts.ifRoom) {
       const after = layoutColumns(window.innerWidth, next).columns;
-      const room = (x) => (x.folded ? 0 : x.width);
-      const squeezed = lay.columns.some((b) => b.id !== id && b.id !== 'map' && room(after.find((a) => a.id === b.id) || { folded: true, width: 0 }) < room(b));
+      /** @param {PlacedColumn | undefined} x */
+      const room = (x) => (!x || x.folded ? 0 : x.width);
+      const squeezed = lay.columns.some((b) => b.id !== id && b.id !== 'map' && room(after.find((a) => a.id === b.id)) < room(b));
       if (squeezed) return;
     }
     setState(next, true);
