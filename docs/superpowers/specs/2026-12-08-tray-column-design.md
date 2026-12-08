@@ -18,8 +18,8 @@ In `skills/floorplan/assets/ui/71-hub-layout.js`:
 - On a laptop the tray is beside the map at 40% of the width, at most its 480px.
 - `neverFolds` goes from `ColumnDef` in `hub/types.d.ts`, since no column uses it.
 
-The tray's contents do not change; the slot it fills is named `tray`. Since it can now fold, staging something (from a right-click or a document passage) opens it, so the owner sees the item land or the reason it could not, and its rail counts the items staged and not sent yet. It opens only where no other column folds or shrinks for it, so staging never moves the column the owner is working in; where there is no room it stays a rail and its count goes up.
+The tray's contents do not change; the slot it fills is named `tray`. Since it can now fold, staging something (from a right-click or a document passage) opens it, so the owner sees the item land, and its rail counts the items staged and not sent yet. It opens only where no other column folds or shrinks for it, so staging never moves the column the owner is working in; where there is no room it stays a rail and its count goes up. A refusal (a full tray, a reference it cannot write) opens the tray even so, since its reason is written there.
 
 ## Tests
 
-`tests/hub-layout.test.mjs`: the widths at 5120 (the tray 480, the map 2268), the tray folds and resizes like the others, a saved `session` width is ignored, WIDE is 1848, the laptop tray is at most 480, and the give-way order.
+`tests/hub-page.test.mjs`: staging into a folded tray opens it where there is room and never folds or shrinks another column (at 1920, 2200, 2560 and 5120, in the states the reviews found), and a refusal opens it. `tests/hub-layout.test.mjs`: the widths at 5120 (the tray 480, the map 2268), the tray folds and resizes like the others, a saved `session` width is ignored, WIDE is 1848, the laptop tray is at most 480, and the give-way order.

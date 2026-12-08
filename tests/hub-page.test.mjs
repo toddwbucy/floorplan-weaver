@@ -678,7 +678,7 @@ test('a path that cannot be a reference gets no menu item, and staging it says w
   assert.deepEqual(log.filter((x) => /\/staged\/add$/.test(x.url)), []);
 });
 
-test('staging into a folded tray opens it, so the item or the reason is seen; its rail counts what waits', async () => {
+test('staging into a folded tray with room opens it, a refusal opens it so the reason is seen, and its rail counts what waits', async () => {
   const key = 'floorplan-hub:layout:shop';
   const folded = { storage: { [key]: JSON.stringify({ widths: {}, folded: { tray: true }, opened: [] }) } };
   const rail = (win) => all(win.document.body).find((n) => n.classList?.contains('hub-rail') && n.dataset.col === 'tray');
@@ -720,6 +720,17 @@ test('staging opens a folded tray only where no other column folds or shrinks fo
       if (width === 5120) assert.ok(after.tray > 0, `${what}: with room, the tray opens`);
     }
   }
+  // on a narrow wide window with the other side columns folded there is room, so it opens
+  const none = { widths: {}, folded: { goals: true, approvals: true, details: true, document: true, tray: true }, opened: [] };
+  const narrow = await tray({ paired: SEEN, recent: [SEEN], items: [], armed: [] }, {}, { width: 2560, storage: { [key]: JSON.stringify(none) } });
+  assert.equal(await narrow.win.FloorplanHub.lib.stage({ kind: 'goal', id: 'g1', label: 'One' }), true);
+  assert.equal(JSON.parse(narrow.win.localStorage.getItem(key)).folded.tray, false, '2560 with the rest folded: the tray opens');
+  // a refusal is worth the room: the tray opens so its reason is seen
+  const busy = { widths: {}, folded: { tray: true }, opened: ['document'] };
+  const refused = await tray({ paired: SEEN, recent: [SEEN], items: [], armed: [] }, {}, { width: 1920, storage: { [key]: JSON.stringify(busy) } });
+  assert.equal(await refused.win.FloorplanHub.lib.stage({ kind: 'file', id: 'a]b', label: 'x' }), false);
+  assert.equal(JSON.parse(refused.win.localStorage.getItem(key)).folded.tray, false, 'a refusal opens the tray');
+  assert.match(textOf(refused.col), /unpaired square bracket/);
 });
 
 test("refOf matches the hub's refOf", async () => {

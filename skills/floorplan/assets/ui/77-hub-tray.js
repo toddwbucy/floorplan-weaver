@@ -80,12 +80,14 @@
    * @returns {Promise<boolean>}
    */
   async function stage(sel) {
-    // the tray can be folded to its rail: open it, so the owner sees the item land, or why it could not, but only
-    // where no other column gives up room for it; otherwise its rail counts what arrived
+    // the tray can be folded to its rail: open it, so the owner sees the item land, but only where no other column
+    // gives up room for it (otherwise its rail counts what arrived). A refusal is worth the room: its reason is
+    // written in the tray, so the tray opens for it
+    const refuse = (/** @type {string} */ why) => { if (L.showColumn) L.showColumn('tray'); say(why); return false; };
     if (L.showColumn) L.showColumn('tray', { ifRoom: true });
-    if (!refOf(sel)) { say(whyNot(sel)); return false; }
+    if (!refOf(sel)) return refuse(whyNot(sel));
     const r = await H.write('staged/add', { kind: sel.kind, id: sel.id, label: sel.label ?? sel.id });
-    if (!r.ok) { say(problemOf(r)); return false; }
+    if (!r.ok) return refuse(problemOf(r));
     say('');
     return true;
   }
