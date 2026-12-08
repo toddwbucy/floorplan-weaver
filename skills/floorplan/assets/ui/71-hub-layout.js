@@ -1,7 +1,7 @@
 // @ts-check
 // The hub's cockpit layout, for a map page opened through the hub: on a wide screen six columns side by side
-// (goals, approvals, the map with its goal row and two-week strip, details, the Claude Code tray, the open
-// document). Side columns fold to a 44px rail and resize by dragging the 16px gap beside them (or with the arrow
+// (goals, approvals, the map with its goal row and two-week strip, details, the open document, the Claude Code
+// tray). Side columns fold to a 44px rail and resize by dragging the 16px gap beside them (or with the arrow
 // keys and Home on a focused gap); the map gives or takes the difference. The map never folds; the tray is a side
 // column like the others. Narrower than the map and one side column need (lib.WIDE, 1848px), the page is the laptop
 // layout: the map's area and the tray (40% of the width, at most its 480px) side by side, with a Map / Documents /
@@ -30,8 +30,8 @@
     { id: 'approvals', width: 480, floor: 360 },
     { id: 'map', floor: 1200 },
     { id: 'details', width: 360, floor: 360 },
-    { id: 'tray', width: 480, floor: 360 },
     { id: 'document', width: 760, floor: 360 },
+    { id: 'tray', width: 480, floor: 360 },
   ];
   const GAP = 16, RAIL = 44, MARGIN = 16, LAPTOP_TRAY = 0.4, STEP = 16;
   // a window shorter than this leaves the wide layout's map no height, and a laptop map under LAPTOP_MAP_MIN no width

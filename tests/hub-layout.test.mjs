@@ -36,13 +36,13 @@ const s0 = { widths: {}, folded: {} };
 test('at 5120 the columns match the design system', () => {
   const { mode, columns } = lib.layoutColumns(5120);
   assert.equal(mode, 'wide');
-  assert.deepEqual(plain(columns.map((c) => [c.id, c.width])), [['goals', 660], ['approvals', 480], ['map', 2268], ['details', 360], ['tray', 480], ['document', 760]]);
+  assert.deepEqual(plain(columns.map((c) => [c.id, c.width])), [['goals', 660], ['approvals', 480], ['map', 2268], ['details', 360], ['document', 760], ['tray', 480]]);
   assert.equal(columns[0].left, 16);
   for (let i = 1; i < columns.length; i++) assert.equal(columns[i].left, columns[i - 1].left + columns[i - 1].width + 16, `a 16px gap before ${columns[i].id}`);
   assert.equal(columns.at(-1).left + columns.at(-1).width + 16, 5120);
   assert.deepEqual(plain(lib.COLUMNS), [
     { id: 'goals', width: 660, floor: 360 }, { id: 'approvals', width: 480, floor: 360 }, { id: 'map', floor: 1200 },
-    { id: 'details', width: 360, floor: 360 }, { id: 'tray', width: 480, floor: 360 }, { id: 'document', width: 760, floor: 360 },
+    { id: 'details', width: 360, floor: 360 }, { id: 'document', width: 760, floor: 360 }, { id: 'tray', width: 480, floor: 360 },
   ]);
 });
 
@@ -237,7 +237,7 @@ test('the page has one pane per column, the slots later parts fill, and the map 
   assert.deepEqual(Object.keys(slots).sort(), ['approvals', 'details', 'document', 'goalRow', 'goals', 'strip', 'tray']);
   const nodes = all(win.document.body);
   const panes = nodes.filter((n) => n.classList?.contains('hub-pane') || n.classList?.contains('hub-mapcol'));
-  assert.deepEqual(plain(panes.map((n) => n.dataset.col)), ['goals', 'approvals', 'map', 'details', 'tray', 'document']);
+  assert.deepEqual(plain(panes.map((n) => n.dataset.col)), ['goals', 'approvals', 'map', 'details', 'document', 'tray']);
   // empty columns say what will appear there
   assert.match(textOf(slots.goals), /Goals will appear here when the plan has some\./);
   assert.match(textOf(slots.approvals), /Nothing waits for your approval\./);
@@ -257,7 +257,7 @@ test('the page has one pane per column, the slots later parts fill, and the map 
   assert.ok(box.top > 64 + 16 && box.height > 600 && box.top + box.height < 1440 - 16, JSON.stringify(box));
   // five gaps that resize, each a focusable separator named for its column
   const seps = nodes.filter((n) => n.getAttribute?.('role') === 'separator');
-  assert.deepEqual(plain(seps.map((n) => n.getAttribute('aria-label'))), ['Resize Goals', 'Resize Approvals', 'Resize Details', 'Resize Claude Code', 'Resize Document', 'Resize the timeline']);
+  assert.deepEqual(plain(seps.map((n) => n.getAttribute('aria-label'))), ['Resize Goals', 'Resize Approvals', 'Resize Details', 'Resize Document', 'Resize Claude Code', 'Resize the timeline']);
   for (const s of seps) assert.equal(s.getAttribute('tabindex'), '0');
   assert.ok(seps.every((s) => s.children.some((k) => k.textContent === s.getAttribute('aria-label'))), 'each gap carries its "Resize" mark');
 });
@@ -380,10 +380,10 @@ test('on a laptop the Fold buttons that would do nothing are hidden; Details kee
   const laptop = page({ width: 1800 });
   await tick();
   assert.ok(laptop.win.document.body.classList.contains('hub-laptop'));
-  assert.deepEqual(folds(laptop.win), { 'Fold Goals': true, 'Fold Approvals': true, 'Fold Details': false, 'Fold Claude Code': true, 'Fold Document': true });
+  assert.deepEqual(folds(laptop.win), { 'Fold Goals': true, 'Fold Approvals': true, 'Fold Details': false, 'Fold Document': true, 'Fold Claude Code': true });
   const wide = page();
   await tick();
-  assert.deepEqual(folds(wide.win), { 'Fold Goals': false, 'Fold Approvals': false, 'Fold Details': false, 'Fold Claude Code': false, 'Fold Document': false });
+  assert.deepEqual(folds(wide.win), { 'Fold Goals': false, 'Fold Approvals': false, 'Fold Details': false, 'Fold Document': false, 'Fold Claude Code': false });
 });
 
 test('on a narrow laptop Details starts as its rail, so the map keeps its room; opened, it shows', async () => {
