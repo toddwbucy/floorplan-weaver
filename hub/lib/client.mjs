@@ -10,6 +10,8 @@ import { STATUS_WORDS, STATUSES } from './plan.mjs';
 /** @typedef {import('../types.js').ServerFile} ServerFile */
 /** @typedef {import('../types.js').Settings} Settings */
 /** @typedef {import('../types.js').HubAnswer} HubAnswer */
+/** @typedef {import('../types.js').Ruling} Ruling */
+/** @typedef {import('../types.js').Change} Change */
 
 /** @param {string} p */
 const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
@@ -123,3 +125,54 @@ export function planSummary(p) {
   for (const b of p.blockers || []) out.push(`  ${[b.step, b.reason].filter(Boolean).join(': ') || JSON.stringify(b)}`);
   return out;
 }
+
+/**
+ * A moment in words, in this machine's time: "Dec 7, 2026, 7:00 PM".
+ * @param {string} at
+ */
+const momentWords = (at) => {
+  const d = new Date(at);
+  return Number.isNaN(d.getTime()) ? String(at) : d.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+};
+
+/**
+ * One change a ruling made, in a line: Added step t9 "New step" under m5, Updated step t3: status, note, Removed goal g2.
+ * @param {Change} c
+ */
+function changeLine(c) {
+  const kind = c.kind === 'goal' ? 'goal' : 'step';
+  const v = /** @type {Record<string, unknown>} */ (c.value && typeof c.value === 'object' ? c.value : {});
+  if (c.op === 'add') {
+    const title = typeof v.title === 'string' && v.title ? ` "${v.title}"` : '';
+    const under = kind === 'step' && typeof v.goal === 'string' && v.goal ? ` under ${v.goal}` : '';
+    return `Added ${kind} ${c.id}${title}${under}`;
+  }
+  if (c.op === 'remove') return `Removed ${kind} ${c.id}`;
+  const fields = Array.isArray(c.fields) && c.fields.length ? c.fields.map(String) : Object.keys(v);
+  return `Updated ${kind} ${c.id}${fields.length ? `: ${fields.join(', ')}` : ''}`;
+}
+
+/**
+ * A question the page declined, in a line, as the paired session is told it.
+ * @param {{ id: string, question: string, at: string }} d
+ * @returns {string}
+ */
+export const declinedLine = (d) => `Declined ${d.id} at ${momentWords(d.at)}: ${d.question}. Nothing in the plan changed.`;
+
+/**
+ * A ruling in lines, as the paired session is told it: what was decided and when, the owner's own words when they
+ * are more than "Approved", then one line per change.
+ * @param {Ruling} r
+ * @returns {string[]}
+ */
+export function rulingLines(r) {
+  const when = momentWords(r.at);
+  const head = r.undoes ? `Undid ruling ${r.undoes} at ${when}: ${r.question}`
+    : r.questionId ? `Approved ${r.questionId} at ${when}: ${r.question}`
+    : `Ruled at ${when}: ${r.question}`;
+  const out = [head];
+  if (typeof r.answer === 'string' && r.answer && r.answer !== 'Approved' && !r.undoes) out.push(`The owner's words: ${r.answer}`);
+  for (const c of Array.isArray(r.changes) ? r.changes : []) out.push(changeLine(c));
+  return out;
+}
+

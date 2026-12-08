@@ -21,12 +21,15 @@ import { projectDir, readJson, writeJsonAtomic } from './state.mjs';
 /** @typedef {import('../types.js').CollectResult} CollectResult */
 /** @typedef {import('../types.js').WriteResult} WriteResult */
 /** @typedef {import('../types.js').StageResult} StageResult */
+/** @typedef {import('../types.js').DeclinedQuestion} DeclinedQuestion */
+/** @typedef {import('../types.js').Ruling} Ruling */
 
 export const MAX_REF = 400; // the longest reference that goes to Claude Code
 const LABEL = 200; // the most of a label a reference carries
 const PASSAGE = 300; // the most of a passage a reference carries
 const MAX_ITEMS = 100;
 const MAX_RECENT = 10;
+const MAX_DECLINED = 20;
 const DAY = 24 * 60 * 60 * 1000;
 const SENT_WITH = 60; // the first characters of the message that took the items
 /** @type {SessionSource[]} */
@@ -121,7 +124,7 @@ function seenOf(v) {
   const source = SOURCES.includes(/** @type {SessionSource} */ (v.source)) ? /** @type {SessionSource} */ (v.source) : 'startup';
   return {
     id: v.id, pid: typeof v.pid === 'number' ? v.pid : null, started: v.started, source,
-    lastPrompt: strOrNull(v.lastPrompt), remoteId: strOrNull(v.remoteId),
+    lastPrompt: strOrNull(v.lastPrompt), remoteId: strOrNull(v.remoteId), heard: strOrNull(v.heard),
   };
 }
 
@@ -135,9 +138,14 @@ function readSession(name, env) {
   /** @type {unknown} */
   let raw = null;
   try { raw = readJson(files(name, env).session); } catch { raw = null; }
-  if (!isObj(raw)) return { paired: null, picked: false, recent: [] };
+  if (!isObj(raw)) return { paired: null, picked: false, recent: [], declined: [] };
   const recent = Array.isArray(raw.recent) ? raw.recent.map(seenOf).filter((s) => s !== null) : [];
-  return { paired: seenOf(raw.paired), picked: raw.picked === true, recent: /** @type {SessionSeen[]} */ (recent) };
+  /** @type {DeclinedQuestion[]} */
+  const declined = [];
+  for (const d of Array.isArray(raw.declined) ? raw.declined : []) {
+    if (isObj(d) && typeof d.id === 'string' && typeof d.at === 'string') declined.push({ id: d.id, question: String(d.question ?? ''), at: d.at });
+  }
+  return { paired: seenOf(raw.paired), picked: raw.picked === true, recent: /** @type {SessionSeen[]} */ (recent), declined };
 }
 
 /**
@@ -231,6 +239,8 @@ export function sessionStarted(name, { id, source, pid = null, remoteId = null, 
     const seen = {
       id, pid: typeof pid === 'number' && Number.isInteger(pid) ? pid : null, started: now.toISOString(), source,
       lastPrompt: old ? old.lastPrompt : null, remoteId: typeof remoteId === 'string' && remoteId ? remoteId.slice(0, 200) : (old ? old.remoteId : null),
+      // its briefing has the whole plan, rulings and all
+      heard: now.toISOString(),
     };
     s.recent = withRecent(s.recent, seen, now.getTime());
     if (source === 'startup' || source === 'resume') { s.paired = seen; s.picked = false; }
@@ -368,7 +378,7 @@ const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e)
 function recordFound(s, { id, pid, at, alive }) {
   if (!okId(id) || s.recent.some((x) => x.id === id)) return false;
   /** @type {SessionSeen} */
-  const seen = { id, pid, started: at, source: 'resume', lastPrompt: null, remoteId: null };
+  const seen = { id, pid, started: at, source: 'resume', lastPrompt: null, remoteId: null, heard: null };
   s.recent = withRecent(s.recent, seen, Date.parse(at));
   // the paired terminal gone, or this is that terminal (a clear made while the hub was down: same pid, new id)
   const gone = !!s.paired && s.paired.pid !== null && (pid === s.paired.pid || !alive(s.paired.pid));
@@ -408,24 +418,29 @@ export function noteSeen(name, { id, pid = null, now = new Date(), alive = pidAl
 export function collect(name, { id, prompt, pid = null, now = new Date(), alive = pidAlive }, env = process.env) {
   return queued(name, () => {
     /** @type {CollectResult} */
-    const none = { items: [], ticket: null };
+    const none = { items: [], ticket: null, since: null, declined: [] };
     const s = readSession(name, env);
     const at = now.toISOString();
     recordFound(s, { id, pid: pidOf(pid), at, alive });
     const seen = s.recent.find((x) => x.id === id);
+    const typed = !!s.paired && s.paired.id === id && isTyped(prompt);
+    // the paired session's typed message hears what was ruled since it last heard, once
+    const since = typed && s.paired ? heardSince(s.paired) : null;
+    const declined = since ? s.declined.filter((d) => d.at > since) : [];
     if (seen) {
       seen.lastPrompt = at;
-      if (s.paired && s.paired.id === id) s.paired.lastPrompt = at;
+      if (typed) seen.heard = at;
+      if (s.paired && s.paired.id === id) { s.paired.lastPrompt = at; if (typed) s.paired.heard = at; }
       writeJsonAtomic(files(name, env).session, s);
     }
-    if (!s.paired || s.paired.id !== id || !isTyped(prompt)) return none;
+    if (!typed) return none;
     const t = readStaged(name, env);
     const refs = t.armed;
-    if (!refs.length) return none;
+    if (!refs.length) return { ...none, since, declined };
     const ticket = crypto.randomUUID();
     t.pending = { ticket, refs: [...refs], at };
     writeJsonAtomic(files(name, env).staged, t);
-    return { items: [...refs], ticket };
+    return { items: [...refs], ticket, since, declined };
   });
 }
 
@@ -473,16 +488,49 @@ export function noteRemote(name, { id, remoteId }, env = process.env) {
 }
 
 /**
- * The status line's words for a session: what goes with its next message, or whether it is paired at all.
+ * The status line's words for a session: what goes with its next message, or whether it is paired at all, and a
+ * ruling or decline the paired session has not heard yet.
  * @param {string} name
- * @param {{ id: string }} body
+ * @param {{ id: string, rulings?: Ruling[] }} body
  * @param {Env} [env]
  * @returns {string}
  */
-export function statusLine(name, { id }, env = process.env) {
-  const v = readPairing(name, env);
-  if (!v.paired) return 'Planner: not paired';
-  if (v.paired.id !== id) return 'Planner: another session is paired';
-  const n = v.armed.length;
-  return n ? `Planner: ${n} item${n === 1 ? '' : 's'} go${n === 1 ? 'es' : ''} with your next message` : 'Planner: paired';
+export function statusLine(name, { id, rulings = [] }, env = process.env) {
+  const s = readSession(name, env);
+  if (!s.paired) return 'Planner: not paired';
+  if (s.paired.id !== id) return 'Planner: another session is paired';
+  const n = readStaged(name, env).armed.length;
+  const head = n ? `Planner: ${n} item${n === 1 ? '' : 's'} go${n === 1 ? 'es' : ''} with your next message` : 'Planner: paired';
+  const since = heardSince(s.paired);
+  /** @type {{ at: string, words: string, id: string }[]} */
+  const unheard = [
+    ...rulings.filter((r) => r.at > since).map((r) => ({ at: r.at, id: r.questionId || r.id, words: r.undoes ? `undid ${r.undoes}` : r.questionId ? `approved ${r.questionId}` : `ruled on ${r.id}` })),
+    ...s.declined.filter((d) => d.at > since).map((d) => ({ at: d.at, id: d.id, words: `declined ${d.id}` })),
+  ].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  if (!unheard.length) return head;
+  return `${head} · the owner ${unheard.length === 1 ? unheard[0].words : `ruled on ${unheard[0].id} and ${unheard.length - 1} more`}`;
+}
+
+/**
+ * The moment a session has heard rulings up to: its briefing, or the last message that carried them.
+ * @param {SessionSeen} seen
+ */
+const heardSince = (seen) => seen.heard || seen.started;
+
+/**
+ * The page declined a question: kept a day (at most MAX_DECLINED), so the paired session is told with its next
+ * message. The plan records nothing for a decline; this is the pairing's own note.
+ * @param {string} name
+ * @param {{ id: string, question: string, now?: Date }} body
+ * @param {Env} [env]
+ * @returns {Promise<WriteResult>}
+ */
+export function noteDeclined(name, { id, question, now = new Date() }, env = process.env) {
+  return queued(name, () => {
+    const s = readSession(name, env);
+    const at = now.toISOString();
+    s.declined = [{ id, question: String(question).slice(0, 500), at }, ...s.declined.filter((d) => d.id !== id && now.getTime() - Date.parse(d.at) < DAY)].slice(0, MAX_DECLINED);
+    writeJsonAtomic(files(name, env).session, s);
+    return /** @type {WriteResult} */ ({ ok: true });
+  });
 }

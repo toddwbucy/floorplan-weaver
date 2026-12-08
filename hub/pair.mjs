@@ -304,15 +304,31 @@ async function prompt(input) {
   const w = where(input);
   if (!w || typeof input.prompt !== 'string') return;
   const r = await callHub(w.hub, 'POST', `${w.base}/pair/collect`, { sessionId: w.id, pid: terminalPid(), prompt: input.prompt }, { timeout: HUB_WAIT });
-  const data = /** @type {{ items?: unknown, ticket?: unknown } | null} */ (r && r.ok ? r.data : null);
-  if (!data || !Array.isArray(data.items) || !data.items.length || typeof data.ticket !== 'string') return;
-  const items = data.items.map(String);
-  // printed first, and only then told to the hub: if Claude Code cuts the hook off in between, they go again
+  const data = /** @type {{ items?: unknown, ticket?: unknown, heard?: unknown } | null} */ (r && r.ok ? r.data : null);
+  if (!data) return;
+  const items = Array.isArray(data.items) && typeof data.ticket === 'string' ? data.items.map(String) : [];
+  const heard = Array.isArray(data.heard) ? data.heard.map(String) : [];
+  if (!items.length && !heard.length) return;
+  /** @type {string[]} */
+  const context = [];
+  /** @type {string[]} */
+  const said = [];
+  if (heard.length) {
+    context.push('Since the planner last told you, the owner ruled:\n' + heard.join('\n\n'));
+    // the question (or ruling) each block names, from its first line
+    const ids = heard.map((h) => (/^(?:Approved|Declined) (\S+)|^Undid ruling (\S+)/.exec(h) || []).slice(1).find(Boolean)).filter(Boolean);
+    said.push(`The planner told this session: the owner ruled on ${ids.length ? ids.join(', ') : 'the plan'}.`);
+  }
+  if (items.length) {
+    context.push('From the planner, the owner attached:\n' + items.join('\n'));
+    said.push('Sent with this message from the planner: ' + items.map(shortName).join(', '));
+  }
+  // printed first, and only then told to the hub: if Claude Code cuts the hook off in between, the items go again
   await print(JSON.stringify({
-    hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'From the planner, the owner attached:\n' + items.join('\n') },
-    systemMessage: 'Sent with this message from the planner: ' + items.map(shortName).join(', '),
+    hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: context.join('\n\n') },
+    systemMessage: said.join(' '),
   }));
-  await callHub(w.hub, 'POST', `${w.base}/pair/confirm`, { ticket: data.ticket, prompt: input.prompt }, { timeout: HUB_WAIT });
+  if (items.length) await callHub(w.hub, 'POST', `${w.base}/pair/confirm`, { ticket: data.ticket, prompt: input.prompt }, { timeout: HUB_WAIT });
 }
 
 /** @param {HookInput} input */

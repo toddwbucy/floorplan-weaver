@@ -1,0 +1,195 @@
+// The paired session hears a ruling at once (step t25): propose.mjs wait, the hub's ruling read, rulings carried
+// on the next typed message, and the status line. Every run has its own state folder: nothing reads ~/.claude.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { shopApp, cleanup, REPO, importFile } from './helpers.mjs';
+import { withHub } from './hub-helpers.mjs';
+
+const PROPOSE = path.join(REPO, 'hub', 'propose.mjs');
+const { rulingLines } = await importFile(path.join(REPO, 'hub', 'lib', 'client.mjs'));
+
+let root;
+before(() => { root = shopApp(); });
+after(() => { cleanup(root); });
+const projects = () => [{ name: 'shop', root }];
+const GOAL = [{ op: 'add', kind: 'goal', id: 'g1', value: { title: 'First' } }];
+const FAST = { FLOORPLAN_HUB_WAIT_EVERY: '100' };
+
+const propose = (hub, ...args) => spawnSync(process.execPath, [PROPOSE, ...args], { cwd: root, env: { ...process.env, ...hub.env, ...FAST }, encoding: 'utf8', timeout: 20000 });
+// wait runs without blocking this process, whose event loop serves the hub
+const waitFor = (hub, id, extra = {}) => {
+  const child = spawn(process.execPath, [PROPOSE, 'wait', id], { cwd: root, env: { ...process.env, ...hub.env, ...FAST, ...extra } });
+  let stdout = '', stderr = '';
+  child.stdout.on('data', (d) => { stdout += d; });
+  child.stderr.on('data', (d) => { stderr += d; });
+  const done = new Promise((resolve) => child.on('close', (status) => resolve({ status, stdout, stderr })));
+  return { child, done };
+};
+const ask = (hub, changes = GOAL, question = 'Add the first goal?') => {
+  const r = propose(hub, 'ask', '--question', question, '--recommendation', 'Yes', '--changes', JSON.stringify(changes));
+  assert.equal(r.status, 0, r.stderr);
+  return { id: /Proposed as (q-[a-z0-9]+)/.exec(r.stdout)[1], stdout: r.stdout };
+};
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test('ask says how to wait for the ruling', async () => {
+  await withHub(async (hub) => {
+    const { id, stdout } = ask(hub);
+    assert.match(stdout, new RegExp(`To hear the ruling as soon as the owner makes it, run this in the background: node '[^']+/hub/propose\\.mjs' wait ${id}`));
+  }, { projects: projects() });
+});
+
+test('wait ends when the page approves, with the owner\'s words and what changed', async () => {
+  await withHub(async (hub) => {
+    const { id } = ask(hub, [...GOAL, { op: 'add', kind: 'step', id: 's1', value: { goal: 'g1', title: 'Do it' } }]);
+    const w = waitFor(hub, id);
+    await pause(400);
+    assert.equal(w.child.exitCode, null, 'still waiting while the question is open');
+    assert.equal((await hub.post('/hub/api/projects/shop/approve', { id, note: 'Yes, and keep it small' }, { page: true })).status, 200);
+    const r = await w.done;
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, new RegExp(`^Approved ${id} at .+: Add the first goal\\?`, 'm'));
+    assert.match(r.stdout, /^The owner's words: Yes, and keep it small$/m);
+    assert.match(r.stdout, /^Added goal g1 "First"$/m);
+    assert.match(r.stdout, /^Added step s1 "Do it" under g1$/m);
+  }, { projects: projects() });
+});
+
+test('wait ends when the page declines', async () => {
+  await withHub(async (hub) => {
+    const { id } = ask(hub);
+    const w = waitFor(hub, id);
+    await pause(300);
+    assert.equal((await hub.post('/hub/api/projects/shop/decline', { id }, { page: true })).status, 200);
+    const r = await w.done;
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, new RegExp(`^Declined ${id}: Add the first goal\\?\\. Nothing in the plan changed\\.$`, 'm'));
+  }, { projects: projects() });
+});
+
+test('wait on a question that was never open fails and says so', async () => {
+  await withHub(async (hub) => {
+    const r = await waitFor(hub, 'q-nothere').done;
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /There is no open question q-nothere/);
+  }, { projects: projects() });
+});
+
+test('wait stops after its limit with the question still open', async () => {
+  await withHub(async (hub) => {
+    const { id } = ask(hub);
+    const r = await waitFor(hub, id, { FLOORPLAN_HUB_WAIT_LIMIT: '500' }).done;
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, new RegExp(`${id} is still open after .+\\. Run wait again to keep waiting\\.`));
+  }, { projects: projects() });
+});
+
+test('the ruling read needs the token and says open, approved or gone', async () => {
+  await withHub(async (hub) => {
+    const { id } = ask(hub);
+    const url = `/hub/api/projects/shop/ruling?question=${id}`;
+    assert.equal((await fetch(hub.url + url, { headers: { origin: hub.url } })).status, 403);
+    assert.deepEqual(await (await hub.get(url)).json(), { state: 'open' });
+    await hub.post('/hub/api/projects/shop/approve', { id }, { page: true });
+    const approved = await (await hub.get(url)).json();
+    assert.equal(approved.state, 'approved');
+    assert.equal(approved.ruling.questionId, id);
+    assert.deepEqual(await (await hub.get('/hub/api/projects/shop/ruling?question=q-nothere')).json(), { state: 'gone' });
+    assert.equal((await hub.get('/hub/api/projects/nope/ruling?question=q-1')).status, 404);
+    assert.equal((await hub.post(url, {})).status, 405);
+  }, { projects: projects() });
+});
+
+test('rulingLines words each kind of change', () => {
+  const r = { id: 'r-1', at: '2026-12-07T19:00:00.000Z', question: 'Change things?', answer: 'Approved', questionId: 'q-1', changes: [
+    { op: 'add', kind: 'step', id: 't9', value: { goal: 'm5', title: 'New step' } },
+    { op: 'update', kind: 'step', id: 't3', value: { status: 'done', note: 'x' } },
+    { op: 'remove', kind: 'goal', id: 'g2' },
+  ] };
+  const lines = rulingLines(r);
+  assert.match(lines[0], /^Approved q-1 at .+: Change things\?$/);
+  assert.ok(!lines.some((l) => l.startsWith("The owner's words")), 'plain Approved adds no words line');
+  assert.deepEqual(lines.slice(1), ['Added step t9 "New step" under m5', 'Updated step t3: status, note', 'Removed goal g2']);
+});
+
+// ---------- rulings on the next typed message, and the status line ----------
+const API = '/hub/api/projects/shop';
+const start = (hub, id = 's-1') => hub.post(`${API}/pair/start`, { sessionId: id, source: 'startup', pid: process.pid });
+const collect = async (hub, prompt, id = 's-1') => (await hub.post(`${API}/pair/collect`, { sessionId: id, prompt })).json();
+const line = async (hub, id = 's-1') => (await (await hub.post(`${API}/pair/line`, { sessionId: id })).json()).line;
+
+test('the next typed message carries rulings made since the session last heard, once', async () => {
+  await withHub(async (hub) => {
+    const before = ask(hub, GOAL, 'Asked before the session started?');
+    await hub.post(`${API}/approve`, { id: before.id }, { page: true });
+    await pause(20);
+    await start(hub);
+    assert.deepEqual((await collect(hub, 'hello')).heard, [], 'the briefing already had what came before');
+    const a = ask(hub, [{ op: 'add', kind: 'step', id: 's9', value: { goal: 'g1', title: 'Next' } }], 'Add a step?');
+    const d = ask(hub, [], 'Something to decline?');
+    await hub.post(`${API}/approve`, { id: a.id, note: 'Go' }, { page: true });
+    await hub.post(`${API}/decline`, { id: d.id }, { page: true });
+    assert.equal(await line(hub), `Planner: paired · the owner ruled on ${a.id} and 1 more`);
+    assert.deepEqual((await collect(hub, '/compact')).heard, [], 'a slash command hears nothing');
+    assert.deepEqual((await collect(hub, 'hi', 's-other')).heard, [], 'a session that is not paired hears nothing');
+    const told = await collect(hub, 'what now?');
+    assert.equal(told.heard.length, 2);
+    assert.match(told.heard[0], new RegExp(`^Approved ${a.id} at .+: Add a step\\?\\nThe owner's words: Go\\nAdded step s9 "Next" under g1$`));
+    assert.match(told.heard[1], new RegExp(`^Declined ${d.id} at .+: Something to decline\\?\\. Nothing in the plan changed\\.$`));
+    assert.equal(await line(hub), 'Planner: paired');
+    assert.deepEqual((await collect(hub, 'and?')).heard, [], 'told once');
+  }, { projects: projects() });
+});
+
+test('one unheard ruling names its question in the status line', async () => {
+  await withHub(async (hub) => {
+    await start(hub);
+    const a = ask(hub);
+    await hub.post(`${API}/approve`, { id: a.id }, { page: true });
+    assert.equal(await line(hub), `Planner: paired · the owner approved ${a.id}`);
+    const d = ask(hub, [], 'No?');
+    await collect(hub, 'ok');
+    await hub.post(`${API}/decline`, { id: d.id }, { page: true });
+    assert.equal(await line(hub), `Planner: paired · the owner declined ${d.id}`);
+  }, { projects: projects() });
+});
+
+test('the prompt hook prints rulings when nothing is armed, and with what is armed', async () => {
+  const PAIR = path.join(REPO, 'hub', 'pair.mjs');
+  const hook = (hub, input) => new Promise((resolve) => {
+    const child = spawn(process.execPath, [PAIR, 'hook', 'prompt'], { cwd: root, env: { ...process.env, ...hub.env } });
+    let stdout = '';
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.on('close', (status) => resolve({ status, stdout }));
+    child.stdin.end(JSON.stringify(input));
+  });
+  await withHub(async (hub) => {
+    await start(hub);
+    const a = ask(hub);
+    await hub.post(`${API}/approve`, { id: a.id }, { page: true });
+    const r = await hook(hub, { session_id: 's-1', cwd: root, prompt: 'next?' });
+    assert.equal(r.status, 0);
+    const out = JSON.parse(r.stdout);
+    assert.match(out.hookSpecificOutput.additionalContext, new RegExp(`^Since the planner last told you, the owner ruled:\\nApproved ${a.id} at `));
+    assert.equal(out.systemMessage, `The planner told this session: the owner ruled on ${a.id}.`);
+    const b = ask(hub, [], 'Another?');
+    await hub.post(`${API}/approve`, { id: b.id }, { page: true });
+    const { ref } = await (await hub.post(`${API}/staged/add`, { kind: 'goal', id: 'g1', label: 'First' }, { page: true })).json();
+    await hub.post(`${API}/staged/send`, { refs: [ref] }, { page: true });
+    const both = JSON.parse((await hook(hub, { session_id: 's-1', cwd: root, prompt: 'and this' })).stdout);
+    assert.match(both.hookSpecificOutput.additionalContext, new RegExp(`the owner ruled:\\nApproved ${b.id}[\\s\\S]*\\n\\nFrom the planner, the owner attached:\\n${ref.replace(/[[\]"]/g, '\\$&')}$`));
+    assert.equal(both.systemMessage, `The planner told this session: the owner ruled on ${b.id}. Sent with this message from the planner: goal g1`);
+  }, { projects: projects() });
+});
+
+test('the briefing tells the session to wait for each ruling in the background', async () => {
+  await withHub(async (hub) => {
+    const r = await (await start(hub)).json();
+    assert.match(r.briefing, /Right after each ask, run node '[^']+\/hub\/propose\.mjs' wait <question id> in the background/);
+    assert.match(r.briefing, /A ruling you were not waiting for comes with the owner's next message\./);
+  }, { projects: projects() });
+});

@@ -6,22 +6,25 @@
 // usage (run from anywhere inside the project's folder):
 //   node <clone>/hub/propose.mjs ask --question <text> --recommendation <text> [--changes <json> | --changes-file <file>] [--by <name>]
 //   node <clone>/hub/propose.mjs status <step id> "<status>" [--note <text>]
+//   node <clone>/hub/propose.mjs wait <question id>
 //   node <clone>/hub/propose.mjs show
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findProject, readHubFile, callHub, planSummary } from './lib/client.mjs';
+import { findProject, readHubFile, callHub, planSummary, rulingLines } from './lib/client.mjs';
 /** @typedef {import('./types.js').Payload} Payload */
 /** @typedef {import('./types.js').ServerFile} ServerFile */
 /** @typedef {import('./types.js').WriteRefusal} WriteRefusal */
 /** @typedef {import('./types.js').Change} Change */
 /** @typedef {import('./types.js').Status} Status */
+/** @typedef {import('./types.js').Ruling} Ruling */
 
 const clone = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const env = process.env;
 const USAGE = `Usage:
   node ${clone}/hub/propose.mjs ask --question <text> --recommendation <text> [--changes <json> | --changes-file <file>] [--by <name>]
   node ${clone}/hub/propose.mjs status <step id> "<status>" [--note <text>]
+  node ${clone}/hub/propose.mjs wait <question id>
   node ${clone}/hub/propose.mjs show`;
 
 /**
@@ -39,7 +42,7 @@ const flags = {};
 const rest = [];
 // the flags each command takes: any other is refused, so a mistyped one never drops what it carried
 /** @type {Record<string, string[]>} */
-const FLAGS = { ask: ['question', 'recommendation', 'changes', 'changes-file', 'by'], status: ['note'], show: [] };
+const FLAGS = { ask: ['question', 'recommendation', 'changes', 'changes-file', 'by'], status: ['note'], wait: [], show: [] };
 for (let i = 0; i < args.length; i++) {
   if (args[i].startsWith('--')) {
     const k = args[i].slice(2);
@@ -87,9 +90,52 @@ const words = (data, status) => {
 /** @param {Payload} p */
 function show(p) { console.log(planSummary(p).join('\n')); }
 
-if (command !== 'ask' && command !== 'status' && command !== 'show') fail(USAGE);
+/**
+ * Waits for the owner's ruling on one question, asking the hub every few seconds; a hub that is down or restarting
+ * is asked again, quietly. Prints the ruling and ends: Claude Code wakes a session when its background command ends.
+ * @param {string} id
+ */
+async function wait(id) {
+  const every = Math.max(50, Number(env.FLOORPLAN_HUB_WAIT_EVERY) || 2000);
+  const limit = Math.max(100, Number(env.FLOORPLAN_HUB_WAIT_LIMIT) || 24 * 60 * 60 * 1000);
+  const end = Date.now() + limit;
+  let seenOpen = false;
+  for (;;) {
+    const s = readHubFile(env);
+    const r = s ? await callHub(s, 'GET', `${base}/ruling?question=${encodeURIComponent(id)}`, undefined, { timeout: 10000 }) : null;
+    const data = /** @type {{ state?: string, ruling?: Ruling } | null} */ (r && r.ok ? r.data : null);
+    if (data && data.state === 'approved' && data.ruling) { console.log(rulingLines(data.ruling).join('\n')); return; }
+    if (data && data.state === 'gone') {
+      if (!seenOpen) fail(`There is no open question ${id}: it was never asked, or it was ruled on before this started. ${'node ' + JSON.stringify(path.join(clone, 'hub', 'propose.mjs'))} show has the plan and its rulings.`);
+      console.log(`Declined ${id}: ${question}. Nothing in the plan changed.`);
+      return;
+    }
+    if (data && data.state === 'open') { seenOpen = true; if (!question) question = await questionOf(id); }
+    if (Date.now() >= end) {
+      const hours = limit >= 3600000 ? `${Math.round(limit / 3600000)} hours` : `${Math.round(limit / 1000)} seconds`;
+      console.log(`${id} is still open after ${hours}. Run wait again to keep waiting.`);
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, every));
+  }
+}
+let question = '';
+/**
+ * The words of an open question, for the line a decline prints (a decline leaves nothing to read them from).
+ * @param {string} id
+ */
+async function questionOf(id) {
+  const s = readHubFile(env);
+  const r = s ? await callHub(s, 'GET', base, undefined, { timeout: 10000 }) : null;
+  const p = /** @type {Payload | null} */ (r && r.ok ? r.data : null);
+  const a = p && Array.isArray(p.approvals) ? p.approvals.find((x) => x.id === id) : null;
+  return a && 'question' in a && typeof a.question === 'string' ? a.question : 'the question';
+}
+
+if (command !== 'ask' && command !== 'status' && command !== 'wait' && command !== 'show') fail(USAGE);
 // a word outside the flags (a changes file named without --changes-file, say) would be dropped without a word
-if (command !== 'status' && rest.length) fail(`${command} takes no words outside its flags: ${rest.join(' ')}\n${USAGE}`);
+if (command !== 'status' && command !== 'wait' && rest.length) fail(`${command} takes no words outside its flags: ${rest.join(' ')}\n${USAGE}`);
+if (command === 'wait' && rest.length !== 1) fail(`wait needs one question id.\n${USAGE}`);
 
 const name = findProject(process.cwd(), env);
 if (!name) fail(`No project found: ${process.cwd()} is not inside any project the hub knows. Run this from inside a project's folder.`);
@@ -112,7 +158,10 @@ if (command === 'ask') {
   if (flags.by) body.by = flags.by;
   const r = await call(hub, 'POST', `${base}/questions`, body);
   if (!r.ok) fail(words(r.data, r.status));
-  console.log(`Proposed as ${/** @type {{ id: string }} */ (r.data).id}. It now waits for approval on the hub page.`);
+  const id = /** @type {{ id: string }} */ (r.data).id;
+  // each path in single quotes, as a shell reads it, like the briefing's
+  const self = `'${path.join(clone, 'hub', 'propose.mjs').replace(/'/g, `'\\''`)}'`;
+  console.log(`Proposed as ${id}. It now waits for approval on the hub page. To hear the ruling as soon as the owner makes it, run this in the background: node ${self} wait ${id}`);
 } else if (command === 'status') {
   if (rest.length !== 2) fail(`status needs a step id and a status.\n${USAGE}`);
   // the status is as typed: the hub checks it is one of the five
@@ -122,6 +171,8 @@ if (command === 'ask') {
   const r = await call(hub, 'POST', `${base}/status`, body);
   if (!r.ok) fail(words(r.data, r.status));
   console.log(`Logged ${rest[0]}: ${rest[1]}.`);
+} else if (command === 'wait') {
+  await wait(rest[0]);
 } else {
   const r = await call(hub, 'GET', base);
   if (!r.ok) fail(words(r.data, r.status));

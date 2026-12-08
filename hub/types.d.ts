@@ -411,9 +411,12 @@ export interface FolderList { root: string | null; folders: string[]; error?: st
 /** How Claude Code says a session started: SessionStart's `source`. */
 export type SessionSource = 'startup' | 'resume' | 'clear' | 'compact';
 /** A Claude Code session seen in a project's folder. pid is its terminal's Claude Code process, when known. */
-export interface SessionSeen { id: string; pid: number | null; started: Moment; source: SessionSource; lastPrompt: Moment | null; remoteId: string | null }
-/** session.json: the paired session, whether the owner picked it by hand, and the last day's sessions (newest first, at most 10). */
-export interface SessionFile { paired: SessionSeen | null; picked: boolean; recent: SessionSeen[] }
+/** heard: rulings and declines up to this moment have been told to the session (its briefing, or a message that carried them); null reads as started. */
+export interface SessionSeen { id: string; pid: number | null; started: Moment; source: SessionSource; lastPrompt: Moment | null; remoteId: string | null; heard: Moment | null }
+/** A question the page declined, kept a day so the paired session is told (the plan records nothing for a decline). */
+export interface DeclinedQuestion { id: string; question: string; at: Moment }
+/** session.json: the paired session, whether the owner picked it by hand, the last day's sessions (newest first, at most 10) and the last day's declined questions (at most 20). */
+export interface SessionFile { paired: SessionSeen | null; picked: boolean; recent: SessionSeen[]; declined: DeclinedQuestion[] }
 /** What can be staged for Claude Code. */
 export type StagedKind = 'goal' | 'step' | 'card' | 'pr' | 'passage' | 'file';
 /** A thing the page stages: its kind, its id (a path for a passage or a file) and its words. */
@@ -426,8 +429,8 @@ export interface PendingCollect { ticket: string; refs: string[]; at: Moment }
 export interface StagedFile { items: StagedItem[]; armed: string[]; pending: PendingCollect | null }
 /** What the page is told about pairing (Payload.pairing). */
 export interface PairingView { paired: SessionSeen | null; recent: SessionSeen[]; items: StagedItem[]; armed: string[] }
-/** What a collect gives the hook: the refs to attach, and the ticket to confirm them with (null when none). */
-export interface CollectResult { items: string[]; ticket: string | null }
+/** What pairing's collect gives the hub: the refs to attach, the ticket to confirm them with (null when none), and for the paired session's typed message the moment it last heard rulings up to (null otherwise) with the declines since. */
+export interface CollectResult { items: string[]; ticket: string | null; since: Moment | null; declined: DeclinedQuestion[] }
 /** staged/add */
 export type StageResult = WriteResult<{ ref: string }>;
 /** pair/start, from the SessionStart hook: the session's id, how it started, its terminal's Claude Code process and its Remote Control id. */
@@ -436,8 +439,8 @@ export interface PairStartBody { id: string; source: SessionSource; pid?: number
 export type PairStartResult = WriteResult<{ briefing: string }>;
 /** pair/line's answer: the status line's words. */
 export type PairLineResult = WriteResult<{ line: string }>;
-/** pair/collect's answer. */
-export type PairCollectResult = WriteResult<CollectResult>;
+/** pair/collect's answer to the hook: the refs, the ticket, and the rulings to tell the session, one block of lines each. */
+export type PairCollectResult = WriteResult<{ items: string[]; ticket: string | null; heard: string[] }>;
 
 // ---------- Claude Code's settings and hook input, as hub/pair.mjs reads them ----------
 

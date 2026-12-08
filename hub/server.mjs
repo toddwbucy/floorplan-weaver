@@ -30,6 +30,7 @@ import { newProject, listFolders } from './lib/projects.mjs';
 import { indexDocuments, resolveDocument, openMarkdown, readDocument, metaOf } from './lib/documents.mjs';
 import * as pairing from './lib/pairing.mjs';
 import { briefing } from './lib/briefing.mjs';
+import { rulingLines, declinedLine } from './lib/client.mjs';
 /** @typedef {import('node:http').IncomingMessage} IncomingMessage */
 /** @typedef {import('node:http').ServerResponse} ServerResponse */
 /** @typedef {import('./types.js').Settings} Settings */
@@ -616,7 +617,15 @@ const WRITES = {
     const prs = prsByStep(plan, pullRequests(settings, prsOf(name), plan, settings.timeZone || 'America/Chicago'));
     return approve(name, /** @type {Partial<ApproveBody>} */ ({ id: b.id, note: b.note }), { map: loadMap(settings.root), prs }, env);
   } },
-  decline: { page: true, run: (name, b) => decline(name, /** @type {Partial<DeclineBody>} */ ({ id: b.id }), env) },
+  decline: { page: true, run: async (name, b) => {
+    // the question's words first: a decline drops it and records nothing in the plan
+    let question = '';
+    try { const q = (await readRecord(name, env)).questions.find((x) => x.id === b.id); question = q ? q.question : ''; } catch { question = ''; }
+    const result = await decline(name, /** @type {Partial<DeclineBody>} */ ({ id: b.id }), env);
+    // the paired session is told with its next message
+    if (result.ok && typeof b.id === 'string') await pairing.noteDeclined(name, { id: b.id, question }, env);
+    return result;
+  } },
   undo: { page: true, run: (name, b) => undoLast(name, { ruling: typeof b.ruling === 'string' ? b.ruling : undefined }, env) },
   // read the project's pull requests from GitHub now; the answer comes once they are read
   refresh: { page: true, run: (name) => refreshPrs(name) },
@@ -627,13 +636,29 @@ const WRITES = {
     if (!started.ok) return { ...started, status: 400 };
     return { ok: true, briefing: briefing(await payloadFor(name), CLONE) };
   } },
-  'pair/collect': { page: false, run: async (name, b) => ({ ok: true, ...(await pairing.collect(name, { id: String(b.sessionId ?? ''), prompt: String(b.prompt ?? ''), pid: typeof b.pid === 'number' ? b.pid : null }, env)) }) },
+  'pair/collect': { page: false, run: async (name, b) => {
+    const c = await pairing.collect(name, { id: String(b.sessionId ?? ''), prompt: String(b.prompt ?? ''), pid: typeof b.pid === 'number' ? b.pid : null }, env);
+    // what was ruled since the paired session last heard, oldest first, a block of lines each
+    /** @type {{ at: string, lines: string }[]} */
+    const told = [];
+    const since = c.since;
+    if (since) {
+      const rec = await readRecord(name, env);
+      for (const r of rec.plan.rulings) if (r.at > since) told.push({ at: r.at, lines: rulingLines(r).join('\n') });
+      for (const d of c.declined) told.push({ at: d.at, lines: declinedLine(d) });
+      told.sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0));
+    }
+    return { ok: true, items: c.items, ticket: c.ticket, heard: told.map((x) => x.lines) };
+  } },
   'pair/confirm': { page: false, run: (name, b) => pairing.confirm(name, { ticket: String(b.ticket ?? ''), prompt: String(b.prompt ?? '') }, env) },
   'pair/line': { page: false, run: async (name, b) => {
     const id = String(b.sessionId ?? '');
     await pairing.noteSeen(name, { id, pid: typeof b.pid === 'number' ? b.pid : null }, env);
     if (typeof b.remoteId === 'string') await pairing.noteRemote(name, { id, remoteId: b.remoteId }, env);
-    return { ok: true, line: pairing.statusLine(name, { id }, env) };
+    /** @type {import('./types.js').Ruling[]} */
+    let rulings = [];
+    try { rulings = (await readRecord(name, env)).plan.rulings; } catch { rulings = []; }
+    return { ok: true, line: pairing.statusLine(name, { id, rulings }, env) };
   } },
   // only the page stages, arms and picks: the session can never arm what goes with its own next message
   'pair/pick': { page: true, run: (name, b) => pairing.pick(name, { id: String(b.sessionId ?? '') }, env) },
@@ -716,6 +741,22 @@ async function writeRoute(req, res, name, action) {
   return json(res, result && result.ok ? 200 : 409, result);
 }
 
+// GET .../ruling?question=<id>, for propose.mjs wait: { state: 'open' } while the question waits, { state: 'approved',
+// ruling } once the page approved it, { state: 'gone' } otherwise (a decline records nothing in the plan).
+/**
+ * @param {ServerResponse} res
+ * @param {string} name
+ * @param {string} id
+ * @returns {Promise<void>}
+ */
+async function rulingRoute(res, name, id) {
+  let rec;
+  try { rec = await readRecord(name, env); } catch (e) { return json(res, 500, { error: messageOf(e) }); }
+  if (id && rec.questions.some((q) => q.id === id)) return json(res, 200, { state: 'open' });
+  const ruling = id ? rec.plan.rulings.find((r) => r.questionId === id) : undefined;
+  return json(res, 200, ruling ? { state: 'approved', ruling } : { state: 'gone' });
+}
+
 // A new project from a folder the page names: { dir } -> { ok, name }.
 /**
  * @param {IncomingMessage} req
@@ -779,6 +820,11 @@ async function handle(req, res) {
       if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });
       if (!projectExists(m[1])) return json(res, 404, { error: noProject(m[1]) });
       return stripRoute(res, m[1], url);
+    }
+    if (m[2] === 'ruling' && m[1]) {
+      if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });
+      if (!projectExists(m[1])) return json(res, 404, { error: noProject(m[1]) });
+      return rulingRoute(res, m[1], String(url.searchParams.get('question') || ''));
     }
     if (m[2] && !events) return writeRoute(req, res, m[1], m[2]);
     if (!m[1] && req.method === 'POST') return createRoute(req, res);

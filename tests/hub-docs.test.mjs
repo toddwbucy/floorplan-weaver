@@ -40,7 +40,7 @@ test('every /hub/api/ path named in docs/hub.md exists in the server', () => {
   assert.ok(paths.length >= 3, 'the doc names the hub API paths');
   const writes = new Set([...SERVER.matchAll(/^ {2}([a-z]+): \{ page: (?:true|false),/gm)].map((m) => m[1]));
   const reads = readRoutes(SERVER);
-  assert.deepEqual([...reads].sort(), ['documents', 'events', 'strip'], 'the server\'s read routes');
+  assert.deepEqual([...reads].sort(), ['documents', 'events', 'ruling', 'strip'], 'the server\'s read routes');
   for (const p of paths) {
     const segs = p.split('/').filter(Boolean).slice(2).filter((s) => !/^<.*>$/.test(s));
     if (segs[0] === 'folders') { assert.match(SERVER, /'\/hub\/api\/folders'/); continue; }
