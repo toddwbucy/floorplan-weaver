@@ -222,3 +222,19 @@ test('an install after remove makes a fresh copy of the file as it then is', (t)
   assert.equal(pair(env, ['install']).status, 0);
   assert.equal(fs.readFileSync(settings + '.before-hub', 'utf8'), now);
 });
+
+test('a status line the owner composed does not make a reinstall a repair', (t) => {
+  const { settings, env } = folders(t);
+  write(settings, { model: 'opus' });
+  pair(env, ['install']);
+  const s = readSettings(settings);
+  s.statusLine = { type: 'command', command: `my-line; ${CMD} statusline` };
+  write(settings, s);
+  pair(env, ['remove']);
+  // later edits, then install again: the copy is of the file as it is now
+  const later = { ...readSettings(settings), model: 'sonnet' };
+  write(settings, later);
+  const now = fs.readFileSync(settings, 'utf8');
+  assert.equal(pair(env, ['install']).status, 0);
+  assert.equal(fs.readFileSync(settings + '.before-hub', 'utf8'), now);
+});

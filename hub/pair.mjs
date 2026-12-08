@@ -105,7 +105,8 @@ function install() {
   if (copyStat && !copyStat.isFile() && !copyStat.isSymbolicLink()) return fail(`${copy} is there and is not a file. Nothing was changed: move it away and run this again.`);
   // a repair (the hub's entries are partly there) keeps the copy from before the hub; a first install, or one
   // after remove, makes a fresh copy of the file as it is now
-  const repair = ENTRIES.some(([event, words]) => hasHook(s, event, words)) || (!!s.statusLine && ours(s.statusLine.command));
+  // (a status line the owner composed around the planner's line is his, not one of the hub's entries)
+  const repair = ENTRIES.some(([event, words]) => hasHook(s, event, words)) || (!!s.statusLine && s.statusLine.command === `${CMD} statusline`);
   const said = [];
   let changed = false;
   for (const [event, words] of ENTRIES) {
