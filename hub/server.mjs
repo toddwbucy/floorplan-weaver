@@ -641,7 +641,8 @@ const WRITES = {
   withdraw: { page: false, run: async (name, b) => {
     const id = typeof b.id === 'string' ? b.id : '';
     // the note first, while the question is still open (the ruling read checks a ruling and the open question
-    // before it, so an early note is never read): a wait that looks in between says Withdrawn, never Declined
+    // before it): a wait that looks in between says Withdrawn, never Declined. Only a page decline at the same
+    // moment can be read as Withdrawn for those milliseconds; nothing in the plan changes either way
     /** @type {import('./types.js').Question | undefined} */
     let q;
     try { q = (await readRecord(name, env)).questions.find((x) => x.id === id); } catch { q = undefined; }

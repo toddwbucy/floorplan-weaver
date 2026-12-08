@@ -162,7 +162,8 @@ test('two open questions that change the same thing say so at the top of each ca
     assert.ok(banner, `${id} has the overlap line`);
     // named as the owner sees it: the other question's words, and the step's title, never the ids alone
     assert.match(textOf(banner), new RegExp(`"Question ${other}\\?" changes the same step`));
-    if (s1 && s1.title) assert.match(textOf(banner), new RegExp(s1.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.ok(s1 && s1.title, 'the sample plan has a titled step s1');
+    assert.match(textOf(banner), new RegExp(s1.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
     assert.doesNotMatch(textOf(banner), new RegExp(`\\b${other}\\b changes`));
     assert.match(textOf(banner), /approving one can change what the other does/);
     assert.ok(all(card).indexOf(banner) < all(card).findIndex((e) => e.tagName === 'DL'), 'above the details');

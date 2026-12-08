@@ -183,8 +183,8 @@
         return { kind: step ? 'step' : goal ? 'goal' : 'item', name: it && it.title ? `"${String(it.title)}"` : String(id) };
       });
       const kinds = new Set(items.map((x) => x.kind));
-      const noun = kinds.size === 1 && !kinds.has('item') ? [...kinds][0] : 'goal or step';
-      const what = items.length === 1 ? `the same ${noun}` : `the same ${noun}s`;
+      const one = kinds.size === 1 && !kinds.has('item') ? [...kinds][0] : null;
+      const what = items.length === 1 ? `the same ${one || 'goal or step'}` : `the same ${one ? one + 's' : 'goals or steps'}`;
       card.appendChild(make('p', 'hub-overlap', `${words} changes ${what} (${items.map((x) => x.name).join(', ')}): approving one can change what the other does. Read them together.`));
     }
 
