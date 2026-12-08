@@ -504,6 +504,8 @@ export interface RecordRead {
   outside: Outside | null;
   /** plan.json could not be read whole: plan is the last plan the hub wrote (or an empty one). */
   planBad: boolean;
+  /** questions.json could not be read as a list: no question is shown, so one could be open unseen. */
+  questionsBad: boolean;
 }
 
 // ---------- the map, as the hub looks references up in it (hub/lib/maplookup.mjs) ----------

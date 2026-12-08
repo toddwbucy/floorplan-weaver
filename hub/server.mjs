@@ -777,8 +777,10 @@ async function rulingRoute(res, name, id) {
   if (id && rec.questions.some((q) => q.id === id)) return json(res, 200, { state: 'open' });
   const declined = id ? pairing.declinedOf(name, id, env) : null;
   if (declined) return json(res, 200, { state: 'declined', declined });
-  // a record that cannot be read whole says so, never "gone": wait would take that for a decline
-  if (rec.problems.length) return json(res, 500, { error: rec.problems.join(' ') });
+  // unsure only when a ruling or the open question could be there unseen: the plan or the question file cannot be
+  // read whole. Then it says so, never "gone", which wait would take for a decline. A bad entry beside the
+  // questions is not that: it stays, and would keep wait asking all day
+  if (rec.planBad || rec.questionsBad) return json(res, 500, { error: rec.problems.join(' ') });
   return json(res, 200, { state: 'gone' });
 }
 

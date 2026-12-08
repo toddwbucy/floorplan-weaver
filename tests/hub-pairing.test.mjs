@@ -357,3 +357,16 @@ test('a decline older than a day is never told or shown', async (t) => {
   assert.deepEqual(P.declinedAfter('shop', new Date(t0 - 3 * 86400000).toISOString(), env), []);
   assert.equal(P.statusLine('shop', { id: 'A', rulings: [] }, env), 'Planner: paired');
 });
+
+test('a decline is noted at the moment it is written, not when it was asked for, so heard never passes it unseen', async (t) => {
+  const env = setup(t);
+  await P.sessionStarted('shop', { id: 'A', source: 'startup', pid: 10 }, env);
+  const pending = P.noteDeclined('shop', { id: 'q-1', question: 'No?' }, env);
+  // the queue has not reached it yet; meanwhile time passes (a ruling could be written and told in this gap)
+  const until = Date.now() + 5;
+  while (Date.now() < until) { /* wait */ }
+  const after = new Date().toISOString();
+  await pending;
+  const note = JSON.parse(fs.readFileSync(path.join(env.FLOORPLAN_HUB_STATE, 'projects', 'shop', 'session.json'), 'utf8')).declined;
+  assert.ok(note[0].at >= after, `the moment ${note[0].at} was taken before the queue reached it (${after})`);
+});

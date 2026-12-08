@@ -583,8 +583,11 @@ export function markHeard(name, { id, upTo }, env = process.env) {
  * @param {Env} [env]
  * @returns {Promise<WriteResult>}
  */
-export function noteDeclined(name, { id, question, now = new Date() }, env = process.env) {
+export function noteDeclined(name, { id, question, now: given }, env = process.env) {
   return queued(name, () => {
+    // the moment it is written, read and written in one go: a ruling told while it waited in the queue can move
+    // heard past the moment it was asked for, and then it would never be told
+    const now = given || new Date();
     const s = readSession(name, env);
     const at = now.toISOString();
     s.declined = [{ id, question: String(question).slice(0, 500), at }, ...s.declined.filter((d) => d.id !== id && now.getTime() - Date.parse(d.at) < DAY)].slice(0, MAX_DECLINED);

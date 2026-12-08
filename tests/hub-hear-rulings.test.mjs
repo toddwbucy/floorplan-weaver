@@ -262,7 +262,8 @@ test('the ruling read answers open and approved even with an unrelated bad entry
     const list = JSON.parse(fs.readFileSync(file, 'utf8'));
     fs.writeFileSync(file, JSON.stringify([...list, { nonsense: true }]));
     assert.deepEqual(await (await hub.get(`${API}/ruling?question=${id}`)).json(), { state: 'open' });
-    assert.equal((await hub.get(`${API}/ruling?question=q-nothere`)).status, 500, 'gone is never said with a record it cannot read whole');
+    // a bad entry is not shown, so it cannot be the open question: gone is still said (see the test on questions.json below)
+    assert.equal((await (await hub.get(`${API}/ruling?question=q-nothere`)).json()).state, 'gone');
   }, { projects: projects() });
 });
 
@@ -407,4 +408,21 @@ test('rulings with the same moment are never split by the length limit', async (
   const c = toldLines([r(4, at(2), 900)], [{ id: 'q-5', question: 'No?', at: at(2) }], at(1), 600);
   assert.equal(c.lines.length, 2);
   assert.equal(c.upTo, at(2));
+});
+
+test('a bad entry left in questions.json does not keep the ruling read from saying gone; an unreadable file does', async () => {
+  await withHub(async (hub) => {
+    const { id } = ask(hub);
+    const file = path.join(hub.env.FLOORPLAN_HUB_STATE, 'projects', 'shop', 'questions.json');
+    const list = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, JSON.stringify([...list, { not: 'a question' }]));
+    const gone = await hub.get(`${API}/ruling?question=q-nothere`);
+    assert.equal(gone.status, 200, 'one bad entry is not a reason to be unsure');
+    assert.equal((await gone.json()).state, 'gone');
+    assert.equal((await (await hub.get(`${API}/ruling?question=${id}`)).json()).state, 'open');
+    const r = await waitFor(hub, 'q-nothere').done;
+    assert.equal(r.status, 1, 'a mistyped id still fails at once');
+    fs.writeFileSync(file, '{ broken');
+    assert.equal((await hub.get(`${API}/ruling?question=${id}`)).status, 500, 'with the questions unreadable it may still be open');
+  }, { projects: projects() });
 });
