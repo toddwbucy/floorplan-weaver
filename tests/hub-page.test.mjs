@@ -207,7 +207,7 @@ test('an overlap names an untitled step by the title a draft gives it, and a ste
   const cardS = all(r.H.slots.approvals).find((e) => e.dataset && e.dataset.approval === 'q-s');
   banner = all(cardS).find((e) => e.classList && e.classList.contains('hub-overlap'));
   assert.match(textOf(banner), /"Question q-g\?" uses the same id \(X\) for a goal \("Goal X"\) that this question uses for a step \("Step X"\)/);
-  assert.match(textOf(banner), /approving one stops the other/);
+  assert.match(textOf(banner), /approving one can stop the other/);
   // the plan has step X; the other question turns it into a goal: still a clash, seen from either card
   const planX = withStep;
   const keeps = { ...planX, steps: planX.steps.map((s) => (s.id === 'X' ? { ...s, title: 'Step X kept' } : s)) };
@@ -218,6 +218,14 @@ test('an overlap names an untitled step by the title a draft gives it, and a ste
     const b = all(c).find((e) => e.classList && e.classList.contains('hub-overlap'));
     assert.match(textOf(b), /uses the same id \(X\)/, `${id} sees the clash`);
   }
+  // a clash beside an ordinary shared step: both are said, the shared one by its title
+  const sharedTitle = withStep.steps.find((s) => s.id !== 'X' && s.id !== 'u1');
+  r = await page({ data: { ...plain(payload), plan, approvals: [card('q-s', 'q-g', withStep, ['X', sharedTitle.id]), card('q-g', 'q-s', withGoal, ['X', sharedTitle.id])] } });
+  const cs = all(r.H.slots.approvals).find((e) => e.dataset && e.dataset.approval === 'q-s');
+  const lines = all(cs).filter((e) => e.classList && e.classList.contains('hub-overlap')).map(textOf);
+  assert.equal(lines.length, 2, lines.join(' | '));
+  assert.ok(lines.some((t) => /uses the same id \(X\)/.test(t)));
+  assert.ok(lines.some((t) => t.includes(`changes the same step ("${sharedTitle.title}")`)), lines.join(' | '));
 });
 
 test('a goal only the reviewed proposal adds draws its lines from the proposal, not the current plan', async () => {

@@ -222,8 +222,10 @@ globalThis.fetch = async (...args) => { const r = await real(...args);
   if (String(args[0]).includes('/ruling?')) { try { const d = await r.clone().json(); if (d && d.state === 'open') fs.writeFileSync(${JSON.stringify(marker)}, '1'); } catch {} }
   return r; };`);
     // quoted as NODE_OPTIONS reads it: a path with a space or a backslash stays one path
+    /** @type {ReturnType<typeof waitFor> | null} */
+    let w = null;
     try {
-      const w = waitFor(hub, a.id, { NODE_OPTIONS: `--require ${JSON.stringify(preload)}` });
+      w = waitFor(hub, a.id, { NODE_OPTIONS: `--require ${JSON.stringify(preload)}` });
       for (let i = 0; i < 200 && !fs.existsSync(marker); i++) await pause(50);
       assert.ok(fs.existsSync(marker), 'wait saw the question open');
       // the question goes with no ruling, decline or withdrawal noted (a hand edit, say)
@@ -232,7 +234,14 @@ globalThis.fetch = async (...args) => { const r = await real(...args);
       assert.equal(r.status, 0, r.stderr);
       assert.match(r.stdout, new RegExp(`^${a.id} is no longer open: it was declined or withdrawn\\. Nothing in the plan changed\\.$`, 'm'));
       assert.doesNotMatch(r.stdout, /^Declined/m);
-    } finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
+    } finally {
+      // a wait that never saw the question would poll for a day and hold the run open: stop it
+      if (w && w.child.exitCode === null && w.child.signalCode === null) {
+        w.child.kill();
+        await Promise.race([w.done, pause(5000)]);
+      }
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   }, { projects: projects() });
 });
 

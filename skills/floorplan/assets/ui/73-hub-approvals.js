@@ -203,13 +203,15 @@
         const it = kind ? L.itemOf(/** @type {Plan} */ (kindIn(draft, id) ? draft : plan), /** @type {'step' | 'goal'} */ (kind), id) : null;
         return { kind: kind || 'item', name: it && it.title ? `"${String(it.title)}"` : named(id).name };
       };
-      const clash = list(c.ids).map((id) => ({ id, here: side(a.draft, id), there: side(otherDraft, id) }))
-        .find((x) => x.here.kind !== 'item' && x.there.kind !== 'item' && x.here.kind !== x.there.kind);
-      if (clash) {
-        card.appendChild(make('p', 'hub-overlap', `${words} uses the same id (${clash.id}) for a ${clash.there.kind} (${clash.there.name}) that this question uses for a ${clash.here.kind} (${clash.here.name}): the plan cannot hold both, so approving one stops the other. Read them together.`));
-        continue;
+      const sides = list(c.ids).map((id) => ({ id: String(id), here: side(a.draft, id), there: side(otherDraft, id) }));
+      const isClash = (/** @type {typeof sides[number]} */ x) => x.here.kind !== 'item' && x.there.kind !== 'item' && x.here.kind !== x.there.kind;
+      // each clash is said, and the ids both questions share as the same item keep their own line
+      for (const x of sides.filter(isClash)) {
+        card.appendChild(make('p', 'hub-overlap', `${words} uses the same id (${x.id}) for a ${x.there.kind} (${x.there.name}) that this question uses for a ${x.here.kind} (${x.here.name}): the plan cannot hold both, so approving one can stop the other. Read them together.`));
       }
-      const items = list(c.ids).map((id) => named(id));
+      const shared = sides.filter((x) => !isClash(x));
+      if (!shared.length) continue;
+      const items = shared.map((x) => named(x.id));
       const kinds = new Set(items.map((x) => x.kind));
       const one = kinds.size === 1 && !kinds.has('item') ? [...kinds][0] : null;
       const what = items.length === 1 ? `the same ${one || 'goal or step'}` : `the same ${one ? one + 's' : 'goals or steps'}`;
