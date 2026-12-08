@@ -20,7 +20,7 @@ import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/pa
 import { MAP_DIR, oldMapDir, oldMapLineFor } from '../skills/floorplan/scripts/lib/common.mjs';
 import { renderPage, emptyGraph } from '../skills/floorplan/scripts/lib/page.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
-import { readRecord, askQuestion, approve, decline, undoLast, setStatus } from './lib/record.mjs';
+import { readRecord, askQuestion, approve, decline, undoLast, setStatus, withdraw as withdrawQuestion } from './lib/record.mjs';
 import { today as dateIn } from './lib/plan.mjs';
 import { loadMap } from './lib/maplookup.mjs';
 import { computeProject, pullRequests, prsByStep, stripRange, rangeProblem, addDays, STRIP_MAX_DAYS } from './lib/computed.mjs';
@@ -637,6 +637,27 @@ const WRITES = {
     if (result.ok && noted && typeof b.id === 'string') { try { await pairing.noteDeclined(name, { id: b.id, question }, env); } catch (e) { console.error(`The decline of ${b.id} in ${name} could not be noted for the paired session: ${messageOf(e)}`); } }
     return result;
   } },
+  // a session takes back its own open question, to ask a better one; nothing in the plan changes
+  withdraw: { page: false, run: async (name, b) => {
+    const id = typeof b.id === 'string' ? b.id : '';
+    // the note first, while the question is still open (the ruling read checks a ruling and the open question
+    // before it): a wait that looks in between says Withdrawn, never Declined. Only a page decline at the same
+    // moment can be read as Withdrawn for those milliseconds; nothing in the plan changes either way
+    /** @type {import('./types.js').Question | undefined} */
+    let q;
+    // a record that cannot be read stops it: the question stays, to withdraw once it reads again
+    try { q = (await readRecord(name, env)).questions.find((x) => x.id === id); } catch (e) { return { ok: false, problems: [`The record cannot be read, so nothing was withdrawn: ${messageOf(e)}`] }; }
+    if (q) await pairing.noteWithdrawn(name, { id, question: String(q.question || '') }, env);
+    /** @type {Awaited<ReturnType<typeof withdrawQuestion>>} */
+    let r;
+    // a withdrawal that fails (refused, or a write that throws) takes its note back
+    try { r = await withdrawQuestion(name, { id }, env); } catch (e) {
+      if (q) { try { await pairing.forgetWithdrawn(name, id, env); } catch (f) { console.error(`The note of the failed withdrawal of ${id} in ${name} could not be taken back: ${messageOf(f)}`); } }
+      throw e;
+    }
+    if (!r.ok && q) await pairing.forgetWithdrawn(name, id, env);
+    return r;
+  } },
   undo: { page: true, run: (name, b) => undoLast(name, { ruling: typeof b.ruling === 'string' ? b.ruling : undefined }, env) },
   // read the project's pull requests from GitHub now; the answer comes once they are read
   refresh: { page: true, run: (name) => refreshPrs(name) },
@@ -770,7 +791,8 @@ async function writeRoute(req, res, name, action) {
 
 // GET .../ruling?question=<id>, for propose.mjs wait: { state: 'open' } while the question waits, { state: 'approved',
 // ruling } once the page approved it, { state: 'declined', declined } for a decline in the last day (the pairing's
-// note; the plan records nothing for a decline), { state: 'gone' } otherwise. A 500 when the record cannot be read
+// note; the plan records nothing for a decline), { state: 'withdrawn', withdrawn } for a question a session took
+// back in the last day, { state: 'gone' } otherwise. A 500 when the record cannot be read
 // whole and none of those is certain: wait asks again.
 /**
  * @param {ServerResponse} res
@@ -787,6 +809,8 @@ async function rulingRoute(res, name, id) {
   if (id && rec.questions.some((q) => q.id === id)) return json(res, 200, { state: 'open' });
   const declined = id ? pairing.declinedOf(name, id, env) : null;
   if (declined) return json(res, 200, { state: 'declined', declined });
+  const withdrawn = id ? pairing.withdrawnOf(name, id, env) : null;
+  if (withdrawn) return json(res, 200, { state: 'withdrawn', withdrawn });
   // unsure only when a ruling or the open question could be there unseen: the plan or the question file cannot be
   // read whole. Then it says so, never "gone", which wait would take for a decline. A bad entry beside the
   // questions is not that: it stays, and would keep wait asking all day

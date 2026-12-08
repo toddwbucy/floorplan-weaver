@@ -209,6 +209,59 @@ test('a session that waited, then lost the pairing and resumed, is not told the 
   }, { projects: projects() });
 });
 
+test('wait that saw a question open and then finds it gone with no note says so plainly, not Declined', async () => {
+  await withHub(async (hub) => {
+    const a = ask(hub, GOAL, 'Taken away by hand?');
+    // a preload in the wait process marks the moment it first sees the question open: removed only after that,
+    // however slowly the process starts
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-wait-seen-'));
+    const marker = path.join(tmpDir, 'seen-open');
+    const preload = path.join(tmpDir, 'mark.cjs');
+    fs.writeFileSync(preload, `const fs = require('fs'); const real = globalThis.fetch;
+globalThis.fetch = async (...args) => { const r = await real(...args);
+  if (String(args[0]).includes('/ruling?')) { try { const d = await r.clone().json(); if (d && d.state === 'open') fs.writeFileSync(${JSON.stringify(marker)}, '1'); } catch {} }
+  return r; };`);
+    // quoted as NODE_OPTIONS reads it: a path with a space or a backslash stays one path
+    /** @type {ReturnType<typeof waitFor> | null} */
+    let w = null;
+    try {
+      w = waitFor(hub, a.id, { NODE_OPTIONS: `--require ${JSON.stringify(preload)}` });
+      for (let i = 0; i < 200 && !fs.existsSync(marker); i++) await pause(50);
+      assert.ok(fs.existsSync(marker), 'wait saw the question open');
+      // the question goes with no ruling, decline or withdrawal noted (a hand edit, say)
+      fs.writeFileSync(path.join(hub.stateDir, 'projects', 'shop', 'questions.json'), '[]');
+      const r = await w.done;
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, new RegExp(`^${a.id} is no longer open: it was declined or withdrawn\\. Nothing in the plan changed\\.$`, 'm'));
+      assert.doesNotMatch(r.stdout, /^Declined/m);
+    } finally {
+      // a wait that never saw the question would poll for a day and hold the run open: stop it
+      if (w && w.child.exitCode === null && w.child.signalCode === null) {
+        w.child.kill();
+        await Promise.race([w.done, pause(5000)]);
+      }
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }, { projects: projects() });
+});
+
+test('a withdrawal stops when the record cannot be read, and the question stays to try again', async () => {
+  await withHub(async (hub) => {
+    const first = ask(hub, GOAL, 'A plan first?');
+    await hub.post(`${API}/approve`, { id: first.id }, { page: true });
+    const a = ask(hub, [{ op: 'add', kind: 'step', id: 's5', value: { goal: 'g1', title: 'Later' } }], 'Withdrawn while the record is unreadable?');
+    const written = path.join(hub.stateDir, 'projects', 'shop', '.written');
+    fs.rmSync(written, { force: true, recursive: true });
+    fs.mkdirSync(written);
+    const r = await hub.post(`${API}/withdraw`, { id: a.id });
+    assert.notEqual(r.status, 200);
+    fs.rmSync(written, { recursive: true });
+    assert.equal((await (await hub.get(`${API}/ruling?question=${a.id}`)).json()).state, 'open', 'still open');
+    assert.equal((await hub.post(`${API}/withdraw`, { id: a.id })).status, 200);
+    assert.equal((await (await hub.get(`${API}/ruling?question=${a.id}`)).json()).state, 'withdrawn');
+  }, { projects: projects() });
+});
+
 test('pair/waited takes the ids the hub makes, -2 and all, and refuses anything else', async () => {
   await withHub(async (hub) => {
     await start(hub);
@@ -263,6 +316,38 @@ test('the briefing tells the session to wait for each ruling in the background',
     const r = await (await start(hub)).json();
     assert.match(r.briefing, /Right after each ask, run node '[^']+\/hub\/propose\.mjs' wait <question id> in the background/);
     assert.match(r.briefing, /A ruling you were not waiting for comes with the owner's next message\./);
+    // one open question per decision: change your own by withdrawing it, never by asking another beside it
+    assert.match(r.briefing, /propose\.mjs' withdraw <question id>/);
+    assert.match(r.briefing, /never ask a second question beside it/);
+  }, { projects: projects() });
+});
+
+test('a session withdraws its open question: it leaves Approvals, the plan does not change, and wait says Withdrawn', async () => {
+  await withHub(async (hub) => {
+    await start(hub);
+    const a = ask(hub, GOAL, 'Add the first goal?');
+    const w = waitFor(hub, a.id);
+    await pause(300);
+    const r = propose(hub, 'withdraw', a.id);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, new RegExp(`^Withdrew ${a.id}: Add the first goal\\?`, 'm'));
+    const done = await w.done;
+    assert.equal(done.status, 0, done.stderr);
+    assert.match(done.stdout, new RegExp(`^Withdrawn ${a.id} at .+: Add the first goal\\?\\. Nothing in the plan changed\\.$`, 'm'));
+    const p = await (await hub.get(API)).json();
+    assert.deepEqual(p.approvals.filter((x) => x.id === a.id), [], 'gone from Approvals');
+    assert.deepEqual(p.plan.goals, [], 'nothing in the plan changed');
+    assert.equal((await (await hub.get(`${API}/ruling?question=${a.id}`)).json()).state, 'withdrawn');
+    // a wait started after the withdrawal says so too
+    const late = await waitFor(hub, a.id).done;
+    assert.match(late.stdout, new RegExp(`^Withdrawn ${a.id} at `, 'm'));
+    // the session did it itself: nothing to tell it
+    assert.deepEqual((await collect(hub, 'next')).heard, []);
+    assert.equal(await line(hub), 'Planner: paired');
+    const again = propose(hub, 'withdraw', a.id);
+    assert.notEqual(again.status, 0);
+    assert.match(again.stderr, /no open question/);
+    assert.equal((await hub.post(`${API}/withdraw`, { id: 'q-nope' })).status, 409);
   }, { projects: projects() });
 });
 

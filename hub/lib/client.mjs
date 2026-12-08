@@ -140,8 +140,9 @@ export function planSummary(p) {
 /**
  * A moment in words, in this machine's time: "Dec 7, 2026, 7:00 PM".
  * @param {string} at
+ * @returns {string}
  */
-const momentWords = (at) => {
+export const momentWords = (at) => {
   const d = new Date(at);
   return Number.isNaN(d.getTime()) ? String(at) : d.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
 };

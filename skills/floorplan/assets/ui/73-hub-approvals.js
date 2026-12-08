@@ -10,6 +10,7 @@
   /** @typedef {import('../../../../hub/types.js').HubLib} HubLib */
   /** @typedef {import('../../../../hub/types.js').Payload} Payload */
   /** @typedef {import('../../../../hub/types.js').Step} Step */
+  /** @typedef {import('../../../../hub/types.js').Plan} Plan */
   /** @typedef {import('../../../../hub/types.js').Diff} Diff */
   /** @typedef {import('../../../../hub/types.js').DiffItem} DiffItem */
   /** @typedef {import('../../../../hub/types.js').DecisionApproval} DecisionApproval */
@@ -35,6 +36,7 @@
     .hub-appr.hub-sel { outline: 2px solid var(--ring); outline-offset: 2px; }
     .hub-appr h3 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.35; }
     .hub-appr .hub-what { margin: 0; font-size: 16px; color: var(--text-2); line-height: 1.5; }
+    .hub-appr .hub-overlap { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--raise-2); box-shadow: inset 3px 0 0 var(--ring); color: var(--text); font-size: 16px; line-height: 1.5; }
     .hub-appr dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; font-size: 15px; align-items: start; }
     .hub-appr dt { color: var(--text-2); padding-top: 3px; }
     .hub-appr dd { margin: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -166,6 +168,56 @@
     top.appendChild(make('span', 'hub-asked', `Asked by ${String(a.by || 'Claude Code')}${asked ? ', ' + asked : ''}`));
     card.append(top, make('h3', '', String(a.question || 'A question with no words')));
 
+    // another open question changes the same goal or step: said first, naming it, since approving one can change
+    // what the other does (the two are not alternatives the page knows of)
+    // named as the owner sees them: the other question's words, and the goals or steps by title (ids only when
+    // nothing else is known)
+    const overlaps = list(a.conflicts).filter((c) => c && c.kind === 'overlap' && c.question);
+    const plan = (payload && payload.plan) || { goals: [], steps: [] };
+    for (const c of overlaps) {
+      const other = list(payload && payload.approvals).find((x) => x && x.id === c.question);
+      const words = other && 'question' in other && other.question ? `"${String(other.question)}"` : `Question ${String(c.question)}`;
+      // an item both questions add is not in the plan yet: its title is in their drafts. A titled one wins over an
+      // untitled one (a plan step may have no title that a draft gives it)
+      const otherDraft = other && 'draft' in other ? other.draft : null;
+      const plans = [plan, a.draft, otherDraft].filter(Boolean);
+      /** @param {'step' | 'goal'} kind @param {string} id @param {unknown[]} [where] */
+      const find = (kind, id, where = plans) => {
+        const found = where.map((pl) => L.itemOf(/** @type {Plan} */ (pl), kind, id)).filter(Boolean);
+        return found.find((it) => it && it.title) || found[0] || null;
+      };
+      /** @param {string} id @param {unknown[]} [where] */
+      const named = (id, where) => {
+        const step = find('step', id, where);
+        const goal = step ? null : find('goal', id, where);
+        const it = step || goal;
+        return { kind: step ? 'step' : goal ? 'goal' : 'item', name: it && it.title ? `"${String(it.title)}"` : String(id) };
+      };
+      // one question has the id as a step, the other as a goal: not the same item, but the plan cannot hold both. A
+      // draft is a whole plan holding one kind for an id, so its kind wins; the plan's only when the draft lacks it
+      /** @param {unknown} pl @param {string} id */
+      const kindIn = (pl, id) => (!pl ? null : L.itemOf(/** @type {Plan} */ (pl), 'step', id) ? 'step' : L.itemOf(/** @type {Plan} */ (pl), 'goal', id) ? 'goal' : null);
+      /** @param {unknown} draft @param {string} id */
+      const side = (draft, id) => {
+        const kind = kindIn(draft, id) || kindIn(plan, id);
+        const it = kind ? L.itemOf(/** @type {Plan} */ (kindIn(draft, id) ? draft : plan), /** @type {'step' | 'goal'} */ (kind), id) : null;
+        return { kind: kind || 'item', name: it && it.title ? `"${String(it.title)}"` : named(id).name };
+      };
+      const sides = list(c.ids).map((id) => ({ id: String(id), here: side(a.draft, id), there: side(otherDraft, id) }));
+      const isClash = (/** @type {typeof sides[number]} */ x) => x.here.kind !== 'item' && x.there.kind !== 'item' && x.here.kind !== x.there.kind;
+      // each clash is said, and the ids both questions share as the same item keep their own line
+      for (const x of sides.filter(isClash)) {
+        card.appendChild(make('p', 'hub-overlap', `${words} uses the same id (${x.id}) for a ${x.there.kind} (${x.there.name}) that this question uses for a ${x.here.kind} (${x.here.name}): the plan cannot hold both, so approving one can stop the other. Read them together.`));
+      }
+      const shared = sides.filter((x) => !isClash(x));
+      if (!shared.length) continue;
+      const items = shared.map((x) => named(x.id));
+      const kinds = new Set(items.map((x) => x.kind));
+      const one = kinds.size === 1 && !kinds.has('item') ? [...kinds][0] : null;
+      const what = items.length === 1 ? `the same ${one || 'goal or step'}` : `the same ${one ? one + 's' : 'goals or steps'}`;
+      card.appendChild(make('p', 'hub-overlap', `${words} changes ${what} (${items.map((x) => x.name).join(', ')}): approving one can change what the other does. Read them together.`));
+    }
+
     const what = [a.recommendation ? String(a.recommendation) : '', ...progressWords(payload, a)].filter(Boolean).join(' ');
     if (what) card.appendChild(make('p', 'hub-what', what));
 
@@ -174,9 +226,11 @@
     const cw = changeWords(a.diff);
     changes.appendChild(cw ? make('span', 'hub-mk', cw) : make('span', 'hub-mk hub-absent', 'no change to the plan'));
     const conflicts = make('dd');
-    if (list(a.conflicts).length) {
+    // an overlap is said at the top of the card, not again here
+    const rest = list(a.conflicts).filter((c) => !overlaps.includes(c));
+    if (rest.length) {
       const ul = make('ul');
-      for (const c of list(a.conflicts)) ul.appendChild(make('li', '', String((c && c.message) || '')));
+      for (const c of rest) ul.appendChild(make('li', '', String((c && c.message) || '')));
       conflicts.appendChild(ul);
     } else conflicts.appendChild(make('span', 'hub-mk hub-absent', 'none'));
     dl.append(make('dt', '', 'Changes'), changes, make('dt', '', 'Conflicts'), conflicts);
