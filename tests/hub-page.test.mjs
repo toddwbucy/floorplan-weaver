@@ -172,6 +172,20 @@ test('two open questions that change the same thing say so at the top of each ca
   }
 });
 
+test('an overlap on a step both questions add names it by the title in their drafts', async () => {
+  const added = { id: 'x9', goal: payload.plan.goals[0].id, title: 'Ship refunds', touches: [], history: {} };
+  const draft = { ...plain(payload.plan), steps: [...plain(payload.plan.steps), added] };
+  const one = (id, other) => ({
+    ...plain(payload.approvals[0]), id, question: `Question ${id}?`, changes: [], draft,
+    diff: { added: [{ kind: 'step', id: 'x9', title: 'Ship refunds' }], changed: [], removed: [] }, problems: [],
+    conflicts: [{ kind: 'overlap', ids: ['x9'], question: other, message: `Question ${other} also proposes changes to step x9.` }],
+  });
+  const { H } = await page({ data: { ...plain(payload), approvals: [one('q-a', 'q-b'), one('q-b', 'q-a')] } });
+  const card = all(H.slots.approvals).find((e) => e.dataset && e.dataset.approval === 'q-a');
+  const banner = all(card).find((e) => e.classList && e.classList.contains('hub-overlap'));
+  assert.match(textOf(banner), /changes the same step \("Ship refunds"\)/);
+});
+
 test('a goal only the reviewed proposal adds draws its lines from the proposal, not the current plan', async () => {
   const draftPlan = { ...plain(payload.plan), goals: [...plain(payload.plan.goals), { id: 'g7', title: 'New goal', touches: ['GET /api/orders'] }] };
   const data = {

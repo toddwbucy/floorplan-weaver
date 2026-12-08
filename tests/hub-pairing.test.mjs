@@ -23,6 +23,18 @@ function setup(t) {
 }
 const start = (env, id, source = 'startup', pid = null) => P.sessionStarted('shop', { id, source, pid }, env);
 
+test('withdrawals are kept the whole day, however many there are', async (t) => {
+  const env = setup(t);
+  for (let i = 0; i < 30; i++) await P.noteWithdrawn('shop', { id: `q-w${i}`, question: `Q${i}?` }, env);
+  assert.ok(P.withdrawnOf('shop', 'q-w0', env), 'the first of thirty is still known');
+  // a day old is gone
+  const file = path.join(projectDir('shop', env), 'session.json');
+  const s = JSON.parse(fs.readFileSync(file, 'utf8'));
+  s.withdrawn = s.withdrawn.map((d) => ({ ...d, at: new Date(Date.now() - 25 * 3600 * 1000).toISOString() }));
+  fs.writeFileSync(file, JSON.stringify(s));
+  assert.equal(P.withdrawnOf('shop', 'q-w0', env), null);
+});
+
 test('a new start pairs and a later start takes over', async (t) => {
   const env = setup(t);
   await start(env, 'A');

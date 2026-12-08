@@ -32,6 +32,7 @@ const MAX_ITEMS = 100;
 const MAX_RECENT = 10;
 const MAX_DECLINED = 20;
 const MAX_WAITED = 50;
+const MAX_WITHDRAWN = 500; // only a runaway loop of ask and withdraw comes near it; a day still drops the older
 const WAITED_DAYS = 7; // a waited note goes once heard passes its ruling; this only bounds one that never is
 const DAY = 24 * 60 * 60 * 1000;
 const SENT_WITH = 60; // the first characters of the message that took the items
@@ -559,7 +560,7 @@ export function declinedAfter(name, since, env = process.env) {
 }
 
 /**
- * A session withdrew a question: kept a day (at most MAX_DECLINED), so wait says Withdrawn, not Declined. Never told.
+ * A session withdrew a question: kept a day, so wait says Withdrawn, not Declined. Never told.
  * @param {string} name
  * @param {{ id: string, question: string, now?: Date }} body
  * @param {Env} [env]
@@ -569,7 +570,8 @@ export function noteWithdrawn(name, { id, question, now: given }, env = process.
   return queued(name, () => {
     const now = given || new Date();
     const s = readSession(name, env);
-    s.withdrawn = [{ id, question: String(question).slice(0, 500), at: now.toISOString() }, ...(s.withdrawn || []).filter((d) => d.id !== id)].slice(0, MAX_DECLINED);
+    // kept the whole day (readSession drops the older ones), so wait can say Withdrawn; MAX_WITHDRAWN bounds a runaway
+    s.withdrawn = [{ id, question: String(question).slice(0, 500), at: now.toISOString() }, ...(s.withdrawn || []).filter((d) => d.id !== id)].slice(0, MAX_WITHDRAWN);
     writeJsonAtomic(files(name, env).session, s);
     return /** @type {WriteResult} */ ({ ok: true });
   });

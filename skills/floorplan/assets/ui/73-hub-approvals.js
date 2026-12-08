@@ -176,9 +176,12 @@
     for (const c of overlaps) {
       const other = list(payload && payload.approvals).find((x) => x && x.id === c.question);
       const words = other && 'question' in other && other.question ? `"${String(other.question)}"` : `Question ${String(c.question)}`;
+      // an item both questions add is not in the plan yet: its title is in their drafts
+      const plans = [plan, a.draft, other && 'draft' in other ? other.draft : null].filter(Boolean);
+      const find = (/** @type {'step' | 'goal'} */ kind, /** @type {string} */ id) => plans.map((pl) => L.itemOf(pl, kind, id)).find(Boolean) || null;
       const items = list(c.ids).map((id) => {
-        const step = L.itemOf(plan, 'step', id);
-        const goal = step ? null : L.itemOf(plan, 'goal', id);
+        const step = find('step', id);
+        const goal = step ? null : find('goal', id);
         const it = step || goal;
         return { kind: step ? 'step' : goal ? 'goal' : 'item', name: it && it.title ? `"${String(it.title)}"` : String(id) };
       });

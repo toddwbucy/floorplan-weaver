@@ -112,11 +112,12 @@ async function wait(id) {
     if (data && data.state === 'withdrawn' && data.withdrawn) { console.log(`Withdrawn ${id} at ${momentWords(data.withdrawn.at)}: ${data.withdrawn.question}. Nothing in the plan changed.`); return; }
     if (data && data.state === 'gone') {
       if (!seenOpen) fail(`There is no open question ${id}: it was never asked in this project, or it was declined or withdrawn more than a day ago.`);
-      console.log(`Declined ${id}: ${question}. Nothing in the plan changed.`);
+      // no note says which: the owner declined it, or a session withdrew it, more than a moment ago
+      console.log(`${id} is no longer open: it was declined or withdrawn. Nothing in the plan changed.`);
       await heard(s, id);
       return;
     }
-    if (data && data.state === 'open') { seenOpen = true; if (!question) question = await questionOf(id); }
+    if (data && data.state === 'open') seenOpen = true;
     if (Date.now() >= end) {
       const hours = limit >= 3600000 ? `${Math.round(limit / 3600000)} hours` : `${Math.round(limit / 1000)} seconds`;
       console.log(`${id} is still open after ${hours}. Run wait again to keep waiting.`);
@@ -125,7 +126,6 @@ async function wait(id) {
     await new Promise((resolve) => setTimeout(resolve, every));
   }
 }
-let question = '';
 /**
  * Printed: the hub notes the session heard this ruling, so the hook does not tell it again. Best effort: if the hub
  * cannot be reached, the ruling is told once more with the next message, as before.
@@ -134,17 +134,6 @@ let question = '';
  */
 async function heard(s, id) {
   if (s) await callHub(s, 'POST', `${base}/pair/waited`, { question: id }, { timeout: 5000 });
-}
-/**
- * The words of an open question, for the line a decline prints (a decline leaves nothing to read them from).
- * @param {string} id
- */
-async function questionOf(id) {
-  const s = readHubFile(env);
-  const r = s ? await callHub(s, 'GET', base, undefined, { timeout: 10000 }) : null;
-  const p = /** @type {Payload | null} */ (r && r.ok ? r.data : null);
-  const a = p && Array.isArray(p.approvals) ? p.approvals.find((x) => x.id === id) : null;
-  return a && 'question' in a && typeof a.question === 'string' ? a.question : 'the question';
 }
 
 if (command !== 'ask' && command !== 'status' && command !== 'wait' && command !== 'withdraw' && command !== 'show') fail(USAGE);

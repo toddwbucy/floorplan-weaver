@@ -645,7 +645,8 @@ const WRITES = {
     // moment can be read as Withdrawn for those milliseconds; nothing in the plan changes either way
     /** @type {import('./types.js').Question | undefined} */
     let q;
-    try { q = (await readRecord(name, env)).questions.find((x) => x.id === id); } catch { q = undefined; }
+    // a record that cannot be read stops it: the question stays, to withdraw once it reads again
+    try { q = (await readRecord(name, env)).questions.find((x) => x.id === id); } catch (e) { return { ok: false, problems: [`The record cannot be read, so nothing was withdrawn: ${messageOf(e)}`] }; }
     if (q) await pairing.noteWithdrawn(name, { id, question: String(q.question || '') }, env);
     const r = await withdrawQuestion(name, { id }, env);
     if (!r.ok && q) await pairing.forgetWithdrawn(name, id, env);

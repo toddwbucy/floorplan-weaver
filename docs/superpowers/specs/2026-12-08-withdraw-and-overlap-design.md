@@ -5,7 +5,7 @@
 ## Withdraw
 
 - `propose.mjs withdraw <question id>` takes back an open question. It needs the hub's token, not the page key: approving and declining stay the page's alone.
-- Like a decline, it drops the question and records nothing in the plan. Unlike one, the session is not told (it did it), and a `wait` on that question prints "Withdrawn q-… at …: … Nothing in the plan changed." The pairing keeps the withdrawal a day, in `session.json`'s `withdrawn`, for that; the ruling read answers `{ state: 'withdrawn', withdrawn }`. The note is written before the question goes (and taken back if the withdrawal fails), so a `wait` that looks in between never says Declined.
+- Like a decline, it drops the question and records nothing in the plan. Unlike one, the session is not told (it did it), and a `wait` on that question prints "Withdrawn q-… at …: … Nothing in the plan changed." The pairing keeps the withdrawal a day, in `session.json`'s `withdrawn`, for that; the ruling read answers `{ state: 'withdrawn', withdrawn }`. The note is written before the question goes (and taken back if the withdrawal fails), so a `wait` that looks in between never says Declined. Withdrawals are kept the whole day (a bound of 500 guards only against a runaway loop). A withdrawal stops when the record cannot be read, so the question stays to try again. A `wait` that saw the question open and then finds it gone with no note at all says it was declined or withdrawn, not which.
 - A question that already has its ruling (left listed when the hub stopped between two writes) cannot be withdrawn: it was approved.
 - `wait` cannot know which session asked, so any session can withdraw any open question. Sessions are told to withdraw only their own.
 

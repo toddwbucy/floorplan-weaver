@@ -209,6 +209,37 @@ test('a session that waited, then lost the pairing and resumed, is not told the 
   }, { projects: projects() });
 });
 
+test('wait that saw a question open and then finds it gone with no note says so plainly, not Declined', async () => {
+  await withHub(async (hub) => {
+    const a = ask(hub, GOAL, 'Taken away by hand?');
+    const w = waitFor(hub, a.id);
+    await pause(300);
+    // the question goes with no ruling, decline or withdrawal noted (a hand edit, say)
+    fs.writeFileSync(path.join(hub.stateDir, 'projects', 'shop', 'questions.json'), '[]');
+    const r = await w.done;
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, new RegExp(`^${a.id} is no longer open: it was declined or withdrawn\\. Nothing in the plan changed\\.$`, 'm'));
+    assert.doesNotMatch(r.stdout, /^Declined/m);
+  }, { projects: projects() });
+});
+
+test('a withdrawal stops when the record cannot be read, and the question stays to try again', async () => {
+  await withHub(async (hub) => {
+    const first = ask(hub, GOAL, 'A plan first?');
+    await hub.post(`${API}/approve`, { id: first.id }, { page: true });
+    const a = ask(hub, [{ op: 'add', kind: 'step', id: 's5', value: { goal: 'g1', title: 'Later' } }], 'Withdrawn while the record is unreadable?');
+    const written = path.join(hub.stateDir, 'projects', 'shop', '.written');
+    fs.rmSync(written, { force: true, recursive: true });
+    fs.mkdirSync(written);
+    const r = await hub.post(`${API}/withdraw`, { id: a.id });
+    assert.notEqual(r.status, 200);
+    fs.rmSync(written, { recursive: true });
+    assert.equal((await (await hub.get(`${API}/ruling?question=${a.id}`)).json()).state, 'open', 'still open');
+    assert.equal((await hub.post(`${API}/withdraw`, { id: a.id })).status, 200);
+    assert.equal((await (await hub.get(`${API}/ruling?question=${a.id}`)).json()).state, 'withdrawn');
+  }, { projects: projects() });
+});
+
 test('pair/waited takes the ids the hub makes, -2 and all, and refuses anything else', async () => {
   await withHub(async (hub) => {
     await start(hub);
