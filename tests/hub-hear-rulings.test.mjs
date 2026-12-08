@@ -387,3 +387,24 @@ test('with the plan unreadable, a decline is refused and nothing is guessed; onc
     assert.equal((await (await hub.get(`${API}/ruling?question=${id}`)).json()).state, 'approved');
   }, { projects: projects() });
 });
+
+test('rulings with the same moment are never split by the length limit', async () => {
+  const { toldLines } = await importFile(path.join(REPO, 'hub', 'lib', 'client.mjs'));
+  const at = (m) => new Date(Date.UTC(2026, 11, 7, 12, m)).toISOString();
+  const r = (id, when, size) => ({ id: `r-${id}`, at: when, question: `${'Q'.repeat(size)}?`, answer: 'Approved', questionId: `q-${id}`, changes: [] });
+  // the limit falls between two rulings of the same moment: stop before both, so the next round tells them together
+  const a = toldLines([r(1, at(0), 400), r(2, at(1), 400), r(3, at(1), 400)], [], at(-1), 1000);
+  assert.equal(a.lines.length, 1);
+  assert.equal(a.upTo, at(0));
+  assert.equal(a.more, 2);
+  // the next round, from there: both go, even though they need more room
+  const b = toldLines([r(1, at(0), 400), r(2, at(1), 400), r(3, at(1), 400)], [], a.upTo, 700);
+  assert.equal(b.lines.length, 2, 'both of that moment, each cut to fit');
+  assert.ok(b.lines.join('\n\n').length <= 700);
+  assert.equal(b.upTo, at(1));
+  assert.equal(b.more, 0);
+  // a decline noted in the same moment as a ruling counts the same
+  const c = toldLines([r(4, at(2), 900)], [{ id: 'q-5', question: 'No?', at: at(2) }], at(1), 600);
+  assert.equal(c.lines.length, 2);
+  assert.equal(c.upTo, at(2));
+});

@@ -197,18 +197,28 @@ export function toldLines(rulings, declined, since, budget) {
     ...rulings.filter((r) => r.at > since).map((r) => ({ at: r.at, text: rulingLines(r, TOLD_CHANGES).join('\n') })),
     ...declined.filter((d) => d.at > since).map((d) => ({ at: d.at, text: declinedLine(d) })),
   ].sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0));
+  // taken a moment at a time, so the limit never falls between two of the same moment: heard moves to a moment,
+  // and one left out of it would never be told
+  /** @type {{ at: string, text: string }[][]} */
+  const moments = [];
+  for (const x of all) {
+    const last = moments.at(-1);
+    if (last && last[0].at === x.at) last.push(x); else moments.push([x]);
+  }
   /** @type {string[]} */
   const lines = [];
   let used = 0;
   let upTo = null;
-  for (const x of all) {
-    const cost = x.text.length + (lines.length ? 2 : 0);
-    // the first one always goes, cut to the budget if it is longer: one long ruling never holds up the rest
-    if (!lines.length && cost > budget) { lines.push(x.text.slice(0, Math.max(0, budget - 1)) + '…'); used = budget; upTo = x.at; continue; }
-    if (used + cost > budget) break;
-    lines.push(x.text);
-    used += cost;
-    upTo = x.at;
+  for (const group of moments) {
+    const cost = group.reduce((n, x) => n + x.text.length + 2, 0) - (lines.length ? 0 : 2);
+    if (used + cost <= budget) { for (const x of group) lines.push(x.text); used += cost; upTo = group[0].at; continue; }
+    // the first moment always goes, each of its blocks cut to fit: one long ruling never holds up the rest
+    if (!lines.length) {
+      const each = Math.max(1, Math.floor((budget - 2 * (group.length - 1)) / group.length));
+      for (const x of group) lines.push(x.text.length > each ? x.text.slice(0, Math.max(0, each - 1)) + '…' : x.text);
+      upTo = group[0].at;
+    }
+    break;
   }
   return { lines, upTo, more: all.length - lines.length };
 }
