@@ -550,7 +550,7 @@ async function tray(pairing, floorplan = {}) {
     },
   });
   await tick();
-  return { win, col: win.FloorplanHub.slots.session, log };
+  return { win, col: win.FloorplanHub.slots.tray, log };
 }
 const boxesOf = (col) => all(col).filter((x) => x.tagName === 'INPUT' && x.type === 'checkbox');
 

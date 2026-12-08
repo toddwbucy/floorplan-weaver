@@ -136,8 +136,8 @@
   }
 
   // ---------- the column ----------
-  const pane = slots.session;
-  const body = L.body ? L.body('session') : null;
+  const pane = slots.tray;
+  const body = L.body ? L.body('tray') : null;
   if (!pane || !body || !L.make || !line) return;
   const make = L.make;
   const col = body, msg = line; // known to be there, in the functions below too

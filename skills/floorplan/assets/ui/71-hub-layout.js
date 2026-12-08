@@ -2,9 +2,10 @@
 // The hub's cockpit layout, for a map page opened through the hub: on a wide screen six columns side by side
 // (goals, approvals, the map with its goal row and two-week strip, details, the Claude Code tray, the open
 // document). Side columns fold to a 44px rail and resize by dragging the 16px gap beside them (or with the arrow
-// keys and Home on a focused gap); the map gives or takes the difference. The map and the session never fold.
-// Narrower than the map, the session and one side column need (lib.WIDE, 2696px), the page is the laptop
-// layout: the map's area and the session (40% of the width) side by side, with a Map / Documents / Work switch.
+// keys and Home on a focused gap); the map gives or takes the difference. The map never folds; the tray is a side
+// column like the others. Narrower than the map and one side column need (lib.WIDE, 1848px), the page is the laptop
+// layout: the map's area and the tray (40% of the width, at most its 480px) side by side, with a Map / Documents /
+// Work switch.
 // Each column's element is in FloorplanHub.slots; later parts fill their slot. Without the hub nothing happens.
 (() => {
   /** @typedef {import('../../../../hub/types.js').ColumnDef} ColumnDef */
@@ -29,16 +30,16 @@
     { id: 'approvals', width: 480, floor: 360 },
     { id: 'map', floor: 1200 },
     { id: 'details', width: 360, floor: 360 },
-    { id: 'session', width: 892, floor: 892, neverFolds: true },
+    { id: 'tray', width: 480, floor: 360 },
     { id: 'document', width: 760, floor: 360 },
   ];
-  const GAP = 16, RAIL = 44, MARGIN = 16, LAPTOP_SESSION = 0.4, STEP = 16;
+  const GAP = 16, RAIL = 44, MARGIN = 16, LAPTOP_TRAY = 0.4, STEP = 16;
   // a window shorter than this leaves the wide layout's map no height, and a laptop map under LAPTOP_MAP_MIN no width
   const SHORT = 640, LAPTOP_MAP_MIN = 400;
   // heights of the bands inside the map column: the goal row above the map, the two-week strip under it
   const BANDS = { wide: { goalRow: 116, strip: 296 }, laptop: { goalRow: 96, strip: 120 } };
   // which side columns give way first when nobody has opened any: the first of these
-  const GIVE_WAY = ['document', 'details', 'goals', 'approvals'];
+  const GIVE_WAY = ['document', 'details', 'tray', 'goals', 'approvals'];
 
   /** @param {string} id */
   const def = (id) => COLUMNS.find((c) => c.id === id);
@@ -47,13 +48,11 @@
   const known = (id) => /** @type {ColumnDef} */ (def(id));
   const MAP = known('map');
   /** @param {ColumnDef | undefined} c */
-  const foldable = (c) => !!c && c.id !== 'map' && !c.neverFolds;
+  const foldable = (c) => !!c && c.id !== 'map';
   const SIDES = COLUMNS.filter(foldable);
-  const FIXED = COLUMNS.filter((c) => c.id !== 'map' && !foldable(c)); // the session
-  // the narrowest wide page: the map, the session and one side column at their floors, the other side columns
-  // as rails, the gaps and the margins. Narrower than this the page is in laptop mode.
-  const WIDE = 2 * MARGIN + GAP * (COLUMNS.length - 1) + MAP.floor + FIXED.reduce((a, c) => a + c.floor, 0)
-    + Math.min(...SIDES.map((c) => c.floor)) + RAIL * (SIDES.length - 1);
+  // the narrowest wide page: the map and one side column at their floors, the other side columns as rails, the
+  // gaps and the margins. Narrower than this the page is in laptop mode.
+  const WIDE = 2 * MARGIN + GAP * (COLUMNS.length - 1) + MAP.floor + Math.min(...SIDES.map((c) => c.floor)) + RAIL * (SIDES.length - 1);
   /** @param {string} id */
   const leftOfMap = (id) => COLUMNS.findIndex((c) => c.id === id) < COLUMNS.findIndex((c) => c.id === 'map');
   // a width past any screen a page is laid out on counts as no width at all (the default)
@@ -113,18 +112,18 @@
    * @returns {Layout}
    */
   function laptop(total) {
-    const session = Math.round(total * LAPTOP_SESSION);
-    const map = Math.max(0, total - 2 * MARGIN - GAP - session);
+    const tray = Math.min(known('tray').width ?? RAIL, Math.round(total * LAPTOP_TRAY));
+    const map = Math.max(0, total - 2 * MARGIN - GAP - tray);
     return { mode: 'laptop', columns: [
       { id: 'map', left: MARGIN, width: map, folded: false },
-      { id: 'session', left: MARGIN + map + GAP, width: session, folded: false },
+      { id: 'tray', left: MARGIN + map + GAP, width: tray, folded: false },
     ] };
   }
 
   /**
    * layoutColumns(width, state) -> { mode: 'wide'|'laptop', columns: [{ id, left, width, folded }] }
-   * When the columns asked for do not leave the map its 1200px, they give way: first the session back to its
-   * 892px, then the side columns down to their floors, then folded to rails, each step taking the side column
+   * When the columns asked for do not leave the map its 1200px, they give way: the side columns down to their
+   * floors, then folded to rails, each step taking the side column
    * least recently opened first. The column opened last keeps its width until every other side column has
    * folded, then goes down to its floor; it never folds (the narrowest wide page has room for it).
    * The state itself is not changed.
@@ -154,7 +153,6 @@
     const lastOpened = Array.isArray(st.opened) && st.opened.length ? st.opened.at(-1) : undefined;
     const last = lastOpened && sides[lastOpened] && !sides[lastOpened].folded ? lastOpened : null;
     const others = order.filter((id) => id !== last);
-    for (const c of FIXED) give(c.id, c.floor);
     for (const id of others) give(id, known(id).floor);
     for (const id of others) {
       if (map >= MAP.floor) break;
@@ -187,8 +185,8 @@
   }
 
   /**
-   * resizeColumn(state, id, width, totalWidth) -> a new state. Below its floor a column folds (the session
-   * stays at its floor; the map has no width of its own). A column resized counts as opened last, so the others
+   * resizeColumn(state, id, width, totalWidth) -> a new state. Below its floor a column folds (the map has no
+   * width of its own). A column resized counts as opened last, so the others
    * give way to it. It grows at most by what the map has above its 1200px as the page is laid out at totalWidth,
    * and a column made wider never ends up narrower than it was shown.
    * @param {StateIn} state
@@ -258,12 +256,12 @@
 
   // ---------- the page ----------
   /** @type {Record<string, string>} */
-  const NAMES = { goals: 'Goals', approvals: 'Approvals', map: 'Map', details: 'Details', session: 'Claude Code', document: 'Document' };
+  const NAMES = { goals: 'Goals', approvals: 'Approvals', map: 'Map', details: 'Details', tray: 'Claude Code', document: 'Document' };
   /** @type {Record<string, string>} */
   const EMPTY = {
     goals: 'Goals will appear here when the plan has some.',
     approvals: 'Nothing waits for your approval.',
-    session: 'Things you stage for Claude Code wait here.',
+    tray: 'Things you stage for Claude Code wait here.',
     document: 'Open a report or document to read it here.',
     goalRow: 'The plan\'s goals show here, above the map.',
     strip: 'Pull requests and rulings of the last two weeks show here.',
@@ -572,8 +570,8 @@
       place(slots.strip, sl, top + height - band.strip, sr - sl, band.strip);
       stage = { left: m.left, top: top + band.goalRow + GAP, width: m.width, height: height - band.goalRow - band.strip - 2 * GAP };
     } else {
-      const band = BANDS.laptop, m = by.map, s = by.session;
-      place(panes.session, s.left, top, s.width, height);
+      const band = BANDS.laptop, m = by.map, s = by.tray;
+      place(panes.tray, s.left, top, s.width, height);
       place(sw, m.left, top, Math.min(m.width, 420), 42);
       for (const [v] of VIEWS) viewButtons[v].setAttribute('aria-pressed', String(state.view === v));
       const at = top + 42 + GAP, h = height - 42 - GAP;

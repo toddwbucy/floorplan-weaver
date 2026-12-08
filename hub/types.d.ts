@@ -542,8 +542,8 @@ export type SelectionKind = 'goal' | 'step' | 'card' | 'pr' | 'passage' | 'appro
 /** The one selection every column shares. */
 export interface Selection { kind: SelectionKind; id: string; label: string }
 
-export type ColumnId = 'goals' | 'approvals' | 'map' | 'details' | 'session' | 'document';
-export interface ColumnDef { id: ColumnId; width?: number; floor: number; neverFolds?: boolean }
+export type ColumnId = 'goals' | 'approvals' | 'map' | 'details' | 'tray' | 'document';
+export interface ColumnDef { id: ColumnId; width?: number; floor: number }
 export interface PlacedColumn { id: ColumnId; left: number; width: number; folded: boolean }
 export interface Layout { mode: 'wide' | 'laptop'; columns: PlacedColumn[] }
 /**
@@ -566,7 +566,7 @@ export interface Slots {
   goals: HTMLElement;
   approvals: HTMLElement;
   details: HTMLElement;
-  session: HTMLElement;
+  tray: HTMLElement;
   document: HTMLElement;
 }
 
