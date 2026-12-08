@@ -279,9 +279,36 @@ test('a status line that only names the script is the owner\'s, not the planner\
   write(settings, { statusLine: line });
   const first = pair(env, ['install']);
   assert.match(first.stdout, /Status line: you have your own/);
-  assert.doesNotMatch(first.stdout, /Status line: already installed/);
-  assert.match(pair(env, ['status']).stdout, /Status line: your own/);
+  assert.doesNotMatch(first.stdout, /Status line: already installed|seems to run/);
+  const st = pair(env, ['status']).stdout;
+  assert.match(st, /Status line: your own/);
+  assert.doesNotMatch(st, /seems to run/);
   const r = pair(env, ['remove']);
-  assert.doesNotMatch(r.stdout, /also runs/);
+  assert.doesNotMatch(r.stdout, /seems to run/);
   assert.deepEqual(readSettings(settings).statusLine, line);
+});
+
+test("only install's own status line reads as installed; one that carries the command is the owner's, hedged", (t) => {
+  const { settings, env } = folders(t);
+  const line = { type: 'command', command: `echo '${CMD} statusline'` };
+  write(settings, { statusLine: line });
+  const first = pair(env, ['install']);
+  assert.doesNotMatch(first.stdout, /Status line: already installed/);
+  assert.match(first.stdout, /Status line: you have your own, and it seems to run the planner's line already/);
+  assert.match(first.stdout, /If it does not, have it run/);
+  assert.match(pair(env, ['status']).stdout, /Status line: your own \(it seems to run the planner's line\)/);
+  const r = pair(env, ['remove']);
+  assert.match(r.stdout, /seems to run/);
+  assert.deepEqual(readSettings(settings).statusLine, line);
+});
+
+test("an owner's group with an empty matcher is his too", (t) => {
+  const { settings, env } = folders(t);
+  const his = { matcher: '', hooks: [{ type: 'command', command: `${CMD} hook prompt` }] };
+  write(settings, { hooks: { UserPromptSubmit: [his] } });
+  assert.match(pair(env, ['install']).stdout, /UserPromptSubmit hook: installed\./);
+  const r = pair(env, ['remove']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(readSettings(settings).hooks, { UserPromptSubmit: [his] });
+  assert.match(r.stdout, /A hook of your own on UserPromptSubmit/);
 });

@@ -70,17 +70,19 @@ const hooksReadable = (hooks) => isPlain(hooks) && Object.values(hooks).every((g
 
 /** @param {unknown} cmd */
 const ours = (cmd) => typeof cmd === 'string' && cmd.includes(`"${SCRIPT}"`);
+const LINE = `${CMD} statusline`;
 /**
- * A status line that runs the planner's line, alone or composed into the owner's; one that only names the script is his.
+ * A status line of the owner's that carries the planner's command. It may run it, or only quote it: nothing here can
+ * tell, so it stays his and every word about it is hedged. Only install's own line (exactly LINE) reads as installed.
  * @param {unknown} cmd
  */
-const runsLine = (cmd) => typeof cmd === 'string' && cmd.includes(`${CMD} statusline`);
+const carriesLine = (cmd) => typeof cmd === 'string' && cmd !== LINE && cmd.includes(LINE);
 /**
- * A group as install writes it: no matcher, so on SessionStart it runs for every source (startup, resume, /clear,
- * compaction). A group with a matcher is the owner's, even when it runs the planner's command.
+ * A group as install writes it: no matcher key, so on SessionStart it runs for every source (startup, resume, /clear,
+ * compaction). A group with any matcher, even an empty one, is the owner's, even when it runs the planner's command.
  * @param {HookGroup} g
  */
-const plainGroup = (g) => g.matcher === undefined || g.matcher === '';
+const plainGroup = (g) => g.matcher === undefined;
 /**
  * @param {ClaudeSettings} s
  * @param {string} event
@@ -117,7 +119,7 @@ function install() {
   // a repair (the hub's entries are partly there) keeps the copy from before the hub; a first install, or one
   // after remove, makes a fresh copy of the file as it is now
   // (a status line the owner composed around the planner's line is his, not one of the hub's entries)
-  const repair = ENTRIES.some(([event, words]) => hasHook(s, event, words)) || (!!s.statusLine && s.statusLine.command === `${CMD} statusline`);
+  const repair = ENTRIES.some(([event, words]) => hasHook(s, event, words)) || (!!s.statusLine && s.statusLine.command === LINE);
   const said = [];
   let changed = false;
   for (const [event, words] of ENTRIES) {
@@ -129,11 +131,12 @@ function install() {
     changed = true;
   }
   if (!s.statusLine) {
-    s.statusLine = { type: 'command', command: `${CMD} statusline`, refreshInterval: 5 };
+    s.statusLine = { type: 'command', command: LINE, refreshInterval: 5 };
     said.push('Status line: installed.');
     changed = true;
-  } else if (runsLine(s.statusLine.command)) said.push('Status line: already installed.');
-  else said.push(`Status line: you have your own, so it was left alone. To show the planner's line in it too, have it run ${CMD} statusline with the same input and print what that prints.`);
+  } else if (s.statusLine.command === LINE) said.push('Status line: already installed.');
+  else if (carriesLine(s.statusLine.command)) said.push(`Status line: you have your own, and it seems to run the planner's line already, so it was left alone. If it does not, have it run ${LINE} with the same input and print what that prints.`);
+  else said.push(`Status line: you have your own, so it was left alone. To show the planner's line in it too, have it run ${LINE} with the same input and print what that prints.`);
   if (changed) {
     const keep = repair && !!copyStat && copyStat.isFile();
     if (raw !== null && !keep) {
@@ -181,10 +184,10 @@ function remove() {
   }
   if (s.hooks && !Object.keys(s.hooks).length) delete s.hooks;
   // only the status line install set; one the owner composed around the planner's line is his to change
-  const composed = !!s.statusLine && s.statusLine.command !== `${CMD} statusline` && runsLine(s.statusLine.command);
-  const note = (composed ? `\nYour own status line also runs ${CMD} statusline; it was left as it is. Take that part out of it yourself.` : '')
+  const composed = !!s.statusLine && carriesLine(s.statusLine.command);
+  const note = (composed ? `\nYour own status line seems to run ${LINE} too; it was left as it is. If it does, take that part out of it yourself.` : '')
     + (ownHooks.size ? `\nA hook of your own on ${[...ownHooks].join(' and ')} names this clone's pair.mjs (one install did not write, or one with a matcher); it was left as it is. Edit it yourself if it runs the planner.` : '');
-  if (s.statusLine && s.statusLine.command === `${CMD} statusline`) { delete s.statusLine; changed = true; }
+  if (s.statusLine && s.statusLine.command === LINE) { delete s.statusLine; changed = true; }
   if (!changed) { console.log('Nothing to remove: the hub\'s hooks and status line are not in ' + file + '.' + note); return; }
   writeJsonAtomic(file, s);
   console.log(`The hub's hooks and status line are out of ${file}.${note}`);
@@ -196,7 +199,7 @@ async function status() {
   if (!settings) return fail(problem || `${file} cannot be read.`);
   const out = [`Settings: ${file}`];
   for (const [event, words] of ENTRIES) out.push(`${event} hook: ${hasHook(settings, event, words) ? 'installed' : 'not installed'}`);
-  out.push(`Status line: ${settings.statusLine && runsLine(settings.statusLine.command) ? 'installed' : settings.statusLine ? 'your own (the planner\'s line is not in it unless you added it)' : 'not installed'}`);
+  out.push(`Status line: ${settings.statusLine && settings.statusLine.command === LINE ? 'installed' : settings.statusLine && carriesLine(settings.statusLine.command) ? 'your own (it seems to run the planner\'s line)' : settings.statusLine ? 'your own (the planner\'s line is not in it unless you added it)' : 'not installed'}`);
   const hub = readHubFile(env);
   const answer = hub ? await callHub(hub, 'GET', '/hub/api/projects', undefined, { timeout: HUB_WAIT }) : null;
   out.push(`Hub: ${answer && answer.ok ? `running at ${hub && hub.url}` : 'not running'}`);
