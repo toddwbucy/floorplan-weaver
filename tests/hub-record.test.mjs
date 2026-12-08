@@ -207,6 +207,21 @@ test('setStatus writes the Chicago date and no ruling', async () => {
   });
 });
 
+test('waiting on you needs a note that says what it waits on', async () => {
+  await withProject(async (env, name, dir) => {
+    const q = await ask(env, name, [addGoal('g1'), addStep('s1')]);
+    await rec.approve(name, { id: q.id }, undefined, env);
+    for (const note of [undefined, '', '   ']) {
+      const r = await rec.setStatus(name, { step: 's1', status: 'waiting on you', note }, env);
+      assert.equal(r.ok, false);
+      assert.match(r.problems.join(' '), /what it waits on/);
+      assert.match(r.problems.join(' '), /--note/);
+    }
+    assert.equal((await rec.setStatus(name, { step: 's1', status: 'waiting on you', note: 'PR 9 ready to merge', now: new Date('2026-12-05T18:00:00Z') }, env)).ok, true);
+    assert.equal(planOf(dir).steps[0].history['2026-12-05'], 'waiting on you (PR 9 ready to merge)');
+  });
+});
+
 const hand = (dir, fn) => { const p = planOf(dir); fn(p); fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(p)); };
 const seed = async (env, name) => { const q = await ask(env, name, [addGoal('g1'), addStep('s1')]); await rec.approve(name, { id: q.id }, undefined, env); };
 

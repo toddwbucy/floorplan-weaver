@@ -406,8 +406,7 @@ test('a blocker says the day it began to hold the step up: a stuck one when the 
   assert.deepEqual(got.map((b) => [b.step, b.kind, b.since, b.from]), [
     ['s1', 'checks', null, TODAY],
     ['s1', 'stuck', '2026-11-28', '2026-12-01'],
-    ['s2', 'waiting', '2026-12-03', '2026-12-03'],
-  ]);
+  ]); // s2 waits on the owner: not a blocker
 });
 
 test('stripBars: one bar per stack, its days counted from the strip\'s first day, blocked from the day its step stuck', { skip: POSIX_ONLY }, async () => {

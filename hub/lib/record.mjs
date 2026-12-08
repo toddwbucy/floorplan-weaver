@@ -482,6 +482,7 @@ export function setStatus(name, { step, status, note, now = new Date() } = {}, e
     const s = plan.steps.find((x) => x.id === step);
     if (!s) return { ok: false, problems: [`Step ${step} does not exist`] };
     const n = typeof note === 'string' ? note.trim() : '';
+    if (status === 'waiting on you' && !n) return { ok: false, problems: [`Say what it waits on: status ${step} "waiting on you" --note "<what the owner is to do, such as: PR 9 ready to merge>"`] };
     const date = today(settings.timeZone, now);
     const text = n ? `${status} (${n})` : status;
     const pending = pendingOutside(f, plan);

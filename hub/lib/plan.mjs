@@ -21,7 +21,7 @@ export const STATUS_WORDS = {
   'not started': 'To do',
   'in work': 'In progress',
   'in review': 'In review',
-  'waiting on you': 'Waiting for approval',
+  'waiting on you': 'Waiting on you',
   done: 'Done',
 };
 

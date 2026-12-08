@@ -120,6 +120,9 @@ test('diffPlans lists added, changed and removed items', () => {
 });
 test('the status words cover every status', () => {
   assert.deepEqual(Object.keys(STATUS_WORDS), STATUSES);
+  // waiting on you is said as it is: most such steps wait on a merge or a walk, not an approval
+  assert.equal(STATUS_WORDS['waiting on you'], 'Waiting on you');
+  assert.ok(!Object.values(STATUS_WORDS).includes('Waiting for approval'));
 });
 test('state paths, project listing and default settings', () => {
   const dir = tmp();

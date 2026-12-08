@@ -120,6 +120,16 @@ export function planSummary(p) {
     for (const x of a.problems || []) out.push(`    Problem: ${x}`);
   }
   out.push('');
+  // steps waiting on the owner: not held up, so not under Blocked; each says what it waits on
+  out.push('Waiting on you');
+  const waiting = [];
+  for (const s of p.plan.steps) {
+    const last = Object.keys(s.history || {}).sort().pop();
+    const entry = last ? String((s.history || {})[last]) : '';
+    if (entry === 'waiting on you' || entry.startsWith('waiting on you (')) waiting.push(`  ${s.id}: ${(/\((.*)\)\s*$/.exec(entry) || [])[1] || s.title || s.id}`);
+  }
+  out.push(...(waiting.length ? waiting : ['  none']));
+  out.push('');
   out.push('Blocked');
   if (!(p.blockers || []).length) out.push('  none');
   for (const b of p.blockers || []) out.push(`  ${[b.step, b.reason].filter(Boolean).join(': ') || JSON.stringify(b)}`);

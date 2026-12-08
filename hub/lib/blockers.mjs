@@ -33,7 +33,7 @@ export function findBlockers({ plan, prs, openQuestions, today, stuckDays, timeZ
   const localDate = (iso) => { if (typeof iso !== 'string') return null; const t = new Date(iso); return Number.isNaN(t.getTime()) ? null : dateIn(timeZone, t); };
   const byId = new Map((plan.steps || []).map((s) => [s.id, s]));
   for (const s of plan.steps || []) {
-    const { status, note, since } = statusOf(s);
+    const { status, since } = statusOf(s);
     /**
      * @param {BlockerKind} kind
      * @param {string} reason
@@ -42,8 +42,7 @@ export function findBlockers({ plan, prs, openQuestions, today, stuckDays, timeZ
      */
     const add = (kind, reason, when = null, from = when || today) => out.push({ step: s.id, kind, reason, since: when, from });
 
-    if (status === 'waiting on you') add('waiting', note || `Step ${s.id} is waiting for your approval.`, since);
-
+    // a step waiting on you is not held up: it waits on the owner (a merge, a walk), and says so in its own list
     for (const q of openQuestions || []) {
       if ((q.changes || []).some((c) => c && c.kind === 'step' && c.id === s.id)) add('question', `Question ${q.id} proposes a change to step ${s.id} and is not decided yet.`, localDate(q.asked));
     }

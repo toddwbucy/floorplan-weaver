@@ -32,7 +32,7 @@
     'not started': 'To do',
     'in work': 'In progress',
     'in review': 'In review',
-    'waiting on you': 'Waiting for approval',
+    'waiting on you': 'Waiting on you',
     done: 'Done',
   };
   const STATUSES = Object.keys(STATUS_WORDS);
@@ -172,7 +172,7 @@
   }
 
   /**
-   * The word for a goal as a whole: Blocked, Done, Waiting for approval, In progress or To do.
+   * The word for a goal as a whole: Blocked, Done, Waiting on you, In progress or To do.
    * @param {Payload | null} payload
    * @param {string} goalId
    * @returns {string}
@@ -357,7 +357,7 @@
   };
   /** A status chip: the word on its tint (Done, Blocked, the waiting words, or To do on raise). */
   /** @type {Record<string, string>} */
-  const CHIP = { Done: 'hub-done', Blocked: 'hub-blk', 'In progress': 'hub-wait', 'In review': 'hub-wait', 'Waiting for approval': 'hub-wait' };
+  const CHIP = { Done: 'hub-done', Blocked: 'hub-blk', 'In progress': 'hub-wait', 'In review': 'hub-wait', 'Waiting on you': 'hub-wait' };
   /** @param {string} word */
   const chip = (word) => make('span', 'hub-st ' + (CHIP[word] || ''), word);
   /** A progress line: the bar and "done/total", or "2/4 -> 2/6" when a draft changes the numbers. */

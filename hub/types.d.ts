@@ -28,10 +28,10 @@ export type ItemId = string;
 /** A GitHub repository, owner/name. */
 export type RepoName = string;
 
-/** A step's status as the record writes it. On screen: To do, In progress, In review, Waiting for approval, Done. */
+/** A step's status as the record writes it. On screen: To do, In progress, In review, Waiting on you, Done. */
 export type Status = 'not started' | 'in work' | 'in review' | 'waiting on you' | 'done';
 /** The words on screen for a status. */
-export type StatusWord = 'To do' | 'In progress' | 'In review' | 'Waiting for approval' | 'Done';
+export type StatusWord = 'To do' | 'In progress' | 'In review' | 'Waiting on you' | 'Done';
 /**
  * One day of a step's history as stored: the status, optionally followed by a note in brackets,
  * "in work (waiting on CI)". (Stage two: { status, note }; see "Shapes to straighten in stage two".)
@@ -247,7 +247,7 @@ export interface RepoPrs {
   stacks: StackWithSteps[];
 }
 
-export type BlockerKind = 'waiting' | 'question' | 'checks' | 'waits-on' | 'stuck' | 'hand';
+export type BlockerKind = 'question' | 'checks' | 'waits-on' | 'stuck' | 'hand';
 /** What holds a step up. "Blocked" is never a status: it is this, computed. */
 export interface Blocker {
   step: ItemId;
