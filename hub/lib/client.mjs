@@ -203,6 +203,8 @@ export function toldLines(rulings, declined, since, budget) {
   let upTo = null;
   for (const x of all) {
     const cost = x.text.length + (lines.length ? 2 : 0);
+    // the first one always goes, cut to the budget if it is longer: one long ruling never holds up the rest
+    if (!lines.length && cost > budget) { lines.push(x.text.slice(0, Math.max(0, budget - 1)) + '…'); used = budget; upTo = x.at; continue; }
     if (used + cost > budget) break;
     lines.push(x.text);
     used += cost;

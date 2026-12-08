@@ -257,3 +257,15 @@ test('the ruling read answers open and approved even with an unrelated bad entry
     assert.equal((await hub.get(`${API}/ruling?question=q-nothere`)).status, 500, 'gone is never said with a record it cannot read whole');
   }, { projects: projects() });
 });
+
+test('a ruling longer than the whole budget is cut, never blocking the ones after it', async () => {
+  const { toldLines } = await importFile(path.join(REPO, 'hub', 'lib', 'client.mjs'));
+  const huge = { id: 'r-1', at: '2026-12-07T12:00:00.000Z', question: 'Q'.repeat(6000), answer: 'Approved', questionId: 'q-1', changes: [] };
+  const next = { id: 'r-2', at: '2026-12-07T12:01:00.000Z', question: 'Small?', answer: 'Approved', questionId: 'q-2', changes: [] };
+  const t = toldLines([huge, next], [], '2026-12-07T00:00:00.000Z', 3000);
+  assert.equal(t.lines.length, 1);
+  assert.ok(t.lines[0].length <= 3000);
+  assert.match(t.lines[0], /^Approved q-1 at [\s\S]*…$/);
+  assert.equal(t.upTo, huge.at, 'heard moves past it');
+  assert.equal(t.more, 1);
+});

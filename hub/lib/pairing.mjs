@@ -532,6 +532,17 @@ export function statusLine(name, { id, rulings = [] }, env = process.env) {
 const heardSince = (seen) => seen.heard || seen.started;
 
 /**
+ * The questions the page declined after since, read now (a decline made a moment ago is in it).
+ * @param {string} name
+ * @param {string} since
+ * @param {Env} [env]
+ * @returns {DeclinedQuestion[]}
+ */
+export function declinedAfter(name, since, env = process.env) {
+  return readSession(name, env).declined.filter((d) => d.at > since);
+}
+
+/**
  * A question the page declined in the last day, or null.
  * @param {string} name
  * @param {string} id

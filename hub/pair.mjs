@@ -315,7 +315,8 @@ async function prompt(input) {
   const said = [];
   if (heard.length) {
     context.push('Since the planner last told you, the owner ruled:\n' + heard.join('\n\n'));
-    said.push(toldNote(heard.filter((h) => !h.startsWith('('))));
+    const blocks = heard.filter((h) => !h.startsWith('('));
+    if (blocks.length) said.push(toldNote(blocks));
   }
   if (items.length) {
     context.push('From the planner, the owner attached:\n' + items.join('\n'));

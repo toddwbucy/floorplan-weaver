@@ -635,13 +635,15 @@ const WRITES = {
     const started = await pairing.sessionStarted(name, /** @type {PairStartBody} */ ({ id: b.sessionId, source: b.source, pid: b.pid, remoteId: b.remoteId }), env);
     if (!started.ok) return { ...started, status: 400 };
     // kept short: Claude Code shows a hook's context whole only up to 10,000 characters, and the briefing is up to 6,000
-    const told = await toldSince(name, String(b.sessionId ?? ''), started.since, started.declined, 3000);
+    const told = await toldSince(name, String(b.sessionId ?? ''), started.since, 3000);
     const heard = told.length ? `\n\nSince the planner last told this session, the owner ruled:\n${told.join('\n\n')}` : '';
     return { ok: true, briefing: briefing(await payloadFor(name), CLONE) + heard };
   } },
   'pair/collect': { page: false, run: async (name, b) => {
     const c = await pairing.collect(name, { id: String(b.sessionId ?? ''), prompt: String(b.prompt ?? ''), pid: typeof b.pid === 'number' ? b.pid : null }, env);
-    return { ok: true, items: c.items, ticket: c.ticket, heard: await toldSince(name, String(b.sessionId ?? ''), c.since, c.declined, 6000) };
+    // the armed items share the hook's 10,000 characters with the rulings
+    const room = 6000 - c.items.join('\n').length;
+    return { ok: true, items: c.items, ticket: c.ticket, heard: room > 500 ? await toldSince(name, String(b.sessionId ?? ''), c.since, room) : [] };
   } },
   'pair/confirm': { page: false, run: (name, b) => pairing.confirm(name, { ticket: String(b.ticket ?? ''), prompt: String(b.prompt ?? '') }, env) },
   'pair/line': { page: false, run: async (name, b) => {
@@ -761,21 +763,21 @@ async function rulingRoute(res, name, id) {
 /**
  * What was ruled since a session last heard (since), with the declines since then: oldest first, a block of lines
  * each, kept within budget characters. The session has then heard up to the last one told (markHeard): one not
- * told yet (still being written, or past the budget) comes next time. Nothing when since is null; a record that
- * cannot be read tells only the declines.
+ * told yet (still being written, or past the budget) comes next time. Nothing when since is null, or when the
+ * record cannot be read (then nothing moves, and it is all told once it can).
  * @param {string} name
  * @param {string} id the session
  * @param {string | null} since
- * @param {import('./types.js').DeclinedQuestion[]} declined
  * @param {number} budget
  * @returns {Promise<string[]>}
  */
-async function toldSince(name, id, since, declined, budget) {
+async function toldSince(name, id, since, budget) {
   if (!since) return [];
   /** @type {import('./types.js').Ruling[]} */
-  let rulings = [];
-  try { rulings = (await readRecord(name, env)).plan.rulings; } catch { rulings = []; }
-  const t = toldLines(rulings, declined, since, budget - 80);
+  let rulings;
+  try { rulings = (await readRecord(name, env)).plan.rulings; } catch { return []; }
+  // the declines read after the record, so a decline made meanwhile is told too, never skipped
+  const t = toldLines(rulings, pairing.declinedAfter(name, since, env), since, budget - 80);
   if (t.upTo) await pairing.markHeard(name, { id, upTo: t.upTo }, env);
   return t.more ? [...t.lines, `(${t.more} more ${t.more === 1 ? 'ruling comes' : 'rulings come'} with the owner's next message.)`] : t.lines;
 }
