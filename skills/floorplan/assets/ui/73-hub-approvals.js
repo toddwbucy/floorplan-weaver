@@ -175,7 +175,8 @@
     const overlaps = list(a.conflicts).filter((c) => c && c.kind === 'overlap' && c.question);
     const plan = (payload && payload.plan) || { goals: [], steps: [] };
     for (const c of overlaps) {
-      const other = list(payload && payload.approvals).find((x) => x && x.id === c.question);
+      // the other is an open question or an open choice
+      const other = list(payload && payload.approvals).find((x) => x && x.id === c.question) || list(payload && payload.choices).find((x) => x && x.id === c.question);
       const words = other && 'question' in other && other.question ? `"${String(other.question)}"` : `Question ${String(c.question)}`;
       // an item both questions add is not in the plan yet: its title is in their drafts. A titled one wins over an
       // untitled one (a plan step may have no title that a draft gives it)
@@ -366,6 +367,7 @@
   /** @type {NonNullable<HubLib['approvalBuilders']>} */
   const BUILDERS = { decision: decisionCard, merge: mergeCard };
   L.approvalBuilders = BUILDERS;
+  L.changeWords = changeWords;
 
   /**
    * @param {DecisionApproval} a
@@ -457,10 +459,12 @@
     const out = [];
     const a = L.reviewed(p, H.selection);
     if (a) {
+      // a choice's option shown on the map reads as an option, not yet a proposal
+      const option = !!H.selection && H.selection.kind === 'option';
       const b = make('section', 'hub-banner');
-      b.setAttribute('aria-label', 'Proposal on the map');
+      b.setAttribute('aria-label', option ? 'Option on the map' : 'Proposal on the map');
       const head = make('div', 'hub-row');
-      head.append(make('span', 'hub-mk', 'Proposal'), make('b', '', String(a.question || '')));
+      head.append(make('span', 'hub-mk', option ? 'Option' : 'Proposal'), make('b', '', String(a.question || '')));
       b.appendChild(head);
       /** @type {Partial<Diff>} */
       const d = a.diff || {};
@@ -472,7 +476,7 @@
         b.appendChild(ul);
       }
       const acts = make('div', 'hub-acts');
-      acts.appendChild(button('Close the proposal', 'soft', () => H.select(null)));
+      acts.appendChild(button(option ? 'Close the option' : 'Close the proposal', 'soft', () => H.select(null)));
       b.appendChild(acts);
       out.push(b);
     }

@@ -1,0 +1,169 @@
+// The Choices column on the page (ui/78-hub-choices.js, with ui/71-hub-layout.js, 72-hub-goalrow.js and
+// 73-hub-approvals.js): a card per open choice, Show on map and Pick per option, None of these, the column opening
+// when a choice arrives, run in a stub page (tests/hub-helpers.mjs loadUi) on a payload the hub computed.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { cleanup, REPO, importFile, makeProject } from './helpers.mjs';
+import { loadUi } from './hub-helpers.mjs';
+
+const hubLib = (name) => importFile(path.join(REPO, 'hub', 'lib', name));
+const { computeProject } = await hubLib('computed.mjs');
+const { askQuestion, approve, choose } = await hubLib('record.mjs');
+const { defaultSettings, writeJsonAtomic, projectDir } = await hubLib('state.mjs');
+
+const FILES = ['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '73-hub-approvals.js', '74-hub-goals.js', '78-hub-choices.js'];
+const HUB = { base: '/hub/', token: 'tok', project: 'shop', pageKey: 'pk', mapBase: '/p/shop/' };
+const HOSTILE = '<img src=x onerror=alert(1)>';
+const plain = (x) => JSON.parse(JSON.stringify(x));
+const tick = () => new Promise((r) => setTimeout(r, 20));
+const all = (el) => [el, ...(el.children || []).flatMap(all)];
+const textOf = (el) => all(el).map((x) => x.textContent || '').join(' ');
+const buttons = (el, word) => all(el).filter((x) => x.tagName === 'BUTTON' && x.textContent === word);
+const addGoal = (id, title) => ({ op: 'add', kind: 'goal', id, value: { title } });
+
+let root, stateDir, env, payload, choiceId, questionId;
+before(async () => {
+  root = makeProject({ 'README.md': '# shop\n' });
+  stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-choices-page-'));
+  env = { FLOORPLAN_HUB_STATE: stateDir };
+  writeJsonAtomic(path.join(projectDir('shop', env), 'hub.json'), defaultSettings('shop', root));
+  const first = await askQuestion('shop', { question: 'A first goal?', changes: [addGoal('g1', 'Refunds')] }, env);
+  await approve('shop', { id: first.id }, undefined, env);
+  const c = await choose('shop', { question: `Where does the audit go? ${HOSTILE}`, options: [
+    { name: 'Its own goal', tradeoff: `Kept apart from this week's work. ${HOSTILE}`, changes: [addGoal('m6', 'Code upkeep')] },
+    { name: 'Not now', tradeoff: 'Nothing changes yet.', changes: [] },
+  ] }, env);
+  assert.equal(c.ok, true);
+  choiceId = c.id;
+  const q = await askQuestion('shop', { question: 'Add the upkeep goal now?', changes: [addGoal('m6', 'Upkeep')] }, env);
+  questionId = q.id;
+  payload = await computeProject('shop', {}, env);
+});
+after(() => { cleanup(root); fs.rmSync(stateDir, { recursive: true, force: true }); });
+
+/** The page with the payload; answers maps a write (choices/pick, choices/none) to the hub's JSON answer. */
+async function page({ answers = {}, data = payload, width } = {}) {
+  const posts = [];
+  const win = loadUi(FILES, {
+    hub: HUB,
+    width,
+    floorplan: { addPanelSection: () => {}, markCards: () => {} },
+    fetch: (url, opts = {}) => {
+      const action = /\/projects\/shop\/(.+)$/.exec(url)?.[1];
+      if (opts.method === 'POST') {
+        posts.push({ action, body: JSON.parse(opts.body || '{}'), headers: opts.headers || {} });
+        return { ok: true, status: 200, json: async () => answers[action] || { ok: true } };
+      }
+      return { ok: true, status: 200, json: async () => data };
+    },
+  });
+  await tick();
+  return { win, H: win.FloorplanHub, lib: win.FloorplanHub.lib, posts };
+}
+const choiceCard = (H) => all(H.slots.choices).find((e) => e.dataset && e.dataset.choice === choiceId);
+const optionOf = (H, i) => all(choiceCard(H)).find((e) => e.dataset && e.dataset.option === String(i));
+
+test('a choice card says the question and each option: its trade-off, what it changes, Pick and Show on map', async () => {
+  const { H } = await page();
+  const card = choiceCard(H);
+  assert.ok(card, 'a card for the choice');
+  const text = textOf(card);
+  assert.ok(text.includes(`Where does the audit go? ${HOSTILE}`), 'the question, as text');
+  assert.ok(!all(card).some((e) => e.tagName === 'IMG'), 'no markup from the words');
+  assert.match(text, /Its own goal/);
+  assert.ok(text.includes(`Kept apart from this week's work. ${HOSTILE}`));
+  assert.match(textOf(optionOf(H, 0)), /1 goal added/);
+  assert.match(textOf(optionOf(H, 1)), /no change to the plan/);
+  assert.equal(buttons(card, 'Pick').length, 2);
+  assert.equal(buttons(card, 'Show on map').length, 2);
+  assert.equal(buttons(card, 'None of these').length, 1);
+  assert.match(text, /A pick records a ruling: Decided by/);
+  // it overlaps the open question that adds the same goal, and says so by the goal's title
+  assert.match(text, /"Add the upkeep goal now\?" changes the same goal \("Code upkeep"\): picking here can change what it does\. Read them together\./);
+  // the approval names the choice by its words
+  const appr = all(H.slots.approvals).find((e) => e.dataset && e.dataset.approval === questionId);
+  assert.match(textOf(appr), /"Where does the audit go\? <img[^"]*" changes the same goal/);
+});
+
+test('Pick asks to confirm, then sends the pick with the page key and says where the approval went', async () => {
+  const { H, posts } = await page({ answers: { 'choices/pick': { ok: true, approval: 'q-new', ruling: { id: 'r9' } } } });
+  buttons(optionOf(H, 0), 'Pick')[0].dispatch('click');
+  await tick();
+  assert.equal(posts.length, 0, 'nothing sent before Confirm');
+  assert.match(textOf(choiceCard(H)), /Pick "Its own goal"\? It is recorded as a ruling, and its changes go to Approvals to approve\./);
+  buttons(choiceCard(H), 'Cancel')[0].dispatch('click');
+  await tick();
+  assert.equal(buttons(choiceCard(H), 'Confirm').length, 0, 'Cancel goes back');
+  buttons(optionOf(H, 0), 'Pick')[0].dispatch('click');
+  await tick();
+  buttons(choiceCard(H), 'Confirm')[0].dispatch('click');
+  await tick();
+  assert.deepEqual(plain(posts.map((p) => [p.action, p.body])), [['choices/pick', { id: choiceId, option: 0 }]]);
+  assert.equal(posts[0].headers['x-hub-page'], 'pk');
+  assert.match(textOf(H.slots.choices), /Picked "Its own goal"\. It waits in Approvals, to approve or decline\./);
+  assert.ok(!choiceCard(H), 'the card gives way to the note');
+});
+
+test('a pick with no changes says it is recorded only; a refusal is shown on the card', async () => {
+  const ok = await page({ answers: { 'choices/pick': { ok: true, approval: null, ruling: { id: 'r9' } } } });
+  buttons(optionOf(ok.H, 1), 'Pick')[0].dispatch('click');
+  await tick();
+  assert.match(textOf(choiceCard(ok.H)), /Pick "Not now"\? It is recorded as a ruling; it changes nothing in the plan\./);
+  buttons(choiceCard(ok.H), 'Confirm')[0].dispatch('click');
+  await tick();
+  assert.match(textOf(ok.H.slots.choices), /Picked "Not now"\. It is recorded; nothing in the plan changes\./);
+  const no = await page({ answers: { 'choices/pick': { ok: false, problems: ['"Its own goal" no longer applies to the plan.'] } } });
+  buttons(optionOf(no.H, 0), 'Pick')[0].dispatch('click');
+  await tick();
+  buttons(choiceCard(no.H), 'Confirm')[0].dispatch('click');
+  await tick();
+  assert.match(textOf(choiceCard(no.H)), /"Its own goal" no longer applies to the plan\./);
+});
+
+test('None of these asks to confirm and settles the choice with nothing picked', async () => {
+  const { H, posts } = await page();
+  buttons(choiceCard(H), 'None of these')[0].dispatch('click');
+  await tick();
+  assert.match(textOf(choiceCard(H)), /Settle this with none of these\? It is recorded as a ruling; nothing in the plan changes\./);
+  buttons(choiceCard(H), 'Confirm')[0].dispatch('click');
+  await tick();
+  assert.deepEqual(plain(posts.map((p) => [p.action, p.body])), [['choices/none', { id: choiceId }]]);
+  assert.match(textOf(H.slots.choices), /None of these: recorded, and nothing in the plan changes\./);
+});
+
+test('Show on map selects the option, and the map, the goal row and the banner show it as a proposal', async () => {
+  const { H, lib, win } = await page();
+  buttons(optionOf(H, 0), 'Show on map')[0].dispatch('click');
+  await tick();
+  assert.deepEqual(plain(H.selection), { kind: 'option', id: `${choiceId}/0`, label: 'Its own goal' });
+  const shown = lib.reviewed(H.payload, H.selection);
+  assert.deepEqual(plain(shown.diff.added.map((x) => x.id)), ['m6']);
+  assert.deepEqual(plain(shown.draft.goals.map((g) => g.id)), ['g1', 'm6']);
+  const banner = all(win.document.body).find((e) => e.getAttribute && e.getAttribute('aria-label') === 'Option on the map');
+  assert.ok(banner, 'the banner names it an option');
+  assert.match(textOf(banner), /Option.*Its own goal/);
+  assert.equal(buttons(optionOf(H, 0), 'Show on map')[0].getAttribute('aria-pressed'), 'true');
+  // a selection of an option that is gone shows nothing
+  assert.equal(lib.reviewed(H.payload, { kind: 'option', id: `${choiceId}/7`, label: 'x' }), null);
+  assert.equal(lib.reviewed(H.payload, { kind: 'option', id: 'c-gone/0', label: 'x' }), null);
+});
+
+test('the Choices column opens when a choice arrives where there is room, and folds when none is left', async () => {
+  const empty = { ...plain(payload), choices: [] };
+  const { H, win } = await page({ data: empty, width: 5120 });
+  const col = () => all(win.document.body).find((e) => e.classList && e.classList.contains('hub-pane') && e.dataset.col === 'choices');
+  const rail = () => all(win.document.body).find((e) => e.classList && e.classList.contains('hub-rail') && e.dataset.col === 'choices');
+  assert.ok(col().hidden && !rail().hidden, 'a rail while no choice is open');
+  H.payload = plain(payload);
+  H.emit('payload', H.payload);
+  await tick();
+  assert.ok(!col().hidden, 'a choice arrived: the column opened');
+  H.payload = empty;
+  H.emit('payload', H.payload);
+  await tick();
+  assert.ok(col().hidden && !rail().hidden, 'none left: a rail again');
+  assert.equal(rail().children[1].textContent, '', 'its count is empty');
+});

@@ -582,11 +582,12 @@ export interface HubPageConfig {
 /** What the hub writes into its front page. */
 export interface FrontPageConfig { base: string; token: string; pageKey: string }
 
-export type SelectionKind = 'goal' | 'step' | 'card' | 'pr' | 'passage' | 'approval';
+/** 'option' is a choice's option shown on the map: its id is "<choice id>/<index>". */
+export type SelectionKind = 'goal' | 'step' | 'card' | 'pr' | 'passage' | 'approval' | 'option';
 /** The one selection every column shares. */
 export interface Selection { kind: SelectionKind; id: string; label: string }
 
-export type ColumnId = 'goals' | 'approvals' | 'map' | 'details' | 'tray' | 'document';
+export type ColumnId = 'goals' | 'choices' | 'approvals' | 'map' | 'details' | 'tray' | 'document';
 export interface ColumnDef { id: ColumnId; width?: number; floor: number }
 export interface PlacedColumn { id: ColumnId; left: number; width: number; folded: boolean }
 export interface Layout { mode: 'wide' | 'laptop'; columns: PlacedColumn[] }
@@ -610,6 +611,7 @@ export interface Slots {
   goalRow: HTMLElement;
   strip: HTMLElement;
   goals: HTMLElement;
+  choices: HTMLElement;
   approvals: HTMLElement;
   details: HTMLElement;
   tray: HTMLElement;
@@ -671,6 +673,8 @@ export interface HubLib {
   stageRect: () => DOMRect | null;
   // ui/73-hub-approvals.js
   approvalBuilders?: { decision: (a: DecisionApproval, payload: Payload) => HTMLElement; merge: (a: MergeApproval, payload: Payload) => HTMLElement };
+  /** "1 step added, 1 goal changed" from a diff; empty when it changes nothing. */
+  changeWords?: (diff: Partial<Diff> | null | undefined) => string;
   // ui/71-hub-layout.js: opens a folded column (on a laptop, the Documents view for the document column)
   showColumn?: (id: ColumnId, opts?: { ifRoom?: boolean }) => void;
   // ui/76-hub-documents.js

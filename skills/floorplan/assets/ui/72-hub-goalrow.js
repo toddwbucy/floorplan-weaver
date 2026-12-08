@@ -313,11 +313,25 @@
     // a merge approval has no changes
     return list(payload && payload.approvals).filter(/** @returns {a is DecisionApproval} */ (a) => !!a && 'changes' in a && list(a.changes).some((c) => c && (ids.has(c.id) || (kind === 'goal' && c.kind === 'step' && c.value && c.value.goal === id))));
   }
-  /** The approval being reviewed on the map: the selection, while it is still open. */
-  /** @type {HubLib['reviewed']} */
-  const reviewed = (payload, selection) => (selection && selection.kind === 'approval'
+  /**
+   * The approval being reviewed on the map: the selection, while it is still open. A choice's option shown on the map
+   * (kind 'option', id "<choice id>/<index>") is reviewed the same way, as a proposal of its own changes.
+   * @type {HubLib['reviewed']}
+   */
+  const reviewed = (payload, selection) => {
+    if (!selection) return null;
     // only a decision is reviewed on the map: its Review button selects kind 'approval'
-    ? list(payload && payload.approvals).find(/** @returns {a is DecisionApproval} */ (a) => !!a && a.kind !== 'merge' && a.id === selection.id) || null : null);
+    if (selection.kind === 'approval') return list(payload && payload.approvals).find(/** @returns {a is DecisionApproval} */ (a) => !!a && a.kind !== 'merge' && a.id === selection.id) || null;
+    if (selection.kind !== 'option') return null;
+    const m = /^(.+)\/(\d+)$/.exec(String(selection.id));
+    const c = m ? list(payload && payload.choices).find((x) => !!x && x.id === m[1]) : null;
+    const o = c && m ? list(c.options)[Number(m[2])] : null;
+    if (!c || !o) return null;
+    return {
+      kind: 'decision', id: selection.id, asked: c.asked, by: c.by, question: `"${String(o.name)}" for: ${String(c.question)}`,
+      recommendation: o.tradeoff, changes: list(o.changes), draft: o.draft, diff: o.diff, conflicts: list(o.conflicts), problems: list(o.problems),
+    };
+  };
   /**
    * prStack(payload, id) -> { repo, root, members, steps } | null: the stack a pull request belongs to, from the
    * hub's payload.prs; id is "owner/name#12", for the stack's root or any pull request in it.
