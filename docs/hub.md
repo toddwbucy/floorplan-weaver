@@ -48,7 +48,7 @@ The hub reads a map only from `.floorplan_weaver/`. A project whose map is only 
 
 - **The map**, in the middle, with the project's goals as a row of cards above it.
 - **Goals**, with each goal's steps and their status: To do, In progress, In review, Waiting for approval, Done. A step that is held up shows a "Blocked" chip. Blocked is never a status you set.
-- **Approvals**: what waits for you, with Approve (and an optional note), Review on map and Decline. Each ruling records who decided it ("Decided by" the person named in `hub.json`) and when. Rulings are never edited or removed.
+- **Approvals**: what waits for you, with Approve (and an optional note), Review on map and Decline. Each ruling records who decided it ("Decided by" the person named in `hub.json`) and when. Rulings are never edited or removed. A pull request into main is a card too, its title led by the repository and number ("shop #12: …"), with its review and checks, **Open on GitHub** to merge it there (the hub only reads GitHub) and Review on map.
 - **The strip** under the map: pull requests as bars by day, and rulings and reports as dots. Buttons choose 1 week, 2 weeks (the default) or 4 weeks ending today, and Custom takes a From day and a To day. A range is 1 to 182 days and ends today at the latest. The choice is remembered for each project. When a range goes back further than the hub has read, it reads GitHub once more, read-only.
 - **Details** for what you select, **Document**, and the **tray** of what you stage for Claude Code.
 - **All projects**, at the left of the top bar, goes back to the hub's front page.
