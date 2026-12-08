@@ -542,8 +542,8 @@ export type SelectionKind = 'goal' | 'step' | 'card' | 'pr' | 'passage' | 'appro
 /** The one selection every column shares. */
 export interface Selection { kind: SelectionKind; id: string; label: string }
 
-export type ColumnId = 'goals' | 'approvals' | 'map' | 'details' | 'session' | 'document';
-export interface ColumnDef { id: ColumnId; width?: number; floor: number; neverFolds?: boolean }
+export type ColumnId = 'goals' | 'approvals' | 'map' | 'details' | 'tray' | 'document';
+export interface ColumnDef { id: ColumnId; width?: number; floor: number }
 export interface PlacedColumn { id: ColumnId; left: number; width: number; folded: boolean }
 export interface Layout { mode: 'wide' | 'laptop'; columns: PlacedColumn[] }
 /**
@@ -555,6 +555,8 @@ export interface LayoutState {
   folded: Record<string, boolean>;
   opened: string[];
   view?: 'map' | 'documents' | 'work';
+  /** The timeline strip's height on a wide screen, when the owner changed it. */
+  strip?: number;
 }
 export interface Box { left: number; top: number; width: number; height: number }
 export interface LayoutEvent extends Layout { stage: Box }
@@ -566,7 +568,7 @@ export interface Slots {
   goals: HTMLElement;
   approvals: HTMLElement;
   details: HTMLElement;
-  session: HTMLElement;
+  tray: HTMLElement;
   document: HTMLElement;
 }
 
@@ -626,7 +628,7 @@ export interface HubLib {
   // ui/73-hub-approvals.js
   approvalBuilders?: { decision: (a: DecisionApproval, payload: Payload) => HTMLElement; merge: (a: MergeApproval, payload: Payload) => HTMLElement };
   // ui/71-hub-layout.js: opens a folded column (on a laptop, the Documents view for the document column)
-  showColumn?: (id: ColumnId) => void;
+  showColumn?: (id: ColumnId, opts?: { ifRoom?: boolean }) => void;
   // ui/76-hub-documents.js
   searchDocs?: <D extends DocMeta & { text?: string }>(docs: D[], query: string) => D[];
   /** A listed document as the session reads it in a passage chip: docs/<path>, or "hub report <file> <full path>". */

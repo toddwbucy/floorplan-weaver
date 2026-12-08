@@ -1,10 +1,11 @@
 // @ts-check
 // The hub's cockpit layout, for a map page opened through the hub: on a wide screen six columns side by side
-// (goals, approvals, the map with its goal row and two-week strip, details, the Claude Code tray, the open
-// document). Side columns fold to a 44px rail and resize by dragging the 16px gap beside them (or with the arrow
-// keys and Home on a focused gap); the map gives or takes the difference. The map and the session never fold.
-// Narrower than the map, the session and one side column need (lib.WIDE, 2696px), the page is the laptop
-// layout: the map's area and the session (40% of the width) side by side, with a Map / Documents / Work switch.
+// (goals, approvals, the map with its goal row and two-week strip, details, the open document, the Claude Code
+// tray). Side columns fold to a 44px rail and resize by dragging the 16px gap beside them (or with the arrow
+// keys and Home on a focused gap); the map gives or takes the difference. The map never folds; the tray is a side
+// column like the others. Narrower than the map and one side column need (lib.WIDE, 1848px), the page is the laptop
+// layout: the map's area and the tray (40% of the width, at most its 480px) side by side, with a Map / Documents /
+// Work switch.
 // Each column's element is in FloorplanHub.slots; later parts fill their slot. Without the hub nothing happens.
 (() => {
   /** @typedef {import('../../../../hub/types.js').ColumnDef} ColumnDef */
@@ -29,16 +30,18 @@
     { id: 'approvals', width: 480, floor: 360 },
     { id: 'map', floor: 1200 },
     { id: 'details', width: 360, floor: 360 },
-    { id: 'session', width: 892, floor: 892, neverFolds: true },
     { id: 'document', width: 760, floor: 360 },
+    { id: 'tray', width: 480, floor: 360 },
   ];
-  const GAP = 16, RAIL = 44, MARGIN = 16, LAPTOP_SESSION = 0.4, STEP = 16;
+  const GAP = 16, RAIL = 44, MARGIN = 16, LAPTOP_TRAY = 0.4, STEP = 16;
   // a window shorter than this leaves the wide layout's map no height, and a laptop map under LAPTOP_MAP_MIN no width
   const SHORT = 640, LAPTOP_MAP_MIN = 400;
   // heights of the bands inside the map column: the goal row above the map, the two-week strip under it
   const BANDS = { wide: { goalRow: 116, strip: 296 }, laptop: { goalRow: 96, strip: 120 } };
+  // on a wide screen the strip resizes by its top edge: never under STRIP_MIN, never leaving the map under MAP_MIN_H
+  const STRIP_MIN = 160, MAP_MIN_H = 240;
   // which side columns give way first when nobody has opened any: the first of these
-  const GIVE_WAY = ['document', 'details', 'goals', 'approvals'];
+  const GIVE_WAY = ['document', 'details', 'tray', 'goals', 'approvals'];
 
   /** @param {string} id */
   const def = (id) => COLUMNS.find((c) => c.id === id);
@@ -47,13 +50,11 @@
   const known = (id) => /** @type {ColumnDef} */ (def(id));
   const MAP = known('map');
   /** @param {ColumnDef | undefined} c */
-  const foldable = (c) => !!c && c.id !== 'map' && !c.neverFolds;
+  const foldable = (c) => !!c && c.id !== 'map';
   const SIDES = COLUMNS.filter(foldable);
-  const FIXED = COLUMNS.filter((c) => c.id !== 'map' && !foldable(c)); // the session
-  // the narrowest wide page: the map, the session and one side column at their floors, the other side columns
-  // as rails, the gaps and the margins. Narrower than this the page is in laptop mode.
-  const WIDE = 2 * MARGIN + GAP * (COLUMNS.length - 1) + MAP.floor + FIXED.reduce((a, c) => a + c.floor, 0)
-    + Math.min(...SIDES.map((c) => c.floor)) + RAIL * (SIDES.length - 1);
+  // the narrowest wide page: the map and one side column at their floors, the other side columns as rails, the
+  // gaps and the margins. Narrower than this the page is in laptop mode.
+  const WIDE = 2 * MARGIN + GAP * (COLUMNS.length - 1) + MAP.floor + Math.min(...SIDES.map((c) => c.floor)) + RAIL * (SIDES.length - 1);
   /** @param {string} id */
   const leftOfMap = (id) => COLUMNS.findIndex((c) => c.id === id) < COLUMNS.findIndex((c) => c.id === 'map');
   // a width past any screen a page is laid out on counts as no width at all (the default)
@@ -113,18 +114,18 @@
    * @returns {Layout}
    */
   function laptop(total) {
-    const session = Math.round(total * LAPTOP_SESSION);
-    const map = Math.max(0, total - 2 * MARGIN - GAP - session);
+    const tray = Math.min(known('tray').width ?? RAIL, Math.round(total * LAPTOP_TRAY));
+    const map = Math.max(0, total - 2 * MARGIN - GAP - tray);
     return { mode: 'laptop', columns: [
       { id: 'map', left: MARGIN, width: map, folded: false },
-      { id: 'session', left: MARGIN + map + GAP, width: session, folded: false },
+      { id: 'tray', left: MARGIN + map + GAP, width: tray, folded: false },
     ] };
   }
 
   /**
    * layoutColumns(width, state) -> { mode: 'wide'|'laptop', columns: [{ id, left, width, folded }] }
-   * When the columns asked for do not leave the map its 1200px, they give way: first the session back to its
-   * 892px, then the side columns down to their floors, then folded to rails, each step taking the side column
+   * When the columns asked for do not leave the map its 1200px, they give way: the side columns down to their
+   * floors, then folded to rails, each step taking the side column
    * least recently opened first. The column opened last keeps its width until every other side column has
    * folded, then goes down to its floor; it never folds (the narrowest wide page has room for it).
    * The state itself is not changed.
@@ -154,7 +155,6 @@
     const lastOpened = Array.isArray(st.opened) && st.opened.length ? st.opened.at(-1) : undefined;
     const last = lastOpened && sides[lastOpened] && !sides[lastOpened].folded ? lastOpened : null;
     const others = order.filter((id) => id !== last);
-    for (const c of FIXED) give(c.id, c.floor);
     for (const id of others) give(id, known(id).floor);
     for (const id of others) {
       if (map >= MAP.floor) break;
@@ -187,8 +187,8 @@
   }
 
   /**
-   * resizeColumn(state, id, width, totalWidth) -> a new state. Below its floor a column folds (the session
-   * stays at its floor; the map has no width of its own). A column resized counts as opened last, so the others
+   * resizeColumn(state, id, width, totalWidth) -> a new state. Below its floor a column folds (the map has no
+   * width of its own). A column resized counts as opened last, so the others
    * give way to it. It grows at most by what the map has above its 1200px as the page is laid out at totalWidth,
    * and a column made wider never ends up narrower than it was shown.
    * @param {StateIn} state
@@ -199,13 +199,10 @@
    */
   function resizeColumn(state, id, width, totalWidth) {
     const c = def(id);
-    let w = Math.round(Number(width));
+    const w = Math.round(Number(width));
     if (!c || c.id === 'map' || !Number.isFinite(w)) return copy(state);
-    if (w < c.floor) {
-      if (!foldable(c)) w = c.floor;
-      else { const next = copy(state); next.folded[id] = true; return next; }
-    }
-    const next = foldable(c) ? openColumn(state, id) : copy(state);
+    if (w < c.floor) { const next = copy(state); next.folded[id] = true; return next; }
+    const next = openColumn(state, id);
     const lay = layoutColumns(totalWidth, next);
     const shown = lay.columns.find((x) => x.id === id);
     if (lay.mode !== 'wide' || !shown || shown.folded) { next.widths[id] = w; return next; }
@@ -243,7 +240,7 @@
     if (!c || c.id === 'map' || (key !== 'ArrowLeft' && key !== 'ArrowRight')) return copy(state);
     const grow = (key === 'ArrowRight') === leftOfMap(id);
     const shown = layoutColumns(totalWidth, state || {}).columns.find((x) => x.id === id);
-    const folded = foldable(c) && (state?.folded?.[id] === true || !!(shown && shown.folded));
+    const folded = state?.folded?.[id] === true || !!(shown && shown.folded);
     if (folded) {
       if (!grow) return copy(state);
       const open = openColumn(state, id);
@@ -258,12 +255,12 @@
 
   // ---------- the page ----------
   /** @type {Record<string, string>} */
-  const NAMES = { goals: 'Goals', approvals: 'Approvals', map: 'Map', details: 'Details', session: 'Claude Code', document: 'Document' };
+  const NAMES = { goals: 'Goals', approvals: 'Approvals', map: 'Map', details: 'Details', tray: 'Claude Code', document: 'Document' };
   /** @type {Record<string, string>} */
   const EMPTY = {
     goals: 'Goals will appear here when the plan has some.',
     approvals: 'Nothing waits for your approval.',
-    session: 'Things you stage for Claude Code wait here.',
+    tray: 'Things you stage for Claude Code wait here.',
     document: 'Open a report or document to read it here.',
     goalRow: 'The plan\'s goals show here, above the map.',
     strip: 'Pull requests and rulings of the last two weeks show here.',
@@ -283,7 +280,7 @@
     try { got = JSON.parse(window.localStorage.getItem(KEY) || 'null'); } catch { got = null; }
     if (!got || typeof got !== 'object' || Array.isArray(got)) return state;
     // what the browser kept: every field is checked before it is used
-    const saved = /** @type {{ widths?: Record<string, unknown>, folded?: Record<string, unknown>, opened?: unknown, view?: unknown }} */ (got);
+    const saved = /** @type {{ widths?: Record<string, unknown>, folded?: Record<string, unknown>, opened?: unknown, view?: unknown, strip?: unknown }} */ (got);
     for (const c of COLUMNS) {
       if (c.id === 'map') continue;
       const w = whole(saved.widths?.[c.id]);
@@ -291,6 +288,8 @@
       const f = saved.folded?.[c.id];
       if (foldable(c) && typeof f === 'boolean') state.folded[c.id] = f;
     }
+    const strip = whole(saved.strip);
+    if (strip !== null) state.strip = strip;
     if (Array.isArray(saved.opened)) {
       for (const id of saved.opened) if (typeof id === 'string' && foldable(def(id)) && !state.opened.includes(id)) state.opened.push(id);
     }
@@ -354,6 +353,10 @@
     .hub-gap:hover .hub-line, .hub-gap:focus-visible .hub-line, .hub-gap.hub-dragging .hub-line,
     .hub-gap:hover .hub-mark, .hub-gap:focus-visible .hub-mark, .hub-gap.hub-dragging .hub-mark { opacity: 1; }
     body.hub-resizing, body.hub-resizing * { cursor: col-resize !important; user-select: none; }
+    .hub-gap.hub-sgap { width: auto; height: ${GAP}px; cursor: row-resize; }
+    .hub-sgap .hub-line { left: 0; right: 0; top: 7px; bottom: auto; width: auto; height: 2px; }
+    .hub-sgap .hub-mark { top: auto; bottom: 24px; left: 50%; transform: translateX(-50%); }
+    body.hub-resizing-rows, body.hub-resizing-rows * { cursor: row-resize !important; user-select: none; }
     .hub-problem { position: fixed; z-index: 8; left: 50%; top: calc(var(--hh, 64px) + 24px); transform: translateX(-50%); max-width: 720px; margin: 0; padding: 10px 16px; border-radius: var(--r-ctl); background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--hair-2); font-size: 17px; }
     .hub-switch { z-index: 4; display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--raise); }
     .hub-switch button { height: 36px; padding: 0 16px; border: 0; border-radius: 999px; background: transparent; color: var(--text-2); font: inherit; font-size: 16px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
@@ -364,6 +367,13 @@
   root.id = 'hub-cockpit';
   document.body.appendChild(root);
   document.body.classList.add('hub-cockpit');
+  // the strip's top edge: drag it, or use ArrowUp / ArrowDown on it, to make the strip taller or shorter; Home resets
+  const stripGap = make('div', 'hub-gap hub-sgap');
+  stripGap.setAttribute('role', 'separator');
+  stripGap.setAttribute('aria-orientation', 'horizontal');
+  stripGap.setAttribute('aria-label', 'Resize the timeline');
+  stripGap.setAttribute('aria-valuemin', String(STRIP_MIN));
+  stripGap.setAttribute('tabindex', '0');
 
   /** @type {Record<string, HTMLElement>} */
   const panes = {};
@@ -392,6 +402,7 @@
       slots.strip.setAttribute('aria-label', 'Last two weeks');
       slots.strip.appendChild(make('p', 'hub-empty', EMPTY.strip));
       col.append(slots.goalRow, slots.strip);
+      stripGap.append(make('span', 'hub-line'), make('span', 'hub-mark', 'Resize the timeline'));
       panes.map = col;
       root.appendChild(col);
       continue;
@@ -464,6 +475,7 @@
   }
   // gaps go after every pane, so they sit above the panes they border
   for (const c of COLUMNS) if (gaps[c.id]) root.appendChild(gaps[c.id]);
+  root.appendChild(stripGap);
 
   // the laptop layout's switch for the map's area
   const sw = make('div', 'hub-switch');
@@ -493,11 +505,23 @@
   H.lib.body = (id) => bodies[id] || slots[id] || null;
   // a column opened from another part (a document chosen in Details): a folded one opens; on a laptop the
   // document column is the Documents view
-  H.lib.showColumn = (id) => {
+  // With { ifRoom: true } it opens only where no other side column folds or shrinks for it, so the column the
+  // owner is working in (the document a passage was staged from, the list right-clicked) is never moved; where
+  // there is no room it stays folded and its rail's count says what arrived.
+  H.lib.showColumn = (id, opts) => {
     const lay = layoutNow();
     if (lay.mode === 'laptop') { if (id === 'document' && state.view !== 'documents') setState({ ...copy(state), view: 'documents' }, true); return; }
     const c = lay.columns.find((x) => x.id === id);
-    if (c && c.folded) setState(openColumn(state, id), true);
+    if (!c || !c.folded) return;
+    const next = openColumn(state, id);
+    if (opts && opts.ifRoom) {
+      const after = layoutColumns(window.innerWidth, next).columns;
+      /** @param {PlacedColumn | undefined} x */
+      const room = (x) => (!x || x.folded ? 0 : x.width);
+      const squeezed = lay.columns.some((b) => b.id !== id && b.id !== 'map' && room(after.find((a) => a.id === b.id)) < room(b));
+      if (squeezed) return;
+    }
+    setState(next, true);
   };
   SC.movePanel(slots.details);
 
@@ -509,10 +533,13 @@
     const goals = Array.isArray(p.plan?.goals) ? p.plan.goals : null;
     const notDone = goals ? goals.filter((g) => { const pr = p.progress?.[g.id]; return !(pr && pr.total > 0 && pr.done === pr.total); }).length : null;
     const waiting = Array.isArray(p.approvals) ? p.approvals.length : null;
-    return { goals: notDone, approvals: waiting, work: waiting };
+    // the tray's: what is staged and not sent yet
+    const items = p.pairing && Array.isArray(p.pairing.items) ? p.pairing.items : null;
+    const staged = items ? items.filter((i) => !i.sent).length : null;
+    return { goals: notDone, approvals: waiting, work: waiting, tray: staged };
   }
   /** @type {Record<string, string>} */
-  const WORDS = { goals: 'not done', approvals: 'waiting' };
+  const WORDS = { goals: 'not done', approvals: 'waiting', tray: 'staged' };
   /**
    * @param {number} k
    * @param {string} one
@@ -527,7 +554,7 @@
     const goalCount = Array.isArray(p.plan?.goals) ? p.plan.goals.length : 0;
     empties.goals.textContent = goalCount ? `The plan has ${plural(goalCount, 'goal', 'goals')}.` : EMPTY.goals;
     empties.approvals.textContent = n.approvals ? `${plural(n.approvals, 'approval waits', 'approvals wait')} for you.` : EMPTY.approvals;
-    for (const id of ['goals', 'approvals', 'work']) {
+    for (const id of ['goals', 'approvals', 'work', 'tray']) {
       for (const b of badges[id] || []) { b.textContent = n[id] ? String(n[id]) : ''; b.hidden = !n[id]; }
       if (rails[id]) rails[id].setAttribute('aria-label', `Open ${NAMES[id]}` + (n[id] ? `, ${n[id]} ${WORDS[id]}` : ''));
     }
@@ -537,14 +564,86 @@
   // ---------- placing everything ----------
   const headerHeight = () => { const hd = document.querySelector('header'); return (hd && hd.offsetHeight) || 64; };
   // the map column itself is a plain holder for its two bands and is never hidden
-  const hideAll = () => { for (const el of [...COLUMNS.filter((c) => c.id !== 'map').map((c) => panes[c.id]), ...Object.values(rails), ...Object.values(gaps), slots.goalRow, slots.strip, sw]) el.hidden = true; };
+  const hideAll = () => { for (const el of [...COLUMNS.filter((c) => c.id !== 'map').map((c) => panes[c.id]), ...Object.values(rails), ...Object.values(gaps), stripGap, slots.goalRow, slots.strip, sw]) el.hidden = true; };
 
   /** The layout for the window as it is: a window too short for the wide bands gets the laptop layout. */
   const layoutNow = () => (window.innerHeight < SHORT ? laptop(Math.max(0, Math.round(Number(window.innerWidth) || 0))) : layoutColumns(window.innerWidth, state));
 
+  /** The columns' height, as apply lays them out. */
+  const columnHeight = () => Math.max(240, window.innerHeight - (headerHeight() + 16) - 16);
+  /**
+   * The strip's height in columns of the given height: the owner's (or the default), kept between STRIP_MIN and what
+   * leaves the map MAP_MIN_H.
+   * @param {number} height
+   * @param {number} [want]
+   */
+  const stripHeight = (height, want = state.strip ?? BANDS.wide.strip) => Math.max(STRIP_MIN, Math.min(want, stripRoom(height)));
+  /**
+   * The most the strip can take in columns of the given height, leaving the map MAP_MIN_H.
+   * @param {number} height
+   */
+  const stripRoom = (height) => height - BANDS.wide.goalRow - 2 * GAP - MAP_MIN_H;
+  /**
+   * A new state with the strip at this height (kept within its limits), or at its default with null.
+   * @param {number | null} want
+   * @returns {LayoutState}
+   */
+  const withStrip = (want) => {
+    const next = copy(state);
+    if (want === null) delete next.strip;
+    else next.strip = stripHeight(columnHeight(), want);
+    return next;
+  };
+  stripGap.addEventListener('keydown', (ev) => {
+    if (!['ArrowUp', 'ArrowDown', 'Home'].includes(ev.key)) return;
+    ev.preventDefault();
+    ev.stopPropagation(); // the map's own keys stay out of it
+    const height = columnHeight();
+    const now = stripHeight(height);
+    // at the top of what this window allows, ArrowUp changes nothing: a taller height saved on a taller window stays
+    if (ev.key === 'ArrowUp' && now >= stripRoom(height)) return;
+    const next = withStrip(ev.key === 'Home' ? null : ev.key === 'ArrowUp' ? Math.min(now + STEP, stripRoom(height)) : now - STEP);
+    // a press that changes nothing on this window (ArrowDown at the floor) saves nothing either
+    if (ev.key !== 'Home' && stripHeight(height, next.strip) === now) return;
+    setState(next, true);
+  });
+  stripGap.addEventListener('dblclick', () => setState(withStrip(null), true));
+  stripGap.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== undefined && ev.button !== 0) return;
+    if (!document.body.classList.contains('hub-wide')) return;
+    const from = { y: ev.clientY, height: stripHeight(columnHeight()), strip: state.strip };
+    let moved = false;
+    try { stripGap.setPointerCapture?.(ev.pointerId); } catch { /* not a real pointer */ }
+    /** @param {PointerEvent} e */
+    const move = (e) => {
+      if (!moved && Math.abs(e.clientY - from.y) < 4) return;
+      if (!moved) { moved = true; document.body.classList.add('hub-resizing-rows'); stripGap.classList.add('hub-dragging'); }
+      // dragging up makes the strip taller
+      state = { ...withStrip(from.height + (from.y - e.clientY)), view: state.view };
+      if (frame === null) frame = window.requestAnimationFrame(() => { frame = null; apply(); });
+    };
+    const end = () => {
+      stripGap.removeEventListener('pointermove', move);
+      stripGap.removeEventListener('pointerup', end);
+      stripGap.removeEventListener('pointercancel', end);
+      document.body.classList.remove('hub-resizing-rows');
+      stripGap.classList.remove('hub-dragging');
+      if (!moved) return;
+      // a drag that ends where it began (up against the top of a short window) keeps a taller saved height
+      if (stripHeight(columnHeight()) === from.height) {
+        state = copy(state);
+        if (from.strip === undefined) delete state.strip; else state.strip = from.strip;
+      }
+      save(); apply();
+    };
+    stripGap.addEventListener('pointermove', move);
+    stripGap.addEventListener('pointerup', end);
+    stripGap.addEventListener('pointercancel', end);
+  });
+
   function apply() {
-    const W = window.innerWidth, top = headerHeight() + 16;
-    const height = Math.max(240, window.innerHeight - top - 16);
+    const top = headerHeight() + 16;
+    const height = columnHeight();
     const lay = layoutNow();
     hideAll();
     document.body.classList.toggle('hub-wide', lay.mode === 'wide');
@@ -566,14 +665,15 @@
       }
       const m = by.map;
       place(slots.goalRow, m.left, top, m.width, band.goalRow);
-      // the strip keeps its place and width when columns fold: it sits where the map would be with none folded
-      const open = /** @type {PlacedColumn} */ (layoutColumns(W, { ...state, folded: {} }).columns.find((c) => c.id === 'map')); // a wide layout has the map
-      const sl = Math.max(m.left, open.left), sr = Math.min(m.left + m.width, open.left + open.width);
-      place(slots.strip, sl, top + height - band.strip, sr - sl, band.strip);
-      stage = { left: m.left, top: top + band.goalRow + GAP, width: m.width, height: height - band.goalRow - band.strip - 2 * GAP };
+      // the strip spans the map, so a folded column makes the timeline longer; its height is the owner's
+      const sh = stripHeight(height);
+      place(slots.strip, m.left, top + height - sh, m.width, sh);
+      place(stripGap, m.left, top + height - sh - GAP, m.width, GAP);
+      stripGap.setAttribute('aria-valuenow', String(sh));
+      stage = { left: m.left, top: top + band.goalRow + GAP, width: m.width, height: height - band.goalRow - sh - 2 * GAP };
     } else {
-      const band = BANDS.laptop, m = by.map, s = by.session;
-      place(panes.session, s.left, top, s.width, height);
+      const band = BANDS.laptop, m = by.map, s = by.tray;
+      place(panes.tray, s.left, top, s.width, height);
       place(sw, m.left, top, Math.min(m.width, 420), 42);
       for (const [v] of VIEWS) viewButtons[v].setAttribute('aria-pressed', String(state.view === v));
       const at = top + 42 + GAP, h = height - 42 - GAP;

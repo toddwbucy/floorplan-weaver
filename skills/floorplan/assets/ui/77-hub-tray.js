@@ -80,9 +80,14 @@
    * @returns {Promise<boolean>}
    */
   async function stage(sel) {
-    if (!refOf(sel)) { say(whyNot(sel)); return false; }
+    // the tray can be folded to its rail: open it, so the owner sees the item land, but only where no other column
+    // gives up room for it (otherwise its rail counts what arrived). A refusal is worth the room: its reason is
+    // written in the tray, so the tray opens for it
+    const refuse = (/** @type {string} */ why) => { if (L.showColumn) L.showColumn('tray'); say(why); return false; };
+    if (L.showColumn) L.showColumn('tray', { ifRoom: true });
+    if (!refOf(sel)) return refuse(whyNot(sel));
     const r = await H.write('staged/add', { kind: sel.kind, id: sel.id, label: sel.label ?? sel.id });
-    if (!r.ok) { say(problemOf(r)); return false; }
+    if (!r.ok) return refuse(problemOf(r));
     say('');
     return true;
   }
@@ -136,8 +141,8 @@
   }
 
   // ---------- the column ----------
-  const pane = slots.session;
-  const body = L.body ? L.body('session') : null;
+  const pane = slots.tray;
+  const body = L.body ? L.body('tray') : null;
   if (!pane || !body || !L.make || !line) return;
   const make = L.make;
   const col = body, msg = line; // known to be there, in the functions below too

@@ -538,11 +538,11 @@ const ITEMS = [
   { ref: '[pr o/r#4]', kind: 'pr', id: 'o/r#4', label: 'Four', staged: '2026-12-07T15:01:30.000Z', sent: '2026-12-07T16:14:00.000Z', sentWith: 'why is this stuck?' },
 ];
 /** The tray in a stub page, with `pairing` in its payload. Every POST is logged with its body and headers. */
-async function tray(pairing, floorplan = {}) {
+async function tray(pairing, floorplan = {}, opts = {}) {
   const log = [];
   const p = { ...plain(payload), pairing };
   const win = loadUi(TRAY, {
-    hub: HUB, floorplan,
+    hub: HUB, floorplan, ...opts,
     fetch: (url, opts = {}) => {
       if (opts.method === 'POST') log.push({ url, body: JSON.parse(opts.body), headers: opts.headers || {} });
       const out = opts.method === 'POST' ? { ok: true, ref: '[x]' } : p;
@@ -550,7 +550,7 @@ async function tray(pairing, floorplan = {}) {
     },
   });
   await tick();
-  return { win, col: win.FloorplanHub.slots.session, log };
+  return { win, col: win.FloorplanHub.slots.tray, log };
 }
 const boxesOf = (col) => all(col).filter((x) => x.tagName === 'INPUT' && x.type === 'checkbox');
 
@@ -676,6 +676,61 @@ test('a path that cannot be a reference gets no menu item, and staging it says w
   assert.doesNotMatch(text, /short enough/);
   assert.match(text, /double quote or an unpaired square bracket/);
   assert.deepEqual(log.filter((x) => /\/staged\/add$/.test(x.url)), []);
+});
+
+test('staging into a folded tray with room opens it, a refusal opens it so the reason is seen, and its rail counts what waits', async () => {
+  const key = 'floorplan-hub:layout:shop';
+  const folded = { storage: { [key]: JSON.stringify({ widths: {}, folded: { tray: true }, opened: [] }) } };
+  const rail = (win) => all(win.document.body).find((n) => n.classList?.contains('hub-rail') && n.dataset.col === 'tray');
+  const { win } = await tray({ paired: SEEN, recent: [SEEN], items: ITEMS, armed: [] }, {}, folded);
+  assert.equal(rail(win).hidden, false, 'the tray starts folded');
+  assert.match(rail(win).getAttribute('aria-label'), /2 staged/, 'its rail counts the two not sent yet');
+  assert.equal(await win.FloorplanHub.lib.stage({ kind: 'goal', id: 'g1', label: 'One' }), true);
+  assert.equal(JSON.parse(win.localStorage.getItem(key)).folded.tray, false, 'staging opened the tray');
+  assert.equal(rail(win).hidden, true);
+  // a refusal opens it too, so its reason shows
+  const again = await tray({ paired: SEEN, recent: [SEEN], items: [], armed: [] }, {}, folded);
+  assert.equal(await again.win.FloorplanHub.lib.stage({ kind: 'file', id: 'a]b', label: 'x' }), false);
+  assert.equal(JSON.parse(again.win.localStorage.getItem(key)).folded.tray, false);
+  assert.match(textOf(again.col), /unpaired square bracket/);
+});
+
+test('staging opens a folded tray only where no other column folds or shrinks for it', async () => {
+  const key = 'floorplan-hub:layout:shop';
+  // the states a review found: Document then Details opened, nothing opened (a right-click in Approvals), a stale
+  // folded last entry, and the tray opened then folded again by hand
+  const states = [
+    { widths: {}, folded: { tray: true }, opened: ['document'] },
+    { widths: {}, folded: { tray: true }, opened: ['document', 'details'] },
+    { widths: {}, folded: { tray: true }, opened: [] },
+    { widths: {}, folded: { tray: true, document: true }, opened: ['goals', 'document'] },
+    { widths: {}, folded: { tray: true }, opened: ['document', 'tray'] },
+  ];
+  for (const width of [1920, 2200, 2560, 5120]) {
+    for (const st of states) {
+      const { win } = await tray({ paired: SEEN, recent: [SEEN], items: [], armed: [] }, {}, { width, storage: { [key]: JSON.stringify(st) } });
+      const lib = win.FloorplanHub.lib;
+      const shown = (state) => Object.fromEntries(lib.layoutColumns(width, state).columns.map((c) => [c.id, c.folded ? 0 : c.width]));
+      const before = shown(st);
+      assert.equal(await lib.stage({ kind: 'passage', id: 'docs/guide.md', label: 'A passage' }), true);
+      const raw = win.localStorage.getItem(key);
+      const after = shown(raw ? JSON.parse(raw) : st);
+      const what = `${width} ${JSON.stringify(st.opened)}`;
+      for (const id of Object.keys(before)) if (id !== 'tray' && id !== 'map') assert.ok(after[id] >= before[id], `${what}: ${id} kept its room (${before[id]} -> ${after[id]})`);
+      if (width === 5120) assert.ok(after.tray > 0, `${what}: with room, the tray opens`);
+    }
+  }
+  // on a narrow wide window with the other side columns folded there is room, so it opens
+  const none = { widths: {}, folded: { goals: true, approvals: true, details: true, document: true, tray: true }, opened: [] };
+  const narrow = await tray({ paired: SEEN, recent: [SEEN], items: [], armed: [] }, {}, { width: 2560, storage: { [key]: JSON.stringify(none) } });
+  assert.equal(await narrow.win.FloorplanHub.lib.stage({ kind: 'goal', id: 'g1', label: 'One' }), true);
+  assert.equal(JSON.parse(narrow.win.localStorage.getItem(key)).folded.tray, false, '2560 with the rest folded: the tray opens');
+  // a refusal is worth the room: the tray opens so its reason is seen
+  const busy = { widths: {}, folded: { tray: true }, opened: ['document'] };
+  const refused = await tray({ paired: SEEN, recent: [SEEN], items: [], armed: [] }, {}, { width: 1920, storage: { [key]: JSON.stringify(busy) } });
+  assert.equal(await refused.win.FloorplanHub.lib.stage({ kind: 'file', id: 'a]b', label: 'x' }), false);
+  assert.equal(JSON.parse(refused.win.localStorage.getItem(key)).folded.tray, false, 'a refusal opens the tray');
+  assert.match(textOf(refused.col), /unpaired square bracket/);
 });
 
 test("refOf matches the hub's refOf", async () => {
