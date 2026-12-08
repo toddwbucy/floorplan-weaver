@@ -1,5 +1,5 @@
 // @ts-check
-// The only module that writes a project's record: hub.json, plan.json, questions.json and .written.
+// The only module that writes a project's record: hub.json, plan.json, questions.json, choices.json and .written.
 // Every write for one project goes through one in-process queue; reads do not queue.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,6 +27,11 @@ import { findConflicts } from './conflicts.mjs';
 /** @typedef {import('../types.js').AskResult} AskResult */
 /** @typedef {import('../types.js').RulingResult} RulingResult */
 /** @typedef {import('../types.js').WriteRefusal} WriteRefusal */
+/** @typedef {import('../types.js').Choice} Choice */
+/** @typedef {import('../types.js').ChoiceOption} ChoiceOption */
+/** @typedef {import('../types.js').ChoiceBody} ChoiceBody */
+/** @typedef {import('../types.js').PickBody} PickBody */
+/** @typedef {import('../types.js').PickResult} PickResult */
 
 /** @type {Map<string, Promise<unknown>>} */
 const queues = new Map();
@@ -53,7 +58,7 @@ function queued(name, fn) {
  */
 const files = (name, env) => {
   const dir = projectDir(name, env);
-  return { dir, hub: path.join(dir, 'hub.json'), plan: path.join(dir, 'plan.json'), questions: path.join(dir, 'questions.json'), written: path.join(dir, '.written'), baseline: path.join(dir, '.written.json'), history: path.join(dir, '.history') };
+  return { dir, hub: path.join(dir, 'hub.json'), plan: path.join(dir, 'plan.json'), questions: path.join(dir, 'questions.json'), choices: path.join(dir, 'choices.json'), written: path.join(dir, '.written'), baseline: path.join(dir, '.written.json'), history: path.join(dir, '.history') };
 };
 
 /** @typedef {ReturnType<typeof files>} Files */
@@ -96,18 +101,47 @@ const isQuestion = (q) => !!q && typeof q === 'object' && !Array.isArray(q)
  * @returns {{ questions: Question[], entries: unknown[], problems: string[], notList: boolean }}
  */
 function readQuestionFile(f) {
-  if (!exists(f.questions)) return { questions: [], entries: [], problems: [], notList: false };
+  const r = readListFile(f.questions, isQuestion, { file: 'questions.json', one: 'question', needs: 'an id, the question in words and a list of changes' });
+  return { questions: r.items, entries: r.entries, problems: r.problems, notList: r.notList };
+}
+
+/**
+ * A list file of the record (questions.json, choices.json) as read: the entries the hub can show, every entry as
+ * written, and what is wrong with the rest.
+ * @template T
+ * @param {string} file
+ * @param {(x: unknown) => x is T} isEntry
+ * @param {{ file: string, one: string, needs: string }} words
+ * @returns {{ items: T[], entries: unknown[], problems: string[], notList: boolean }}
+ */
+function readListFile(file, isEntry, words) {
+  if (!exists(file)) return { items: [], entries: [], problems: [], notList: false };
   /** @type {unknown} */
   let read;
-  try { read = readJson(f.questions); } catch (e) {
-    return { questions: [], entries: [], problems: [`questions.json cannot be read, so no question is shown: ${messageOf(e)}`], notList: true };
+  try { read = readJson(file); } catch (e) {
+    return { items: [], entries: [], problems: [`${words.file} cannot be read, so no ${words.one} is shown: ${messageOf(e)}`], notList: true };
   }
-  if (!Array.isArray(read)) return { questions: [], entries: [], problems: ['questions.json is not a list, so no question is shown. Fix or remove the file.'], notList: true };
+  if (!Array.isArray(read)) return { items: [], entries: [], problems: [`${words.file} is not a list, so no ${words.one} is shown. Fix or remove the file.`], notList: true };
   /** @type {string[]} */
   const problems = [];
-  read.forEach((q, i) => { if (!isQuestion(q)) problems.push(`questions.json: entry ${i + 1} is not a question (each needs an id, the question in words and a list of changes), so it is not shown`); });
-  return { questions: read.filter(isQuestion), entries: read, problems, notList: false };
+  read.forEach((x, i) => { if (!isEntry(x)) problems.push(`${words.file}: entry ${i + 1} is not a ${words.one} (each needs ${words.needs}), so it is not shown`); });
+  return { items: read.filter(isEntry), entries: read, problems, notList: false };
 }
+
+/**
+ * Whether an entry of choices.json is a choice the hub can show: an id, the question in words, and a list of options
+ * each with a name, a trade-off in words and a list of changes.
+ * @param {unknown} c
+ * @returns {c is Choice}
+ */
+const isChoice = (c) => {
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return false;
+  const x = /** @type {Record<string, unknown>} */ (c);
+  return typeof x.id === 'string' && !!x.id && typeof x.question === 'string' && optionalWords(x.by) && Array.isArray(x.options)
+    && x.options.every((o) => !!o && typeof o === 'object' && typeof o.name === 'string' && typeof o.tradeoff === 'string' && Array.isArray(o.changes));
+};
+/** @param {Files} f */
+const readChoiceFile = (f) => readListFile(f.choices, isChoice, { file: 'choices.json', one: 'choice', needs: 'an id, the question in words and its options' });
 /** The most changes one question may carry. */
 export const MAX_CHANGES = 200;
 /** @param {Files} f */
@@ -250,12 +284,16 @@ export async function readRecord(name, env = process.env) {
   const settings = readSettings(f.hub);
   const { plan, problems, bad } = loadPlan(f);
   const read = readQuestionFile(f);
+  const chosen = readChoiceFile(f);
   let outside = null;
   if (!bad) {
     const summary = pendingOutside(f, plan);
     if (summary) outside = { summary, since: fs.statSync(f.plan).mtime.toISOString() };
   }
-  return { settings, plan, questions: read.questions, problems: [...problems, ...read.problems], outside, planBad: !!bad, questionsBad: read.notList };
+  return {
+    settings, plan, questions: read.questions, problems: [...problems, ...read.problems, ...chosen.problems], outside, planBad: !!bad, questionsBad: read.notList,
+    choices: chosen.items, choicesBad: chosen.notList,
+  };
 }
 
 /**
@@ -423,6 +461,202 @@ export function withdraw(name, { id } = {}, env = process.env) {
     if (plan.rulings.some((r) => r.questionId === q.id)) return { ok: false, error: `Question ${q.id} was approved already.` };
     writeJsonAtomic(f.questions, read.entries.filter((x) => x !== q));
     return { ok: true, question: String(q.question || '') };
+  });
+}
+
+/** A choice has two to four options; one option is a question. */
+export const MIN_OPTIONS = 2;
+export const MAX_OPTIONS = 4;
+const MAX_OPTION_NAME = 120;
+/** @param {unknown} v */
+const isText = (v) => typeof v === 'string';
+
+/**
+ * choose(name, { question, options, by }, env) -> { ok, id } or the problems: a decision between two to four
+ * options, kept in choices.json until the page picks one or none. Each option's changes must apply to the plan as it
+ * is and leave a valid plan, as a question's must. The body comes from a request, so each field is checked.
+ * @param {string} name
+ * @param {Partial<ChoiceBody> | { question?: unknown, options?: unknown, by?: unknown }} [body]
+ * @param {Env} [env]
+ * @returns {Promise<AskResult>}
+ */
+export function choose(name, { question, options, by } = {}, env = process.env) {
+  return queued(name, () => {
+    const f = files(name, env);
+    const { settings, problem } = settingsFor(f);
+    if (problem) return { ok: false, problems: [problem] };
+    if (typeof question !== 'string' || !question.trim()) return { ok: false, problems: ['The question has no words'] };
+    if (by !== undefined && by !== null && typeof by !== 'string') return { ok: false, problems: ['Who proposed it (by) must be a name'] };
+    if (!Array.isArray(options) || options.length < MIN_OPTIONS || options.length > MAX_OPTIONS) {
+      return { ok: false, problems: [`A choice has two to four options; this one has ${Array.isArray(options) ? options.length : 'none'}. For a single go-ahead, ask a question instead.`] };
+    }
+    const { plan, problems: planProblems } = loadPlan(f);
+    if (planProblems.length) return { ok: false, problems: planProblems };
+    /** @type {string[]} */
+    const problems = [];
+    /** @type {ChoiceOption[]} */
+    const kept = [];
+    /** @type {Set<string>} */
+    const names = new Set();
+    const who = { by: personOf(settings), at: new Date().toISOString() };
+    options.forEach((/** @type {unknown} */ raw, i) => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { problems.push(`Option ${i + 1} is not an option (each is { name, tradeoff, changes })`); return; }
+      const o = /** @type {Record<string, unknown>} */ (raw);
+      const label0 = isText(o.name) ? String(o.name).trim() : '';
+      if (!label0) { problems.push(`Option ${i + 1} has no name`); return; }
+      const label = `Option ${i + 1} ("${label0}")`;
+      if (label0.length > MAX_OPTION_NAME) problems.push(`${label} has a long name: keep it under ${MAX_OPTION_NAME} characters and put the rest in its trade-off`);
+      if (names.has(label0.toLowerCase())) problems.push(`${label} has the same name as another option`);
+      names.add(label0.toLowerCase());
+      const tradeoff = isText(o.tradeoff) ? String(o.tradeoff).trim() : '';
+      if (!tradeoff) problems.push(`${label} has no trade-off: say in a sentence or two what picking it means`);
+      if (o.changes !== undefined && o.changes !== null && !Array.isArray(o.changes)) { problems.push(`${label}: the changes must be a list`); return; }
+      /** @type {Change[]} */
+      const changes = Array.isArray(o.changes) ? o.changes : [];
+      if (changes.length > MAX_CHANGES) { problems.push(`${label} carries ${changes.length} changes; an option can carry at most ${MAX_CHANGES}`); return; }
+      // the draft as Approve would write it, checked as a question's is: an option that could never be approved is refused now
+      const checked = applyChanges(plan, changes, who);
+      for (const p of checked.problems.length ? checked.problems : validatePlan(checked.plan)) problems.push(`${label}: ${p}`);
+      kept.push({ name: label0, tradeoff, changes });
+    });
+    if (problems.length) return { ok: false, problems };
+    const read = readChoiceFile(f);
+    if (read.notList) return { ok: false, problems: read.problems };
+    const id = uniqueId('c', new Set([...read.items.map((c) => c.id), ...plan.rulings.map((r) => r && r.questionId).filter(isText)]));
+    /** @type {Choice} */
+    const c = { id, asked: who.at, by: by || 'Claude Code', question, options: kept };
+    writeJsonAtomic(f.choices, [...read.entries, c]);
+    return { ok: true, id };
+  });
+}
+
+/**
+ * The open choice id names, with the plan, or why it cannot be settled: none open by that id, the plan unreadable,
+ * or a ruling for it already (a choice left beside its ruling when the hub stopped between the two writes).
+ * @param {Files} f
+ * @param {unknown} id
+ * @returns {{ ok: true, choice: Choice, entries: unknown[], plan: Plan } | { ok: false, problems: string[] }}
+ */
+function openChoice(f, id) {
+  const read = readChoiceFile(f);
+  if (read.notList) return { ok: false, problems: read.problems };
+  const choice = read.items.find((x) => x.id === id);
+  if (!choice) return { ok: false, problems: [`There is no open choice ${isText(id) ? id : ''}: it was settled or withdrawn already.`] };
+  const { plan, problems } = loadPlan(f);
+  if (problems.length) return { ok: false, problems };
+  const done = plan.rulings.find((r) => r && r.questionId === choice.id);
+  if (done) return { ok: false, problems: [`Choice ${choice.id} was settled already, in ruling ${done.id}.`] };
+  return { ok: true, choice, entries: read.entries, plan };
+}
+
+/**
+ * Records the ruling that settles a choice (the option picked, or null for None of these) and drops the choice.
+ * @param {Files} f
+ * @param {Settings} settings
+ * @param {{ choice: Choice, entries: unknown[], plan: Plan }} open
+ * @param {number | null} picked
+ * @param {string | null} approval
+ * @param {string} at
+ * @returns {PickResult}
+ */
+function settle(f, settings, { choice, entries, plan }, picked, approval, at) {
+  /** @type {Ruling} */
+  const ruling = {
+    id: uniqueId('r', new Set(plan.rulings.map((r) => r.id))), at, by: personOf(settings), byPrincipal: decider(settings),
+    questionId: choice.id, question: choice.question,
+    answer: picked === null ? 'None of these' : `Picked: ${choice.options[picked].name}`,
+    changes: [], warnings: [], outside: pendingOutside(f, plan),
+    choice: { options: choice.options, picked, approval },
+  };
+  const next = { ...plan, rulings: [...plan.rulings, ruling] };
+  const bad = validatePlan(next);
+  if (bad.length) return { ok: false, problems: bad };
+  writePlan(f, next);
+  writeJsonAtomic(f.choices, entries.filter((x) => x !== choice));
+  return { ok: true, ruling, approval };
+}
+
+/**
+ * pick(name, { id, option }, env) -> { ok, ruling, approval } or why not: the page picks an option. The pick is a
+ * ruling (it changes nothing in the plan); an option with changes becomes a question in Approvals first (fromChoice
+ * names the choice), so a hub that stops between the two leaves that question, and picking again finds it.
+ * @param {string} name
+ * @param {Partial<PickBody> | { id?: unknown, option?: unknown }} [body]
+ * @param {Env} [env]
+ * @returns {Promise<PickResult>}
+ */
+export function pick(name, { id, option } = {}, env = process.env) {
+  return queued(name, () => {
+    const f = files(name, env);
+    const { settings, problem } = settingsFor(f);
+    if (problem) return { ok: false, problems: [problem] };
+    const open = openChoice(f, id);
+    if (!open.ok) return open;
+    const { choice, plan } = open;
+    if (typeof option !== 'number' || !Number.isInteger(option) || option < 0 || option >= choice.options.length) {
+      return { ok: false, status: 400, problems: [`Pick one of the ${choice.options.length} options of choice ${choice.id} (0 to ${choice.options.length - 1}).`] };
+    }
+    const o = choice.options[option];
+    const at = new Date().toISOString();
+    /** @type {string | null} */
+    let approval = null;
+    if (o.changes.length) {
+      const read = readQuestionFile(f);
+      if (read.notList) return { ok: false, problems: read.problems };
+      const words = `${choice.question} Picked: ${o.name}`;
+      const left = read.questions.find((q) => q.fromChoice === choice.id);
+      if (left && left.question === words) approval = left.id;
+      else {
+        const checked = applyChanges(plan, o.changes, { by: personOf(settings), at });
+        const invalid = checked.problems.length ? checked.problems : validatePlan(checked.plan);
+        if (invalid.length) return { ok: false, problems: [`"${o.name}" no longer applies to the plan: ${invalid.join('; ')}. Pick another option, or None of these.`] };
+        approval = uniqueId('q', new Set([...read.questions.map((q) => q.id), ...plan.rulings.map((r) => r && r.questionId).filter(isText)]));
+        /** @type {Question} */
+        const q = { id: approval, asked: at, by: choice.by || 'Claude Code', question: words, recommendation: o.tradeoff, changes: o.changes, fromChoice: choice.id };
+        // a question left by an earlier pick of another option (the hub stopped) gives way to this one
+        writeJsonAtomic(f.questions, [...read.entries.filter((x) => x !== left), q]);
+      }
+    }
+    return settle(f, settings, open, option, approval, at);
+  });
+}
+
+/**
+ * noneOfThese(name, { id }, env) -> { ok, ruling } or why not: the page settles a choice with nothing picked. It is
+ * recorded, as a pick is; nothing in the plan changes.
+ * @param {string} name
+ * @param {{ id?: unknown }} [body]
+ * @param {Env} [env]
+ * @returns {Promise<PickResult>}
+ */
+export function noneOfThese(name, { id } = {}, env = process.env) {
+  return queued(name, () => {
+    const f = files(name, env);
+    const { settings, problem } = settingsFor(f);
+    if (problem) return { ok: false, problems: [problem] };
+    const open = openChoice(f, id);
+    if (!open.ok) return open;
+    return settle(f, settings, open, null, null, new Date().toISOString());
+  });
+}
+
+/**
+ * withdrawChoice(name, { id }, env): a session takes back its own open choice (to offer better options). Nothing
+ * is recorded in the plan, as for a withdrawn question.
+ * @param {string} name
+ * @param {{ id?: unknown }} [body]
+ * @param {Env} [env]
+ * @returns {Promise<WriteResult & { question?: string }>}
+ */
+export function withdrawChoice(name, { id } = {}, env = process.env) {
+  return queued(name, () => {
+    const f = files(name, env);
+    const { problem } = settingsFor(f);
+    if (problem) return { ok: false, problems: [problem] };
+    const open = openChoice(f, id);
+    if (!open.ok) return open;
+    writeJsonAtomic(f.choices, open.entries.filter((x) => x !== open.choice));
+    return { ok: true, question: String(open.choice.question || '') };
   });
 }
 

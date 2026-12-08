@@ -141,8 +141,10 @@ export interface Ruling {
   before?: string;
   /** For an Undo: the id of the ruling it undid. */
   undoes?: string;
-  /** The question this ruling answered (rulings from Approve, from 2026-12-04): a question is approved once. */
+  /** The question this ruling answered (rulings from Approve, from 2026-12-04): a question is approved once. For a pick, the choice's id. */
   questionId?: string;
+  /** For a pick or None of these on a choice (2026-12-08): every option, the one picked and the approval it became. */
+  choice?: ChoiceRecord;
 }
 
 /** plan.json: the ratified plan. Also .written.json (the plan as the hub last wrote it) and each .history snapshot. */
@@ -163,7 +165,23 @@ export interface Question {
   question: string;
   recommendation?: string;
   changes: Change[];
+  /** The choice whose picked option this question carries (2026-12-08). */
+  fromChoice?: string;
 }
+
+/** One option of a choice: a short name, its trade-off in words, and the plan changes it would make. */
+export interface ChoiceOption { name: string; tradeoff: string; changes: Change[] }
+/** An entry of choices.json: an open decision between two to four options, until the page picks one or none. */
+export interface Choice {
+  id: string;
+  asked: Moment;
+  /** Who proposed it: "Claude Code" unless the proposer says. */
+  by: string;
+  question: string;
+  options: ChoiceOption[];
+}
+/** What a pick recorded (Ruling.choice): every option, the index picked (null for None of these), and the approval it became (null when none). */
+export interface ChoiceRecord { options: ChoiceOption[]; picked: number | null; approval: string | null }
 
 // ---------- stored: <state folder>/ ----------
 
@@ -478,6 +496,10 @@ export interface StatusBody { step: ItemId; status: Status; note?: string }
 export interface ApproveBody { id: string; note?: string }
 /** decline (page only). */
 export interface DeclineBody { id: string }
+/** choices: a decision between two to four options. */
+export interface ChoiceBody { question: string; options: ChoiceOption[]; by?: string }
+/** pick (page only): the index of the option picked. choice-none (page only) takes { id }. */
+export interface PickBody { id: string; option: number }
 /** undo (page only): with ruling, only when that ruling is the newest one that can be undone. */
 export interface UndoBody { ruling?: string }
 /** POST /hub/api/projects (page only): a new project from a folder in the projects folder. */
@@ -491,6 +513,8 @@ export type WriteResult<T extends object = {}> = ({ ok: true } & T) | WriteRefus
 export type AskResult = WriteResult<{ id: string }>;
 /** approve, undo */
 export type RulingResult = WriteResult<{ ruling: Ruling }>;
+/** pick: the ruling, and the approval the picked option became (null when it changes nothing in the plan). */
+export type PickResult = WriteResult<{ ruling: Ruling, approval: string | null }>;
 /** POST /hub/api/projects */
 export type CreateResult = WriteResult<{ name: string }>;
 /** Any other answer the API gives when it cannot act: { error }. */
@@ -508,6 +532,10 @@ export interface RecordRead {
   planBad: boolean;
   /** questions.json could not be read as a list: no question is shown, so one could be open unseen. */
   questionsBad: boolean;
+  /** The open choices (choices.json). */
+  choices: Choice[];
+  /** choices.json could not be read as a list: no choice is shown, so one could be open unseen. */
+  choicesBad: boolean;
 }
 
 // ---------- the map, as the hub looks references up in it (hub/lib/maplookup.mjs) ----------
