@@ -151,6 +151,72 @@ test('the next typed message carries rulings made since the session last heard, 
   }, { projects: projects() });
 });
 
+test('a ruling or decline wait already printed is not told again; the others still are', async () => {
+  await withHub(async (hub) => {
+    await start(hub);
+    const early = ask(hub, GOAL, 'Ruled before, not waited on?');
+    await hub.post(`${API}/approve`, { id: early.id }, { page: true });
+    const a = ask(hub, [{ op: 'add', kind: 'step', id: 's8', value: { goal: 'g1', title: 'Waited' } }], 'Waited on?');
+    const d = ask(hub, [], 'Declined while waited on?');
+    const wa = waitFor(hub, a.id);
+    const wd = waitFor(hub, d.id);
+    await pause(300);
+    await hub.post(`${API}/approve`, { id: a.id }, { page: true });
+    await hub.post(`${API}/decline`, { id: d.id }, { page: true });
+    for (const w of [await wa.done, await wd.done]) assert.equal(w.status, 0, w.stderr);
+    assert.equal(await line(hub), `Planner: paired · the owner approved ${early.id}`, 'the status line names only the one not heard');
+    const told = await collect(hub, 'what now?');
+    assert.equal(told.heard.length, 1, told.heard.join('\n---\n'));
+    assert.match(told.heard[0], new RegExp(`^Approved ${early.id} at `));
+    assert.deepEqual((await collect(hub, 'and?')).heard, [], 'told once');
+    // heard moved past the waited ones too, so their notes are no longer needed: a day later they are not told
+    const file = path.join(hub.stateDir, 'projects', 'shop', 'session.json');
+    const s = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.deepEqual(s.waited, [], 'the notes go once heard has passed them');
+    assert.equal(await line(hub), 'Planner: paired');
+  }, { projects: projects() });
+});
+
+test('with nothing else unheard, a ruling wait printed moves heard past it, so it never comes back', async () => {
+  await withHub(async (hub) => {
+    await start(hub);
+    const a = ask(hub, GOAL, 'Only this one?');
+    const w = waitFor(hub, a.id);
+    await pause(300);
+    await hub.post(`${API}/approve`, { id: a.id }, { page: true });
+    assert.equal((await w.done).status, 0);
+    const file = path.join(hub.stateDir, 'projects', 'shop', 'session.json');
+    const s = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.ok(s.paired.heard >= JSON.parse(fs.readFileSync(path.join(hub.stateDir, 'projects', 'shop', 'plan.json'), 'utf8')).rulings.at(-1).at, 'heard moved to the ruling');
+    // even with its note gone (a day passed), it is not told
+    fs.writeFileSync(file, JSON.stringify({ ...s, waited: [] }));
+    assert.equal(await line(hub), 'Planner: paired');
+    assert.deepEqual((await collect(hub, 'next day')).heard, []);
+  }, { projects: projects() });
+});
+
+test('a session that waited, then lost the pairing and resumed, is not told the waited ruling again', async () => {
+  await withHub(async (hub) => {
+    await start(hub, 's-a');
+    const a = ask(hub, GOAL, 'Waited by A?');
+    const w = waitFor(hub, a.id);
+    await pause(300);
+    await hub.post(`${API}/approve`, { id: a.id }, { page: true });
+    assert.equal((await w.done).status, 0);
+    await start(hub, 's-b');
+    assert.equal((await hub.post(`${API}/pair/start`, { sessionId: 's-a', source: 'resume', pid: process.pid })).status, 200);
+    assert.deepEqual((await collect(hub, 'back again', 's-a')).heard, [], 'A heard it through wait');
+  }, { projects: projects() });
+});
+
+test('pair/waited takes the ids the hub makes, -2 and all, and refuses anything else', async () => {
+  await withHub(async (hub) => {
+    await start(hub);
+    for (const id of ['q-mxf25ey5', 'q-mxf25ey5-2']) assert.equal((await hub.post(`${API}/pair/waited`, { question: id })).status, 200, id);
+    for (const id of ['', 'x', 'q-../../etc', 'q-ABC']) assert.equal((await hub.post(`${API}/pair/waited`, { question: id })).status, 400, id);
+  }, { projects: projects() });
+});
+
 test('one unheard ruling names its question in the status line', async () => {
   await withHub(async (hub) => {
     await start(hub);

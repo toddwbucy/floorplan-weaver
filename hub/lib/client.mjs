@@ -5,8 +5,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { stateDir, projectDir, listProjects, readJson } from './state.mjs';
-import { STATUS_WORDS, STATUSES } from './plan.mjs';
+import { STATUS_WORDS, STATUSES, statusOf } from './plan.mjs';
 /** @typedef {import('../types.js').Payload} Payload */
+/** @typedef {import('../types.js').Status} Status */
 /** @typedef {import('../types.js').ServerFile} ServerFile */
 /** @typedef {import('../types.js').Settings} Settings */
 /** @typedef {import('../types.js').HubAnswer} HubAnswer */
@@ -101,11 +102,11 @@ export function planSummary(p) {
     const pr = p.progress[g.id] || { done: 0, total: 0 };
     out.push(`  ${g.id}: ${g.title || g.id} (${pr.done} of ${pr.total} steps done)`);
     for (const s of p.plan.steps.filter((x) => x.goal === g.id)) {
-      const last = Object.keys(s.history || {}).sort().pop();
-      const entry = last ? String((s.history || {})[last]) : 'not started';
-      const status = STATUSES.find((x) => entry === x || entry.startsWith(x + ' (')) || 'not started';
-      const note = /\((.*)\)\s*$/.exec(entry);
-      out.push(`    ${s.id}: ${s.title || s.id}: ${STATUS_WORDS[status]}${note && status !== entry ? ` (${note[1]})` : ''}`);
+      // read as the page reads it (hub/lib/plan.mjs statusOf); an entry it cannot read shows as To do
+      const st = statusOf(s);
+      const known = /** @type {Status} */ (st.status);
+      const word = STATUSES.includes(known) ? STATUS_WORDS[known] : STATUS_WORDS['not started'];
+      out.push(`    ${s.id}: ${s.title || s.id}: ${word}${st.note ? ` (${st.note})` : ''}`);
     }
   }
   out.push('');
@@ -119,6 +120,16 @@ export function planSummary(p) {
     for (const c of a.conflicts || []) out.push(`    Conflict: ${c.message || JSON.stringify(c)}`);
     for (const x of a.problems || []) out.push(`    Problem: ${x}`);
   }
+  out.push('');
+  // steps waiting on the owner: not held up, so not under Blocked; each says what it waits on
+  out.push('Waiting on you');
+  const waiting = [];
+  for (const s of p.plan.steps) {
+    // read as the page reads it, a note over several lines and all
+    const st = statusOf(s);
+    if (st.status === 'waiting on you') waiting.push(`  ${s.id}: ${s.title || s.id}: ${st.note || 'no note'}`);
+  }
+  out.push(...(waiting.length ? waiting : ['  none']));
   out.push('');
   out.push('Blocked');
   if (!(p.blockers || []).length) out.push('  none');

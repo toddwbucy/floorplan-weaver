@@ -25,7 +25,7 @@ A fork of [Floorplan](https://github.com/haydenschmitty/floorplan) that adds the
 One page per project, with:
 
 - **The map** in the middle: the project's code as an interactive map, with its goals as a row of cards above it.
-- **Goals and steps**, each with its status (To do, In progress, In review, Waiting for approval, Done). Statuses are logged as the work moves, and a held-up step shows "Blocked".
+- **Goals and steps**, each with its status (To do, In progress, In review, Waiting on you, Done). Statuses are logged as the work moves; a step waiting on you says what it waits on, and a held-up step shows "Blocked".
 - **Approvals**: what waits for you, with Approve, Review on map and Decline. Every ruling records who decided it and when, and is never edited or removed.
 - **The strip** under the map: pull requests as bars by day, and rulings and reports as dots, over 1, 2 or 4 weeks or a range you choose.
 - **Documents**: the project's reports and its own `docs/`, searchable, one open at a time.

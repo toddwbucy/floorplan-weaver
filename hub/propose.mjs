@@ -5,7 +5,7 @@
 //
 // usage (run from anywhere inside the project's folder):
 //   node <clone>/hub/propose.mjs ask --question <text> --recommendation <text> [--changes <json> | --changes-file <file>] [--by <name>]
-//   node <clone>/hub/propose.mjs status <step id> "<status>" [--note <text>]
+//   node <clone>/hub/propose.mjs status <step id> "<status>" [--note <text>]   (waiting on you needs --note)
 //   node <clone>/hub/propose.mjs wait <question id>
 //   node <clone>/hub/propose.mjs show
 import fs from 'node:fs';
@@ -24,7 +24,7 @@ const clone = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const env = process.env;
 const USAGE = `Usage:
   node ${clone}/hub/propose.mjs ask --question <text> --recommendation <text> [--changes <json> | --changes-file <file>] [--by <name>]
-  node ${clone}/hub/propose.mjs status <step id> "<status>" [--note <text>]
+  node ${clone}/hub/propose.mjs status <step id> "<status>" [--note <text>]   (waiting on you needs --note: what the owner is to do)
   node ${clone}/hub/propose.mjs wait <question id>
   node ${clone}/hub/propose.mjs show`;
 
@@ -105,11 +105,12 @@ async function wait(id) {
     const s = readHubFile(env);
     const r = s ? await callHub(s, 'GET', `${base}/ruling?question=${encodeURIComponent(id)}`, undefined, { timeout: 10000 }) : null;
     const data = /** @type {{ state?: string, ruling?: Ruling, declined?: DeclinedQuestion } | null} */ (r && r.ok ? r.data : null);
-    if (data && data.state === 'approved' && data.ruling) { console.log(rulingLines(data.ruling).join('\n')); return; }
-    if (data && data.state === 'declined' && data.declined) { console.log(declinedLine(data.declined)); return; }
+    if (data && data.state === 'approved' && data.ruling) { console.log(rulingLines(data.ruling).join('\n')); await heard(s, id); return; }
+    if (data && data.state === 'declined' && data.declined) { console.log(declinedLine(data.declined)); await heard(s, id); return; }
     if (data && data.state === 'gone') {
       if (!seenOpen) fail(`There is no open question ${id}: it was never asked in this project, or it was declined more than a day ago.`);
       console.log(`Declined ${id}: ${question}. Nothing in the plan changed.`);
+      await heard(s, id);
       return;
     }
     if (data && data.state === 'open') { seenOpen = true; if (!question) question = await questionOf(id); }
@@ -122,6 +123,15 @@ async function wait(id) {
   }
 }
 let question = '';
+/**
+ * Printed: the hub notes the session heard this ruling, so the hook does not tell it again. Best effort: if the hub
+ * cannot be reached, the ruling is told once more with the next message, as before.
+ * @param {ServerFile | null} s
+ * @param {string} id
+ */
+async function heard(s, id) {
+  if (s) await callHub(s, 'POST', `${base}/pair/waited`, { question: id }, { timeout: 5000 });
+}
 /**
  * The words of an open question, for the line a decline prints (a decline leaves nothing to read them from).
  * @param {string} id
