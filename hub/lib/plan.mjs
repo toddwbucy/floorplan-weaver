@@ -61,6 +61,41 @@ function parseEntry(text) {
   return null;
 }
 
+/** A step carries at most this many links. */
+export const MAX_LINKS = 20;
+const LINK_SHAPE = `"links" must be a list of up to ${MAX_LINKS} links, each {"label": "…", "url": "https://…"}`;
+/**
+ * webAddress(url): whether url is an http or https address the page may open (at most 2000 characters).
+ * @param {unknown} url
+ * @returns {boolean}
+ */
+export function webAddress(url) {
+  // as the page reads it too: the address itself starts http:// or https://, with nothing before it
+  if (typeof url !== 'string' || url.length > 2000 || !/^https?:\/\/[^\s]+$/i.test(url)) return false;
+  try { const u = new URL(url); return u.protocol === 'http:' || u.protocol === 'https:'; } catch { return false; }
+}
+/**
+ * @param {unknown} l
+ * @returns {boolean}
+ */
+const goodLink = (l) => isObj(l) && typeof l.label === 'string' && !!l.label.trim() && l.label.length <= 120 && webAddress(l.url);
+/**
+ * linkLabel(url) -> a short label for an address given none: "shop #384" for a GitHub pull request or issue, else the
+ * host and the path's last part.
+ * @param {string} url
+ * @returns {string}
+ */
+export function linkLabel(url) {
+  const u = new URL(url);
+  const gh = /^\/[^/]+\/([^/]+)\/(?:pull|issues)\/(\d+)/.exec(u.pathname);
+  if (u.hostname === 'github.com' && gh) return `${gh[1]} #${gh[2]}`;
+  const last = u.pathname.split('/').filter(Boolean).at(-1);
+  /** @type {string | undefined} */
+  let shown = last;
+  try { if (last) shown = decodeURIComponent(last); } catch { /* a stray % is shown as it is */ }
+  return (shown ? `${u.hostname}: ${shown}` : u.hostname).slice(0, 120);
+}
+
 /**
  * validatePlan(input) -> what is wrong with a plan read from a file, in words ([] when nothing). Checked here, as
  * serde would check it: the plan read is then used as a Plan.
@@ -137,6 +172,8 @@ export function validatePlan(input) {
       const ok = Array.isArray(s.prs) && s.prs.every((p) => isObj(p) && typeof p.repo === 'string' && REPO_RE.test(p.repo) && Number.isInteger(p.number) && p.number > 0);
       if (!ok) problems.push(`Step ${s.id}: "prs" must be a list of pull requests, each { "repo": "owner/name", "number": 12 }`);
     }
+    if (s.headline !== undefined && !(typeof s.headline === 'string' && s.headline.length <= 120 && !/[\r\n]/.test(s.headline))) problems.push(`Step ${s.id}: "headline" is one line of words, at most 120 characters`);
+    if (s.links !== undefined && (!Array.isArray(s.links) || s.links.length > MAX_LINKS || !s.links.every(goodLink))) problems.push(`Step ${s.id}: ${LINK_SHAPE}`);
     if (s.history !== undefined) {
       if (!isObj(s.history)) problems.push(`Step ${s.id}: the history must be a set of dates and statuses`);
       else for (const [d, v] of Object.entries(s.history)) {
@@ -231,8 +268,8 @@ export const CHANGE_FORMAT = `The changes are a JSON list. Each change is
 The id is the goal's or step's own id: letters, digits, dots, dashes and underscores, starting with a letter or digit.
 Everything about the goal or step goes inside "value", a step's goal too:
   a goal: "title", "summary", "touches" (map references), "block"
-  a step: "goal" (needed when it is added), "title", "waitsOn" (step ids), "touches", "repos", "prs" ([{"repo": "owner/name", "number": 12}]), "block"
-A status is never changed here: log it with propose.mjs status.
+  a step: "goal" (needed when it is added), "title", "waitsOn" (step ids), "touches", "repos", "prs" ([{"repo": "owner/name", "number": 12}]), "links" ([{"label": "…", "url": "https://…"}]), "block"
+A status is never changed here: log it with propose.mjs status. A link can be added without a question: propose.mjs link.
 
 Add a goal:
   [{"op":"add","kind":"goal","id":"g2","value":{"title":"Reports for the team"}}]
@@ -303,12 +340,14 @@ export function applyChanges(plan, changes, { by, at } = {}) {
         continue;
       }
       if (value.history !== undefined && c.kind === 'goal') { problems.push(`${label}: a goal has no status history`); continue; }
+      if (value.headline !== undefined) { problems.push(`${label}: the headline belongs to a status: log it with propose.mjs status --headline`); continue; }
       const item = /** @type {Goal | Step} */ ({ id: c.id, ...value });
       if (c.kind === 'step' && /** @type {Step} */ (item).history === undefined) /** @type {Step} */ (item).history = {};
       list.push(item);
     } else if (c.op === 'update') {
       if (at0 < 0) { problems.push(`${label} does not exist`); continue; }
       if (value.history !== undefined) { problems.push(`${label}: the status history cannot be changed here; change the status through its own action`); continue; }
+      if (value.headline !== undefined) { problems.push(`${label}: the headline belongs to a status: log it with propose.mjs status --headline`); continue; }
       /** @type {Goal | Step} */
       const item = { ...list[at0], ...value, id: c.id };
       if (clear) delete item.block;

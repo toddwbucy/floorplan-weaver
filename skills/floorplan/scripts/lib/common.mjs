@@ -802,3 +802,17 @@ export function notMapped(files, include, ignored) {
     : '';
   return { byCategory, ...(ignored === undefined ? {} : { ignored }), line: parts.length ? `NOT MAPPED  ${parts.join(' · ')}${hint}` : null };
 }
+
+// ---------- a path inside its own repository ----------
+// In a workspace of several repositories a file's path starts with its repository's folder, whose name (docs, demo,
+// examples, tests) says nothing about whether the file is a test or an example. Every check that judges a file by
+// its folders uses the path inside the repository: pathInRepo for a scanned file (it carries its repo),
+// inRepoPath for a bare path from the map (the deepest repository folder that holds it is taken off).
+/** @param {{ path: string, repo?: string | null }} f */
+export const pathInRepo = (f) => (f.repo && f.repo !== '.' && f.path.startsWith(f.repo + '/') ? f.path.slice(f.repo.length + 1) : f.path);
+/** @param {{ path?: string }[] | undefined} repos @param {string} p */
+export const inRepoPath = (repos, p) => {
+  let best = '';
+  for (const r of repos || []) { const d = r && typeof r.path === 'string' ? r.path : ''; if (d && d !== '.' && p.startsWith(d + '/') && d.length > best.length) best = d; }
+  return best ? p.slice(best.length + 1) : p;
+};
