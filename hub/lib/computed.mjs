@@ -3,7 +3,7 @@
 // (progress, each open question as a draft with its diff and conflicts, blockers, the pull requests grouped into
 // stacks, a merge approval for each open one into main, the dated events, and the strip under the map for any range
 // of days). Reads only.
-import { readRecord } from './record.mjs';
+import { readRecord, waitsForChoice } from './record.mjs';
 import { applyChanges, diffPlans, validatePlan, progress as progressOf, today as dateIn } from './plan.mjs';
 import { findConflicts } from './conflicts.mjs';
 import { findBlockers } from './blockers.mjs';
@@ -23,6 +23,9 @@ import { readPairing } from './pairing.mjs';
 /** @typedef {import('../types.js').StripBar} StripBar */
 /** @typedef {import('../types.js').StripEvent} StripEvent */
 /** @typedef {import('../types.js').Question} Question */
+/** @typedef {import('../types.js').Choice} Choice */
+/** @typedef {import('../types.js').ChoiceCard} ChoiceCard */
+/** @typedef {import('../types.js').OptionCard} OptionCard */
 /** @typedef {import('../types.js').MapLookup} MapLookup */
 /** @typedef {import('../types.js').DocListed} DocListed */
 /** What the strip is drawn from: a payload's pull requests, blockers, events and today. @typedef {Partial<Pick<Payload, 'today' | 'prs' | 'blockers' | 'events'>>} StripSource */
@@ -302,6 +305,12 @@ export function stripRange(payload, from, to) {
  * @returns {string[]}
  */
 const touchedBy = (q) => [...new Set((q.changes || []).filter((c) => c && (c.kind === 'goal' || c.kind === 'step') && typeof c.id === 'string').map((c) => c.id))];
+/**
+ * The goal and step ids a choice's options name, any of them.
+ * @param {Choice} c
+ * @returns {string[]}
+ */
+const touchedByChoice = (c) => [...new Set((c.options || []).flatMap((o) => touchedBy(/** @type {Question} */ ({ changes: o.changes }))))];
 
 // Each reference a goal or step touches, in the plan and in every draft, as the map's card id (null when there is
 // nothing on the map by that name, or no map yet). The page draws from these ids and never reads map paths itself.
@@ -356,7 +365,7 @@ function mapIdsOf(plans, map, more = []) {
  * @returns {Promise<Omit<Payload, 'map'>>}
  */
 export async function computeProject(name, { map = null, prs = {}, documents = [] } = {}, env = process.env) {
-  const { settings, plan, questions, problems, outside } = await readRecord(name, env);
+  const { settings, plan, questions, choices, problems, outside } = await readRecord(name, env);
   const timeZone = settings.timeZone || DEFAULT_ZONE;
   const stuckDays = Number.isFinite(settings.stuckDays) ? settings.stuckDays : DEFAULT_STUCK;
   const today = dateIn(timeZone);
@@ -366,22 +375,43 @@ export async function computeProject(name, { map = null, prs = {}, documents = [
   /** @param {unknown} iso */
   const localDate = (iso) => { if (typeof iso !== 'string') return null; const t = new Date(iso); return Number.isNaN(t.getTime()) ? null : dateIn(timeZone, t); };
 
+  // every open question and choice, with the goals and steps it changes: two that change the same one overlap
+  const open = [...questions.map((x) => ({ id: x.id, touchedIds: touchedBy(x) })), ...choices.map((x) => ({ id: x.id, touchedIds: touchedByChoice(x) }))];
+  /** @param {string} id */
+  const othersThan = (id) => open.filter((x) => x.id !== id);
   /** @type {DecisionApproval[]} */
   const decisions = questions.map((q) => {
     // one question that cannot be drawn (written past askQuestion) is a card with a problem, and Decline still works
     try {
       const applied = applyChanges(plan, q.changes, { by: settings.person, at });
       const draft = applied.plan;
-      const conflicts = findConflicts({
-        ratified: plan, draft, map, prs: linked, today,
-        otherQuestions: questions.filter((x) => x.id !== q.id).map((x) => ({ id: x.id, touchedIds: touchedBy(x) })),
-      });
-      return /** @type {DecisionApproval} */ ({ kind: 'decision', ...q, draft, diff: diffPlans(plan, draft), conflicts, problems: [...applied.problems, ...validatePlan(draft)] });
+      const conflicts = findConflicts({ ratified: plan, draft, map, prs: linked, today, otherQuestions: othersThan(q.id) });
+      const waits = waitsForChoice(q, plan);
+      return /** @type {DecisionApproval} */ ({ kind: 'decision', ...q, draft, diff: diffPlans(plan, draft), conflicts, problems: [...(waits ? [waits] : []), ...applied.problems, ...validatePlan(draft)] });
     } catch (e) {
       return /** @type {DecisionApproval} */ ({ kind: 'decision', ...q, draft: plan, diff: { added: [], changed: [], removed: [] }, conflicts: [], problems: [`This question cannot be shown on the plan: ${e instanceof Error ? e.message : String(e)}`] });
     }
   });
   const approvals = [...decisions, ...mergeApprovals(pulls)];
+  /** @type {ChoiceCard[]} */
+  const choiceCards = choices.map((c) => {
+    const others = othersThan(c.id);
+    const mine = new Set(touchedByChoice(c));
+    const overlaps = others.map((x) => ({ question: x.id, ids: x.touchedIds.filter((t) => mine.has(t)) })).filter((x) => x.ids.length);
+    const options = c.options.map((o) => {
+      // an option that cannot be drawn is shown with its problem; Pick refuses it then
+      try {
+        const applied = applyChanges(plan, o.changes, { by: settings.person, at });
+        const draft = applied.plan;
+        // its overlaps are said once, at the top of the choice, not again under each option
+        const conflicts = findConflicts({ ratified: plan, draft, map, prs: linked, today, otherQuestions: [] });
+        return /** @type {OptionCard} */ ({ ...o, draft, diff: diffPlans(plan, draft), conflicts, problems: [...applied.problems, ...validatePlan(draft)] });
+      } catch (e) {
+        return /** @type {OptionCard} */ ({ ...o, draft: plan, diff: { added: [], changed: [], removed: [] }, conflicts: [], problems: [`This option cannot be shown on the plan: ${e instanceof Error ? e.message : String(e)}`] });
+      }
+    });
+    return { ...c, options, overlaps };
+  });
   /** @type {StripEvent[]} */
   const events = [];
   for (const r of plan.rulings || []) {
@@ -396,6 +426,7 @@ export async function computeProject(name, { map = null, prs = {}, documents = [
     plan,
     progress: progressOf(plan),
     approvals,
+    choices: choiceCards,
     blockers: findBlockers({ plan, prs: linked, openQuestions: questions, today, stuckDays, timeZone }),
     outside,
     problems,
@@ -404,5 +435,5 @@ export async function computeProject(name, { map = null, prs = {}, documents = [
   };
   const { from, to } = defaultRange(today);
   // the strip is the default range's, drawn from the payload's own pull requests, blockers and events
-  return { ...base, strip: stripRange(base, from, to), documents, pairing: readPairing(name, env), mapIds: mapIdsOf([plan, ...decisions.map((a) => a.draft)], map, documents.flatMap((d) => (d && Array.isArray(d.about) ? d.about : []))) };
+  return { ...base, strip: stripRange(base, from, to), documents, pairing: readPairing(name, env), mapIds: mapIdsOf([plan, ...decisions.map((a) => a.draft), ...choiceCards.flatMap((c) => c.options.map((o) => o.draft))], map, documents.flatMap((d) => (d && Array.isArray(d.about) ? d.about : []))) };
 }

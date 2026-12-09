@@ -75,7 +75,7 @@ test('wait on a question that was never open fails and says so', async () => {
   await withHub(async (hub) => {
     const r = await waitFor(hub, 'q-nothere').done;
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /There is no open question q-nothere/);
+    assert.match(r.stderr, /There is no open question or choice q-nothere/);
   }, { projects: projects() });
 });
 
@@ -317,7 +317,8 @@ test('the briefing tells the session to wait for each ruling in the background',
     assert.match(r.briefing, /Right after each ask, run node '[^']+\/hub\/propose\.mjs' wait <question id> in the background/);
     assert.match(r.briefing, /A ruling you were not waiting for comes with the owner's next message\./);
     // one open question per decision: change your own by withdrawing it, never by asking another beside it
-    assert.match(r.briefing, /propose\.mjs' withdraw <question id>/);
+    assert.match(r.briefing, /propose\.mjs' withdraw <question or choice id>/);
+    assert.match(r.briefing, /propose\.mjs' choose --question <text> --options <json>/);
     assert.match(r.briefing, /never ask a second question beside it/);
   }, { projects: projects() });
 });

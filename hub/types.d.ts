@@ -141,8 +141,10 @@ export interface Ruling {
   before?: string;
   /** For an Undo: the id of the ruling it undid. */
   undoes?: string;
-  /** The question this ruling answered (rulings from Approve, from 2026-12-04): a question is approved once. */
+  /** The question this ruling answered (rulings from Approve, from 2026-12-04): a question is approved once. For a pick, the choice's id. */
   questionId?: string;
+  /** For a pick or None of these on a choice (2026-12-08): every option, the one picked and the approval it became. */
+  choice?: ChoiceRecord;
 }
 
 /** plan.json: the ratified plan. Also .written.json (the plan as the hub last wrote it) and each .history snapshot. */
@@ -163,7 +165,23 @@ export interface Question {
   question: string;
   recommendation?: string;
   changes: Change[];
+  /** The choice whose picked option this question carries (2026-12-08). */
+  fromChoice?: string;
 }
+
+/** One option of a choice: a short name, its trade-off in words, and the plan changes it would make. */
+export interface ChoiceOption { name: string; tradeoff: string; changes: Change[] }
+/** An entry of choices.json: an open decision between two to four options, until the page picks one or none. */
+export interface Choice {
+  id: string;
+  asked: Moment;
+  /** Who proposed it: "Claude Code" unless the proposer says. */
+  by: string;
+  question: string;
+  options: ChoiceOption[];
+}
+/** What a pick recorded (Ruling.choice): every option, the index picked (null for None of these), and the approval it became (null when none). */
+export interface ChoiceRecord { options: ChoiceOption[]; picked: number | null; approval: string | null }
 
 // ---------- stored: <state folder>/ ----------
 
@@ -276,6 +294,18 @@ export interface DecisionApproval extends Question {
   conflicts: Conflict[];
   problems: string[];
 }
+/** A choice's option as the page shows it: drawn on the plan as an approval's changes are. */
+export interface OptionCard extends ChoiceOption {
+  draft: Plan;
+  diff: Diff;
+  conflicts: Conflict[];
+  problems: string[];
+}
+/** An open choice as the page shows it: each option drawn, and the open questions and choices that change the same goals or steps. */
+export interface ChoiceCard extends Omit<Choice, 'options'> {
+  options: OptionCard[];
+  overlaps: { question: string; ids: ItemId[] }[];
+}
 /** An open pull request into another one's branch, riding inside its stack's merge approval. */
 export interface StackedPr {
   number: number;
@@ -338,6 +368,8 @@ export interface Payload {
   plan: Plan;
   progress: Record<ItemId, Progress>;
   approvals: Approval[];
+  /** The open choices (2026-12-08). */
+  choices: ChoiceCard[];
   blockers: Blocker[];
   outside: Outside | null;
   problems: string[];
@@ -478,6 +510,10 @@ export interface StatusBody { step: ItemId; status: Status; note?: string }
 export interface ApproveBody { id: string; note?: string }
 /** decline (page only). */
 export interface DeclineBody { id: string }
+/** choices: a decision between two to four options. */
+export interface ChoiceBody { question: string; options: ChoiceOption[]; by?: string }
+/** choices/pick (page only): the index of the option picked. choices/none (page only) takes { id }. */
+export interface PickBody { id: string; option: number }
 /** undo (page only): with ruling, only when that ruling is the newest one that can be undone. */
 export interface UndoBody { ruling?: string }
 /** POST /hub/api/projects (page only): a new project from a folder in the projects folder. */
@@ -491,6 +527,8 @@ export type WriteResult<T extends object = {}> = ({ ok: true } & T) | WriteRefus
 export type AskResult = WriteResult<{ id: string }>;
 /** approve, undo */
 export type RulingResult = WriteResult<{ ruling: Ruling }>;
+/** pick: the ruling, and the approval the picked option became (null when it changes nothing in the plan). */
+export type PickResult = WriteResult<{ ruling: Ruling, approval: string | null }>;
 /** POST /hub/api/projects */
 export type CreateResult = WriteResult<{ name: string }>;
 /** Any other answer the API gives when it cannot act: { error }. */
@@ -508,6 +546,10 @@ export interface RecordRead {
   planBad: boolean;
   /** questions.json could not be read as a list: no question is shown, so one could be open unseen. */
   questionsBad: boolean;
+  /** The open choices (choices.json). */
+  choices: Choice[];
+  /** choices.json could not be read as a list: no choice is shown, so one could be open unseen. */
+  choicesBad: boolean;
 }
 
 // ---------- the map, as the hub looks references up in it (hub/lib/maplookup.mjs) ----------
@@ -540,11 +582,12 @@ export interface HubPageConfig {
 /** What the hub writes into its front page. */
 export interface FrontPageConfig { base: string; token: string; pageKey: string }
 
-export type SelectionKind = 'goal' | 'step' | 'card' | 'pr' | 'passage' | 'approval';
+/** 'option' is a choice's option shown on the map: its id is "<choice id>/<index>". */
+export type SelectionKind = 'goal' | 'step' | 'card' | 'pr' | 'passage' | 'approval' | 'option';
 /** The one selection every column shares. */
 export interface Selection { kind: SelectionKind; id: string; label: string }
 
-export type ColumnId = 'goals' | 'approvals' | 'map' | 'details' | 'tray' | 'document';
+export type ColumnId = 'goals' | 'choices' | 'approvals' | 'map' | 'details' | 'tray' | 'document';
 export interface ColumnDef { id: ColumnId; width?: number; floor: number }
 export interface PlacedColumn { id: ColumnId; left: number; width: number; folded: boolean }
 export interface Layout { mode: 'wide' | 'laptop'; columns: PlacedColumn[] }
@@ -568,6 +611,7 @@ export interface Slots {
   goalRow: HTMLElement;
   strip: HTMLElement;
   goals: HTMLElement;
+  choices: HTMLElement;
   approvals: HTMLElement;
   details: HTMLElement;
   tray: HTMLElement;
@@ -629,6 +673,8 @@ export interface HubLib {
   stageRect: () => DOMRect | null;
   // ui/73-hub-approvals.js
   approvalBuilders?: { decision: (a: DecisionApproval, payload: Payload) => HTMLElement; merge: (a: MergeApproval, payload: Payload) => HTMLElement };
+  /** "1 step added, 1 goal changed" from a diff; empty when it changes nothing. */
+  changeWords?: (diff: Partial<Diff> | null | undefined) => string;
   // ui/71-hub-layout.js: opens a folded column (on a laptop, the Documents view for the document column)
   showColumn?: (id: ColumnId, opts?: { ifRoom?: boolean }) => void;
   // ui/76-hub-documents.js

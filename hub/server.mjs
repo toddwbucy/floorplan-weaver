@@ -20,7 +20,7 @@ import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/pa
 import { MAP_DIR, oldMapDir, oldMapLineFor } from '../skills/floorplan/scripts/lib/common.mjs';
 import { renderPage, emptyGraph } from '../skills/floorplan/scripts/lib/page.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
-import { readRecord, askQuestion, approve, decline, undoLast, setStatus, withdraw as withdrawQuestion } from './lib/record.mjs';
+import { readRecord, askQuestion, approve, decline, undoLast, setStatus, withdraw as withdrawQuestion, choose, pick, noneOfThese, withdrawChoice } from './lib/record.mjs';
 import { today as dateIn } from './lib/plan.mjs';
 import { loadMap } from './lib/maplookup.mjs';
 import { computeProject, pullRequests, prsByStep, stripRange, rangeProblem, addDays, STRIP_MAX_DAYS } from './lib/computed.mjs';
@@ -152,9 +152,15 @@ const settingsOf = (name) => readSettings(path.join(projectDir(name, env), 'hub.
 function summary(name) {
   try {
     const settings = settingsOf(name);
-    const qFile = path.join(projectDir(name, env), 'questions.json');
+    // what waits for the owner: the open questions and the open choices
     let waiting = 0;
-    try { const q = fs.existsSync(qFile) ? readJson(qFile) : []; waiting = Array.isArray(q) ? q.length : 0; } catch { /* counted as none */ }
+    /** @param {string} file */
+    const entries = (file) => { const at = path.join(projectDir(name, env), file); try { const q = fs.existsSync(at) ? readJson(at) : []; return Array.isArray(q) ? q : []; } catch { return []; } };
+    // a choice left beside its ruling (the hub stopped between the two writes) is settled, not waiting
+    /** @type {Set<unknown>} */
+    let settled = new Set();
+    try { const plan = /** @type {{ rulings?: unknown }} */ (readJson(path.join(projectDir(name, env), 'plan.json')) || {}); settled = new Set((Array.isArray(plan.rulings) ? plan.rulings : []).map((/** @type {{ questionId?: unknown }} */ r) => r && r.questionId)); } catch { /* none settled */ }
+    waiting = entries('questions.json').length + entries('choices.json').filter((c) => !(c && settled.has(c.id))).length;
     return { name, root: settings.root, waiting, paired: !!pairing.readPairing(name, env).paired, map: hasMap(settings.root) };
   } catch (e) {
     return { name, root: null, waiting: 0, paired: false, map: false, problem: messageOf(e) };
@@ -611,6 +617,10 @@ const MAX_BODY = 1024 * 1024;
 /** @type {Record<string, { page: boolean, run: (name: string, b: Body, settings: Settings) => Promise<WriteResult> | WriteResult }>} */
 const WRITES = {
   questions: { page: false, run: (name, b) => askQuestion(name, { question: b.question, recommendation: b.recommendation, changes: b.changes, by: b.by }, env) },
+  // a decision between options: the page picks one (or none), and a picked option with changes becomes an approval
+  choices: { page: false, run: (name, b) => choose(name, { question: b.question, options: b.options, by: b.by }, env) },
+  'choices/pick': { page: true, run: (name, b) => pick(name, { id: b.id, option: b.option }, env) },
+  'choices/none': { page: true, run: (name, b) => noneOfThese(name, { id: b.id }, env) },
   status: { page: false, run: (name, b) => setStatus(name, /** @type {Partial<StatusBody>} */ ({ step: b.step, status: b.status, note: b.note }), env) },
   approve: { page: true, run: async (name, b, settings) => {
     const { plan } = await readRecord(name, env);
@@ -637,9 +647,10 @@ const WRITES = {
     if (result.ok && noted && typeof b.id === 'string') { try { await pairing.noteDeclined(name, { id: b.id, question }, env); } catch (e) { console.error(`The decline of ${b.id} in ${name} could not be noted for the paired session: ${messageOf(e)}`); } }
     return result;
   } },
-  // a session takes back its own open question, to ask a better one; nothing in the plan changes
+  // a session takes back its own open question or choice, to ask a better one; nothing in the plan changes
   withdraw: { page: false, run: async (name, b) => {
     const id = typeof b.id === 'string' ? b.id : '';
+    if (id.startsWith('c-')) return withdrawOpenChoice(name, id);
     // the note first, while the question is still open (the ruling read checks a ruling and the open question
     // before it): a wait that looks in between says Withdrawn, never Declined. Only a page decline at the same
     // moment can be read as Withdrawn for those milliseconds; nothing in the plan changes either way
@@ -691,7 +702,7 @@ const WRITES = {
   // propose.mjs wait printed this question's ruling or decline: the hook leaves it out of what it tells
   'pair/waited': { page: false, run: async (name, b) => {
     const id = typeof b.question === 'string' ? b.question : '';
-    if (!/^q-[a-z0-9]{1,40}(?:-[0-9]{1,6})?$/.test(id)) return { ok: false, status: 400, problems: ['pair/waited needs the question id wait printed.'] };
+    if (!/^[qc]-[a-z0-9]{1,40}(?:-[0-9]{1,6})?$/.test(id)) return { ok: false, status: 400, problems: ['pair/waited needs the question or choice id wait printed.'] };
     const noted = await pairing.noteWaited(name, { id }, env);
     if (noted.ok) await skipWaitedIn(name);
     return noted;
@@ -760,6 +771,27 @@ async function jsonBody(req, res) {
 }
 
 /**
+ * A session withdraws its own open choice: the note first, as for a question, so wait says Withdrawn.
+ * @param {string} name
+ * @param {string} id
+ * @returns {Promise<WriteResult>}
+ */
+async function withdrawOpenChoice(name, id) {
+  /** @type {import('./types.js').Choice | undefined} */
+  let c;
+  try { c = (await readRecord(name, env)).choices.find((x) => x.id === id); } catch (e) { return { ok: false, problems: [`The record cannot be read, so nothing was withdrawn: ${messageOf(e)}`] }; }
+  if (c) await pairing.noteWithdrawn(name, { id, question: String(c.question || '') }, env);
+  /** @type {Awaited<ReturnType<typeof withdrawChoice>>} */
+  let r;
+  try { r = await withdrawChoice(name, { id }, env); } catch (e) {
+    if (c) { try { await pairing.forgetWithdrawn(name, id, env); } catch (f) { console.error(`The note of the failed withdrawal of ${id} in ${name} could not be taken back: ${messageOf(f)}`); } }
+    throw e;
+  }
+  if (!r.ok && c) await pairing.forgetWithdrawn(name, id, env);
+  return r;
+}
+
+/**
  * @param {IncomingMessage} req
  * @returns {boolean}
  */
@@ -792,7 +824,8 @@ async function writeRoute(req, res, name, action) {
 // GET .../ruling?question=<id>, for propose.mjs wait: { state: 'open' } while the question waits, { state: 'approved',
 // ruling } once the page approved it, { state: 'declined', declined } for a decline in the last day (the pairing's
 // note; the plan records nothing for a decline), { state: 'withdrawn', withdrawn } for a question a session took
-// back in the last day, { state: 'gone' } otherwise. A 500 when the record cannot be read
+// back in the last day, { state: 'gone' } otherwise. For a choice (c-…): open, then { state: 'picked', ruling } or
+// { state: 'none', ruling } once the page settled it, or withdrawn. A 500 when the record cannot be read
 // whole and none of those is certain: wait asks again.
 /**
  * @param {ServerResponse} res
@@ -805,8 +838,9 @@ async function rulingRoute(res, name, id) {
   try { rec = await readRecord(name, env); } catch (e) { return json(res, 500, { error: messageOf(e) }); }
   // a ruling first: a question still listed beside it (the hub stopped between the two writes) is approved
   const ruling = id ? rec.plan.rulings.find((r) => r.questionId === id) : undefined;
-  if (ruling) return json(res, 200, { state: 'approved', ruling });
-  if (id && rec.questions.some((q) => q.id === id)) return json(res, 200, { state: 'open' });
+  // a choice's ruling is its pick, or None of these
+  if (ruling) return json(res, 200, { state: ruling.choice ? (ruling.choice.picked === null ? 'none' : 'picked') : 'approved', ruling });
+  if (id && (rec.questions.some((q) => q.id === id) || rec.choices.some((c) => c.id === id))) return json(res, 200, { state: 'open' });
   const declined = id ? pairing.declinedOf(name, id, env) : null;
   if (declined) return json(res, 200, { state: 'declined', declined });
   const withdrawn = id ? pairing.withdrawnOf(name, id, env) : null;
@@ -814,7 +848,7 @@ async function rulingRoute(res, name, id) {
   // unsure only when a ruling or the open question could be there unseen: the plan or the question file cannot be
   // read whole. Then it says so, never "gone", which wait would take for a decline. A bad entry beside the
   // questions is not that: it stays, and would keep wait asking all day
-  if (rec.planBad || rec.questionsBad) return json(res, 500, { error: rec.problems.join(' ') });
+  if (rec.planBad || rec.questionsBad || rec.choicesBad) return json(res, 500, { error: rec.problems.join(' ') });
   return json(res, 200, { state: 'gone' });
 }
 

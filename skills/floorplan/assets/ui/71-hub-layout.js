@@ -1,9 +1,10 @@
 // @ts-check
-// The hub's cockpit layout, for a map page opened through the hub: on a wide screen six columns side by side
-// (goals, approvals, the map with its goal row and two-week strip, details, the open document, the Claude Code
-// tray). Side columns fold to a 44px rail and resize by dragging the 16px gap beside them (or with the arrow
+// The hub's cockpit layout, for a map page opened through the hub: on a wide screen seven columns side by side
+// (goals, choices, approvals, the map with its goal row and two-week strip, details, the open document, the Claude
+// Code tray). Choices starts as its rail: it opens by itself when a choice arrives, where there is room, and folds
+// again when none is left. Side columns fold to a 44px rail and resize by dragging the 16px gap beside them (or with the arrow
 // keys and Home on a focused gap); the map gives or takes the difference. The map never folds; the tray is a side
-// column like the others. Narrower than the map and one side column need (lib.WIDE, 1848px), the page is the laptop
+// column like the others. Narrower than the map and one side column need (lib.WIDE, 1908px), the page is the laptop
 // layout: the map's area and the tray (40% of the width, at most its 480px) side by side, with a Map / Documents /
 // Work switch.
 // Each column's element is in FloorplanHub.slots; later parts fill their slot. Without the hub nothing happens.
@@ -27,6 +28,7 @@
   /** @type {ColumnDef[]} */
   const COLUMNS = [
     { id: 'goals', width: 660, floor: 360 },
+    { id: 'choices', width: 480, floor: 360 },
     { id: 'approvals', width: 480, floor: 360 },
     { id: 'map', floor: 1200 },
     { id: 'details', width: 360, floor: 360 },
@@ -41,7 +43,9 @@
   // on a wide screen the strip resizes by its top edge: never under STRIP_MIN, never leaving the map under MAP_MIN_H
   const STRIP_MIN = 160, MAP_MIN_H = 240;
   // which side columns give way first when nobody has opened any: the first of these
-  const GIVE_WAY = ['document', 'details', 'tray', 'goals', 'approvals'];
+  const GIVE_WAY = ['document', 'details', 'tray', 'choices', 'goals', 'approvals'];
+  // side columns that are a rail until they are opened: Choices, while no choice waits
+  const RAIL_FIRST = ['choices'];
 
   /** @param {string} id */
   const def = (id) => COLUMNS.find((c) => c.id === id);
@@ -98,7 +102,8 @@
     const out = {};
     for (const c of COLUMNS) {
       if (c.id === 'map') continue;
-      const folded = foldable(c) && state.folded?.[c.id] === true;
+      const said = state.folded?.[c.id];
+      const folded = foldable(c) && (said === true || (said === undefined && RAIL_FIRST.includes(c.id)));
       out[c.id] = { width: folded ? RAIL : Math.max(c.floor, whole(state.widths?.[c.id]) ?? c.width ?? c.floor), folded };
     }
     return out;
@@ -255,10 +260,11 @@
 
   // ---------- the page ----------
   /** @type {Record<string, string>} */
-  const NAMES = { goals: 'Goals', approvals: 'Approvals', map: 'Map', details: 'Details', tray: 'Claude Code', document: 'Document' };
+  const NAMES = { goals: 'Goals', choices: 'Choices', approvals: 'Approvals', map: 'Map', details: 'Details', tray: 'Claude Code', document: 'Document' };
   /** @type {Record<string, string>} */
   const EMPTY = {
     goals: 'Goals will appear here when the plan has some.',
+    choices: 'No choice is open. When Claude Code asks you to pick between options, they show here.',
     approvals: 'Nothing waits for your approval.',
     tray: 'Things you stage for Claude Code wait here.',
     document: 'Open a report or document to read it here.',
@@ -408,7 +414,7 @@
       continue;
     }
     const name = NAMES[c.id];
-    const pane = make(c.id === 'goals' || c.id === 'approvals' ? 'section' : 'aside', 'hub-pane');
+    const pane = make(c.id === 'goals' || c.id === 'choices' || c.id === 'approvals' ? 'section' : 'aside', 'hub-pane');
     pane.dataset.col = c.id;
     pane.setAttribute('aria-label', name);
     const head = make('div', 'hub-ph');
@@ -533,13 +539,14 @@
     const goals = Array.isArray(p.plan?.goals) ? p.plan.goals : null;
     const notDone = goals ? goals.filter((g) => { const pr = p.progress?.[g.id]; return !(pr && pr.total > 0 && pr.done === pr.total); }).length : null;
     const waiting = Array.isArray(p.approvals) ? p.approvals.length : null;
+    const open = Array.isArray(p.choices) ? p.choices.length : null;
     // the tray's: what is staged and not sent yet
     const items = p.pairing && Array.isArray(p.pairing.items) ? p.pairing.items : null;
     const staged = items ? items.filter((i) => !i.sent).length : null;
-    return { goals: notDone, approvals: waiting, work: waiting, tray: staged };
+    return { goals: notDone, choices: open, approvals: waiting, work: waiting === null && open === null ? null : (waiting || 0) + (open || 0), tray: staged };
   }
   /** @type {Record<string, string>} */
-  const WORDS = { goals: 'not done', approvals: 'waiting', tray: 'staged' };
+  const WORDS = { goals: 'not done', choices: 'open', approvals: 'waiting', tray: 'staged' };
   /**
    * @param {number} k
    * @param {string} one
@@ -554,7 +561,8 @@
     const goalCount = Array.isArray(p.plan?.goals) ? p.plan.goals.length : 0;
     empties.goals.textContent = goalCount ? `The plan has ${plural(goalCount, 'goal', 'goals')}.` : EMPTY.goals;
     empties.approvals.textContent = n.approvals ? `${plural(n.approvals, 'approval waits', 'approvals wait')} for you.` : EMPTY.approvals;
-    for (const id of ['goals', 'approvals', 'work', 'tray']) {
+    empties.choices.textContent = n.choices ? `${plural(n.choices, 'choice is', 'choices are')} open.` : EMPTY.choices;
+    for (const id of ['goals', 'choices', 'approvals', 'work', 'tray']) {
       for (const b of badges[id] || []) { b.textContent = n[id] ? String(n[id]) : ''; b.hidden = !n[id]; }
       if (rails[id]) rails[id].setAttribute('aria-label', `Open ${NAMES[id]}` + (n[id] ? `, ${n[id]} ${WORDS[id]}` : ''));
     }
@@ -682,7 +690,13 @@
       else if (state.view === 'work') {
         const half = Math.floor((m.width - GAP) / 2);
         place(panes.goals, m.left, at, half, h);
-        place(panes.approvals, m.left + half + GAP, at, m.width - half - GAP, h);
+        // open choices sit above the approvals they become
+        const open = H.payload && Array.isArray(H.payload.choices) ? H.payload.choices.length : 0;
+        if (open) {
+          const top = Math.floor((h - GAP) / 2);
+          place(panes.choices, m.left + half + GAP, at, m.width - half - GAP, top);
+          place(panes.approvals, m.left + half + GAP, at + top + GAP, m.width - half - GAP, h - top - GAP);
+        } else place(panes.approvals, m.left + half + GAP, at, m.width - half - GAP, h);
       } else {
         // the map, with the details beside it (or its rail). Where Details would leave the map under 400px, it starts
         // as its rail; opened by hand, it shows
@@ -710,6 +724,28 @@
     if (keep) save();
     apply();
   }
+
+  // ---------- Choices opens when a choice arrives and folds when none is left ----------
+  // It opens only where no other side column folds or shrinks for it (otherwise its rail counts what arrived), and
+  // folds once the last open choice is settled. On a laptop the Work view gives choices room only while one is open.
+  /** @type {number | null} */
+  let choicesSeen = null;
+  H.on('payload', () => {
+    const p = H.payload;
+    const n = p && Array.isArray(p.choices) ? p.choices.length : 0;
+    const before = choicesSeen;
+    choicesSeen = n;
+    // a page opened while a choice is open shows it too, unless the owner folded Choices by hand
+    const arrived = before === null ? n > 0 && state.folded.choices !== true : n > before;
+    if (arrived) { if (H.lib.showColumn) H.lib.showColumn('choices', { ifRoom: true }); }
+    else if (n === 0 && (before ?? 0) > 0) {
+      // back to its rail as at first, not a fold the owner made: a later page with a choice open shows it again
+      const folded = { ...state.folded };
+      delete folded.choices;
+      setState({ ...copy(state), folded }, true);
+    }
+    if ((n > 0) !== ((before ?? 0) > 0)) apply();
+  });
 
   // ---------- dragging a gap or a rail ----------
   /** @type {number | null} */

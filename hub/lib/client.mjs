@@ -120,6 +120,16 @@ export function planSummary(p) {
     for (const c of a.conflicts || []) out.push(`    Conflict: ${c.message || JSON.stringify(c)}`);
     for (const x of a.problems || []) out.push(`    Problem: ${x}`);
   }
+  // open choices, while there are any: each option with its trade-off
+  const choices = Array.isArray(p.choices) ? p.choices : [];
+  if (choices.length) {
+    out.push('');
+    out.push('Waiting for your pick');
+    for (const c of choices) {
+      out.push(`  ${c.id}: ${c.question}`);
+      for (const o of c.options || []) out.push(`    Option: ${o.name}: ${o.tradeoff}`);
+    }
+  }
   out.push('');
   // steps waiting on the owner: not held up, so not under Blocked; each says what it waits on
   out.push('Waiting on you');
@@ -180,6 +190,15 @@ export const declinedLine = (d) => `Declined ${d.id} at ${momentWords(d.at)}: ${
  */
 export function rulingLines(r, maxChanges = Infinity) {
   const when = momentWords(r.at);
+  // a choice settled: the option picked and the approval it became, or none of them; it changes nothing itself
+  if (r.choice && typeof r.choice === 'object') {
+    const ch = r.choice;
+    const picked = typeof ch.picked === 'number' && Array.isArray(ch.options) ? ch.options[ch.picked] : null;
+    if (!picked) return [`No option picked for ${r.questionId} at ${when}: ${r.question}`, 'The owner picked none of these. Nothing in the plan changed.'];
+    const name = `The owner picked "${String(picked.name)}".`;
+    return [`Picked ${r.questionId} at ${when}: ${r.question}`, ch.approval
+      ? name : `${name} It changes nothing in the plan.`, ...(ch.approval ? [`It became approval ${ch.approval}, waiting in Approvals: wait on ${ch.approval} to hear its ruling.`] : [])];
+  }
   const head = r.undoes ? `Undid ruling ${r.undoes} at ${when}: ${r.question}`
     : r.questionId ? `Approved ${r.questionId} at ${when}: ${r.question}`
     : `Ruled at ${when}: ${r.question}`;
@@ -242,7 +261,7 @@ export function toldLines(rulings, declined, since, budget) {
  * @returns {string}
  */
 export function toldNote(lines) {
-  const ids = lines.map((l) => (/^(?:Approved|Declined) (q-\S+)/.exec(l) || [])[1]).filter(Boolean);
+  const ids = lines.map((l) => (/^(?:Approved|Declined) (q-\S+)/.exec(l) || /^(?:Picked|No option picked for) (c-\S+)/.exec(l) || [])[1]).filter(Boolean);
   const undos = lines.filter((l) => l.startsWith('Undid ruling ')).length;
   const others = lines.length - ids.length - undos;
   /** @type {string[]} */
