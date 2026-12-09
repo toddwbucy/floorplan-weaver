@@ -40,6 +40,14 @@ const TEST_FILE = /(^|\/)(tests?|__tests__|__mocks__|spec|specs|e2e|fixtures?|te
 // whose name (demo, docs, examples) says nothing about whether the file is a test or an example.
 /** @param {{ path: string, repo?: string }} f */
 const pathInRepo = (f) => (f.repo && f.repo !== '.' && f.path.startsWith(f.repo + '/') ? f.path.slice(f.repo.length + 1) : f.path);
+// The same for a bare path (the map's files and endpoints carry no repository): the deepest repository folder of
+// the workspace that holds it is taken off.
+/** @param {{ path?: string }[] | undefined} repos @param {string} p */
+const inRepoPath = (repos, p) => {
+  let best = '';
+  for (const r of repos || []) { const d = r && typeof r.path === 'string' ? r.path : ''; if (d && d !== '.' && p.startsWith(d + '/') && d.length > best.length) best = d; }
+  return best ? p.slice(best.length + 1) : p;
+};
 const EXAMPLE_FILE = /(^|\/)(examples?|samples?|docs?|demo)\/|\.(example|sample|template|dist|tmpl)(\.|$)|(^|\/)[^/]*example[^/]*$/i;
 // The same "your key here" and "change this" words in Portuguese, Spanish, French and German, whole words only
 // (between separators), so a random key that happens to hold the letters "sua" or "ici" is still a key.
@@ -237,7 +245,7 @@ function notAnAssignment(m, text, sqlish) {
 
 function findSecrets(src, f, out) {
   const at = lineIndex(src);
-  const isTest = TEST_FILE.test(f.path) || EXAMPLE_FILE.test(f.path);
+  const isTest = TEST_FILE.test(pathInRepo(f)) || EXAMPLE_FILE.test(pathInRepo(f));
   const seenLines = new Set();
   const add = (line, rec) => { if (seenLines.has(line)) return; seenLines.add(line); out.push({ k: 'secret', line, ...rec }); };
 
@@ -914,11 +922,11 @@ function phpServerCode({ code, bare }) {
 }
 
 function phpChecks(src, f, out) {
-  if (TEST_FILE.test(f.path)) return;
+  if (TEST_FILE.test(pathInRepo(f))) return;
   const php = phpSource(src);
   const { code, bare, close, text } = php;
   // code that answers web requests, for "What was checked" when no endpoints were found (templates only show what they're given)
-  if (!EXAMPLE_FILE.test(f.path) && !/\.blade\.php$/i.test(f.path)) {
+  if (!EXAMPLE_FILE.test(pathInRepo(f)) && !/\.blade\.php$/i.test(f.path)) {
     const sv = phpServerCode(php);
     if (sv) out.push({ k: 'server-code', line: lineIndex(code)(sv.at), how: sv.how, what: sv.what });
   }
@@ -1308,26 +1316,26 @@ export function findIssues(src, f) {
   findSecrets(src, f, out);
   if (f.category !== 'code') return out;
   if (f.lang === 'sql') findSql(src, f, out);
-  if (!TEST_FILE.test(f.path) && !EXAMPLE_FILE.test(f.path)) {
+  if (!TEST_FILE.test(pathInRepo(f)) && !EXAMPLE_FILE.test(pathInRepo(f))) {
     if (['typescript', 'javascript', 'vue', 'svelte', 'astro'].includes(f.lang)) findPublicEnv(src, f, out);
     if (['typescript', 'javascript', 'python', 'csharp'].includes(f.lang)) { findStripeWebhook(src, f, out); findCors(src, f, out); }
   }
   // a test or an example that names Supabase (a tool's own sample apps, a mocked client) doesn't make the app use it
   if (['typescript', 'javascript', 'python'].includes(f.lang) && !TEST_FILE.test(pathInRepo(f)) && !EXAMPLE_FILE.test(pathInRepo(f)) && USES_SUPABASE.test(src)) out.push({ k: 'uses-supabase' });
   // code that starts a server, for "What was checked" when no endpoints were found
-  if (['typescript', 'javascript', 'python', 'go'].includes(f.lang) && !TEST_FILE.test(f.path) && !EXAMPLE_FILE.test(f.path)) {
+  if (['typescript', 'javascript', 'python', 'go'].includes(f.lang) && !TEST_FILE.test(pathInRepo(f)) && !EXAMPLE_FILE.test(pathInRepo(f))) {
     const sv = SERVER_CODE.exec(src);
     if (sv && !(/^createServer/.test(sv[0]) && /from\s+['"]vite['"]|require\(\s*['"]vite['"]/.test(src))) out.push({ k: 'server-code', line: lineIndex(src)(sv.index), what: sv[0].replace(/\s*\($/, '') });
   }
   if (f.lang === 'python') pyRoutes(src, f, out);
   else if (['typescript', 'javascript'].includes(f.lang)) jsRoutes(src, f, out);
-  else if (f.lang === 'csharp' && !TEST_FILE.test(f.path)) csRoutes(src, f, out, SIGNATURE_CHECK);
+  else if (f.lang === 'csharp' && !TEST_FILE.test(pathInRepo(f))) csRoutes(src, f, out, SIGNATURE_CHECK);
   else if (f.lang === 'php') phpChecks(src, f, out);
   // run directly or registered by name (so "nothing imports it" doesn't mean unused)
   if (/^#!|if\s+__name__\s*==\s*['"]__main__['"]|@(?:\w+\.)*(?:task|shared_task|command|group|receiver|scheduled_job|on_event|listener|hookimpl|periodic_task|cli\.command)\b|require\.main\s*===\s*module|import\.meta\.main/m.test(src)) out.push({ k: 'runnable' });
   // a frontend calling a fixed localhost address (breaks once deployed)
   // (only in files with no environment / hostname switching, where it can't be a dev-only fallback)
-  if (['typescript', 'javascript', 'vue', 'svelte'].includes(f.lang) && !TEST_FILE.test(f.path) && !/process\.env|import\.meta\.env|NODE_ENV|location\.(hostname|host|origin)|isDev|__DEV__/.test(src)) {
+  if (['typescript', 'javascript', 'vue', 'svelte'].includes(f.lang) && !TEST_FILE.test(pathInRepo(f)) && !/process\.env|import\.meta\.env|NODE_ENV|location\.(hostname|host|origin)|isDev|__DEV__/.test(src)) {
     src.split('\n').forEach((t, i) => {
       if (/["'`]https?:\/\/(localhost|127\.0\.0\.1):\d+/.test(t) && !/\?\?|\|\||local|dev|fallback|default|^\s*(\/\/|\*)/i.test(t.replace(/https?:\/\/(localhost|127\.0\.0\.1)/g, ''))) out.push({ k: 'localhost', line: i + 1 });
     });
@@ -1372,6 +1380,8 @@ function guardLabel(name, defs, lang) {
 
 export function buildHealth({ graph, scan, arch, root }) {
   const issues = [];
+  // a path inside its own repository: whether a file is a test or an example never turns on a repository's name
+  const inRepo = (p) => inRepoPath(scan.repos, p);
   const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
   const fileByPath = new Map(graph.files.map((f) => [f.p, f]));
   const scanByPath = new Map(scan.files.map((f) => [f.path, f]));
@@ -1409,7 +1419,7 @@ export function buildHealth({ graph, scan, arch, root }) {
   // credential files (service-account JSON, .pem keys) that the scanner doesn't read as config
   for (const f of scan.files) {
     const base = f.path.split('/').pop();
-    if (TEST_FILE.test(f.path) || EXAMPLE_FILE.test(f.path) || /\.pub$/.test(base)) continue;
+    if (TEST_FILE.test(pathInRepo(f)) || EXAMPLE_FILE.test(pathInRepo(f)) || /\.pub$/.test(base)) continue;
     if (!/\.(pem|key|p12|pfx|jks|keystore)$|^id_(rsa|dsa|ecdsa|ed25519)$|service[-_]?account.*\.json$|^credentials?\.json$|firebase-adminsdk.*\.json$|^client_secret.*\.json$|-key\.json$/i.test(base)) continue;
     let head = '';
     try { head = readHead(path.join(root, f.path), 65536); } catch { continue; }
@@ -1501,7 +1511,7 @@ export function buildHealth({ graph, scan, arch, root }) {
   }
 
   // ---------- secret keys in variables the browser gets (NEXT_PUBLIC_, VITE_ …) ----------
-  const live = (p) => !TEST_FILE.test(p) && !EXAMPLE_FILE.test(p);
+  const live = (p) => !TEST_FILE.test(inRepo(p)) && !EXAMPLE_FILE.test(inRepo(p));
   const publicVars = new Map(); // name -> { svc, refs: [{file, line}], defs: [{file, line}] }
   const publicVar = (name) => { if (!publicVars.has(name)) publicVars.set(name, { name, svc: leakyPublicVar(name), refs: [], defs: [] }); return publicVars.get(name); };
   for (const f of scan.files) if (live(f.path)) for (const x of findings(f.path)) if (x.k === 'public-env') publicVar(x.name).refs.push({ file: f.path, line: x.line });
@@ -1797,12 +1807,12 @@ export function buildHealth({ graph, scan, arch, root }) {
   for (const f of scan.files) for (const x of findings(f.path)) {
     if (x.k === 'route') routeFinding.set(`${f.path}|${x.line}|${x.method}`, x);
     // app-wide checks count only from the app itself, not from scripts or tests that spin up their own
-    if (x.k === 'global-guard' && !TEST_FILE.test(f.path) && !/(^|\/)(scripts?|tools|bin|examples?)\//.test(f.path) && !(fileByPath.has(f.path) && kinds(fileByPath.get(f.path).n).some((k) => NOT_USED_KINDS.has(k)))) { const k = f.repo ?? ''; if (!globalGuards.has(k)) globalGuards.set(k, []); globalGuards.get(k).push({ ...x, file: f.path }); }
-    if (x.k === 'guard-def' && !TEST_FILE.test(f.path)) { if (!guardDefs.has(x.name)) guardDefs.set(x.name, []); guardDefs.get(x.name).push({ file: f.path, wrapper: !!x.wrapper, ...(x.base ? { base: true } : {}) }); }
+    if (x.k === 'global-guard' && !TEST_FILE.test(pathInRepo(f)) && !/(^|\/)(scripts?|tools|bin|examples?)\//.test(pathInRepo(f)) && !(fileByPath.has(f.path) && kinds(fileByPath.get(f.path).n).some((k) => NOT_USED_KINDS.has(k)))) { const k = f.repo ?? ''; if (!globalGuards.has(k)) globalGuards.set(k, []); globalGuards.get(k).push({ ...x, file: f.path }); }
+    if (x.k === 'guard-def' && !TEST_FILE.test(pathInRepo(f))) { if (!guardDefs.has(x.name)) guardDefs.set(x.name, []); guardDefs.get(x.name).push({ file: f.path, wrapper: !!x.wrapper, ...(x.base ? { base: true } : {}) }); }
   }
   const verifiedHelpers = new Map();
   for (const f of scan.files) {
-    if (TEST_FILE.test(f.path)) continue;
+    if (TEST_FILE.test(pathInRepo(f))) continue;
     for (const x of findings(f.path)) {
       if (x.k !== 'py-verified-helper') continue;
       const repo = f.repo ?? '';
@@ -1825,7 +1835,7 @@ export function buildHealth({ graph, scan, arch, root }) {
     const mod = moduleName.replaceAll('.', '\\.');
     return new RegExp('^\\s*from\\s+' + mod + '\\s+import\\s+[^\\n]*\\b' + name + '\\b', 'm').test(src);
   };
-  const depGuards = pyDependencyGuards(scan.files.filter((f) => !TEST_FILE.test(f.path)), findings);
+  const depGuards = pyDependencyGuards(scan.files.filter((f) => !TEST_FILE.test(pathInRepo(f))), findings);
   for (const [repo, { aliases }] of depGuards) for (const [name, file] of aliases) {
     if (!guardDefs.has(name)) guardDefs.set(name, []);
     guardDefs.get(name).push({ file, alias: true, repo });
@@ -1924,7 +1934,7 @@ export function buildHealth({ graph, scan, arch, root }) {
   }
   const published = new Map(); // repo -> addresses it lists for crawlers and AI tools
   for (const f of scan.files) {
-    if (!LISTING_FILE.test(f.path) || TEST_FILE.test(f.path) || EXAMPLE_FILE.test(f.path)) continue;
+    if (!LISTING_FILE.test(f.path) || TEST_FILE.test(pathInRepo(f)) || EXAMPLE_FILE.test(pathInRepo(f))) continue;
     const k = f.repo ?? '';
     if (!published.has(k)) published.set(k, new Set());
     for (const p of listedPaths(f.path, readSource(f.path))) published.get(k).add(p);
@@ -1973,7 +1983,7 @@ export function buildHealth({ graph, scan, arch, root }) {
     const fnd = /\.cs$/.test(r.f) ? csFinding(own, r, cs) : own;
     if (!fnd) return; // framework we don't analyse: say nothing
     const gf = fileByPath.get(r.f);
-    if (!gf || kinds(gf.n).some((k) => NOT_USED_KINDS.has(k)) || TEST_FILE.test(r.f)) return;
+    if (!gf || kinds(gf.n).some((k) => NOT_USED_KINDS.has(k)) || TEST_FILE.test(inRepo(r.f))) return;
     const repo = gf.r ?? '';
     if (!perRepo.has(repo)) perRepo.set(repo, { guarded: 0, total: 0, open: [], misplaced: [], guardCounts: new Map(), fileGuards: new Map(), guardedIn: new Map() });
     const pr = perRepo.get(repo);
@@ -2129,7 +2139,7 @@ export function buildHealth({ graph, scan, arch, root }) {
     if (expoScreen(f.p)) return false;
     // Shopify loads a theme's layouts, templates, sections and blocks by name
     if (f.l === 'liquid' && !/(^|\/)snippets\//.test(f.p)) return false;
-    if (TEST_FILE.test(f.p) || SPECIAL_FILE.test(f.p) || /(^|\/)app\/.*\/(page|layout|route|loading|error|template|default)\.[jt]sx?$/.test(f.p)) return false;
+    if (TEST_FILE.test(inRepo(f.p)) || SPECIAL_FILE.test(f.p) || /(^|\/)app\/.*\/(page|layout|route|loading|error|template|default)\.[jt]sx?$/.test(f.p)) return false;
     if (/(^|\/)src\/routes\//.test(f.p) && /\+|\$|\[/.test(f.p.split('/').pop())) return false;
     if (kinds(f.n).some((k) => NOT_USED_KINDS.has(k))) return false;
     if (findings(f.p).some((x) => x.k === 'runnable' || x.k === 'route')) return false;
@@ -2175,7 +2185,7 @@ export function buildHealth({ graph, scan, arch, root }) {
   }
 
   // ---------- very large files ----------
-  const big = graph.files.filter((f) => f.loc > 1000 && USED_LANGS.has(f.l) && !TEST_FILE.test(f.p) && !/(^|\/)(migrations|alembic|versions|fixtures?|seeds?|generated|__generated__)\//i.test(f.p) && !/\.d\.ts$/.test(f.p)).sort((a, b) => b.loc - a.loc);
+  const big = graph.files.filter((f) => f.loc > 1000 && USED_LANGS.has(f.l) && !TEST_FILE.test(inRepo(f.p)) && !/(^|\/)(migrations|alembic|versions|fixtures?|seeds?|generated|__generated__)\//i.test(inRepo(f.p)) && !/\.d\.ts$/.test(f.p)).sort((a, b) => b.loc - a.loc);
   if (big.length) {
     const huge = big.filter((f) => f.loc >= 2000);
     issues.push({
@@ -2222,7 +2232,7 @@ function whatWasChecked({ graph, scan, perRepo, live, usesSupabase, supabaseTabl
   const out = [];
   const add = (check, label, checked, text, loud) => out.push({ check, label, checked, text, ...(loud ? { loud: true } : {}) });
 
-  const found = graph.routes.filter((r) => !TEST_FILE.test(r.f)).length;
+  const found = graph.routes.filter((r) => !TEST_FILE.test(inRepoPath(scan.repos, r.f))).length;
   const checkedRoutes = [...perRepo.values()].reduce((s, pr) => s + pr.total, 0);
   const servers = [];
   for (const f of scan.files) {
