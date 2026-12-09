@@ -1,7 +1,7 @@
 // PHP and Laravel: imports, symbols, routes, calls and pages.
 // Part of extract.mjs, split by language: the entry point re-exports what the rest of the plugin uses.
 import { forwardIndexOf } from '../common.mjs';
-import { all, blank, lineIndex } from './text.mjs';
+import { blank, lineIndex } from './text.mjs';
 import { extractCalls } from './calls.mjs';
 import { commentBefore } from './docs.mjs';
 

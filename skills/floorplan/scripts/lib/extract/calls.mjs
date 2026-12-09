@@ -1,7 +1,6 @@
-// HTTP call literals, and URL-building methods (Angular services and the like): the two use each other.
+// HTTP call literals, and URL-building methods (Angular services and the like), which use the call-literal helpers.
 // Part of extract.mjs, split by language: the entry point re-exports what the rest of the plugin uses.
 import { callArgs } from '../common.mjs';
-import { all } from './text.mjs';
 
 // ---------- HTTP call literals ----------
 

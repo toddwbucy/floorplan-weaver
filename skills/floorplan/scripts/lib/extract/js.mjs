@@ -2,7 +2,7 @@
 // Part of extract.mjs, split by language: the entry point re-exports what the rest of the plugin uses.
 import { forwardIndexOf, importStatements, callArgs } from '../common.mjs';
 import { dataRoutes } from '../route-tables.mjs';
-import { all, blank, lineIndex, stripCStyle } from './text.mjs';
+import { all, lineIndex, stripCStyle } from './text.mjs';
 import { HTTP_CONTEXT, METHOD_CALL, extractCalls, flattenTemplates, normalizeCallLiteral, urlBuilderCalls } from './calls.mjs';
 
 // ---------- route tables keyed by "METHOD /path" ----------

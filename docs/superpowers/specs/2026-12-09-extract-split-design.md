@@ -14,7 +14,7 @@ Written 2026-12-09. This is split A of the code upkeep audit (`2026-12-09-code-u
   | File | What it reads |
   |---|---|
   | `text.mjs` | shared text helpers: comment stripping that keeps offsets, line numbers |
-  | `calls.mjs` | HTTP call literals, and URL-building methods (the two use each other) |
+  | `calls.mjs` | HTTP call literals, and URL-building methods (which use the call-literal helpers) |
   | `js.mjs` | JavaScript and TypeScript, route tables, Supabase Edge Functions, Firebase Cloud Functions, NestJS |
   | `python.mjs`, `go.mjs`, `swift.mjs`, `rust.mjs`, `jvm.mjs`, `csharp.mjs` | each language |
   | `php.mjs` | PHP and Laravel |
