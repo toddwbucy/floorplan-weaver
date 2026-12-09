@@ -87,11 +87,13 @@ export async function callHub(s, method, apiPath, body, { timeout } = {}) {
 }
 
 /**
- * The plan in lines: goals with their steps and statuses, what waits for approval, what is blocked.
+ * The plan in lines: goals with their steps and statuses, what waits for approval, what is blocked. With links,
+ * each step's links under it (show prints them; the briefing leaves them out, for room).
  * @param {Payload} p
+ * @param {{ links?: boolean }} [opts]
  * @returns {string[]}
  */
-export function planSummary(p) {
+export function planSummary(p, opts = {}) {
   /** @type {string[]} */
   const out = [];
   out.push(`Project: ${p.project.name} (${p.project.root})`);
@@ -107,6 +109,7 @@ export function planSummary(p) {
       const known = /** @type {Status} */ (st.status);
       const word = STATUSES.includes(known) ? STATUS_WORDS[known] : STATUS_WORDS['not started'];
       out.push(`    ${s.id}: ${s.title || s.id}: ${word}${st.note ? ` (${st.note})` : ''}`);
+      if (opts.links && Array.isArray(s.links)) for (const l of s.links) out.push(`      ${l.label}: ${l.url}`);
     }
   }
   out.push('');

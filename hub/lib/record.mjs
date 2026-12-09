@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { projectDir, readJson, readSettings, settingsProblem, writeJsonAtomic, snapshot, messageOf } from './state.mjs';
-import { emptyPlan, validatePlan, applyChanges, diffPlans, today, stampBlock, STATUSES, SCHEMA_VERSION } from './plan.mjs';
+import { emptyPlan, validatePlan, applyChanges, diffPlans, today, stampBlock, STATUSES, SCHEMA_VERSION, webAddress, linkLabel, MAX_LINKS } from './plan.mjs';
 import { findConflicts } from './conflicts.mjs';
 import { parseDecisions, MAX_NOTE } from './decisions.mjs';
 
@@ -17,6 +17,9 @@ import { parseDecisions, MAX_NOTE } from './decisions.mjs';
 /** @typedef {import('../types.js').QuestionBody} QuestionBody */
 /** @typedef {import('../types.js').ApproveBody} ApproveBody */
 /** @typedef {import('../types.js').StatusBody} StatusBody */
+/** @typedef {import('../types.js').LinkBody} LinkBody */
+/** @typedef {import('../types.js').LinkResult} LinkResult */
+/** @typedef {import('../types.js').Step} StepItem */
 /** @typedef {import('../types.js').UndoBody} UndoBody */
 /** @typedef {import('../types.js').Change} Change */
 /** @typedef {import('../types.js').Diff} Diff */
@@ -994,6 +997,58 @@ export function setStatus(name, { step, status, note, now = new Date() } = {}, e
       if (bs) { bs.history = { ...(bs.history || {}), [date]: text }; writeJsonAtomic(f.baseline, versioned(base)); }
     }
     return { ok: true };
+  });
+}
+
+/**
+ * setLink(name, { step, url, label, remove }, env) -> { ok, label } or the problems: a link on a step, added (or
+ * relabelled, for an address the step has) or taken off. No ruling, like a status: links are the log of where the
+ * work is, not a decision.
+ * @param {string} name
+ * @param {Partial<LinkBody>} [body]
+ * @param {Env} [env]
+ * @returns {Promise<LinkResult>}
+ */
+export function setLink(name, { step, url, label, remove } = {}, env = process.env) {
+  return queued(name, () => {
+    const f = files(name, env);
+    const { problem } = settingsFor(f);
+    if (problem) return { ok: false, problems: [problem] };
+    if (!webAddress(url)) return { ok: false, problems: [`"${String(url)}": a link is an http or https address, such as https://github.com/owner/repo/pull/12`] };
+    const address = /** @type {string} */ (url);
+    if (label !== undefined && (typeof label !== 'string' || label.length > 120)) return { ok: false, problems: ['A link\'s label is words, at most 120 characters'] };
+    const { plan, problems } = loadPlan(f);
+    if (problems.length) return { ok: false, problems };
+    const s = plan.steps.find((x) => x.id === step);
+    if (!s) return { ok: false, problems: [`Step ${step} does not exist`] };
+    const links = Array.isArray(s.links) ? [...s.links] : [];
+    const at = links.findIndex((l) => l && l.url === address);
+    /** @type {string} */
+    let said;
+    if (remove) {
+      if (at < 0) return { ok: false, problems: [`Step ${step} has no link to ${address}`] };
+      said = links[at].label;
+      links.splice(at, 1);
+    } else {
+      said = label && label.trim() ? label.trim() : at >= 0 ? links[at].label : linkLabel(address);
+      if (at >= 0) links[at] = { label: said, url: address };
+      else if (links.length >= MAX_LINKS) return { ok: false, problems: [`Step ${step} has ${MAX_LINKS} links already: unlink one first`] };
+      else links.push({ label: said, url: address });
+    }
+    const write = (/** @type {StepItem} */ x) => { if (links.length) x.links = links; else delete x.links; };
+    const pending = pendingOutside(f, plan);
+    write(s);
+    const bad = validatePlan(plan);
+    if (bad.length) return { ok: false, problems: bad };
+    if (!pending) { writePlan(f, plan); return { ok: true, label: said }; }
+    // a hand edit is still waiting for a ruling: the baseline takes the link too, as it takes a status
+    const base = readBaseline(f);
+    writeJsonAtomic(f.plan, versioned(plan));
+    if (base) {
+      const bs = base.steps.find((x) => x.id === step);
+      if (bs) { write(bs); writeJsonAtomic(f.baseline, versioned(base)); }
+    }
+    return { ok: true, label: said };
   });
 }
 
