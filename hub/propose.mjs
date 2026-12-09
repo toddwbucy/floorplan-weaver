@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findProject, readHubFile, callHub, planSummary, rulingLines, declinedLine, momentWords } from './lib/client.mjs';
+import { CHANGE_FORMAT } from './lib/plan.mjs';
 /** @typedef {import('./types.js').Payload} Payload */
 /** @typedef {import('./types.js').ServerFile} ServerFile */
 /** @typedef {import('./types.js').WriteRefusal} WriteRefusal */
@@ -45,6 +46,14 @@ function fail(words) { console.error(words); process.exit(1); }
 // ---------- the words typed ----------
 const args = process.argv.slice(2);
 const command = args.shift();
+// --help needs no project and no hub: ask and choose print the change format, the rest the usage
+if (args.includes('--help') || args.includes('-h') || command === '--help' || command === '-h') {
+  console.log(command === 'ask' || command === 'choose' ? `${USAGE}\n\n${CHANGE_FORMAT}` : USAGE);
+  process.exit(0);
+}
+// each path in single quotes, as a shell reads it, like the briefing's
+const selfQuoted = `'${path.join(clone, 'hub', 'propose.mjs').replace(/'/g, `'\\''`)}'`;
+const FORMAT_HINT = `node ${selfQuoted} ask --help shows the change format, with an example of each kind.`;
 /** @type {Record<string, string>} */
 const flags = {};
 /** @type {string[]} */
@@ -169,7 +178,7 @@ if (command === 'ask') {
   const body = { question: flags.question, recommendation: flags.recommendation, changes: /** @type {Change[]} */ (changes) };
   if (flags.by) body.by = flags.by;
   const r = await call(hub, 'POST', `${base}/questions`, body);
-  if (!r.ok) fail(words(r.data, r.status));
+  if (!r.ok) fail(`${words(r.data, r.status)}${r.status === 400 || r.status === 409 ? `\n${FORMAT_HINT}` : ''}`);
   const id = /** @type {{ id: string }} */ (r.data).id;
   // each path in single quotes, as a shell reads it, like the briefing's
   const self = `'${path.join(clone, 'hub', 'propose.mjs').replace(/'/g, `'\\''`)}'`;
@@ -211,7 +220,7 @@ if (command === 'ask') {
   const body = { question: flags.question, options: /** @type {ChoiceOption[]} */ (options) };
   if (flags.by) body.by = flags.by;
   const r = await call(hub, 'POST', `${base}/choices`, body);
-  if (!r.ok) fail(words(r.data, r.status));
+  if (!r.ok) fail(`${words(r.data, r.status)}${r.status === 400 || r.status === 409 ? `\n${FORMAT_HINT}` : ''}`);
   const id = /** @type {{ id: string }} */ (r.data).id;
   const self = `'${path.join(clone, 'hub', 'propose.mjs').replace(/'/g, `'\\''`)}'`;
   console.log(`Proposed as ${id}. It now waits for the owner's pick on the hub page. To hear the pick as soon as the owner makes it, run this in the background: node ${self} wait ${id}`);

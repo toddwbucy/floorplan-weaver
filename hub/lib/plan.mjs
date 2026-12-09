@@ -223,6 +223,34 @@ export const stampBlock = (value, { by, at } = {}) => {
 };
 
 /**
+ * The change format, with an example of each kind: printed by propose.mjs ask --help (and choose --help, whose
+ * options carry the same changes). Each example is one line, and they apply in order to a plan with goal g1 and step s1.
+ */
+export const CHANGE_FORMAT = `The changes are a JSON list. Each change is
+  {"op": "add" | "update" | "remove", "kind": "goal" | "step", "id": "<its id>", "value": { <its fields> }}
+The id is the goal's or step's own id: letters, digits, dots, dashes and underscores, starting with a letter or digit.
+Everything about the goal or step goes inside "value", a step's goal too:
+  a goal: "title", "summary", "touches" (map references), "block"
+  a step: "goal" (needed when it is added), "title", "waitsOn" (step ids), "touches", "repos", "prs" ([{"repo": "owner/name", "number": 12}]), "block"
+A status is never changed here: log it with propose.mjs status.
+
+Add a goal:
+  [{"op":"add","kind":"goal","id":"g2","value":{"title":"Reports for the team"}}]
+Add a step to it:
+  [{"op":"add","kind":"step","id":"s4","value":{"goal":"g2","title":"Send the weekly report","waitsOn":["s1"]}}]
+Update a step (rename it, move it, change what it waits on):
+  [{"op":"update","kind":"step","id":"s4","value":{"title":"Send the weekly report by email"}}]
+Block a step (the hub records who decided and when):
+  [{"op":"update","kind":"step","id":"s4","value":{"block":{"reason":"Waits on the mail server"}}}]
+Clear a block:
+  [{"op":"update","kind":"step","id":"s4","value":{"block":null}}]
+Remove a step:
+  [{"op":"remove","kind":"step","id":"s4"}]
+Several changes go in one list, applied in order: a goal added first can take steps after it.`;
+
+const CHANGE_KEYS = ['op', 'kind', 'id', 'value', 'fields'];
+
+/**
  * Pure: returns a new plan and the problems found. A change that has a problem is skipped. The changes come from
  * a proposal, so each is checked before it is used.
  * @param {Plan} plan
@@ -234,17 +262,39 @@ export function applyChanges(plan, changes, { by, at } = {}) {
   const next = structuredClone(plan);
   /** @type {string[]} */
   const problems = [];
-  for (const c of changes || []) {
-    const key = c && Object.hasOwn(KINDS, c.kind) ? KINDS[c.kind] : null;
-    // goals and steps alike: an item of either kind goes into the list of its kind
-    const list = key ? /** @type {Array<Goal | Step>} */ (next[key]) : null;
-    if (!list || !['add', 'update', 'remove'].includes(c.op) || typeof c.id !== 'string') {
-      problems.push(`The change "${c && c.op} ${c && c.kind} ${c && c.id}" is not one the plan understands`);
+  // a goal for the examples in the words below: the one the change names, or the plan's first
+  /** @param {unknown} given */
+  const goalFor = (given) => (typeof given === 'string' && given ? given : (next.goals[0] && next.goals[0].id) || 'g1');
+  for (const c0 of changes || []) {
+    // each wrong shape is named with the shape expected (CHANGE_FORMAT has an example of each kind)
+    if (!isObj(c0)) { problems.push('A change is an object, such as {"op":"update","kind":"step","id":"s1","value":{"title":"…"}}'); continue; }
+    const c = /** @type {Change & Record<string, unknown>} */ (c0);
+    if (!Object.hasOwn(KINDS, c.kind)) { problems.push(`A change's "kind" is "goal" or "step"; this one has ${JSON.stringify(c.kind)}`); continue; }
+    if (!['add', 'update', 'remove'].includes(c.op)) { problems.push(`A change's "op" is "add", "update" or "remove"; this one has ${JSON.stringify(c.op)}`); continue; }
+    const asked = isObj(c.value) ? /** @type {Record<string, unknown>} */ (c.value) : {};
+    if (typeof c.id !== 'string' || !c.id) {
+      const like = c.kind === 'step' ? `{"op":"${c.op}","kind":"step","id":"s4"${c.op === 'remove' ? '' : `,"value":{"goal":"${goalFor(c.goal ?? asked.goal)}","title":"…"}`}}` : `{"op":"${c.op}","kind":"goal","id":"g2"${c.op === 'remove' ? '' : ',"value":{"title":"…"}'}}`;
+      problems.push(`A change needs the "id" of the goal or step it adds, changes or removes, such as ${like}`);
       continue;
     }
+    // goals and steps alike: an item of either kind goes into the list of its kind
+    const list = /** @type {Array<Goal | Step>} */ (next[KINDS[c.kind]]);
     const label = `${noun(c.kind)} ${c.id}`;
+    const stray = Object.keys(c).find((k) => !CHANGE_KEYS.includes(k));
+    if (stray !== undefined) { problems.push(`${label}: "${stray}" is not a field of a change: a goal's or step's own fields, such as "goal" and "title", go inside "value"`); continue; }
     const at0 = list.findIndex((x) => x.id === c.id);
-    if (c.op !== 'remove' && c.value !== undefined && c.value !== null && !isObj(c.value)) { problems.push(`${label}: the value must be a set of fields`); continue; }
+    if (c.op !== 'remove' && c.value !== undefined && c.value !== null && !isObj(c.value)) { problems.push(`${label}: "value" is a set of fields, such as {"title":"…"}`); continue; }
+    if (c.kind === 'step' && c.op !== 'remove') {
+      if (c.op === 'add' && (typeof asked.goal !== 'string' || !asked.goal)) {
+        problems.push(`${label} needs its goal inside "value", such as {"op":"add","kind":"step","id":"${c.id}","value":{"goal":"${goalFor(null)}","title":"…"}}`);
+        continue;
+      }
+      if (asked.goal !== undefined && !next.goals.some((g) => g.id === asked.goal)) {
+        const known = next.goals.map((g) => g.id);
+        problems.push(`${label}: there is no goal ${String(asked.goal)} (${known.length ? `the goals are ${known.join(', ')}` : 'the plan has no goals yet: add one first, in the same list'})`);
+        continue;
+      }
+    }
     // block: null clears a block: the key goes, and nothing is stamped
     const clear = isObj(c.value) && c.value.block === null;
     const stamped = stampBlock(c.value, { by, at });
