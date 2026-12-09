@@ -118,8 +118,9 @@ export function freshenPage(root, say = (line) => console.error(line)) {
     if (problem) throw new Error(problem);
     const graphPath = path.join(dir, 'graph.json');
     const head = fs.readFileSync(file, 'utf8').slice(0, 200000);
-    const code = /<meta name="floorplan-page" content="([0-9a-f]{64})">/.exec(head);
-    const made = /<meta name="floorplan-graph" content="([0-9a-f]{64})">/.exec(head);
+    // the stamps of the page on disk: as first read, then as the hub itself last wrote it
+    let code = (/<meta name="floorplan-page" content="([0-9a-f]{64})">/.exec(head) || [])[1];
+    let made = (/<meta name="floorplan-graph" content="([0-9a-f]{64})">/.exec(head) || [])[1];
     // a build may write graph.json while the page is being made: made again from what it wrote, at most twice more
     for (let tries = 0; tries < 3; tries++) {
       const text = fs.readFileSync(graphPath, 'utf8');
@@ -128,10 +129,12 @@ export function freshenPage(root, say = (line) => console.error(line)) {
       // the parts the viewer reads as it starts: without them the new page would not show, and the old one may
       if (!graph || typeof graph !== 'object' || Array.isArray(graph) || !graph.meta || typeof graph.meta !== 'object' || !Array.isArray(graph.nodes) || !Array.isArray(graph.files)) throw new Error('graph.json is not a map');
       // current: this hub's page code, over the map in graph.json (a page a newer build's graph moved past is not)
-      if (code && code[1] === pageStamp() && made && made[1] === graphStamp(graph)) return 'current';
+      if (code === pageStamp() && made === graphStamp(graph)) return wrote ? 'rebuilt' : 'current';
       const name = graph.project && typeof graph.project.name === 'string' && graph.project.name ? graph.project.name : path.basename(root);
       writeMapFile(dir, file, withPolicy(renderPage(graph, { title: `${name} map` }), 'local'));
       wrote = true;
+      code = pageStamp();
+      made = graphStamp(graph);
       if (fs.readFileSync(graphPath, 'utf8') === text) {
         say(`The page of ${root} was made again with this hub's page code.`);
         return 'rebuilt';

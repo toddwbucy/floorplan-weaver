@@ -142,3 +142,22 @@ test('a page written before a retry fails is reported as made again, not as the 
     assert.ok(!/old one/.test(notes.join('\n')));
   } finally { fs.renameSync = rename; cleanup(root); }
 });
+
+test('a retry compares against the page the hub just wrote, not the one it first read', () => {
+  const root = shopApp();
+  const rename = fs.renameSync;
+  try {
+    scanAndBuild(root);
+    // the page shows G0; graph.json moves to G1, and goes back to G0 right after the hub writes a page from G1
+    const g0 = fs.readFileSync(mapPath(root, 'graph.json'), 'utf8');
+    const g1 = readGraph(root); g1.project.summary = 'Only G1 says this.';
+    fs.writeFileSync(mapPath(root, 'graph.json'), JSON.stringify(g1));
+    let once = true;
+    fs.renameSync = (from, to) => { rename(from, to); if (once && String(to).endsWith('index.html')) { once = false; fs.writeFileSync(mapPath(root, 'graph.json'), g0); } };
+    const r = maps.freshenPage(root, () => {});
+    fs.renameSync = rename;
+    assert.equal(r, 'rebuilt');
+    assert.ok(!fs.readFileSync(mapPath(root, 'index.html'), 'utf8').includes('Only G1 says this.'), 'the page shows G0 again, as graph.json does');
+    assert.equal(maps.freshenPage(root, () => {}), 'current');
+  } finally { fs.renameSync = rename; cleanup(root); }
+});
