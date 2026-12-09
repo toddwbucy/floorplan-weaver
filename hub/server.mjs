@@ -80,7 +80,9 @@ const opt = (name, dflt) => { const i = argv.indexOf('--' + name); return i < 0 
 /** @param {string} name */
 const has = (name) => argv.includes('--' + name);
 
-const env = process.env;
+// a state folder given by a relative name is made absolute once, here: every path the hub hands a session or a
+// browser (the briefing's reports folder, a report's path) then names the folder the hub reads, from anywhere
+const env = process.env.FLOORPLAN_HUB_STATE ? { ...process.env, FLOORPLAN_HUB_STATE: path.resolve(process.env.FLOORPLAN_HUB_STATE) } : process.env;
 const STATE = stateDir(env);
 const SERVER_FILE = path.join(STATE, 'server.json');
 const wantPort = Number(opt('port', 4370));
