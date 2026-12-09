@@ -333,6 +333,10 @@
     return make('span', 'hub-why', `${ref}: nothing in the plan or on the map has this name`);
   }
 
+  /** The open report's Open over the map button, drawn again with the header. @type {HTMLButtonElement | null} */
+  let overBtn = null;
+  /** Focus back to that button as it is now, when the sheet closes (ui/79). */
+  const focusOver = () => { if (overBtn) overBtn.focus(); else input.focus(); };
   /** @param {DocMeta} doc */
   function drawHead(doc) {
     const rows = [make('h3', 'hub-vt', doc.title), make('p', 'hub-dnote', `${sourceWord(doc)}, ${dateOf(doc)}, ${doc.file}`)];
@@ -344,8 +348,8 @@
     }
     const acts = make('div', 'hub-row');
     // an HTML report reads best wide: the sheet over the map (ui/79) shows it there
-    const over = doc.kind === 'html' && L.openReportSheet ? [button('Open over the map', 'btn', () => { if (L.openReportSheet) L.openReportSheet(doc.id); })] : [];
-    acts.append(...over, addBtn, button('Close', 'btn', closeDoc), why);
+    overBtn = doc.kind === 'html' && L.openReportSheet ? button('Open over the map', 'btn', () => { if (L.openReportSheet) L.openReportSheet(doc.id, focusOver); }) : null;
+    acts.append(...(overBtn ? [overBtn] : []), addBtn, button('Close', 'btn', closeDoc), why);
     rows.push(acts);
     head.replaceChildren(...rows);
     updateAdd();
@@ -560,6 +564,7 @@
   }
 
   function closeDoc() {
+    overBtn = null; // the sheet's Close then gives focus to the search, not a button in the hidden view
     openId = null;
     openSeq++;
     prose = null;

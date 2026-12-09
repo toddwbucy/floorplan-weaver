@@ -63,7 +63,7 @@
     return b;
   };
   const minBtn = button('Minimise', () => minimise());
-  const closeBtn = button('Close', () => close());
+  const closeBtn = button('Close', () => close(true));
   const head = make('div', 'hub-sh');
   head.append(title, meta, minBtn, closeBtn);
   const body = make('div', 'hub-sb');
@@ -73,7 +73,7 @@
     if (ev.key !== 'Escape' || sheet.hidden) return;
     ev.preventDefault();
     ev.stopPropagation(); // the map's own Esc (clearing a selection) stays out of it
-    close();
+    close(true);
   });
 
   const bar = make('button', 'hub-sheetbar');
@@ -89,8 +89,8 @@
   /** @type {string | null} */
   let openId = null;
   let openedAt = '';
-  /** Where focus was when the sheet opened, to go back to when it closes. @type {HTMLElement | null} */
-  let opener = null;
+  /** Gives focus back to what opened the sheet, when it closes. @type {(() => void) | null} */
+  let focusBack = null;
 
   /** @returns {DocListed[]} */
   const docs = () => (H.payload && Array.isArray(H.payload.documents) ? H.payload.documents : []);
@@ -135,13 +135,19 @@
 
   /**
    * Opens an HTML report in the sheet; another kind of document is left to the column.
+   * back, when given, gives focus to the button that opened it as it is when the sheet closes (the column draws
+   * its header again on updates, so the button there then is a new one); without it, the element focused now.
    * @param {string} id
+   * @param {() => void} [back]
    */
-  function open(id) {
+  function open(id, back) {
     const d = docs().find((x) => x.id === id);
     if (!d || d.kind !== 'html') return;
     const active = /** @type {HTMLElement | null} */ (document.activeElement);
-    if (active && typeof active.focus === 'function' && !sheet.contains(active) && active !== bar) opener = active;
+    if (back) focusBack = back;
+    else if (active && typeof active.focus === 'function' && !sheet.contains(active) && active !== bar) {
+      focusBack = () => { if (active.isConnected !== false) active.focus(); };
+    }
     // the report already in the sheet, unchanged: brought back as it was, not read again
     if (id === openId && stamp(d) === openedAt) { restore(); return; }
     openId = id;
@@ -169,17 +175,23 @@
     closeBtn.focus();
   }
 
-  function close() {
+  /** @returns {boolean} the sheet or its bar has the keyboard focus */
+  const ownsFocus = () => { const a = document.activeElement; return !!a && (a === bar || sheet.contains(a)); };
+
+  /**
+   * @param {boolean} [giveBack] focus goes back to what opened it: on Close and Esc, or when the sheet held the
+   * focus; never when it closes by itself while the owner works elsewhere
+   */
+  function close(giveBack = false) {
+    const back = giveBack || ownsFocus() ? focusBack : null;
     openId = null;
     openedAt = '';
     body.replaceChildren();
     sheet.classList.remove('hub-min');
     sheet.hidden = true;
     bar.hidden = true;
-    // focus back to the button that opened it, when it is still on the page
-    const back = opener;
-    opener = null;
-    if (back && back.isConnected !== false && typeof back.focus === 'function') back.focus();
+    focusBack = null;
+    if (back) back();
   }
 
   // the open report follows its file: changed, it is read again; gone, the sheet closes

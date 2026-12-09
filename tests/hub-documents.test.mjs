@@ -730,3 +730,47 @@ test('the sheet is named by its report, and the bar sits above the timeline', as
   const st = H.lib.lastLayout().stage;
   assert.equal(bar.style.bottom, Math.round(win.innerHeight - (st.top + st.height) + 12) + 'px', 'over the map, clear of the strip below it');
 });
+
+test('Close gives focus to the column\'s Open button even after the header was drawn again', async () => {
+  const { win, col } = await column();
+  await openIn(col, HTML_ID);
+  const first = buttons(col, 'Open over the map')[0];
+  first.focus();
+  first.dispatch('click');
+  await pause();
+  // an update draws the open report's header again: a new button takes the old one's place
+  win.__events[0].emit('plan', { ...PAYLOAD, today: '2026-12-05' });
+  await pause();
+  const now = buttons(col, 'Open over the map')[0];
+  assert.notEqual(now, first, 'the header was drawn again');
+  buttons(sheetOf(win), 'Close')[0].dispatch('click');
+  assert.ok(now.focused, 'focus goes to the button that is there now');
+});
+
+test('a report that goes away closes the sheet without moving focus from where the owner is typing', async () => {
+  const docs = DOCS.map((d) => (d.id === HTML_ID ? { ...d, about: ['g1'] } : d));
+  const { win, col, sections } = await column({ docs });
+  win.FloorplanHub.selection = { kind: 'goal', id: 'g1' };
+  const box = win.document.createElement('div');
+  sections.item[0](null).bind(box);
+  const fromDetails = buttons(box, 'Open over the map')[0];
+  fromDetails.focus();
+  fromDetails.dispatch('click');
+  await pause();
+  buttons(sheetOf(win), 'Minimise')[0].dispatch('click');
+  const search = all(col).find((x) => x.tagName === 'INPUT');
+  search.focus();
+  win.__events[0].emit('plan', { ...PAYLOAD, documents: docs.filter((d) => d.id !== HTML_ID) });
+  await pause();
+  assert.ok(sheetOf(win).hidden, 'closed');
+  assert.ok(search.focused && !fromDetails.focused, 'the search keeps the focus');
+});
+
+test('with the column\'s report closed, Close in the sheet gives focus to the search', async () => {
+  const { col, sheet } = await sheetOpen();
+  const old = buttons(col, 'Open over the map')[0];
+  buttons(col, 'Close')[0].dispatch('click'); // the column's own Close
+  buttons(sheet, 'Close')[0].dispatch('click');
+  const search = all(col).find((x) => x.tagName === 'INPUT');
+  assert.ok(search.focused && !old.focused, 'the search, not a button in a hidden view');
+});
