@@ -70,7 +70,8 @@ const LINK_SHAPE = `"links" must be a list of up to ${MAX_LINKS} links, each {"l
  * @returns {boolean}
  */
 export function webAddress(url) {
-  if (typeof url !== 'string' || url.length > 2000) return false;
+  // as the page reads it too: the address itself starts http:// or https://, with nothing before it
+  if (typeof url !== 'string' || url.length > 2000 || !/^https?:\/\/[^\s]+$/i.test(url)) return false;
   try { const u = new URL(url); return u.protocol === 'http:' || u.protocol === 'https:'; } catch { return false; }
 }
 /**
@@ -89,7 +90,10 @@ export function linkLabel(url) {
   const gh = /^\/[^/]+\/([^/]+)\/(?:pull|issues)\/(\d+)/.exec(u.pathname);
   if (u.hostname === 'github.com' && gh) return `${gh[1]} #${gh[2]}`;
   const last = u.pathname.split('/').filter(Boolean).at(-1);
-  return (last ? `${u.hostname}: ${decodeURIComponent(last)}` : u.hostname).slice(0, 120);
+  /** @type {string | undefined} */
+  let shown = last;
+  try { if (last) shown = decodeURIComponent(last); } catch { /* a stray % is shown as it is */ }
+  return (shown ? `${u.hostname}: ${shown}` : u.hostname).slice(0, 120);
 }
 
 /**

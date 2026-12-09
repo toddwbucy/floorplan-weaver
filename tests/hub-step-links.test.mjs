@@ -65,6 +65,33 @@ test('link refuses an unknown step, an address that is not http or https, and re
   assert.match((await rec.setLink('shop', { step: 's1', url: PR, remove: true }, env)).problems[0], /Step s1 has no link to https:\/\/github\.com\/acme\/shop\/pull\/384/);
 });
 
+test('an undo keeps the links logged since, unless the ruling it undoes set them', async () => {
+  const dir = fresh();
+  const rename = await rec.askQuestion('shop', { question: 'Rename?', recommendation: 'Yes', changes: [{ op: 'update', kind: 'step', id: 's1', value: { title: 'Ship it now' } }] }, env);
+  assert.equal((await rec.approve('shop', { id: rename.id }, undefined, env)).ok, true);
+  await rec.setLink('shop', { step: 's1', url: PR }, env);
+  const undone = await rec.undoLast('shop', {}, env);
+  assert.equal(undone.ok, true, JSON.stringify(undone));
+  let now = planNow(dir).steps[0];
+  assert.equal(now.title, 'Ship it');
+  assert.deepEqual(now.links, [{ label: 'shop #384', url: PR }], 'the link logged after the ruling stays');
+  assert.ok(!JSON.stringify(undone.ruling.changes).includes('links'), 'the undo does not claim to change links');
+  // a ruling that set the links is undone with them
+  const set = await rec.askQuestion('shop', { question: 'Links?', recommendation: 'Yes', changes: [{ op: 'update', kind: 'step', id: 's1', value: { links: [{ label: 'Plan', url: 'https://reports.example/plan' }] } }] }, env);
+  assert.equal((await rec.approve('shop', { id: set.id }, undefined, env)).ok, true);
+  assert.equal((await rec.undoLast('shop', {}, env)).ok, true);
+  now = planNow(dir).steps[0];
+  assert.deepEqual(now.links, [{ label: 'shop #384', url: PR }]);
+});
+
+test('an address with a stray % gets a label all the same, and the server takes only what the page shows', async () => {
+  fresh();
+  assert.deepEqual(await rec.setLink('shop', { step: 's1', url: 'https://reports.example/100%' }, env), { ok: true, label: 'reports.example: 100%' });
+  for (const odd of [' https://x.com', '\nhttps://x.com', 'https:evil.com', 'https:\\evil.com']) {
+    assert.match((await rec.setLink('shop', { step: 's1', url: odd }, env)).problems[0], /a link is an http or https address/, JSON.stringify(odd));
+  }
+});
+
 test('propose.mjs link and unlink, and show lists the links', async () => {
   await withHub(async (hub) => {
     const dir = projectDir('shop', hub.env);

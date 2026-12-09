@@ -20,6 +20,7 @@ import { parseDecisions, MAX_NOTE } from './decisions.mjs';
 /** @typedef {import('../types.js').LinkBody} LinkBody */
 /** @typedef {import('../types.js').LinkResult} LinkResult */
 /** @typedef {import('../types.js').Step} StepItem */
+/** @typedef {import('../types.js').StepLink} StepLink */
 /** @typedef {import('../types.js').UndoBody} UndoBody */
 /** @typedef {import('../types.js').Change} Change */
 /** @typedef {import('../types.js').Diff} Diff */
@@ -936,9 +937,22 @@ export function undoLast(name, opts = {}, env = process.env) {
     if (want !== null && target.id !== want) return { ok: false, error: NEWER_RULING };
     const snap = snapshotPlan(f, target.before);
     if (!snap) return { ok: false, error: `The saved copy from before that ruling (${target.before}) is gone, so it cannot be undone.` };
-    // goals and steps come back; each step still present keeps its daily log
+    // goals and steps come back; each step still present keeps its daily log, and what is logged without a ruling
+    // (its links) unless the ruling undone set that field itself
     const now = new Map(current.steps.map((s) => [s.id, s]));
-    const steps = snap.steps.map((s) => { const kept = now.get(s.id); return kept ? { ...s, history: kept.history || {} } : s; });
+    /** @param {string} id @param {string} field */
+    const setBy = (id, field) => (target.changes || []).some((c) => c && c.kind === 'step' && c.id === id && (c.op === 'add' || (c.value !== undefined && c.value !== null && Object.hasOwn(c.value, field)) || (Array.isArray(c.fields) && c.fields.includes(field))));
+    const steps = snap.steps.map((s) => {
+      const kept = now.get(s.id);
+      if (!kept) return s;
+      /** @type {StepItem} */
+      const out = { ...s, history: kept.history || {} };
+      for (const field of /** @type {const} */ (['links'])) {
+        if (setBy(s.id, field)) continue;
+        if (kept[field] !== undefined) out[field] = kept[field]; else delete out[field];
+      }
+      return out;
+    });
     const restored = { goals: snap.goals, steps };
     const d = diffPlans(current, restored);
     /** @type {Change[]} */
@@ -1035,9 +1049,9 @@ export function setLink(name, { step, url, label, remove } = {}, env = process.e
       else if (links.length >= MAX_LINKS) return { ok: false, problems: [`Step ${step} has ${MAX_LINKS} links already: unlink one first`] };
       else links.push({ label: said, url: address });
     }
-    const write = (/** @type {StepItem} */ x) => { if (links.length) x.links = links; else delete x.links; };
+    const write = (/** @type {StepItem} */ x, /** @type {StepLink[]} */ list) => { if (list.length) x.links = list; else delete x.links; };
     const pending = pendingOutside(f, plan);
-    write(s);
+    write(s, links);
     const bad = validatePlan(plan);
     if (bad.length) return { ok: false, problems: bad };
     if (!pending) { writePlan(f, plan); return { ok: true, label: said }; }
@@ -1046,7 +1060,14 @@ export function setLink(name, { step, url, label, remove } = {}, env = process.e
     writeJsonAtomic(f.plan, versioned(plan));
     if (base) {
       const bs = base.steps.find((x) => x.id === step);
-      if (bs) { write(bs); writeJsonAtomic(f.baseline, versioned(base)); }
+      if (bs) {
+        // the same change on the baseline's own list, so a hand edit to the links stays flagged
+        const own = (Array.isArray(bs.links) ? bs.links : []).filter((l) => l && l.url !== address);
+        const was = Array.isArray(bs.links) ? bs.links.findIndex((l) => l && l.url === address) : -1;
+        if (!remove) { if (was >= 0) own.splice(was, 0, { label: said, url: address }); else own.push({ label: said, url: address }); }
+        write(bs, own);
+        writeJsonAtomic(f.baseline, versioned(base));
+      }
     }
     return { ok: true, label: said };
   });

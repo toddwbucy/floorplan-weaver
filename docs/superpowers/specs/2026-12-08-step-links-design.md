@@ -18,7 +18,9 @@ Status: written 2026-12-08 for the overnight stack. Todd approves the design and
 
 ## Calls made (mine)
 
-- Links bypass approval like statuses do. A hand edit waiting for a ruling gets the link in its baseline too, as a status does, so only the hand edit stays flagged.
+- Links bypass approval like statuses do. A hand edit waiting for a ruling gets the same link change in its baseline too (applied to the baseline's own list), as a status does, so only the hand edit stays flagged.
+- **An undo keeps the links logged since,** as it keeps the daily log, unless the ruling it undoes set that step's links itself (or added the step).
+- An address must start `http://` or `https://` exactly as typed: the same rule the page uses to draw it, so nothing the hub takes is hidden on the page.
 - `prs` (pull requests the strip and the Approvals column follow) stays as it is. `links` is for anything to open, a pull request included.
 - The step's links are left out of the briefing for room. The session sees them with `show`.
 
