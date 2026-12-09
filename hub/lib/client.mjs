@@ -126,7 +126,7 @@ export function planSummary(p) {
     out.push('');
     out.push('Waiting for your pick');
     for (const c of choices) {
-      out.push(`  ${c.id}: ${c.question}`);
+      out.push(`  ${c.id}: ${c.question}${c.source ? ` (decision ${c.source.block} in ${docName(c.source.document)})` : ''}`);
       for (const o of c.options || []) out.push(`    Option: ${o.name}: ${o.tradeoff}`);
     }
   }
@@ -138,6 +138,10 @@ export function planSummary(p) {
     // read as the page reads it, a note over several lines and all
     const st = statusOf(s);
     if (st.status === 'waiting on you') waiting.push(`  ${s.id}: ${s.title || s.id}: ${st.note || 'no note'}`);
+  }
+  // a step an open choice is about waits on the owner's pick
+  for (const s of p.plan.steps) {
+    for (const c of choices) if (Array.isArray(c.about) && c.about.includes(s.id)) waiting.push(`  ${s.id}: ${s.title || s.id}: your pick on ${c.id}: ${c.question}`);
   }
   out.push(...(waiting.length ? waiting : ['  none']));
   out.push('');
@@ -182,6 +186,16 @@ function changeLine(c) {
 export const declinedLine = (d) => `Declined ${d.id} at ${momentWords(d.at)}: ${d.question}. Nothing in the plan changed.`;
 
 /**
+ * A document's name as a session knows it, from its id: a report's file name (r:<file>), or docs/<path> (d:<path>).
+ * @param {unknown} id
+ * @returns {string}
+ */
+export function docName(id) {
+  const s = String(id || '');
+  return s.startsWith('r:') ? s.slice(2) : s.startsWith('d:') ? `docs/${s.slice(2)}` : s;
+}
+
+/**
  * A ruling in lines, as the paired session is told it: what was decided and when, the owner's own words when they
  * are more than "Approved", then one line per change (at most maxChanges, then how many more).
  * @param {Ruling} r
@@ -194,10 +208,13 @@ export function rulingLines(r, maxChanges = Infinity) {
   if (r.choice && typeof r.choice === 'object') {
     const ch = r.choice;
     const picked = typeof ch.picked === 'number' && Array.isArray(ch.options) ? ch.options[ch.picked] : null;
-    if (!picked) return [`No option picked for ${r.questionId} at ${when}: ${r.question}`, 'The owner picked none of these. Nothing in the plan changed.'];
+    // a document's decision names its block and document; the owner's note comes verbatim
+    const from = ch.source && typeof ch.source === 'object' ? ` (decision ${ch.source.block} in ${docName(ch.source.document)})` : '';
+    const note = typeof r.note === 'string' && r.note ? [`The owner's note: ${r.note}`] : [];
+    if (!picked) return [`No option picked for ${r.questionId} at ${when}: ${r.question}${from}`, 'The owner picked none of these. Nothing in the plan changed.', ...note];
     const name = `The owner picked "${String(picked.name)}".`;
-    return [`Picked ${r.questionId} at ${when}: ${r.question}`, ch.approval
-      ? name : `${name} It changes nothing in the plan.`, ...(ch.approval ? [`It became approval ${ch.approval}, waiting in Approvals: wait on ${ch.approval} to hear its ruling.`] : [])];
+    return [`Picked ${r.questionId} at ${when}: ${r.question}${from}`, ch.approval
+      ? name : `${name} It changes nothing in the plan.`, ...(ch.approval ? [`It became approval ${ch.approval}, waiting in Approvals: wait on ${ch.approval} to hear its ruling.`] : []), ...note];
   }
   const head = r.undoes ? `Undid ruling ${r.undoes} at ${when}: ${r.question}`
     : r.questionId ? `Approved ${r.questionId} at ${when}: ${r.question}`

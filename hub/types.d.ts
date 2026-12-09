@@ -205,7 +205,7 @@ export interface OfferLine {
   problem?: string;
 }
 /** What offering a document gives back. */
-export type OfferResult = { ok: true; title: string; lines: OfferLine[] } | { ok: false; status?: number; problems: string[] };
+export type OfferResult = { ok: true; title: string; lines: OfferLine[] } | WriteRefusal;
 /** A decision block read from a Markdown document (hub/lib/decisions.mjs): its id, question, options as key and meaning, the key recommended, the goals or steps it is about, and the sha256 of its inner lines. */
 export interface DecisionBlock { id: string; question: string; options: { key: string; meaning: string }[]; recommend: string | null; about: string[]; digest: string }
 /** A malformed decision block: its id when it has one, the line of its fence (from 1), and what is wrong. */
@@ -336,8 +336,10 @@ export interface OptionCard extends ChoiceOption {
   problems: string[];
 }
 /** An open choice as the page shows it: each option drawn, and the open questions and choices that change the same goals or steps. */
-export interface ChoiceCard extends Omit<Choice, 'options'> {
+export interface ChoiceCard extends Omit<Choice, 'options' | 'source'> {
   options: OptionCard[];
+  /** For a document's choice: its document, block and title, and whether its passage is as offered ('same'), changed or gone. */
+  source?: { document: string; block: string; title: string; state: 'same' | 'changed' | 'gone' };
   overlaps: { question: string; ids: ItemId[] }[];
 }
 /** An open pull request into another one's branch, riding inside its stack's merge approval. */
@@ -454,7 +456,16 @@ export interface Doc extends DocMeta { text: string }
 /** GET /hub/api/projects/<name>/documents: every document with its text, for the page's search. */
 export interface DocumentsAnswer { documents: Doc[] }
 /** GET /hub/api/projects/<name>/documents/<id> for a Markdown document (an HTML report is served as its own page). */
-export interface MarkdownDocAnswer { title: string; markdown: string }
+export interface MarkdownDocAnswer { title: string; markdown: string; decisions?: DocDecisionView[] }
+/** One decision block of a document as the page draws it (hub/lib/decisions.mjs decisionViews): its state, the open choice or the ruling, and why a malformed one is not a decision. */
+export interface DocDecisionView {
+  block: string;
+  state: 'open' | 'changed' | 'settled' | 'ruled-earlier' | 'not-offered' | 'malformed';
+  choiceId?: string;
+  ruling?: { id: string; answer: string; by: string; at: Moment; note?: string };
+  offered?: Moment;
+  problem?: string;
+}
 
 /** GET /hub/api/projects: one line per project on the front page. */
 export interface ProjectSummary {

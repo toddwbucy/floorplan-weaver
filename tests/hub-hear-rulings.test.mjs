@@ -319,6 +319,8 @@ test('the briefing tells the session to wait for each ruling in the background',
     // one open question per decision: change your own by withdrawing it, never by asking another beside it
     assert.match(r.briefing, /propose\.mjs' withdraw <question or choice id>/);
     assert.match(r.briefing, /propose\.mjs' choose --question <text> --options <json>/);
+    // a document's decision blocks are offered as choices, one wait each
+    assert.match(r.briefing, /propose\.mjs' choose --document <file>/);
     assert.match(r.briefing, /never ask a second question beside it/);
   }, { projects: projects() });
 });

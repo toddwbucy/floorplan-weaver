@@ -8,7 +8,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { importFile } from './helpers.mjs';
+import { spawn, spawnSync } from 'node:child_process';
+import { importFile, shopApp, cleanup, REPO } from './helpers.mjs';
+import { withHub } from './hub-helpers.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const hubLib = (f) => importFile(path.join(here, '..', 'hub', 'lib', f));
@@ -224,4 +226,133 @@ test('a choice made with --options takes a note too, and has no source or copy',
     assert.equal(ruling.choice.source, undefined);
     assert.equal(fs.existsSync(path.join(dir, 'decided')), false);
   });
+});
+
+// ---------- the hub and the session: routes, words, the document's decisions and the cards' state ----------
+
+const PROPOSE = path.join(REPO, 'hub', 'propose.mjs');
+const API = '/hub/api/projects/shop';
+const FAST = { FLOORPLAN_HUB_WAIT_EVERY: '100' };
+let shop;
+const projects = () => { shop ||= shopApp(); return [{ name: 'shop', root: shop }]; };
+process.on('exit', () => { if (shop) cleanup(shop); });
+const propose = (hub, ...args) => spawnSync(process.execPath, [PROPOSE, ...args], { cwd: shop, env: { ...process.env, ...hub.env, ...FAST }, encoding: 'utf8', timeout: 20000 });
+const waitFor = (hub, id) => {
+  const child = spawn(process.execPath, [PROPOSE, 'wait', id], { cwd: shop, env: { ...process.env, ...hub.env, ...FAST, FLOORPLAN_HUB_WAIT_LIMIT: '20000' } });
+  let stdout = '', stderr = '';
+  child.stdout.on('data', (d) => { stdout += d; });
+  child.stderr.on('data', (d) => { stderr += d; });
+  return new Promise((resolve) => child.on('close', (status) => resolve({ status, stdout, stderr })));
+};
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const REPORT = '2026-12-08-note.md';
+const reportsOf = (hub) => path.join(projectDir('shop', hub.env), 'reports');
+const writeReport = (hub, text, file = REPORT) => { fs.mkdirSync(reportsOf(hub), { recursive: true }); fs.writeFileSync(path.join(reportsOf(hub), file), text); };
+const offerCmd = (hub, file = REPORT) => propose(hub, 'choose', '--document', file);
+const idsOf = (out) => [...out.matchAll(/Offered (\S+)(?: again)? as (c-[a-z0-9-]+)/g)].map((m) => [m[1], m[2]]);
+const payloadOf = async (hub) => (await hub.get(API)).json();
+
+test('choose --document offers a report\'s blocks and prints a wait line for each', async () => {
+  await withHub(async (hub) => {
+    writeReport(hub, docOf(block('d1', D1), block('d2', D2)));
+    const r = offerCmd(hub);
+    assert.equal(r.status, 0, r.stderr);
+    const ids = idsOf(r.stdout);
+    assert.deepEqual(ids.map((x) => x[0]), ['d1', 'd2']);
+    for (const [, id] of ids) assert.match(r.stdout, new RegExp(`run this in the background: node '[^']+propose\\.mjs' wait ${id}`));
+    const again = offerCmd(hub);
+    assert.equal(again.status, 0, again.stderr);
+    assert.match(again.stdout, new RegExp(`d1 is open as ${ids[0][1]}`));
+    assert.doesNotMatch(again.stdout, /wait c-/);
+    const p = await payloadOf(hub);
+    const card = p.choices.find((c) => c.id === ids[0][1]);
+    assert.deepEqual(card.source, { document: `r:${REPORT}`, block: 'd1', title: 'The note', state: 'same' });
+    assert.equal(card.recommend, 'yes');
+  }, { projects: projects() });
+});
+
+test('choose --document with --options is refused', async () => {
+  await withHub(async (hub) => {
+    writeReport(hub, docOf(block('d1', D1)));
+    const r = propose(hub, 'choose', '--document', REPORT, '--options', '[]');
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /--document/);
+    const none = propose(hub, 'choose', '--document', 'not-there.md');
+    assert.notEqual(none.status, 0);
+    assert.match(none.stderr, /no such document/i);
+  }, { projects: projects() });
+});
+
+test('the one-document answer names each block\'s state', async () => {
+  await withHub(async (hub) => {
+    writeReport(hub, docOf(block('d1', D1), block('d2', ['options:', '- a: x', '- b: y'])));
+    const r = offerCmd(hub);
+    const [[, id]] = idsOf(r.stdout);
+    writeReport(hub, docOf(block('d1', D1), block('d2', ['options:', '- a: x', '- b: y']), block('d3', D2)));
+    const doc = await (await hub.get(`${API}/documents/${encodeURIComponent(`r:${REPORT}`)}`)).json();
+    const by = Object.fromEntries(doc.decisions.map((d) => [d.block, d]));
+    assert.equal(by.d1.state, 'open');
+    assert.equal(by.d1.choiceId, id);
+    assert.equal(by.d2.state, 'malformed');
+    assert.match(by.d2.problem, /question/);
+    assert.equal(by.d3.state, 'not-offered');
+    await hub.post(`${API}/choices/pick`, { id, option: 0, note: 'Fine.' }, { page: true });
+    const after = await (await hub.get(`${API}/documents/${encodeURIComponent(`r:${REPORT}`)}`)).json();
+    const d1 = after.decisions.find((d) => d.block === 'd1');
+    assert.equal(d1.state, 'settled');
+    assert.equal(d1.ruling.answer, 'Picked: yes');
+    assert.equal(d1.ruling.note, 'Fine.');
+    writeReport(hub, docOf(block('d1', [...D1.slice(0, 3), '- no: changed'])));
+    const later = await (await hub.get(`${API}/documents/${encodeURIComponent(`r:${REPORT}`)}`)).json();
+    assert.equal(later.decisions.find((d) => d.block === 'd1').state, 'ruled-earlier');
+  }, { projects: projects() });
+});
+
+test('a document choice whose document is gone shows gone and cannot be picked', async () => {
+  await withHub(async (hub) => {
+    writeReport(hub, docOf(block('d1', D1)));
+    const [[, id]] = idsOf(offerCmd(hub).stdout);
+    fs.renameSync(path.join(reportsOf(hub), REPORT), path.join(reportsOf(hub), '2026-12-08-renamed.md'));
+    const p = await payloadOf(hub);
+    assert.equal(p.choices.find((c) => c.id === id).source.state, 'gone');
+    const r = await hub.post(`${API}/choices/pick`, { id, option: 0 }, { page: true });
+    assert.equal(r.status, 409);
+    assert.match(JSON.stringify(await r.json()), /gone/);
+  }, { projects: projects() });
+});
+
+test('wait prints the document and the note; a choice withdrawn by an offer is heard as withdrawn', async () => {
+  await withHub(async (hub) => {
+    writeReport(hub, docOf(block('d1', D1), block('d2', D2)));
+    const [[, id1], [, id2]] = idsOf(offerCmd(hub).stdout);
+    const heard = waitFor(hub, id1);
+    await pause(300);
+    await hub.post(`${API}/choices/pick`, { id: id1, option: 0, note: 'Only for the agent.' }, { page: true });
+    const w = await heard;
+    assert.equal(w.status, 0, w.stderr);
+    assert.match(w.stdout, new RegExp(`Picked ${id1} at .*\\(decision d1 in ${REPORT}\\)`));
+    assert.match(w.stdout, /The owner's note: Only for the agent\./);
+    writeReport(hub, docOf(block('d1', D1)));
+    const r = offerCmd(hub);
+    assert.match(r.stdout, new RegExp(`Withdrew ${id2}: d2 is no longer in the document`));
+    const gone = waitFor(hub, id2);
+    const g = await gone;
+    assert.match(g.stdout + g.stderr, /withdrawn/i);
+  }, { projects: projects() });
+});
+
+test('show lists a document choice under Waiting on you on the steps it is about', async () => {
+  await withHub(async (hub) => {
+    const ask = propose(hub, 'ask', '--question', 'Add g1 and s27?', '--recommendation', 'Yes.', '--changes', JSON.stringify([
+      { op: 'add', kind: 'goal', id: 'g1', value: { title: 'Goal one' } },
+      { op: 'add', kind: 'step', id: 's27', value: { goal: 'g1', title: 'Batching' } },
+    ]));
+    const qid = /Proposed as (q-[a-z0-9-]+)/.exec(ask.stdout)[1];
+    assert.equal((await hub.post(`${API}/approve`, { id: qid }, { page: true })).status, 200);
+    writeReport(hub, docOf(block('d1', [...D1.slice(0, 5), 'about: s27'])));
+    const [[, id]] = idsOf(offerCmd(hub).stdout);
+    const shown = propose(hub, 'show').stdout;
+    assert.match(shown, new RegExp(`  ${id}: May the agent batch its own requests\\? \\(decision d1 in ${REPORT}\\)`));
+    assert.match(shown, new RegExp(`\\nWaiting on you\\n(  .*\\n)*  s27: Batching: your pick on ${id}: May the agent batch its own requests\\?\\n`));
+  }, { projects: projects() });
 });

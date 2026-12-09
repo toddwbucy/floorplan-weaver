@@ -633,7 +633,7 @@ function settle(f, settings, { choice, entries, plan }, picked, approval, at, { 
 /**
  * The owner's note with a pick, checked: none, or words of at most MAX_NOTE characters, kept verbatim.
  * @param {unknown} note
- * @returns {{ ok: true, note: string | null } | { ok: false, status: number, problems: string[] }}
+ * @returns {{ ok: true, note: string | null } | { ok: false, status: 400, problems: string[] }}
  */
 function noteOf(note) {
   if (note === undefined || note === null || note === '') return { ok: true, note: null };
@@ -685,7 +685,7 @@ export function blockState(choice, docs) {
  * passage changed after it was offered, whatever the page showed. A choice not from a document needs no reading.
  * @param {Choice} choice
  * @param {DocReader | undefined} docs
- * @returns {{ ok: true, read: { text: string, docDigest: string } | null } | { ok: false, status: number, problems: string[] }}
+ * @returns {{ ok: true, read: { text: string, docDigest: string } | null } | { ok: false, status: 409, problems: string[] }}
  */
 function passageNow(choice, docs) {
   if (!choice.source) return { ok: true, read: null };
@@ -717,7 +717,7 @@ export function offerDocument(name, { document, by } = {}, docs, env = process.e
     if (typeof document !== 'string' || !document) return { ok: false, status: 400, problems: ['Name the document to offer.'] };
     if (by !== undefined && by !== null && typeof by !== 'string') return { ok: false, status: 400, problems: ['Who proposed it (by) must be a name'] };
     const got = docs.read(document);
-    if (!got) return { ok: false, status: 404, problems: [`There is no such document as ${document} here, or it is too large to offer.`] };
+    if (!got) return { ok: false, problems: [`There is no such document as ${document} here, or it is too large to offer.`] };
     const { plan, problems: planProblems } = loadPlan(f);
     if (planProblems.length) return { ok: false, problems: planProblems };
     const read = readChoiceFile(f);

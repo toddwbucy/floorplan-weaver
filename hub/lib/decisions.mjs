@@ -7,6 +7,9 @@ import { createHash } from 'node:crypto';
 
 /** @typedef {import('../types.js').DecisionBlock} DecisionBlock */
 /** @typedef {import('../types.js').DecisionProblem} DecisionProblem */
+/** @typedef {import('../types.js').DocDecisionView} DocDecisionView */
+/** @typedef {import('../types.js').Choice} Choice */
+/** @typedef {import('../types.js').Ruling} Ruling */
 
 /** The longest note the owner may give with a pick. */
 export const MAX_NOTE = 2000;
@@ -122,4 +125,42 @@ export function parseDecisions(markdown) {
     else blocks.push(f.read.block);
   }
   return { blocks, bad };
+}
+
+/**
+ * decisionViews(text, document, choices, rulings) -> each decision block's state in one document, for the page:
+ * open (offered, unchanged), changed (offered, then changed or made malformed), settled, ruled-earlier (settled, then
+ * changed), not-offered, or malformed (never offered). The page draws a block by its view and never parses it.
+ * @param {string} text
+ * @param {string} document
+ * @param {Choice[]} choices
+ * @param {Ruling[]} rulings
+ * @returns {DocDecisionView[]}
+ */
+export function decisionViews(text, document, choices, rulings) {
+  const { blocks, bad } = parseDecisions(text);
+  /** @param {string} block */
+  const openOf = (block) => choices.find((c) => c.source && c.source.document === document && c.source.block === block);
+  /** @param {string} block */
+  const settledOf = (block) => rulings.filter((r) => r && r.choice && r.choice.source && r.choice.source.document === document && r.choice.source.block === block).at(-1);
+  /** @type {DocDecisionView[]} */
+  const out = [];
+  for (const b of blocks) {
+    const open = openOf(b.id);
+    if (open && open.source) { out.push({ block: b.id, state: open.source.digest === b.digest ? 'open' : 'changed', choiceId: open.id, offered: open.source.offered }); continue; }
+    const r = settledOf(b.id);
+    if (r && r.choice && r.choice.source) {
+      /** @type {DocDecisionView} */
+      const v = { block: b.id, state: r.choice.source.digest === b.digest ? 'settled' : 'ruled-earlier', ruling: { id: r.id, answer: r.answer, by: r.by, at: r.at } };
+      if (r.note && v.ruling) v.ruling.note = r.note;
+      out.push(v);
+      continue;
+    }
+    out.push({ block: b.id, state: 'not-offered' });
+  }
+  for (const p of bad) {
+    const open = p.id ? openOf(p.id) : undefined;
+    out.push(open && open.source ? { block: p.id || '', state: 'changed', choiceId: open.id, offered: open.source.offered, problem: p.problem } : { block: p.id || '', state: 'malformed', problem: p.problem });
+  }
+  return out;
 }
