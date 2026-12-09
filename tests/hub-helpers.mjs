@@ -155,6 +155,9 @@ if (!INVISIBLE_SRC) throw new Error('viewer.html has no INVISIBLE pattern for re
 const INVISIBLE = new RegExp(INVISIBLE_SRC[1].slice(1, -2), 'g');
 const revealHidden = (s) => String(s ?? '').replace(INVISIBLE, (c) => `[U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}]`);
 
+/** The fake element focused last (document.activeElement); each loadUi starts with none. */
+let focusedNow = null;
+
 /** An element stub: enough for add-ons that build their own markup and listen for events. */
 export function element(tag) {
   const classes = new Set();
@@ -182,7 +185,9 @@ export function element(tag) {
     dispatch: (type, ev = {}) => { for (const f of listeners[type] || []) f({ type, target: el, preventDefault() {}, stopPropagation() {}, ...ev }); },
     querySelector: () => null, querySelectorAll: () => [],
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }),
-    focus: () => { el.focused = true; }, closest: () => null, contains: () => false,
+    // the element focused last is document.activeElement; contains walks the children
+    focus: () => { if (focusedNow) focusedNow.focused = false; el.focused = true; focusedNow = el; }, closest: () => null,
+    contains: (node) => node === el || el.children.some((k) => k && typeof k.contains === 'function' && k.contains(node)),
     attrs, listeners,
   };
   return el;
@@ -200,6 +205,7 @@ export function element(tag) {
  * window.__reloads counts location.reload(), window.Floorplan.__listeners every on(event, fn).
  */
 export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetch: answer, storage = {}, width = 5120, height = 1440, elements = {}, session = new Map() } = {}) {
+  focusedNow = null;
   const store = new Map(Object.entries(storage).map(([k, v]) => ['ls:' + k, String(v)]));
   const fetches = [];
   const events = [];
@@ -209,6 +215,7 @@ export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetc
   const body = element('body');
   const document = {
     head, body, documentElement: element('html'),
+    get activeElement() { return focusedNow; },
     createElement: element, createElementNS: (_ns, tag) => element(tag), createTextNode: (text) => ({ textContent: String(text) }),
     getElementById: (id) => (Object.hasOwn(elements, id) ? elements[id] : null), querySelector: () => null, querySelectorAll: () => [],
     addEventListener: (type, fn) => { (docListeners[type] ||= []).push(fn); },

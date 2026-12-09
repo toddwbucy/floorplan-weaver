@@ -123,6 +123,21 @@ test('the confirmation takes the keyboard focus, and Cancel gives it back to the
   assert.equal(buttons(choiceCard(H), 'None of these')[0].focused, true);
 });
 
+test('Show on map and Cancel keep the keyboard focus when the column is drawn again', async () => {
+  const { H } = await page();
+  const show = buttons(optionOf(H, 0), 'Show on map')[0];
+  show.focus();
+  show.dispatch('click');
+  await tick();
+  assert.equal(buttons(optionOf(H, 0), 'Show on map')[0].focused, true, 'still on Show on map after the selection redraw');
+  buttons(optionOf(H, 1), 'Pick')[0].dispatch('click');
+  await tick();
+  buttons(choiceCard(H), 'Cancel')[0].focus();
+  H.select(null);
+  await tick();
+  assert.equal(buttons(choiceCard(H), 'Cancel')[0].focused, true, 'still on Cancel after a redraw');
+});
+
 test('a pick with no changes says it is recorded only; a refusal is shown on the card', async () => {
   const ok = await page({ answers: { 'choices/pick': { ok: true, approval: null, ruling: { id: 'r9' } } } });
   buttons(optionOf(ok.H, 1), 'Pick')[0].dispatch('click');

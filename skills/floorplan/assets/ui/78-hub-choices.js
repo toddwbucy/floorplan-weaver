@@ -143,6 +143,7 @@
     pick.dataset.focus = `pick:${c.id}:${i}`;
     pick.disabled = st.busy || problems.length > 0;
     const show = button('Show on map', 'soft', () => H.select(selected ? null : { kind: 'option', id, label: String(o.name || id) }));
+    show.dataset.focus = `show:${id}`;
     show.setAttribute('aria-pressed', String(selected));
     acts.append(pick, show);
     block.appendChild(acts);
@@ -161,12 +162,14 @@
     const confirm = button('Confirm', 'primary', () => { focusKey = `confirm:${c.id}`; onConfirm(); });
     confirm.disabled = st.busy;
     confirm.dataset.focus = `confirm:${c.id}`;
-    acts.append(confirm, button('Cancel', '', () => {
+    const cancel = button('Cancel', '', () => {
       if (st.busy) return;
       // back to the button that asked
       focusKey = st.confirming === 'none' ? `none:${c.id}` : `pick:${c.id}:${st.confirming}`;
       st.confirming = null; st.error = ''; draw(true);
-    }));
+    });
+    cancel.dataset.focus = `cancel:${c.id}`;
+    acts.append(confirm, cancel);
     if (st.busy) acts.appendChild(make('span', 'hub-note', 'Sending...'));
     return acts;
   }
