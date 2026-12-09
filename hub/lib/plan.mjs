@@ -125,7 +125,7 @@ export function validatePlan(input) {
 
   for (const s of steps) {
     if (!s || typeof s.id !== 'string') continue;
-    if (!goalIds.has(s.goal)) problems.push(`Step ${s.id} belongs to goal ${s.goal}, which does not exist`);
+    if (!goalIds.has(s.goal)) problems.push(`Step ${s.id}: there is no goal ${String(s.goal)} (${goalIds.size ? `the goals are ${[...goalIds].join(', ')}` : 'the plan has no goals yet: add one, in the same list'})`);
     if (s.waitsOn !== undefined) {
       if (!Array.isArray(s.waitsOn)) problems.push(`Step ${s.id}: "waitsOn" must be a list of steps`);
       else for (const w of s.waitsOn) if (!stepIds.has(w)) problems.push(`Step ${s.id} waits on ${w}, which is not a step`);
@@ -284,16 +284,10 @@ export function applyChanges(plan, changes, { by, at } = {}) {
     if (stray !== undefined) { problems.push(`${label}: "${stray}" is not a field of a change: a goal's or step's own fields, such as "goal" and "title", go inside "value"`); continue; }
     const at0 = list.findIndex((x) => x.id === c.id);
     if (c.op !== 'remove' && c.value !== undefined && c.value !== null && !isObj(c.value)) { problems.push(`${label}: "value" is a set of fields, such as {"title":"…"}`); continue; }
-    if (c.kind === 'step' && c.op !== 'remove') {
-      if (c.op === 'add' && (typeof asked.goal !== 'string' || !asked.goal)) {
-        problems.push(`${label} needs its goal inside "value", such as {"op":"add","kind":"step","id":"${c.id}","value":{"goal":"${goalFor(null)}","title":"…"}}`);
-        continue;
-      }
-      if (asked.goal !== undefined && !next.goals.some((g) => g.id === asked.goal)) {
-        const known = next.goals.map((g) => g.id);
-        problems.push(`${label}: there is no goal ${String(asked.goal)} (${known.length ? `the goals are ${known.join(', ')}` : 'the plan has no goals yet: add one first, in the same list'})`);
-        continue;
-      }
+    // whether the goal exists is checked on the whole list's plan (validatePlan): a goal may be added after its steps
+    if (c.kind === 'step' && c.op !== 'remove' && asked.goal !== undefined && (typeof asked.goal !== 'string' || !asked.goal)) {
+      problems.push(`${label}: "goal" is a goal's id, such as "${goalFor(null)}"`);
+      continue;
     }
     // block: null clears a block: the key goes, and nothing is stamped
     const clear = isObj(c.value) && c.value.block === null;
@@ -304,6 +298,10 @@ export function applyChanges(plan, changes, { by, at } = {}) {
     for (const [k, v] of Object.entries(stamped || {})) if (k !== 'id' && !(k === 'block' && clear)) value[k] = v;
     if (c.op === 'add') {
       if (at0 >= 0) { problems.push(`${label} already exists`); continue; }
+      if (c.kind === 'step' && asked.goal === undefined) {
+        problems.push(`${label} needs its goal inside "value", such as {"op":"add","kind":"step","id":"${c.id}","value":{"goal":"${goalFor(null)}","title":"…"}}`);
+        continue;
+      }
       if (value.history !== undefined && c.kind === 'goal') { problems.push(`${label}: a goal has no status history`); continue; }
       const item = /** @type {Goal | Step} */ ({ id: c.id, ...value });
       if (c.kind === 'step' && /** @type {Step} */ (item).history === undefined) /** @type {Step} */ (item).history = {};

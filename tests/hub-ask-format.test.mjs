@@ -45,6 +45,26 @@ test('each other wrong shape is named', () => {
   // a goal added earlier in the same list counts
   const r = plan.applyChanges(base(), [{ op: 'add', kind: 'goal', id: 'g2', value: { title: 'Two' } }, { op: 'add', kind: 'step', id: 's2', value: { goal: 'g2', title: 'N' } }]);
   assert.deepEqual(r.problems, []);
+  // and one added later in the list: the list is checked whole, as the plan it makes
+  for (const later of [
+    [{ op: 'add', kind: 'step', id: 's2', value: { goal: 'g2', title: 'N' } }, { op: 'add', kind: 'goal', id: 'g2', value: { title: 'Two' } }],
+    [{ op: 'update', kind: 'step', id: 's1', value: { goal: 'g2' } }, { op: 'add', kind: 'goal', id: 'g2', value: { title: 'Two' } }],
+  ]) {
+    const x = plan.applyChanges(base(), later);
+    assert.deepEqual([...x.problems, ...plan.validatePlan(x.plan)], [], JSON.stringify(later));
+  }
+  // the step's own problem is named first
+  assert.match(problemOf({ op: 'add', kind: 'step', id: 's1', value: { goal: 'g9' } })[0], /Step s1 already exists/);
+  assert.match(problemOf({ op: 'update', kind: 'step', id: 'nope', value: { goal: 'g9' } })[0], /Step nope does not exist/);
+  assert.match(problemOf({ op: 'add', kind: 'step', id: 's5', value: { goal: 7 } })[0], /Step s5: "goal" is a goal's id, such as "g1"/);
+});
+
+test('-h or --help as the value of a flag is words, not a call for help', async () => {
+  await withHub(async (hub) => {
+    const r = spawnSync(process.execPath, [PROPOSE, 'ask', '--question', '-h', '--recommendation', '--help'], { cwd: root, env: { ...process.env, ...hub.env }, encoding: 'utf8', timeout: 20000 });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /Proposed as q-/);
+  }, { projects: [{ name: 'shop', root }] });
 });
 
 test('every example in the change format applies, in order, to a plan with g1 and s1', () => {

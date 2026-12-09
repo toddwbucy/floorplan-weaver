@@ -24,7 +24,7 @@ The format was written down only in the briefing's single example, which clears 
   - a field beside `op`, `kind`, `id` and `value`: `"goal" is not a field of a change: a goal's or step's own fields, such as "goal" and "title", go inside "value"`;
   - a `value` that is not an object: `"value" is a set of fields, such as {"title":"…"}`;
   - a step added with no goal: `Step s22 needs its goal inside "value", such as {…}`;
-  - a step added to, or moved to, a goal that does not exist: `there is no goal g9 (the goals are g1, g2)`. A goal added earlier in the same list counts.
+  - a step added to, or moved to, a goal that does not exist: `there is no goal g9 (the goals are g1, g2)`. This is checked on the plan the whole list makes, so a goal added anywhere in the same list counts (questions on disk that list a step before its goal still apply).
 - **A refused `ask` or `choose`** (status 400 or 409) ends with `node '…/propose.mjs' ask --help shows the change format, with an example of each kind.`
 
 ## Approaches
@@ -34,6 +34,9 @@ The format was written down only in the briefing's single example, which clears 
 3. **Accepting both shapes** (a goal beside the change, folded into `value`). It saves a round trip, but two formats would then be documented forever. A clear refusal teaches the one format.
 
 ## Calls made (mine)
+
+- `--help` is a call for help only as the first word after the command, so a `--question -h` is still words.
+- A change carrying a key other than `op`, `kind`, `id`, `value` and `fields` is now refused (before, the key was ignored). An open question on disk with such a key could no longer be approved; none is open in either project tonight.
 
 - The `fields` key stays allowed beside a change, because an Undo's record names fields.
 - The hint follows every refused `ask` or `choose` with status 400 or 409, including the few refusals that are not about changes (an unreadable `plan.json`, more than 200 changes). Adding a field to every refusal for this was not worth it.

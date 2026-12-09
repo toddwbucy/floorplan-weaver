@@ -47,7 +47,7 @@ function fail(words) { console.error(words); process.exit(1); }
 const args = process.argv.slice(2);
 const command = args.shift();
 // --help needs no project and no hub: ask and choose print the change format, the rest the usage
-if (args.includes('--help') || args.includes('-h') || command === '--help' || command === '-h') {
+if (args[0] === '--help' || args[0] === '-h' || command === '--help' || command === '-h') {
   console.log(command === 'ask' || command === 'choose' ? `${USAGE}\n\n${CHANGE_FORMAT}` : USAGE);
   process.exit(0);
 }
