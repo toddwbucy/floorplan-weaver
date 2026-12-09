@@ -172,6 +172,7 @@ export function validatePlan(input) {
       const ok = Array.isArray(s.prs) && s.prs.every((p) => isObj(p) && typeof p.repo === 'string' && REPO_RE.test(p.repo) && Number.isInteger(p.number) && p.number > 0);
       if (!ok) problems.push(`Step ${s.id}: "prs" must be a list of pull requests, each { "repo": "owner/name", "number": 12 }`);
     }
+    if (s.headline !== undefined && !(typeof s.headline === 'string' && s.headline.length <= 120 && !/[\r\n]/.test(s.headline))) problems.push(`Step ${s.id}: "headline" is one line of words, at most 120 characters`);
     if (s.links !== undefined && (!Array.isArray(s.links) || s.links.length > MAX_LINKS || !s.links.every(goodLink))) problems.push(`Step ${s.id}: ${LINK_SHAPE}`);
     if (s.history !== undefined) {
       if (!isObj(s.history)) problems.push(`Step ${s.id}: the history must be a set of dates and statuses`);
@@ -339,12 +340,14 @@ export function applyChanges(plan, changes, { by, at } = {}) {
         continue;
       }
       if (value.history !== undefined && c.kind === 'goal') { problems.push(`${label}: a goal has no status history`); continue; }
+      if (value.headline !== undefined) { problems.push(`${label}: the headline belongs to a status: log it with propose.mjs status --headline`); continue; }
       const item = /** @type {Goal | Step} */ ({ id: c.id, ...value });
       if (c.kind === 'step' && /** @type {Step} */ (item).history === undefined) /** @type {Step} */ (item).history = {};
       list.push(item);
     } else if (c.op === 'update') {
       if (at0 < 0) { problems.push(`${label} does not exist`); continue; }
       if (value.history !== undefined) { problems.push(`${label}: the status history cannot be changed here; change the status through its own action`); continue; }
+      if (value.headline !== undefined) { problems.push(`${label}: the headline belongs to a status: log it with propose.mjs status --headline`); continue; }
       /** @type {Goal | Step} */
       const item = { ...list[at0], ...value, id: c.id };
       if (clear) delete item.block;

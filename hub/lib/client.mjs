@@ -90,7 +90,9 @@ export async function callHub(s, method, apiPath, body, { timeout } = {}) {
  * The plan in lines: goals with their steps and statuses, what waits for approval, what is blocked. With links,
  * each step's links under it (show prints them; the briefing leaves them out, for room).
  * @param {Payload} p
- * @param {{ links?: boolean }} [opts]
+ * A step with a headline gives it in place of its note; with notes, the note follows on a line of its own (show prints
+ * it; the briefing leaves it out, for room).
+ * @param {{ links?: boolean, notes?: boolean }} [opts]
  * @returns {string[]}
  */
 export function planSummary(p, opts = {}) {
@@ -108,7 +110,9 @@ export function planSummary(p, opts = {}) {
       const st = statusOf(s);
       const known = /** @type {Status} */ (st.status);
       const word = STATUSES.includes(known) ? STATUS_WORDS[known] : STATUS_WORDS['not started'];
-      out.push(`    ${s.id}: ${s.title || s.id}: ${word}${st.note ? ` (${st.note})` : ''}`);
+      const head = typeof s.headline === 'string' && s.headline ? s.headline : '';
+      out.push(`    ${s.id}: ${s.title || s.id}: ${word}${head ? `: ${head}` : st.note ? ` (${st.note})` : ''}`);
+      if (head && st.note && opts.notes) out.push(`      ${st.note}`);
       if (opts.links && Array.isArray(s.links)) for (const l of s.links) out.push(`      ${l.label}: ${l.url}`);
     }
   }

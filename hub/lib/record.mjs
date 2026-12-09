@@ -938,20 +938,22 @@ export function undoLast(name, opts = {}, env = process.env) {
     const snap = snapshotPlan(f, target.before);
     if (!snap) return { ok: false, error: `The saved copy from before that ruling (${target.before}) is gone, so it cannot be undone.` };
     // goals and steps come back; each step still present keeps its daily log, and what is logged without a ruling
-    // (its links) unless the ruling undone set that field itself
+    // (its links and its headline) unless the ruling undone set that field itself
     const now = new Map(current.steps.map((s) => [s.id, s]));
     /** @param {string} id @param {string} field */
     const setBy = (id, field) => (target.changes || []).some((c) => c && c.kind === 'step' && c.id === id && (c.op === 'add' || (c.value !== undefined && c.value !== null && Object.hasOwn(c.value, field)) || (Array.isArray(c.fields) && c.fields.includes(field))));
     const steps = snap.steps.map((s) => {
       const kept = now.get(s.id);
       if (!kept) return s;
-      /** @type {StepItem} */
+      /** @type {Record<string, unknown>} */
       const out = { ...s, history: kept.history || {} };
-      for (const field of /** @type {const} */ (['links'])) {
+      /** @type {Record<string, unknown>} */
+      const now1 = kept;
+      for (const field of ['links', 'headline']) {
         if (setBy(s.id, field)) continue;
-        if (kept[field] !== undefined) out[field] = kept[field]; else delete out[field];
+        if (now1[field] !== undefined) out[field] = now1[field]; else delete out[field];
       }
-      return out;
+      return /** @type {StepItem} */ (out);
     });
     const restored = { goals: snap.goals, steps };
     const d = diffPlans(current, restored);
@@ -984,7 +986,7 @@ export function undoLast(name, opts = {}, env = process.env) {
  * @param {Env} [env]
  * @returns {Promise<WriteResult>}
  */
-export function setStatus(name, { step, status, note, now = new Date() } = {}, env = process.env) {
+export function setStatus(name, { step, status, note, headline, now = new Date() } = {}, env = process.env) {
   return queued(name, () => {
     const f = files(name, env);
     const { settings, problem } = settingsFor(f);
@@ -996,10 +998,15 @@ export function setStatus(name, { step, status, note, now = new Date() } = {}, e
     if (!s) return { ok: false, problems: [`Step ${step} does not exist`] };
     const n = typeof note === 'string' ? note.trim() : '';
     if (status === 'waiting on you' && !n) return { ok: false, problems: [`Say what it waits on: status ${step} "waiting on you" --note "<what the owner is to do, such as: PR 9 ready to merge>"`] };
+    if (headline !== undefined && (typeof headline !== 'string' || headline.length > 120 || /[\r\n]/.test(headline))) return { ok: false, problems: ['A headline is one line of at most 120 characters: the gist, with the detail in --note'] };
+    const head = typeof headline === 'string' ? headline.trim() : '';
     const date = today(settings.timeZone, now);
     const text = n ? `${status} (${n})` : status;
     const pending = pendingOutside(f, plan);
-    s.history = { ...(s.history || {}), [date]: text };
+    // the headline belongs to this status: a status logged without one clears the last, so it never goes stale
+    /** @param {StepItem} x */
+    const setHead = (x) => { x.history = { ...(x.history || {}), [date]: text }; if (head) x.headline = head; else delete x.headline; };
+    setHead(s);
     const bad = validatePlan(plan);
     if (bad.length) return { ok: false, problems: bad };
     if (!pending) { writePlan(f, plan); return { ok: true }; }
@@ -1008,7 +1015,7 @@ export function setStatus(name, { step, status, note, now = new Date() } = {}, e
     writeJsonAtomic(f.plan, versioned(plan));
     if (base) {
       const bs = base.steps.find((x) => x.id === step);
-      if (bs) { bs.history = { ...(bs.history || {}), [date]: text }; writeJsonAtomic(f.baseline, versioned(base)); }
+      if (bs) { setHead(bs); writeJsonAtomic(f.baseline, versioned(base)); }
     }
     return { ok: true };
   });

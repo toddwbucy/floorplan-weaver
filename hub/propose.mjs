@@ -32,7 +32,7 @@ const USAGE = `Usage:
   node ${clone}/hub/propose.mjs ask --question <text> --recommendation <text> [--changes <json> | --changes-file <file>] [--by <name>]
   node ${clone}/hub/propose.mjs choose --question <text> [--options <json> | --options-file <file>] [--by <name>]   (2 to 4 options, each { "name", "tradeoff", "changes" })
   node ${clone}/hub/propose.mjs choose --document <file> [--by <name>]   (each \`\`\`decision block in a report or docs/<path>, offered as a choice)
-  node ${clone}/hub/propose.mjs status <step id> "<status>" [--note <text>]   (waiting on you needs --note: what the owner is to do)
+  node ${clone}/hub/propose.mjs status <step id> "<status>" [--headline <one line>] [--note <text>]   (waiting on you needs --note: what the owner is to do)
   node ${clone}/hub/propose.mjs link <step id> <address> [--label <text>]   (a pull request, report page or release on the step; no approval needed)
   node ${clone}/hub/propose.mjs unlink <step id> <address>
   node ${clone}/hub/propose.mjs wait <question or choice id>
@@ -62,7 +62,7 @@ const flags = {};
 const rest = [];
 // the flags each command takes: any other is refused, so a mistyped one never drops what it carried
 /** @type {Record<string, string[]>} */
-const FLAGS = { ask: ['question', 'recommendation', 'changes', 'changes-file', 'by'], choose: ['question', 'options', 'options-file', 'by', 'document'], status: ['note'], link: ['label'], unlink: [], wait: [], withdraw: [], show: [] };
+const FLAGS = { ask: ['question', 'recommendation', 'changes', 'changes-file', 'by'], choose: ['question', 'options', 'options-file', 'by', 'document'], status: ['note', 'headline'], link: ['label'], unlink: [], wait: [], withdraw: [], show: [] };
 for (let i = 0; i < args.length; i++) {
   if (args[i].startsWith('--')) {
     const k = args[i].slice(2);
@@ -108,7 +108,7 @@ const words = (data, status) => {
 
 // ---------- commands ----------
 /** @param {Payload} p */
-function show(p) { console.log(planSummary(p, { links: true }).join('\n')); }
+function show(p) { console.log(planSummary(p, { links: true, notes: true }).join('\n')); }
 
 /**
  * Waits for the owner's ruling on one question, asking the hub every few seconds; a hub that is down or restarting
@@ -232,6 +232,7 @@ if (command === 'ask') {
   /** @type {import('./types.js').StatusBody} */
   const body = { step: rest[0], status: /** @type {Status} */ (rest[1]) };
   if (flags.note) body.note = flags.note;
+  if (flags.headline !== undefined) body.headline = flags.headline;
   const r = await call(hub, 'POST', `${base}/status`, body);
   if (!r.ok) fail(words(r.data, r.status));
   console.log(`Logged ${rest[0]}: ${rest[1]}.`);
