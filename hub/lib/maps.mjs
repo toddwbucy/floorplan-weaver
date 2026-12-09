@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { MAP_DIR, writeMapFile } from '../../skills/floorplan/scripts/lib/common.mjs';
+import { MAP_DIR, writeMapFile, mapDirProblem } from '../../skills/floorplan/scripts/lib/common.mjs';
 import { renderPage, pageStamp } from '../../skills/floorplan/scripts/lib/page.mjs';
 import { withPolicy } from '../../skills/floorplan/assets/page-safety.mjs';
 import { stateDir, projectDir, readJson, readSettings } from './state.mjs';
@@ -111,6 +111,9 @@ export function freshenPage(root, say = (line) => console.error(line)) {
   const dir = path.join(root, MAP_DIR);
   const file = path.join(dir, 'index.html');
   try {
+    // never through a linked map folder, nor one with a file where its folders go: the scripts refuse those too
+    const problem = mapDirProblem(dir);
+    if (problem) throw new Error(problem);
     const html = fs.readFileSync(file, 'utf8');
     const m = /<meta name="floorplan-page" content="([0-9a-f]{64})">/.exec(html.slice(0, 200000));
     if (m && m[1] === pageStamp()) return 'current';

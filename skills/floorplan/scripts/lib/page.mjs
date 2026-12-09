@@ -43,6 +43,9 @@ function pageParts() {
   // project's page again when its stamp is not the hub's own)
   const hash = createHash('sha256');
   for (const k of Object.keys(parts).sort()) hash.update(`${k}\0${parts[k]}\0`);
+  // and the code that puts the page together and makes its data safe, which is page code too
+  hash.update(fs.readFileSync(fileURLToPath(import.meta.url)));
+  hash.update(read('page-safety.mjs'));
   parts.stamp = hash.digest('hex');
   return parts;
 }

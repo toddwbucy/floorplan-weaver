@@ -8,7 +8,7 @@ A project's page is its `.floorplan_weaver/index.html`. The build writes that fi
 
 ## What it does
 
-- **Every page records its page code.** `renderPage` puts a sha256 of everything inlined except the map in the page's head: `<meta name="floorplan-page" content="<sha256>">`. That covers the template, the shared lookups, the layout engine, the fonts, the logo, the tab icon and every ui file. `pageStamp()` in `scripts/lib/page.mjs` gives the current one. The build's page and the hub's empty page both carry it.
+- **Every page records its page code.** `renderPage` puts a sha256 of everything inlined except the map in the page's head: `<meta name="floorplan-page" content="<sha256>">`. That covers the template, the shared lookups, the layout engine, the fonts, the logo, the tab icon and every ui file, plus the code that puts the page together (`page.mjs`, `page-safety.mjs`). `pageStamp()` in `scripts/lib/page.mjs` gives the current one. The build's page and the hub's empty page both carry it.
 - **The hub checks before it starts a map server.** `startMap` reads the stamp in the project's `index.html`. A missing stamp, or one that is not the hub's `pageStamp()`, means the page is out of date, and the hub makes the page again before it serves it.
 - **"Making the page again" is not a build.** The hub reads the project's `graph.json`, then writes `withPolicy(renderPage(graph, { title: "<project name> map" }), 'local')` to `index.html` with `writeMapFile`. That is exactly what `build.mjs` writes (`tests/page.test.mjs` already checks that the two are equal), so no program is started. No scan runs and nothing is described again. The graph, `architecture.json`, the descriptions and the Health dismissals are left as they are. Only `index.html` changes.
 - **A failure never stops the map.** If `graph.json` is unreadable, or the map folder is a link, the old page is served as before. A line in the hub's log says why.
@@ -22,12 +22,15 @@ A project's page is its `.floorplan_weaver/index.html`. The build writes that fi
 
 ## Calls made (mine)
 
-- **The page matches the code the hub is running.** The hub reads its page code once, when it starts. We restart the hub after every merge, so a restart is what brings every page up to date. A hub left running after a pull keeps making pages with the code it started with, which matches its own API.
+- **The page matches the code the hub is running.** The hub reads its page code once, when it starts (`server.mjs` calls `pageStamp()` at start). We restart the hub after every merge, so a restart is what brings every page up to date. A hub left running after a pull keeps making pages with the code it started with, which matches its own API.
 - **The check runs only when a map server starts:** once per project for each run of the hub. A map built again by its session while the hub runs already carries the new stamp, so a timer is not needed.
 - **The project name comes from `graph.project.name`** (the build copies it from `architecture.json`), or the folder's name if it is missing.
 - The plugin gains the stamp too. A map built by `build.mjs` outside the hub carries it, and nothing else in the plugin changes.
 
 ## Not in this step
+
+- **A build racing the hub's write.** If `build.mjs` runs for the project in the ~50 ms between the hub's read of `graph.json` and its write, the hub's page (the current stamp, the older data) lands last. It is put right by the next build. This was found in review and left alone.
+- **A newer viewer over an older `graph.json`.** The viewer has always read older graphs (the page's data and `graph.json` are the same object), so this matters only if the viewer ever stops tolerating fields that older graphs lack.
 
 - The local copies of `serve.mjs` and `query.mjs` in each map folder are not refreshed. The hub runs its own clone's `serve.mjs`.
 - `artifact.html` (the copy for the Claude app) is left alone.

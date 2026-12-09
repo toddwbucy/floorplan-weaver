@@ -65,6 +65,24 @@ test('a graph.json that cannot be read leaves the old page, and says why', () =>
   } finally { cleanup(root); }
 });
 
+test('a map folder that is a link is never written through', { skip: process.platform === 'win32' && 'links need extra rights on Windows' }, () => {
+  const root = shopApp();
+  const elsewhere = fs.mkdtempSync(path.join(path.dirname(root), 'hub-elsewhere-'));
+  try {
+    scanAndBuild(root);
+    age(root, null);
+    const dir = mapPath(root, '');
+    for (const f of ['graph.json', 'index.html']) fs.copyFileSync(path.join(dir, f), path.join(elsewhere, f));
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.symlinkSync(elsewhere, dir.replace(/[\\/]$/, ''), 'dir');
+    const old = fs.readFileSync(path.join(elsewhere, 'index.html'), 'utf8');
+    const notes = [];
+    assert.equal(maps.freshenPage(root, (l) => notes.push(l)), 'failed');
+    assert.equal(fs.readFileSync(path.join(elsewhere, 'index.html'), 'utf8'), old, 'the link\'s target is untouched');
+    assert.match(notes[0], /link/);
+  } finally { cleanup(root); cleanup(elsewhere); }
+});
+
 test('the hub serves a project page made again with its own page code', async () => {
   const root = shopApp();
   try {

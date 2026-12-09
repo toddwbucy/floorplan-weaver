@@ -18,7 +18,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/page-safety.mjs';
 import { MAP_DIR, oldMapDir, oldMapLineFor } from '../skills/floorplan/scripts/lib/common.mjs';
-import { renderPage, emptyGraph } from '../skills/floorplan/scripts/lib/page.mjs';
+import { renderPage, emptyGraph, pageStamp } from '../skills/floorplan/scripts/lib/page.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
 import { readRecord, askQuestion, approve, decline, undoLast, setStatus, withdraw as withdrawQuestion, choose, pick, noneOfThese, withdrawChoice, offerDocument } from './lib/record.mjs';
 import { decisionViews } from './lib/decisions.mjs';
@@ -96,6 +96,8 @@ const pageKey = crypto.randomBytes(16).toString('hex');
 // (docKeyOf), so a report that sends its own address somewhere gives away only the way back to itself
 const docKey = crypto.randomBytes(32);
 configureMaps({ token, pageKey });
+// the page code is read now, once: every page the hub makes matches the code it runs, even after a pull
+pageStamp();
 
 // ---------- pages ----------
 /**
