@@ -58,6 +58,8 @@ The hub reads a map only from `.floorplan_weaver/`. A project whose map is only 
 
 At the top, **Latest reports** lists the five reports whose files were written last, newest first, so a new report is one click away wherever its own date sorts it; each says when its file was written, and the list folds away while a document is open. Below that, it lists the project's reports and its own documents, newest first. Reports are Markdown or HTML files in the project's state folder under `reports/`. The project's own documents are the Markdown files under its `docs/` folder. A search box matches titles, summaries and text, and every word must match. One document is open at a time. A report's header can link it to goals, steps and cards. Select text in a Markdown document and choose **Stage for Claude Code** to put that passage in the tray. Nothing outside the reports folder and `docs/` is ever shown.
 
+An HTML report reads best wide: **Open over the map**, in its header or beside it in Details, opens it in a sheet centred over the map, about 90% of the map's width and 88% of the window's height. **Minimise** drops the sheet to a bar at the bottom of the map that brings it back as it was; **Close** removes it. It is the same sealed frame as in the column, so the report cannot reach the hub. A report whose file changes is read again, and one that goes away closes the sheet.
+
 A Markdown document can carry decisions for you to rule on, each as a fenced block that reads as plain text anywhere else:
 
 ````

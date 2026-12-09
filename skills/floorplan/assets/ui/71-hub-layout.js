@@ -14,6 +14,7 @@
   /** @typedef {import('../../../../hub/types.js').Layout} Layout */
   /** @typedef {import('../../../../hub/types.js').LayoutState} LayoutState */
   /** @typedef {import('../../../../hub/types.js').Box} Box */
+  /** @typedef {import('../../../../hub/types.js').LayoutEvent} LayoutEvent */
   /** @typedef {import('../../../../hub/types.js').Slots} Slots */
   /** @typedef {import('../../../../hub/types.js').Payload} Payload */
   /** @typedef {Partial<LayoutState> | null | undefined} StateIn */
@@ -337,6 +338,9 @@
     #hub-cockpit [hidden] { display: none !important; }
     .hub-pane, .hub-band, .hub-rail, .hub-gap, .hub-switch { position: fixed; box-sizing: border-box; }
     .hub-pane { z-index: 4; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border: 1px solid var(--hair-2); border-radius: var(--r-panel); color: var(--text); }
+    /* a pane given focus by script (the report sheet's Close, ui/79) shows the design's ring, inside its edge */
+    .hub-pane:focus { outline: none; }
+    .hub-pane:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
     .hub-ph { display: flex; align-items: center; gap: 10px; flex: none; min-height: 56px; padding: 10px 16px; background: var(--raise); border-bottom: 1px solid var(--hair-2); }
     .hub-ph h2 { margin: 0; font-size: 19px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .hub-ph .hub-fold { margin-left: auto; }
@@ -509,6 +513,15 @@
 
   H.slots = slots;
   H.lib.body = (id) => bodies[id] || slots[id] || null;
+  // For the document column and Details: null while the column shows; otherwise the visible control that leads back
+  // to it, its rail when it is folded or on a laptop the switch's button for its view (the sheet gives it focus, ui/79)
+  H.lib.wayTo = (id) => {
+    const r = rails[id];
+    if (r && !r.hidden) return r;
+    if (layoutNow().mode !== 'laptop') return null;
+    const view = id === 'document' ? 'documents' : id === 'details' ? 'map' : null;
+    return view && state.view !== view ? viewButtons[view] || null : null;
+  };
   // a column opened from another part (a document chosen in Details): a folded one opens; on a laptop the
   // document column is the Documents view
   // With { ifRoom: true } it opens only where no other side column folds or shrinks for it, so the column the
@@ -649,6 +662,9 @@
     stripGap.addEventListener('pointercancel', end);
   });
 
+  /** The layout as apply placed it last, for a part that starts after the first one (ui/79's sheet). @type {LayoutEvent | null} */
+  let last = null;
+  H.lib.lastLayout = () => last;
   function apply() {
     const top = headerHeight() + 16;
     const height = columnHeight();
@@ -712,7 +728,8 @@
       }
     }
     SC.setStageBox(stage);
-    H.emit('layout', { mode: lay.mode, columns: lay.columns, stage });
+    last = { mode: lay.mode, columns: lay.columns, stage };
+    H.emit('layout', last);
   }
 
   /**

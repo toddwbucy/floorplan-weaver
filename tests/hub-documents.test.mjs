@@ -401,7 +401,7 @@ test('the payload lists the documents without their text; the documents route ha
 
 // ---------- the column ----------
 
-const FILES = ['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '76-hub-documents.js', '77-hub-tray.js'];
+const FILES = ['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '76-hub-documents.js', '77-hub-tray.js', '79-hub-report-sheet.js'];
 const HUB = { base: '/hub/', token: 'tok', project: 'shop', pageKey: 'pk', mapBase: '/p/shop/' };
 const pause = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const all = (el) => [el, ...(el.children || []).flatMap(all)];
@@ -422,14 +422,14 @@ const PAYLOAD = {
   documents: DOCS, mapIds: { 'GET /api/orders': 'r:GET /api/orders' },
 };
 
-async function column({ docs = DOCS, failTexts = false } = {}) {
+async function column({ docs = DOCS, failTexts = false, width } = {}) {
   const sections = { overview: [], item: [] };
   const revealed = [];
   const asked = [];
   const posts = [];
   const payload = { ...PAYLOAD, documents: docs };
   const win = loadUi(FILES, {
-    hub: HUB, payload,
+    hub: HUB, payload, ...(width ? { width } : {}),
     floorplan: { addPanelSection: (where, fn) => sections[where].push(fn), reveal: (id) => revealed.push(id) },
     fetch: (url, opts = {}) => {
       asked.push(url);
@@ -615,4 +615,240 @@ test('with no reports the latest list is hidden', async () => {
   const { col } = await column({ docs: [DOCS[0]] });
   const latest = all(col).find((x) => x.className === 'hub-latest');
   assert.ok(!latest || latest.hidden);
+});
+
+// ---------- the report sheet over the map (t40) ----------
+
+const HTML_ID = 'r:2026-12-02-morning-review.html';
+const sheetOf = (win) => all(win.document.body).find((x) => String(x.className || '').split(' ').includes('hub-sheet'));
+const barOf = (win) => all(win.document.body).find((x) => String(x.className || '').split(' ').includes('hub-sheetbar'));
+const openIn = async (col, id) => { all(col).find((x) => x.dataset && x.dataset.doc === id).dispatch('click'); await pause(); };
+async function sheetOpen() {
+  const c = await column();
+  await openIn(c.col, HTML_ID);
+  buttons(c.col, 'Open over the map')[0].dispatch('click');
+  await pause();
+  return { ...c, sheet: sheetOf(c.win), bar: barOf(c.win) };
+}
+
+test('Open over the map is offered for an HTML report, not for a Markdown one', async () => {
+  const { col } = await column();
+  await openIn(col, 'r:2026-12-03-refunds.md');
+  assert.equal(buttons(col, 'Open over the map').length, 0, 'a Markdown document stays in the column');
+  await openIn(col, HTML_ID);
+  assert.equal(buttons(col, 'Open over the map').length, 1);
+});
+
+test('the sheet shows the report centred over the map, in the sealed frame opened by its own key', async () => {
+  const { sheet, H } = await sheetOpen();
+  assert.ok(sheet && !sheet.hidden, 'the sheet is open');
+  const frames = all(sheet).filter((x) => x.tagName === 'IFRAME');
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0].getAttribute('sandbox'), 'allow-scripts', 'scripts but no same-origin');
+  assert.equal(frames[0].src, '/hub/api/projects/shop/documents/' + encodeURIComponent(HTML_ID) + '?key=abc123');
+  assert.ok(!frames[0].src.includes('tok'), 'never the hub\'s token');
+  assert.match(textOf(sheet), /Morning review, 2 December/);
+  const m = H.lib.lastLayout().columns.find((c) => c.id === 'map');
+  const w = Math.min(1600, Math.round(m.width * 0.9));
+  assert.equal(sheet.style.width, w + 'px', 'about 90% of the map, at most 1600 px');
+  assert.equal(sheet.style.left, Math.round(m.left + (m.width - w) / 2) + 'px', 'centred over the map');
+  assert.equal(sheet.style.height, Math.round(1440 * 0.88) + 'px', '88% of the window');
+});
+
+test('Minimise keeps the report and shows a bar; the bar brings it back; Close removes it', async () => {
+  const { sheet, bar } = await sheetOpen();
+  const frame = all(sheet).find((x) => x.tagName === 'IFRAME');
+  buttons(sheet, 'Minimise')[0].dispatch('click');
+  assert.ok(sheet.classList.contains('hub-min'), 'minimised');
+  assert.ok(bar && !bar.hidden, 'the bar shows');
+  assert.match(textOf(bar), /Morning review, 2 December/);
+  assert.ok(all(sheet).includes(frame), 'the frame is kept, not reloaded');
+  bar.dispatch('click');
+  assert.ok(!sheet.classList.contains('hub-min') && bar.hidden, 'back where it was');
+  assert.ok(all(sheet).includes(frame), 'the same frame');
+  buttons(sheet, 'Close')[0].dispatch('click');
+  assert.ok(sheet.hidden && bar.hidden, 'closed');
+  assert.ok(!all(sheet).some((x) => x.tagName === 'IFRAME'), 'the frame is gone');
+});
+
+test('a changed report is read again in the sheet; a report that goes away closes it', async () => {
+  const { win, sheet } = await sheetOpen();
+  const first = all(sheet).find((x) => x.tagName === 'IFRAME');
+  const changed = DOCS.map((d) => (d.id === HTML_ID ? { ...d, rev: 'r2', key: 'def456' } : d));
+  win.__events[0].emit('plan', { ...PAYLOAD, documents: changed });
+  await pause();
+  const now = all(sheet).find((x) => x.tagName === 'IFRAME');
+  assert.ok(now && now !== first, 'a new frame');
+  assert.match(now.src, /\?key=def456$/);
+  win.__events[0].emit('plan', { ...PAYLOAD, documents: DOCS.filter((d) => d.id !== HTML_ID) });
+  await pause();
+  assert.ok(sheet.hidden, 'the sheet closes when its report is gone');
+});
+
+test('Details offers Open over the map beside an HTML report about the selected goal', async () => {
+  const docs = DOCS.map((d) => (d.id === HTML_ID ? { ...d, about: ['g1'] } : d));
+  const { win, sections } = await column({ docs });
+  win.FloorplanHub.selection = { kind: 'goal', id: 'g1' };
+  const box = win.document.createElement('div');
+  sections.item[0](null).bind(box);
+  const open = buttons(box, 'Open over the map');
+  assert.equal(open.length, 1, 'beside the HTML report only, not the Markdown one');
+  open[0].dispatch('click');
+  await pause();
+  assert.ok(sheetOf(win) && !sheetOf(win).hidden, 'the sheet opens');
+});
+
+test('the sheet and its bar stay hidden until a report is opened, under the palette and above the panes', async () => {
+  const { win } = await column();
+  // the fake page applies no CSS: the rules themselves are checked
+  const css = all(win.document.head).filter((x) => x.tagName === 'STYLE').map((x) => x.textContent).join('\n');
+  assert.match(css, /\.hub-sheet\[hidden\][^{]*\.hub-sheetbar\[hidden\]\s*\{\s*display:\s*none/, 'a hidden sheet or bar is not shown (its own display: flex would win over the browser\'s rule)');
+  const z = [...css.matchAll(/\.hub-sheet(?:bar)?\s*\{[^}]*z-index:\s*(\d+)/g)].map((m) => Number(m[1]));
+  assert.equal(z.length, 2);
+  assert.ok(z.every((n) => n > 10 && n < 30), `z-index ${z}: above the panes and header (10), under menus (30) and the palette (40)`);
+  assert.ok(sheetOf(win).hidden && barOf(win).hidden);
+});
+
+test('opening the report already in the sheet keeps it; Close gives focus back to the button that opened it', async () => {
+  const { col, sheet } = await sheetOpen();
+  const frame = all(sheet).find((x) => x.tagName === 'IFRAME');
+  buttons(sheet, 'Minimise')[0].dispatch('click');
+  const again = buttons(col, 'Open over the map')[0];
+  again.focus();
+  again.dispatch('click');
+  assert.ok(!sheet.classList.contains('hub-min'), 'brought back');
+  assert.equal(all(sheet).find((x) => x.tagName === 'IFRAME'), frame, 'not read again: its place is kept');
+  buttons(sheet, 'Close')[0].dispatch('click');
+  assert.ok(again.focused, 'focus goes back where it came from');
+});
+
+test('the sheet is named by its report, and the bar sits above the timeline', async () => {
+  const { win, sheet, bar, H } = await sheetOpen();
+  const title = all(sheet).find((x) => x.tagName === 'H2');
+  assert.ok(title.id, 'the title has an id');
+  assert.equal(sheet.getAttribute('aria-labelledby'), title.id);
+  const st = H.lib.lastLayout().stage;
+  assert.equal(bar.style.bottom, Math.round(win.innerHeight - (st.top + st.height) + 12) + 'px', 'over the map, clear of the strip below it');
+});
+
+test('Close gives focus to the column\'s Open button even after the header was drawn again', async () => {
+  const { win, col } = await column();
+  await openIn(col, HTML_ID);
+  const first = buttons(col, 'Open over the map')[0];
+  first.focus();
+  first.dispatch('click');
+  await pause();
+  // an update draws the open report's header again: a new button takes the old one's place
+  win.__events[0].emit('plan', { ...PAYLOAD, today: '2026-12-05' });
+  await pause();
+  const now = buttons(col, 'Open over the map')[0];
+  assert.notEqual(now, first, 'the header was drawn again');
+  buttons(sheetOf(win), 'Close')[0].dispatch('click');
+  assert.ok(now.focused, 'focus goes to the button that is there now');
+});
+
+test('a report that goes away closes the sheet without moving focus from where the owner is typing', async () => {
+  const docs = DOCS.map((d) => (d.id === HTML_ID ? { ...d, about: ['g1'] } : d));
+  const { win, col, sections } = await column({ docs });
+  win.FloorplanHub.selection = { kind: 'goal', id: 'g1' };
+  const box = win.document.createElement('div');
+  sections.item[0](null).bind(box);
+  const fromDetails = buttons(box, 'Open over the map')[0];
+  fromDetails.focus();
+  fromDetails.dispatch('click');
+  await pause();
+  buttons(sheetOf(win), 'Minimise')[0].dispatch('click');
+  const search = all(col).find((x) => x.tagName === 'INPUT');
+  search.focus();
+  win.__events[0].emit('plan', { ...PAYLOAD, documents: docs.filter((d) => d.id !== HTML_ID) });
+  await pause();
+  assert.ok(sheetOf(win).hidden, 'closed');
+  assert.ok(search.focused && !fromDetails.focused, 'the search keeps the focus');
+});
+
+test('with the column\'s report closed, Close in the sheet gives focus to the search', async () => {
+  const { col, sheet } = await sheetOpen();
+  const old = buttons(col, 'Open over the map')[0];
+  buttons(col, 'Close')[0].dispatch('click'); // the column's own Close
+  buttons(sheet, 'Close')[0].dispatch('click');
+  const search = all(col).find((x) => x.tagName === 'INPUT');
+  assert.ok(search.focused && !old.focused, 'the search, not a button in a hidden view');
+});
+
+test('with the Document column folded, Close in the sheet gives focus to its rail', async () => {
+  const { win, col, sheet } = await sheetOpen();
+  const page = all(win.document.body);
+  page.find((x) => x.tagName === 'BUTTON' && x.getAttribute('aria-label') === 'Fold Document').dispatch('click');
+  buttons(sheet, 'Close')[0].dispatch('click');
+  const rail = all(win.document.body).find((x) => x.tagName === 'BUTTON' && x.getAttribute('aria-label') === 'Open Document');
+  assert.ok(rail && !rail.hidden, 'the column is folded to its rail');
+  assert.ok(rail.focused, 'focus goes to the rail, the visible way back to the column');
+  assert.ok(!buttons(col, 'Open over the map')[0].focused);
+});
+
+test('opened from Details, with Details folded, Close in the sheet gives focus to its rail', async () => {
+  const docs = DOCS.map((d) => (d.id === HTML_ID ? { ...d, about: ['g1'] } : d));
+  const { win, sections } = await column({ docs });
+  win.FloorplanHub.selection = { kind: 'goal', id: 'g1' };
+  const box = win.document.createElement('div');
+  sections.item[0](null).bind(box);
+  const fromDetails = buttons(box, 'Open over the map')[0];
+  fromDetails.focus();
+  fromDetails.dispatch('click');
+  await pause();
+  all(win.document.body).find((x) => x.tagName === 'BUTTON' && x.getAttribute('aria-label') === 'Fold Details').dispatch('click');
+  buttons(sheetOf(win), 'Close')[0].dispatch('click');
+  const rail = all(win.document.body).find((x) => x.tagName === 'BUTTON' && x.getAttribute('aria-label') === 'Open Details');
+  assert.ok(rail && !rail.hidden && rail.focused, 'the rail, the visible way back');
+});
+
+test('on a laptop, after switching away from Documents, Close in the sheet gives focus to the Documents switch', async () => {
+  const { win, col } = await column({ width: 1280 });
+  const page = () => all(win.document.body);
+  const view = (word) => page().find((x) => x.tagName === 'BUTTON' && x.textContent === word && x.getAttribute('aria-pressed') !== null);
+  assert.ok(view('Documents'), 'the laptop layout has its switch');
+  view('Documents').dispatch('click');
+  await openIn(col, HTML_ID);
+  buttons(col, 'Open over the map')[0].dispatch('click');
+  await pause();
+  view('Map').dispatch('click');
+  buttons(sheetOf(win), 'Close')[0].dispatch('click');
+  assert.ok(view('Documents').focused, 'the visible way back to the report');
+});
+
+test('opened from Details, Close in the sheet gives focus to the Details button drawn since', async () => {
+  const docs = DOCS.map((d) => (d.id === HTML_ID ? { ...d, about: ['g1'] } : d));
+  const { win, sections } = await column({ docs });
+  win.FloorplanHub.selection = { kind: 'goal', id: 'g1' };
+  const box = win.document.createElement('div');
+  sections.item[0](null).bind(box);
+  const first = buttons(box, 'Open over the map')[0];
+  first.focus();
+  first.dispatch('click');
+  await pause();
+  // an update draws Details again
+  const again = win.document.createElement('div');
+  sections.item[0](null).bind(again);
+  const now = buttons(again, 'Open over the map')[0];
+  buttons(sheetOf(win), 'Close')[0].dispatch('click');
+  assert.ok(now.focused && !first.focused, 'the button there now');
+});
+
+test('opened from Details, with the report gone from Details since, Close gives focus to the Details column', async () => {
+  const docs = DOCS.map((d) => (d.id === HTML_ID ? { ...d, about: ['g1'] } : d));
+  const { win, sections, H } = await column({ docs });
+  win.FloorplanHub.selection = { kind: 'goal', id: 'g1' };
+  const box = win.document.createElement('div');
+  sections.item[0](null).bind(box);
+  buttons(box, 'Open over the map')[0].dispatch('click');
+  await pause();
+  // another goal is selected: Details no longer lists the report
+  win.FloorplanHub.selection = { kind: 'goal', id: 'g2' };
+  const again = win.document.createElement('div');
+  sections.item[0](null).bind(again);
+  assert.equal(buttons(again, 'Open over the map').length, 0);
+  buttons(sheetOf(win), 'Close')[0].dispatch('click');
+  const pane = H.lib.body('details');
+  assert.ok(pane && pane.focused, 'the Details column itself, still on the page');
+  assert.equal(pane.getAttribute('tabindex'), '-1', 'focusable without joining the tab order');
 });

@@ -742,6 +742,12 @@ export interface HubLib {
   drawDocChoices?: (want: string | null) => void;
   /** "1 step added, 1 goal changed" from a diff; empty when it changes nothing. */
   changeWords?: (diff: Partial<Diff> | null | undefined) => string;
+  /** The layout as it was placed last, or null before the first (ui/71-hub-layout.js). */
+  lastLayout?: () => LayoutEvent | null;
+  /** For the document column and Details: null while it shows; else the visible control leading back to it, its rail or a laptop's view button (ui/71-hub-layout.js). */
+  wayTo?: (id: ColumnId) => HTMLButtonElement | null;
+  /** Opens an HTML report in the sheet over the map; back gives focus to what opened it when the sheet closes (ui/79-hub-report-sheet.js). */
+  openReportSheet?: (id: string, back?: () => void) => void;
   // ui/71-hub-layout.js: opens a folded column (on a laptop, the Documents view for the document column)
   showColumn?: (id: ColumnId, opts?: { ifRoom?: boolean }) => void;
   // ui/76-hub-documents.js
