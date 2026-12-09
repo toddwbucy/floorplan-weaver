@@ -338,6 +338,9 @@
     #hub-cockpit [hidden] { display: none !important; }
     .hub-pane, .hub-band, .hub-rail, .hub-gap, .hub-switch { position: fixed; box-sizing: border-box; }
     .hub-pane { z-index: 4; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border: 1px solid var(--hair-2); border-radius: var(--r-panel); color: var(--text); }
+    /* a pane given focus by script (the report sheet's Close, ui/79) shows the design's ring, inside its edge */
+    .hub-pane:focus { outline: none; }
+    .hub-pane:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
     .hub-ph { display: flex; align-items: center; gap: 10px; flex: none; min-height: 56px; padding: 10px 16px; background: var(--raise); border-bottom: 1px solid var(--hair-2); }
     .hub-ph h2 { margin: 0; font-size: 19px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .hub-ph .hub-fold { margin-left: auto; }

@@ -342,7 +342,8 @@
   /**
    * When the sheet closes (ui/79), focus goes back to the report's Open over the map button as it is now, in the
    * column or Details where it was opened. A column that is not showing gets the visible way back to it instead:
-   * its rail, or on a laptop the switch's view button. With no such button, the column's search.
+   * its rail, or on a laptop the switch's view button. With no such button: the document column's search, or the
+   * Details column itself.
    * @param {'document' | 'details'} where
    * @param {string} id
    */
@@ -351,7 +352,12 @@
     if (way) { way.focus(); return; }
     const b = where === 'document' ? (overFor === id ? overBtn : null) : detailsOver.get(id);
     if (b && b.isConnected !== false) { b.focus(); return; }
-    if (where === 'document') input.focus();
+    if (where === 'document') { input.focus(); return; }
+    // the report has left Details since (another selection): the Details column itself, focusable but not a tab stop
+    const pane = L.body ? L.body('details') : null;
+    if (!pane) return;
+    if (pane.getAttribute('tabindex') === null) pane.setAttribute('tabindex', '-1');
+    pane.focus();
   };
   /** @param {DocMeta} doc */
   function drawHead(doc) {
@@ -645,6 +651,8 @@
    * @returns {PanelSection | ''}
    */
   function panelSection(itemId) {
+    // Details is drawn anew: only the buttons it holds now are remembered
+    detailsOver.clear();
     const sel = H.selection;
     /** @type {DocMeta[]} */
     let found;

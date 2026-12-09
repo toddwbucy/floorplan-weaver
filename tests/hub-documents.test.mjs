@@ -833,3 +833,22 @@ test('opened from Details, Close in the sheet gives focus to the Details button 
   buttons(sheetOf(win), 'Close')[0].dispatch('click');
   assert.ok(now.focused && !first.focused, 'the button there now');
 });
+
+test('opened from Details, with the report gone from Details since, Close gives focus to the Details column', async () => {
+  const docs = DOCS.map((d) => (d.id === HTML_ID ? { ...d, about: ['g1'] } : d));
+  const { win, sections, H } = await column({ docs });
+  win.FloorplanHub.selection = { kind: 'goal', id: 'g1' };
+  const box = win.document.createElement('div');
+  sections.item[0](null).bind(box);
+  buttons(box, 'Open over the map')[0].dispatch('click');
+  await pause();
+  // another goal is selected: Details no longer lists the report
+  win.FloorplanHub.selection = { kind: 'goal', id: 'g2' };
+  const again = win.document.createElement('div');
+  sections.item[0](null).bind(again);
+  assert.equal(buttons(again, 'Open over the map').length, 0);
+  buttons(sheetOf(win), 'Close')[0].dispatch('click');
+  const pane = H.lib.body('details');
+  assert.ok(pane && pane.focused, 'the Details column itself, still on the page');
+  assert.equal(pane.getAttribute('tabindex'), '-1', 'focusable without joining the tab order');
+});
