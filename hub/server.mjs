@@ -736,7 +736,7 @@ const WRITES = {
     const told = await toldSince(name, started.since, 3000);
     const heard = told.lines.length ? `\n\nSince the planner last told this session, the owner ruled:\n${told.lines.join('\n\n')}` : '';
     // heard moves once the hook says it printed this (pair/heard)
-    return { ok: true, briefing: briefing(await payloadFor(name), CLONE) + heard, heardUpTo: told.upTo };
+    return { ok: true, briefing: briefing(await payloadFor(name), CLONE, { reports: path.join(projectDir(name, env), 'reports') }) + heard, heardUpTo: told.upTo };
   } },
   'pair/collect': { page: false, run: async (name, b) => {
     const c = await pairing.collect(name, { id: String(b.sessionId ?? ''), prompt: String(b.prompt ?? ''), pid: typeof b.pid === 'number' ? b.pid : null }, env);

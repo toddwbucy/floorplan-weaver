@@ -83,6 +83,15 @@
     .hub-docs .hub-dnote { margin: 0; font-size: 15px; line-height: 1.45; color: var(--text-2); }
     .hub-docs .hub-dlist { flex: none; max-height: 34%; overflow: auto; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; max-width: 760px; }
     .hub-docs.hub-reading .hub-dlist { max-height: 26%; }
+    .hub-latest { flex: none; max-width: 760px; }
+    .hub-latest .hub-lh { margin: 0 0 4px; padding: 0 10px; font-size: 15px; font-weight: 600; color: var(--text-2); }
+    .hub-latest .hub-lrows { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+    .hub-lrow { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 6px 10px; border: 0; border-radius: var(--r-ctl); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+    .hub-lrow:hover { background: var(--raise); }
+    .hub-lrow.hub-sel { background: var(--raise-2); }
+    .hub-lrow:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+    .hub-lrow .hub-lt { flex: 1; min-width: 0; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hub-lrow .hub-lm { flex: none; font-family: var(--mono); font-size: 14px; color: var(--text-2); }
     .hub-ditem { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--r-ctl); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
     .hub-ditem:hover { background: var(--raise); }
     .hub-ditem.hub-sel { background: var(--raise-2); }
@@ -111,6 +120,10 @@
   document.head.appendChild(style);
 
   const root = make('div', 'hub-docs');
+  // the reports written last, at the top: a new report is a click away, wherever its own date sorts it below
+  const latestEl = make('section', 'hub-latest');
+  latestEl.setAttribute('aria-label', 'Latest reports');
+  latestEl.hidden = true;
   const find = make('label', 'hub-find');
   const input = make('input');
   input.type = 'search';
@@ -128,7 +141,7 @@
   const sealed = make('p', 'hub-dnote', 'This report runs in a sealed frame: it cannot reach the hub, and a link it follows opens inside the frame.');
   sealed.hidden = true;
   view.append(head, scroll, sealed);
-  root.append(find, note, listEl, view);
+  root.append(latestEl, find, note, listEl, view);
   body.replaceChildren(root);
 
   /** @type {DocListed[]} */
@@ -178,8 +191,32 @@
     return b;
   };
 
+  // ---------- the latest reports ----------
+  const LATEST = 5;
+  /** The five reports whose files were written last, newest first (the payload's `added`). */
+  function drawLatest() {
+    const when = (/** @type {DocMeta} */ d) => (typeof d.added === 'string' ? d.added : '');
+    const newest = docs.filter((d) => d.source === 'report').sort((a, b) => (when(a) === when(b) ? 0 : when(a) < when(b) ? 1 : -1)).slice(0, LATEST);
+    latestEl.hidden = !newest.length;
+    if (!newest.length) { latestEl.replaceChildren(); return; }
+    const rows = make('ol', 'hub-lrows');
+    rows.replaceChildren(...newest.map((d) => {
+      const b = make('button', 'hub-lrow' + (d.id === openId ? ' hub-sel' : ''));
+      b.type = 'button';
+      b.dataset.latest = d.id;
+      b.setAttribute('aria-pressed', String(d.id === openId));
+      b.append(make('span', 'hub-lt', d.title), make('span', 'hub-lm', dateOf(d)));
+      b.addEventListener('click', () => { if (d.id === openId) closeDoc(); else openDoc(d.id); });
+      const li = make('li');
+      li.appendChild(b);
+      return li;
+    }));
+    latestEl.replaceChildren(make('h3', 'hub-lh', 'Latest reports'), rows);
+  }
+
   // ---------- the list ----------
   function drawList() {
+    drawLatest();
     const withText = docs.map((d) => ({ ...d, text: texts.get(d.id) || '' }));
     const shown = searchDocs(withText, query);
     listEl.replaceChildren(...shown.map((d) => {

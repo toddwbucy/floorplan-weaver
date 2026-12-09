@@ -386,7 +386,7 @@ test('the payload lists the documents without their text; the documents route ha
     const p = await (await hub.get('/hub/api/projects/shop')).json();
     const ids = p.documents.map((d) => d.id);
     assert.deepEqual(ids, ['r:2026-12-03-refunds.md', 'r:2026-12-02-morning-review.html', 'd:plans/2026-11-30-the-plan.md', 'd:guide.md']);
-    for (const d of p.documents) assert.deepEqual(Object.keys(d).sort(), ['about', 'date', 'file', 'id', 'key', 'kind', 'path', 'rev', 'source', 'summary', 'title']);
+    for (const d of p.documents) assert.deepEqual(Object.keys(d).sort(), ['about', 'added', 'date', 'file', 'id', 'key', 'kind', 'path', 'rev', 'source', 'summary', 'title']);
     const byIdP = Object.fromEntries(p.documents.map((d) => [d.id, d]));
     assert.equal(byIdP['d:guide.md'].path, 'docs/guide.md', 'a project doc names its path in the project');
     assert.equal(byIdP['r:2026-12-03-refunds.md'].path, path.join(hub.stateDir, 'projects', 'shop', 'reports', '2026-12-03-refunds.md'), 'a report names its full path');
@@ -570,4 +570,46 @@ test('a passage whose path cannot fit in one reference is not offered: Stage for
   const add = buttons(col, 'Stage for Claude Code')[0];
   assert.equal(add.disabled, true);
   assert.match(textOf(col), /This file's path is too long to send as a passage/);
+});
+
+// ---------- reports go in the hub (t39) ----------
+
+test('each document says when its file was last written, as added', () => {
+  const docs = byId(indexDocuments({ reportsDir, root }));
+  const st = fs.statSync(path.join(reportsDir, '2026-12-03-refunds.md'));
+  assert.equal(docs['r:2026-12-03-refunds.md'].added, new Date(st.mtimeMs).toISOString());
+});
+
+test('the briefing names the project\'s reports folder, and the tags a report carries', async () => {
+  const { briefing } = await importFile(path.join(REPO, 'hub', 'lib', 'briefing.mjs'));
+  const p = { ...PAYLOAD, project: { name: 'shop', root: '/shop' }, plan: { goals: [], steps: [], rulings: [] }, progress: {}, approvals: [], blockers: [] };
+  const words = briefing(p, '/clone', { reports: "/state/projects/it's shop/reports" });
+  assert.match(words, /Reports for the owner go in '\/state\/projects\/it'\\''s shop\/reports'/);
+  assert.match(words, /hub:about/);
+  assert.match(words, /hub:date/);
+  assert.match(words, /hub:summary/);
+  assert.match(words, /never the old report hub/);
+  assert.ok(!/Reports for the owner/.test(briefing(p, '/clone')), 'no folder given, no line');
+});
+
+test('the column lists the five newest reports at the top, by when they were added', async () => {
+  const reports = Array.from({ length: 7 }, (_, i) => ({ id: `r:2026-12-0${i + 1}-r${i}.md`, source: 'report', file: `2026-12-0${i + 1}-r${i}.md`, path: `/state/r${i}.md`, key: `k${i}`, title: `Report ${i}`, date: `2026-12-0${i + 1}`, about: [], summary: '', kind: 'md', added: `2026-12-09T0${i}:00:00.000Z` }));
+  // r1 was written last, though its own date is older
+  reports[1].added = '2026-12-09T12:00:00.000Z';
+  const docs = [...reports, { ...DOCS[0], added: '2026-12-09T23:00:00.000Z' }];
+  const { col, asked } = await column({ docs });
+  const latest = all(col).find((x) => x.className === 'hub-latest');
+  assert.ok(latest && !latest.hidden, 'the list is there');
+  assert.match(textOf(latest), /Latest reports/);
+  const rows = all(latest).filter((x) => x.tagName === 'BUTTON');
+  assert.deepEqual(rows.map((x) => x.dataset.latest), ['r:2026-12-02-r1.md', 'r:2026-12-07-r6.md', 'r:2026-12-06-r5.md', 'r:2026-12-05-r4.md', 'r:2026-12-04-r3.md'], 'reports only, newest added first, five of them');
+  rows[0].dispatch('click');
+  await pause();
+  assert.ok(asked.some((u) => u.endsWith('/documents/' + encodeURIComponent('r:2026-12-02-r1.md'))), 'a click opens the report');
+});
+
+test('with no reports the latest list is hidden', async () => {
+  const { col } = await column({ docs: [DOCS[0]] });
+  const latest = all(col).find((x) => x.className === 'hub-latest');
+  assert.ok(!latest || latest.hidden);
 });

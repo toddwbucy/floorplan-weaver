@@ -451,6 +451,8 @@ export interface DocMeta {
   kind: 'md' | 'html';
   /** The file's revision (its time and size as the hub last read it): it changes when any of the file changes. */
   rev: string;
+  /** When the file was last written (ISO time): the Document column's Latest reports go by it. */
+  added: string;
 }
 /** A document as the payload lists it: also the key that opens it in the page's frame and the path the session opens. */
 export interface DocListed extends DocMeta {

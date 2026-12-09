@@ -12,9 +12,10 @@ export const MAX_BRIEFING = 6000;
 /**
  * @param {Payload} p
  * @param {string} clone the hub's clone, whose propose.mjs and skill the session uses
+ * @param {{ reports?: string }} [opts] reports: the project's reports folder, named so the session files reports there
  * @returns {string}
  */
-export function briefing(p, clone) {
+export function briefing(p, clone, opts = {}) {
   // each path in single quotes, as a shell reads it: a clone under a folder with a space or a quote still works
   /** @param {string} s */
   const quoted = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -30,6 +31,7 @@ export function briefing(p, clone) {
     'A reference such as [goal g2 "Plan on the map"], [step s3 "..."], [card <id> "..."], [pr <repo>#<n>] or [file <path>] names one of the hub\'s goals, steps, map cards, pull requests or the project\'s files.',
     'A passage of a document comes as [passage docs/<path> "..."], a passage of one of the project\'s own documents at that path in this folder, or as [passage hub report <file> <full path> "..."], a passage of a report the hub keeps, which you can read at that full path. The quoted words are the start of the passage.',
     'Things the owner attaches from the planner arrive as "From the planner, the owner attached:" followed by one reference per line.',
+    ...(opts.reports ? [`Reports for the owner go in ${quoted(opts.reports)}, never the old report hub: one HTML or Markdown file each, named YYYY-MM-DD-<topic>.html (the hub-report skill writes them). An HTML report names what it is about, its date and its summary in <meta name="hub:about" content="g1, s3">, <meta name="hub:date" content="YYYY-MM-DD"> and <meta name="hub:summary" content="..."> tags; the owner reads it in the page's Document column.`] : []),
     '',
     'Where the plan stands now:',
   ].join('\n');
