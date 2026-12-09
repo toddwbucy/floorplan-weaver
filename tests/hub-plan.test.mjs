@@ -88,7 +88,7 @@ test('applyChanges: block null in an update clears the block and stamps nothing;
   for (const value of ['words', 7, ['x']]) {
     const r = applyChanges(base, [{ op: 'add', kind: 'goal', id: 'g2', value }]);
     assert.equal(r.problems.length, 1, JSON.stringify(value));
-    assert.match(r.problems[0], /Goal g2: the value must be a set of fields/);
+    assert.match(r.problems[0], /Goal g2: "value" is a set of fields/);
     assert.equal(r.plan.goals.length, 1);
   }
 });

@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findProject, readHubFile, callHub, planSummary, rulingLines, declinedLine, momentWords } from './lib/client.mjs';
+import { CHANGE_FORMAT } from './lib/plan.mjs';
 /** @typedef {import('./types.js').Payload} Payload */
 /** @typedef {import('./types.js').ServerFile} ServerFile */
 /** @typedef {import('./types.js').WriteRefusal} WriteRefusal */
@@ -31,7 +32,9 @@ const USAGE = `Usage:
   node ${clone}/hub/propose.mjs ask --question <text> --recommendation <text> [--changes <json> | --changes-file <file>] [--by <name>]
   node ${clone}/hub/propose.mjs choose --question <text> [--options <json> | --options-file <file>] [--by <name>]   (2 to 4 options, each { "name", "tradeoff", "changes" })
   node ${clone}/hub/propose.mjs choose --document <file> [--by <name>]   (each \`\`\`decision block in a report or docs/<path>, offered as a choice)
-  node ${clone}/hub/propose.mjs status <step id> "<status>" [--note <text>]   (waiting on you needs --note: what the owner is to do)
+  node ${clone}/hub/propose.mjs status <step id> "<status>" [--headline <one line>] [--note <text>]   (waiting on you needs --note: what the owner is to do)
+  node ${clone}/hub/propose.mjs link <step id> <address> [--label <text>]   (a pull request, report page or release on the step; no approval needed)
+  node ${clone}/hub/propose.mjs unlink <step id> <address>
   node ${clone}/hub/propose.mjs wait <question or choice id>
   node ${clone}/hub/propose.mjs withdraw <question or choice id>   (take back your own open question or choice, to ask a better one)
   node ${clone}/hub/propose.mjs show`;
@@ -45,13 +48,21 @@ function fail(words) { console.error(words); process.exit(1); }
 // ---------- the words typed ----------
 const args = process.argv.slice(2);
 const command = args.shift();
+// --help needs no project and no hub: ask and choose print the change format, the rest the usage
+if (args[0] === '--help' || args[0] === '-h' || command === '--help' || command === '-h') {
+  console.log(command === 'ask' || command === 'choose' ? `${USAGE}\n\n${CHANGE_FORMAT}` : USAGE);
+  process.exit(0);
+}
+// each path in single quotes, as a shell reads it, like the briefing's
+const selfQuoted = `'${path.join(clone, 'hub', 'propose.mjs').replace(/'/g, `'\\''`)}'`;
+const FORMAT_HINT = `node ${selfQuoted} ask --help shows the change format, with an example of each kind.`;
 /** @type {Record<string, string>} */
 const flags = {};
 /** @type {string[]} */
 const rest = [];
 // the flags each command takes: any other is refused, so a mistyped one never drops what it carried
 /** @type {Record<string, string[]>} */
-const FLAGS = { ask: ['question', 'recommendation', 'changes', 'changes-file', 'by'], choose: ['question', 'options', 'options-file', 'by', 'document'], status: ['note'], wait: [], withdraw: [], show: [] };
+const FLAGS = { ask: ['question', 'recommendation', 'changes', 'changes-file', 'by'], choose: ['question', 'options', 'options-file', 'by', 'document'], status: ['note', 'headline'], link: ['label'], unlink: [], wait: [], withdraw: [], show: [] };
 for (let i = 0; i < args.length; i++) {
   if (args[i].startsWith('--')) {
     const k = args[i].slice(2);
@@ -97,7 +108,7 @@ const words = (data, status) => {
 
 // ---------- commands ----------
 /** @param {Payload} p */
-function show(p) { console.log(planSummary(p).join('\n')); }
+function show(p) { console.log(planSummary(p, { links: true, notes: true }).join('\n')); }
 
 /**
  * Waits for the owner's ruling on one question, asking the hub every few seconds; a hub that is down or restarting
@@ -142,9 +153,9 @@ async function heard(s, id) {
   if (s) await callHub(s, 'POST', `${base}/pair/waited`, { question: id }, { timeout: 5000 });
 }
 
-if (command !== 'ask' && command !== 'choose' && command !== 'status' && command !== 'wait' && command !== 'withdraw' && command !== 'show') fail(USAGE);
+if (command !== 'ask' && command !== 'choose' && command !== 'status' && command !== 'link' && command !== 'unlink' && command !== 'wait' && command !== 'withdraw' && command !== 'show') fail(USAGE);
 // a word outside the flags (a changes file named without --changes-file, say) would be dropped without a word
-if (command !== 'status' && command !== 'wait' && command !== 'withdraw' && rest.length) fail(`${command} takes no words outside its flags: ${rest.join(' ')}\n${USAGE}`);
+if (command !== 'status' && command !== 'link' && command !== 'unlink' && command !== 'wait' && command !== 'withdraw' && rest.length) fail(`${command} takes no words outside its flags: ${rest.join(' ')}\n${USAGE}`);
 if (command === 'wait' && rest.length !== 1) fail(`wait needs one question or choice id.\n${USAGE}`);
 if (command === 'withdraw' && rest.length !== 1) fail(`withdraw needs one question or choice id.\n${USAGE}`);
 
@@ -169,7 +180,7 @@ if (command === 'ask') {
   const body = { question: flags.question, recommendation: flags.recommendation, changes: /** @type {Change[]} */ (changes) };
   if (flags.by) body.by = flags.by;
   const r = await call(hub, 'POST', `${base}/questions`, body);
-  if (!r.ok) fail(words(r.data, r.status));
+  if (!r.ok) fail(`${words(r.data, r.status)}${r.status === 400 || r.status === 409 ? `\n${FORMAT_HINT}` : ''}`);
   const id = /** @type {{ id: string }} */ (r.data).id;
   // each path in single quotes, as a shell reads it, like the briefing's
   const self = `'${path.join(clone, 'hub', 'propose.mjs').replace(/'/g, `'\\''`)}'`;
@@ -211,7 +222,7 @@ if (command === 'ask') {
   const body = { question: flags.question, options: /** @type {ChoiceOption[]} */ (options) };
   if (flags.by) body.by = flags.by;
   const r = await call(hub, 'POST', `${base}/choices`, body);
-  if (!r.ok) fail(words(r.data, r.status));
+  if (!r.ok) fail(`${words(r.data, r.status)}${r.status === 400 || r.status === 409 ? `\n${FORMAT_HINT}` : ''}`);
   const id = /** @type {{ id: string }} */ (r.data).id;
   const self = `'${path.join(clone, 'hub', 'propose.mjs').replace(/'/g, `'\\''`)}'`;
   console.log(`Proposed as ${id}. It now waits for the owner's pick on the hub page. To hear the pick as soon as the owner makes it, run this in the background: node ${self} wait ${id}`);
@@ -221,9 +232,20 @@ if (command === 'ask') {
   /** @type {import('./types.js').StatusBody} */
   const body = { step: rest[0], status: /** @type {Status} */ (rest[1]) };
   if (flags.note) body.note = flags.note;
+  if (flags.headline !== undefined) body.headline = flags.headline;
   const r = await call(hub, 'POST', `${base}/status`, body);
   if (!r.ok) fail(words(r.data, r.status));
   console.log(`Logged ${rest[0]}: ${rest[1]}.`);
+} else if (command === 'link' || command === 'unlink') {
+  if (rest.length !== 2) fail(`${command} needs a step id and an address.\n${USAGE}`);
+  /** @type {import('./types.js').LinkBody} */
+  const body = { step: rest[0], url: rest[1] };
+  if (command === 'unlink') body.remove = true;
+  else if (flags.label !== undefined) body.label = flags.label;
+  const r = await call(hub, 'POST', `${base}/links`, body);
+  if (!r.ok) fail(words(r.data, r.status));
+  const said = /** @type {{ label?: string }} */ (r.data).label || rest[1];
+  console.log(`${command === 'link' ? 'Linked' : 'Unlinked'} ${rest[0]}: ${said}`);
 } else if (command === 'wait') {
   await wait(rest[0]);
 } else if (command === 'withdraw') {
