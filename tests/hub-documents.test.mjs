@@ -852,3 +852,33 @@ test('opened from Details, with the report gone from Details since, Close gives 
   assert.ok(pane && pane.focused, 'the Details column itself, still on the page');
   assert.equal(pane.getAttribute('tabindex'), '-1', 'focusable without joining the tab order');
 });
+
+const COPY = { id: 's:x-design-0123abcd.md', source: 'shared', file: 'x-design-0123abcd.md', path: '/state/projects/shop/shared/x-design-0123abcd.md', key: 'k9', title: 'X design', date: '2026-12-09', about: [], summary: 'The design.', kind: 'md', added: '2026-12-09T20:00:00.000Z', share: { source: 'docs/specs/x-design.md', repo: 'acme/shop', number: 7, step: 't4', at: '2026-12-09T20:00:00.000Z' } };
+const proposedOf = (col) => all(col).find((x) => x.tagName === 'SECTION' && x.getAttribute('aria-label') === 'Proposed');
+
+test('shared copies show under Proposed at the top, naming the pull request, step and source; none, no group', async () => {
+  const plain = await column();
+  assert.ok(!proposedOf(plain.col) || proposedOf(plain.col).hidden, 'no copies, no Proposed');
+  const { col } = await column({ docs: [...DOCS, COPY] });
+  const group = proposedOf(col);
+  assert.ok(group && !group.hidden);
+  assert.ok(all(col).indexOf(group) < all(col).findIndex((x) => x.getAttribute && x.getAttribute('aria-label') === 'Latest reports'), 'above Latest reports');
+  const row = all(group).find((x) => x.tagName === 'BUTTON');
+  assert.match(textOf(row), /X design/);
+  assert.match(textOf(row), /PR 7 · t4 · docs\/specs\/x-design\.md/);
+  assert.ok(!all(col).filter((x) => x.dataset && x.dataset.latest).some((x) => x.dataset.latest === COPY.id), 'a copy is not a latest report');
+  const item = all(col).find((x) => x.dataset && x.dataset.doc === COPY.id);
+  assert.match(textOf(item), /Proposed/, 'marked in the list');
+});
+
+test('an open shared copy says it is a reading copy of a file on a branch, with its pull request linked', async () => {
+  const { col } = await column({ docs: [...DOCS, COPY] });
+  await openIn(col, COPY.id);
+  const link = all(col).find((x) => x.tagName === 'A' && /pull request 7/.test(x.textContent));
+  assert.ok(link, 'the pull request is linked');
+  assert.equal(link.getAttribute('href'), 'https://github.com/acme/shop/pull/7');
+  assert.equal(link.getAttribute('rel'), 'noopener noreferrer');
+  const line = all(col).find((x) => x.tagName === 'P' && x.children.includes(link));
+  assert.match(textOf(line), /reading copy of docs\/specs\/x-design\.md/);
+  assert.match(textOf(line), /merged or closed/);
+});

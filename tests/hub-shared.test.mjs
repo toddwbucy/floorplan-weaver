@@ -263,3 +263,14 @@ test('propose share refuses with one line: no --pr, a bad number, a missing file
     assert.equal((await docsOf(hub)).filter((d) => d.source === 'shared').length, 0);
   }, { projects: [{ name: 'shop', root, settings: { repos: ['acme/shop'] } }] });
 });
+
+test('the briefing tells a session to share a document on its branch, in one short line', async () => {
+  const { briefing } = await importFile(path.join(REPO, 'hub', 'lib', 'briefing.mjs'));
+  const p = { project: { name: 'shop', root: '/shop' }, today: '2026-12-09', plan: { goals: [], steps: [], rulings: [] }, progress: {}, approvals: [], blockers: [], events: [], prs: {}, documents: [] };
+  const line = briefing(p, '/clone').split('\n').find((l) => / share <file>/.test(l));
+  assert.ok(line, 'the share line is there');
+  assert.match(line, /propose\.mjs' share <file> --pr <number> \[--step <id>\]/);
+  assert.match(line, /Proposed/);
+  assert.match(line, /merged or closed/);
+  assert.ok(line.length < 300, 'short: the plan needs the room');
+});
