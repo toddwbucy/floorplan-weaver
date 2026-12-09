@@ -425,7 +425,7 @@
     } else if (view.state === 'not-offered') kids.push(make('p', 'hub-note', 'This decision waits for its session to offer it.'));
     else if (view.state === 'malformed') kids.push(make('p', 'hub-note', `Not read as a decision: ${String(view.problem || '')}`));
     else if (view.state === 'changed') kids.push(make('p', 'hub-note', 'This passage changed after it was offered: there is no pick until the session offers it again.'));
-    else kids.push(make('p', 'hub-note', 'This decision is open in Choices.'));
+    else kids.push(make('p', 'hub-note', 'This decision is no longer open; the document is being read again.'));
     wrap.replaceChildren(...kids);
   }
 
@@ -451,8 +451,12 @@
     if (target && typeof target.focus === 'function') { try { target.focus(); } catch { /* gone */ } }
   };
 
-  /** @param {Payload | null | undefined} p */
-  const choiceIds = (p) => JSON.stringify(list(p && p.choices).map((c) => c && c.id));
+  /**
+   * The open choices that came from one document, as a key: the open document is read again when they change.
+   * @param {Payload | null | undefined} p
+   * @param {string} id
+   */
+  const docChoiceKey = (p, id) => JSON.stringify(list(p && p.choices).filter((c) => c && c.source && c.source.document === id).map((c) => c.id));
 
   /**
    * @param {string} id
@@ -486,6 +490,8 @@
     scroll.classList.remove('hub-framed');
     sealed.hidden = true;
     if (!again) scroll.replaceChildren(make('p', 'hub-dnote', 'Reading the document...'));
+    // the choices as the read starts: if they change while it is on the way, it is read once more after
+    const keyAtStart = docChoiceKey(H.payload, id);
     let problem = '';
     try {
       const r = await fetch(API + '/documents/' + encodeURIComponent(id), { headers: { 'x-hub-token': HUB.token } });
@@ -496,7 +502,7 @@
       const got = out && typeof out === 'object' ? /** @type {Partial<MarkdownDocAnswer> & { error?: unknown }} */ (out) : null;
       if (r.ok && got && typeof got.markdown === 'string') {
         docBlocks = new Map();
-        choicesKey = choiceIds(H.payload);
+        choicesKey = keyAtStart;
         const keepAt = again ? scroll.scrollTop : 0;
         prose = renderMarkdown(got.markdown, Array.isArray(got.decisions) ? got.decisions : undefined);
         scroll.replaceChildren(prose);
@@ -506,6 +512,7 @@
     if (seq !== openSeq) return;
     if (problem) scroll.replaceChildren(make('p', 'hub-dnote', `This document could not be read: ${problem}`));
     updateAdd();
+    if (!problem && docBlocks.size && docChoiceKey(H.payload, id) !== keyAtStart) openDoc(id, true);
   }
 
   function closeDoc() {
@@ -559,7 +566,7 @@
       if (was && now && JSON.stringify(was) !== JSON.stringify(now)) { openDoc(now.id); return; }
     }
     // a pick, an offer or a withdrawal changed the open choices: the open document's decisions are read again
-    if (openId && docBlocks.size && choiceIds(p) !== choicesKey) { openDoc(openId, true); return; }
+    if (openId && docBlocks.size && docChoiceKey(p, openId) !== choicesKey) { openDoc(openId, true); return; }
     // the plan's titles may have changed: the links follow
     const doc = current();
     if (doc) drawHead(doc);

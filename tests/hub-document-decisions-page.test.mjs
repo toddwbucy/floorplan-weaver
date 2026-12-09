@@ -213,6 +213,80 @@ test('a step in an open choice\'s about shows Your pick', async () => {
   assert.ok(!other.H.lib.stepChips(payload.plan.steps.find((s) => s.id === 's27'), payload.blockers, { ...payload, choices: [] }).includes('Your pick'));
 });
 
+test('a step shows Your pick when a choice about it arrives, and loses it when the choice is settled', async () => {
+  const { H } = await page({ data: { ...payload, choices: [] } });
+  const goals = H.slots.goals;
+  // the goal opened, so its steps are drawn with their chips
+  const show = all(goals).find((e) => e.tagName === 'BUTTON' && /^Show the step/.test(e.textContent || ''));
+  assert.ok(show, 'the goal can show its step');
+  show.dispatch('click');
+  await tick();
+  assert.doesNotMatch(textOf(goals), /Your pick/);
+  H.payload = payload;
+  H.emit('payload', payload);
+  await tick();
+  assert.match(textOf(goals), /Your pick/);
+  const settled = { ...payload, choices: [] };
+  H.payload = settled;
+  H.emit('payload', settled);
+  await tick();
+  assert.doesNotMatch(textOf(goals), /Your pick/);
+});
+
+test('a block whose choice just closed does not say it is open', async () => {
+  const doc = await docAnswer();
+  const { H } = await opened({ doc, data: { ...payload, choices: payload.choices.filter((c) => c.id !== ids.d1) } });
+  const d1 = textOf(inDoc(H, 'd1'));
+  assert.doesNotMatch(d1, /open in Choices/);
+  assert.match(d1, /no longer open/);
+});
+
+test('the open document is read again only for its own choices, and once more when they changed during a read', async () => {
+  const fetched = [];
+  let slow = null;
+  const answer = await docAnswer();
+  const win = loadUi(FILES, {
+    hub: HUB,
+    floorplan: { addPanelSection: () => {}, markCards: () => {} },
+    fetch: (url, opts = {}) => {
+      if (opts.method === 'POST') return { ok: true, status: 200, json: async () => ({ ok: true }), text: async () => '{}' };
+      if (/\/documents\//.test(url)) {
+        fetched.push(url);
+        const hold = slow;
+        return { ok: true, status: 200, json: async () => { if (hold) await hold; return answer; }, text: async () => '' };
+      }
+      const out = /\/documents$/.test(url) ? { documents: [] } : payload;
+      return { ok: true, status: 200, json: async () => out, text: async () => JSON.stringify(out) };
+    },
+  });
+  await tick();
+  const H = win.FloorplanHub;
+  H.lib.openDocument(DOC);
+  await tick(40);
+  assert.equal(fetched.length, 1);
+  // a choice from no document arrives: the open document is not read again
+  const other = { ...payload, choices: [...payload.choices, { ...payload.choices[0], id: 'c-other', source: undefined }] };
+  H.payload = other;
+  H.emit('payload', other);
+  await tick(40);
+  assert.equal(fetched.length, 1, 'not read again for another choice');
+  // its own choices change while a read is on the way: read once more after it
+  let release;
+  slow = new Promise((r) => { release = r; });
+  const fewer = { ...other, choices: other.choices.filter((c) => c.id !== ids.d2) };
+  H.payload = fewer;
+  H.emit('payload', fewer);
+  await tick(10);
+  assert.equal(fetched.length, 2, 'read again: d2 closed');
+  const fewest = { ...fewer, choices: fewer.choices.filter((c) => c.id !== ids.d1) };
+  H.payload = fewest;
+  H.emit('payload', fewest);
+  slow = null;
+  release();
+  await tick(60);
+  assert.equal(fetched.length, 3, 'once more: d1 closed while the read was on the way');
+});
+
 test('the note box keeps its text across a payload redraw', async () => {
   const { H } = await page();
   const card = () => all(H.slots.choices).find((e) => e.dataset && e.dataset.choice === ids.d2);

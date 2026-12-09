@@ -214,6 +214,33 @@ test('a pick on a document choice keeps the digests and a copy of the document',
   });
 });
 
+test('a pick reads the document once: the copy and its sha256 are the text the check passed', async () => {
+  await withProject(async (env, name, dir) => {
+    const text = docOf(block('d1', D1));
+    const docs = reader({ [DOC]: text });
+    const { lines: [l] } = await offer(env, name, docs);
+    // the document is rewritten right after the hub's first read for the pick
+    let reads = 0;
+    const racing = { read: (id) => { reads++; const got = docs.read(id); if (reads === 1) docs.set(DOC, docOf(block('d1', [...D1.slice(0, 3), '- no: rewritten']))); return got; } };
+    const r = await rec.pick(name, { id: l.id, option: 0 }, env, racing);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(reads, 1, 'read once');
+    const ruling = rulingsOf(dir).at(-1);
+    assert.equal(fs.readFileSync(path.join(dir, ruling.choice.source.copy), 'utf8'), text);
+    assert.equal(ruling.choice.source.docDigest, createHash('sha256').update(text).digest('hex'));
+  });
+});
+
+test('a ruling cut short for the next message says how to hear it whole', async () => {
+  const { toldLines } = await hubLib('client.mjs');
+  const note = 'n'.repeat(1900);
+  const ruling = { id: 'r-1', at: '2026-12-08T20:00:00.000Z', by: 'Todd', question: 'May the agent batch?', questionId: 'c-abc', answer: 'Picked: yes', changes: [], warnings: [], outside: null, note, choice: { options: [{ name: 'yes', tradeoff: 'x', changes: [] }], picked: 0, approval: null } };
+  const told = toldLines([ruling], [], '2026-12-08T00:00:00.000Z', 600);
+  assert.equal(told.lines.length, 1);
+  assert.ok(told.lines[0].length <= 600, String(told.lines[0].length));
+  assert.match(told.lines[0], /cut short here: propose\.mjs wait c-abc prints it whole\)$/);
+});
+
 test('a note is kept verbatim and a note over 2000 characters is refused', async () => {
   await withProject(async (env, name, dir) => {
     const docs = reader({ [DOC]: docOf(block('d1', D1), block('d2', D2)) });

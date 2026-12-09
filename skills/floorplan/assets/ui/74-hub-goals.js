@@ -118,7 +118,9 @@
   function draw(force) {
     if (!body) return;
     const p = H.payload;
-    const key = JSON.stringify([p && p.plan && { goals: p.plan.goals, steps: p.plan.steps }, p && p.blockers, p && p.approvals && p.approvals.map((a) => [a.id, 'changes' in a ? a.changes : undefined]), H.selection, [...toggled], p && [...prSteps(p)]]);
+    // the open choices' ids and what each is about: a step's Your pick chip follows them
+    const choicesAbout = p && Array.isArray(p.choices) ? p.choices.map((c) => [c && c.id, c && c.about]) : [];
+    const key = JSON.stringify([p && p.plan && { goals: p.plan.goals, steps: p.plan.steps }, p && p.blockers, p && p.approvals && p.approvals.map((a) => [a.id, 'changes' in a ? a.changes : undefined]), H.selection, [...toggled], p && [...prSteps(p)], choicesAbout]);
     if (!force && key === drawn) return;
     drawn = key;
     const cards = p ? L.goalCards(p) : [];

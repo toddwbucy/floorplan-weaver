@@ -667,12 +667,13 @@ const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
  * reads now (a choice not from a document is always 'same'). A block now malformed counts as changed.
  * @param {Choice} choice
  * @param {DocReader} docs
+ * @param {{ text: string } | null} [read] the document as already read, so a caller that keeps the text checks that same text
  * @returns {'same' | 'changed' | 'gone'}
  */
-export function blockState(choice, docs) {
+export function blockState(choice, docs, read) {
   const src = choice.source;
   if (!src) return 'same';
-  const got = docs.read(src.document);
+  const got = read === undefined ? docs.read(src.document) : read;
   if (!got) return 'gone';
   const { blocks, bad } = parseDecisions(got.text);
   const b = blocks.find((x) => x.id === src.block);
@@ -690,11 +691,11 @@ export function blockState(choice, docs) {
 function passageNow(choice, docs) {
   if (!choice.source) return { ok: true, read: null };
   if (!docs) return { ok: false, status: 409, problems: ['The hub cannot read the document this choice came from.'] };
-  const state = blockState(choice, docs);
-  if (state === 'gone') return { ok: false, status: 409, problems: ['Its document or passage is gone: the session offers it again, or withdraws it.'] };
-  if (state === 'changed') return { ok: false, status: 409, problems: ['This passage changed after it was offered: the session offers it again.'] };
+  // read once: the text checked is the text copied and hashed
   const got = docs.read(choice.source.document);
-  if (!got) return { ok: false, status: 409, problems: ['Its document or passage is gone: the session offers it again, or withdraws it.'] };
+  const state = blockState(choice, docs, got);
+  if (!got || state === 'gone') return { ok: false, status: 409, problems: ['Its document or passage is gone: the session offers it again, or withdraws it.'] };
+  if (state === 'changed') return { ok: false, status: 409, problems: ['This passage changed after it was offered: the session offers it again.'] };
   return { ok: true, read: { text: got.text, docDigest: sha256(got.text) } };
 }
 

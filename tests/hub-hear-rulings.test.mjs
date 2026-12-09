@@ -428,7 +428,7 @@ test('a ruling longer than the whole budget is cut, never blocking the ones afte
   const t = toldLines([huge, next], [], '2026-12-07T00:00:00.000Z', 3000);
   assert.equal(t.lines.length, 1);
   assert.ok(t.lines[0].length <= 3000);
-  assert.match(t.lines[0], /^Approved q-1 at [\s\S]*…$/);
+  assert.match(t.lines[0], /^Approved q-1 at [\s\S]*… \(cut short here: propose\.mjs wait q-1 prints it whole\)$/);
   assert.equal(t.upTo, huge.at, 'heard moves past it');
   assert.equal(t.more, 1);
 });

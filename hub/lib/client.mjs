@@ -242,12 +242,12 @@ const TOLD_CHANGES = 10; // the most change lines a ruling carries when a sessio
 export function toldLines(rulings, declined, since, budget) {
   if (!since) return { lines: [], upTo: null, more: 0 };
   const all = [
-    ...rulings.filter((r) => r.at > since).map((r) => ({ at: r.at, text: rulingLines(r, TOLD_CHANGES).join('\n') })),
-    ...declined.filter((d) => d.at > since).map((d) => ({ at: d.at, text: declinedLine(d) })),
+    ...rulings.filter((r) => r.at > since).map((r) => ({ at: r.at, text: rulingLines(r, TOLD_CHANGES).join('\n'), id: r.questionId || '' })),
+    ...declined.filter((d) => d.at > since).map((d) => ({ at: d.at, text: declinedLine(d), id: d.id })),
   ].sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0));
   // taken a moment at a time, so the limit never falls between two of the same moment: heard moves to a moment,
   // and one left out of it would never be told
-  /** @type {{ at: string, text: string }[][]} */
+  /** @type {{ at: string, text: string, id: string }[][]} */
   const moments = [];
   for (const x of all) {
     const last = moments.at(-1);
@@ -263,7 +263,14 @@ export function toldLines(rulings, declined, since, budget) {
     // the first moment always goes, each of its blocks cut to fit: one long ruling never holds up the rest
     if (!lines.length) {
       const each = Math.max(1, Math.floor((budget - 2 * (group.length - 1)) / group.length));
-      for (const x of group) lines.push(x.text.length > each ? x.text.slice(0, Math.max(0, each - 1)) + '…' : x.text);
+      // a block cut short says how to hear it whole (wait prints a ruling or a decline in full), so nothing is lost
+      for (const x of group) {
+        if (x.text.length <= each) { lines.push(x.text); continue; }
+        const long = `… (cut short here: propose.mjs wait ${x.id} prints it whole)`;
+        // too little room for the pointer (many blocks of one moment): a bare ellipsis, so the budget holds
+        const tail = x.id && each > long.length + 10 ? long : '…';
+        lines.push(x.text.slice(0, Math.max(0, each - tail.length)) + tail);
+      }
       upTo = group[0].at;
     }
     break;
