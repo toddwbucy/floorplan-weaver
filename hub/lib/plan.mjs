@@ -172,6 +172,7 @@ export function validatePlan(input) {
       const ok = Array.isArray(s.prs) && s.prs.every((p) => isObj(p) && typeof p.repo === 'string' && REPO_RE.test(p.repo) && Number.isInteger(p.number) && p.number > 0);
       if (!ok) problems.push(`Step ${s.id}: "prs" must be a list of pull requests, each { "repo": "owner/name", "number": 12 }`);
     }
+    if (s.headline !== undefined && !(typeof s.headline === 'string' && s.headline.length <= 120 && !/[\r\n]/.test(s.headline))) problems.push(`Step ${s.id}: "headline" is one line of words, at most 120 characters`);
     if (s.links !== undefined && (!Array.isArray(s.links) || s.links.length > MAX_LINKS || !s.links.every(goodLink))) problems.push(`Step ${s.id}: ${LINK_SHAPE}`);
     if (s.history !== undefined) {
       if (!isObj(s.history)) problems.push(`Step ${s.id}: the history must be a set of dates and statuses`);

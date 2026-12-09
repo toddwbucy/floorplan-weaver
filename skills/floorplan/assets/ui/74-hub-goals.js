@@ -50,6 +50,8 @@
     .hub-details .hub-dl li { display: flex; flex-direction: column; gap: 4px; font-size: 16px; line-height: 1.45; }
     .hub-details .hub-sub { font-size: 15px; color: var(--text-2); }
     .hub-details .hub-by { font-size: 14px; color: var(--text-2); }
+    .hub-details .hub-fold { align-self: flex-start; }
+    .hub-details .hub-fullnote { margin: 0; white-space: pre-wrap; }
     .hub-links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0 10px 6px 48px; list-style: none; font-size: 15px; }
     .hub-details .hub-links { padding: 0; }
     .hub-links a { color: var(--accent, var(--text)); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
@@ -127,9 +129,11 @@
     const t = make('span', 'hub-t');
     const where = [step.id, ...list(step.repos).map(String)].join(' ');
     t.append(make('b', '', String(step.title || step.id)), make('span', '', where));
-    // a step waiting on you says what it waits on, under its title
+    // a step's headline goes under its title; with none, a step waiting on you says what it waits on
     const st = L.statusOf(step);
-    if (st.status === 'waiting on you' && st.note) t.appendChild(make('span', 'hub-why', String(st.note)));
+    const head = typeof step.headline === 'string' ? step.headline : '';
+    if (head) t.appendChild(make('span', 'hub-why', head));
+    else if (st.status === 'waiting on you' && st.note) t.appendChild(make('span', 'hub-why', String(st.note)));
     b.append(make('span', 'hub-n', String(n)), t, ...L.stepChips(step, payload.blockers, payload).map(chip));
     b.addEventListener('click', () => pick('step', step.id, String(step.title || step.id)));
     Object.assign(b.dataset, { hubKind: 'step', hubId: step.id, hubLabel: String(step.title || step.id) });
@@ -248,8 +252,21 @@
       li.appendChild(row);
       const st = L.statusOf(s);
       const since = st.since ? L.dateWords(st.since, tz) : '';
-      const line = [since ? `Since ${since}` : 'Not started yet', st.note ? String(st.note) : ''].filter(Boolean).join('. ');
+      // the headline first; the note it sums up behind a fold, so a long note never fills the column
+      const head = typeof s.headline === 'string' ? s.headline : '';
+      const line = [since ? `Since ${since}` : 'Not started yet', head || (st.note ? String(st.note) : '')].filter(Boolean).join('. ');
       li.appendChild(make('span', 'hub-sub', line));
+      if (head && st.note) {
+        const full = make('p', 'hub-sub hub-fullnote', String(st.note));
+        full.hidden = true;
+        const fold = button('Show the note', 'btn hub-fold', () => {
+          full.hidden = !full.hidden;
+          fold.setAttribute('aria-expanded', String(!full.hidden));
+          fold.textContent = full.hidden ? 'Show the note' : 'Hide the note';
+        });
+        fold.setAttribute('aria-expanded', 'false');
+        li.append(fold, full);
+      }
       const links = linkList(s);
       if (links) li.appendChild(links);
       return li;

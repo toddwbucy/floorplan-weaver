@@ -675,7 +675,7 @@ const WRITES = {
     : offerFrom(name, b, settings)) },
   'choices/pick': { page: true, run: (name, b, settings) => pick(name, { id: b.id, option: b.option, note: b.note }, env, docReader(name, settings)) },
   'choices/none': { page: true, run: (name, b, settings) => noneOfThese(name, { id: b.id, note: b.note }, env, docReader(name, settings)) },
-  status: { page: false, run: (name, b) => setStatus(name, /** @type {Partial<StatusBody>} */ ({ step: b.step, status: b.status, note: b.note }), env) },
+  status: { page: false, run: (name, b) => setStatus(name, /** @type {Partial<StatusBody>} */ ({ step: b.step, status: b.status, note: b.note, headline: b.headline }), env) },
   links: { page: false, run: (name, b) => setLink(name, /** @type {Partial<LinkBody>} */ ({ step: b.step, url: b.url, label: b.label, remove: b.remove === true }), env) },
   approve: { page: true, run: async (name, b, settings) => {
     const { plan } = await readRecord(name, env);

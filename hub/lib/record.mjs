@@ -984,7 +984,7 @@ export function undoLast(name, opts = {}, env = process.env) {
  * @param {Env} [env]
  * @returns {Promise<WriteResult>}
  */
-export function setStatus(name, { step, status, note, now = new Date() } = {}, env = process.env) {
+export function setStatus(name, { step, status, note, headline, now = new Date() } = {}, env = process.env) {
   return queued(name, () => {
     const f = files(name, env);
     const { settings, problem } = settingsFor(f);
@@ -996,10 +996,15 @@ export function setStatus(name, { step, status, note, now = new Date() } = {}, e
     if (!s) return { ok: false, problems: [`Step ${step} does not exist`] };
     const n = typeof note === 'string' ? note.trim() : '';
     if (status === 'waiting on you' && !n) return { ok: false, problems: [`Say what it waits on: status ${step} "waiting on you" --note "<what the owner is to do, such as: PR 9 ready to merge>"`] };
+    if (headline !== undefined && (typeof headline !== 'string' || headline.length > 120 || /[\r\n]/.test(headline))) return { ok: false, problems: ['A headline is one line of at most 120 characters: the gist, with the detail in --note'] };
+    const head = typeof headline === 'string' ? headline.trim() : '';
     const date = today(settings.timeZone, now);
     const text = n ? `${status} (${n})` : status;
     const pending = pendingOutside(f, plan);
-    s.history = { ...(s.history || {}), [date]: text };
+    // the headline belongs to this status: a status logged without one clears the last, so it never goes stale
+    /** @param {StepItem} x */
+    const setHead = (x) => { x.history = { ...(x.history || {}), [date]: text }; if (head) x.headline = head; else delete x.headline; };
+    setHead(s);
     const bad = validatePlan(plan);
     if (bad.length) return { ok: false, problems: bad };
     if (!pending) { writePlan(f, plan); return { ok: true }; }
@@ -1008,7 +1013,7 @@ export function setStatus(name, { step, status, note, now = new Date() } = {}, e
     writeJsonAtomic(f.plan, versioned(plan));
     if (base) {
       const bs = base.steps.find((x) => x.id === step);
-      if (bs) { bs.history = { ...(bs.history || {}), [date]: text }; writeJsonAtomic(f.baseline, versioned(base)); }
+      if (bs) { setHead(bs); writeJsonAtomic(f.baseline, versioned(base)); }
     }
     return { ok: true };
   });
