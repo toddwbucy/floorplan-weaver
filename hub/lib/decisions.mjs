@@ -23,7 +23,7 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
 /**
  * blockDigest(lines) -> the hex sha256 of a block's inner lines, each without its carriage return or the spaces at
- * its end, joined with newlines: a block changes only when its words do.
+ * its end, joined with newlines: line endings and trailing spaces never change it; any other edit inside the block does.
  * @param {string[]} lines
  * @returns {string}
  */
@@ -35,9 +35,10 @@ export function blockDigest(lines) {
  * Reads one block's inner lines, or says what is wrong with them (the first thing found).
  * @param {string} id
  * @param {string[]} inner
+ * @param {number} line the line of its fence, from 1
  * @returns {{ block: DecisionBlock } | { problem: string }}
  */
-function readBlock(id, inner) {
+function readBlock(id, inner, line) {
   /** @type {Map<string, string>} */
   const fields = new Map();
   /** @type {{ key: string, meaning: string }[]} */
@@ -78,7 +79,7 @@ function readBlock(id, inner) {
     recommend = found.key;
   }
   const about = (fields.get('about') || '').split(',').map((s) => s.trim()).filter(Boolean);
-  return { block: { id, question, options, recommend, about, digest: blockDigest(inner) } };
+  return { block: { id, question, options, recommend, about, digest: blockDigest(inner), line } };
 }
 
 /**
@@ -108,7 +109,7 @@ export function parseDecisions(markdown) {
       if (end >= lines.length) found.push({ id: id || null, line, read: { problem: 'its fence is never closed' } });
       else if (!id) found.push({ id: null, line, read: { problem: 'it has no id: open it with "decision <id>"' } });
       else if (!ID.test(id)) found.push({ id, line, read: { problem: `its id "${id}" must be 1 to 32 lower-case letters, digits or hyphens` } });
-      else found.push({ id, line, read: readBlock(id, lines.slice(i + 1, end)) });
+      else found.push({ id, line, read: readBlock(id, lines.slice(i + 1, end), line) });
     }
     i = end;
   }
@@ -130,7 +131,8 @@ export function parseDecisions(markdown) {
 /**
  * decisionViews(text, document, choices, rulings) -> each decision block's state in one document, for the page:
  * open (offered, unchanged), changed (offered, then changed or made malformed), settled, ruled-earlier (settled, then
- * changed), not-offered, or malformed (never offered). The page draws a block by its view and never parses it.
+ * changed), not-offered, or malformed (never offered), each with the line of its fence in text. The page finds a
+ * block by that line (so it reads fences as the hub does) and never parses one.
  * @param {string} text
  * @param {string} document
  * @param {Choice[]} choices
@@ -147,20 +149,20 @@ export function decisionViews(text, document, choices, rulings) {
   const out = [];
   for (const b of blocks) {
     const open = openOf(b.id);
-    if (open && open.source) { out.push({ block: b.id, state: open.source.digest === b.digest ? 'open' : 'changed', choiceId: open.id, offered: open.source.offered }); continue; }
+    if (open && open.source) { out.push({ block: b.id, line: b.line, state: open.source.digest === b.digest ? 'open' : 'changed', choiceId: open.id, offered: open.source.offered }); continue; }
     const r = settledOf(b.id);
     if (r && r.choice && r.choice.source) {
       /** @type {DocDecisionView} */
-      const v = { block: b.id, state: r.choice.source.digest === b.digest ? 'settled' : 'ruled-earlier', ruling: { id: r.id, answer: r.answer, by: r.by, at: r.at } };
+      const v = { block: b.id, line: b.line, state: r.choice.source.digest === b.digest ? 'settled' : 'ruled-earlier', ruling: { id: r.id, answer: r.answer, by: r.by, at: r.at } };
       if (r.note && v.ruling) v.ruling.note = r.note;
       out.push(v);
       continue;
     }
-    out.push({ block: b.id, state: 'not-offered' });
+    out.push({ block: b.id, line: b.line, state: 'not-offered' });
   }
   for (const p of bad) {
     const open = p.id ? openOf(p.id) : undefined;
-    out.push(open && open.source ? { block: p.id || '', state: 'changed', choiceId: open.id, offered: open.source.offered, problem: p.problem } : { block: p.id || '', state: 'malformed', problem: p.problem });
+    out.push(open && open.source ? { block: p.id || '', line: p.line, state: 'changed', choiceId: open.id, offered: open.source.offered, problem: p.problem } : { block: p.id || '', line: p.line, state: 'malformed', problem: p.problem });
   }
   return out;
 }

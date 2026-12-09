@@ -153,7 +153,7 @@
   let prose = null;
   let picked = ''; // the last text selected in the open document, kept for the click on Stage for Claude Code
   /** The open document's decision blocks: where each is drawn, its state as the hub said, and its text. */
-  /** @type {Map<string, { wrap: HTMLElement, view: DocDecisionView, code: string }>} */
+  /** @type {Map<number, { wrap: HTMLElement, view: DocDecisionView, code: string }>} */
   let docBlocks = new Map();
   /** The open choices' ids when the open document was drawn: a pick or an offer reads its decisions again. */
   let choicesKey = '';
@@ -352,19 +352,25 @@
     };
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      const fence = /^\s*(```|~~~)/.exec(line);
+      // a fence as the hub reads one (hub/lib/decisions.mjs): up to three spaces, three or more backticks or tildes;
+      // it closes on the same character, at least as many, with nothing after but spaces
+      const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
       if (fence) {
         flush();
+        const at = i + 1;
+        const mark = fence[1];
         /** @type {string[]} */
         const code = [];
-        const info = /^\s*(?:```|~~~)\s*decision\s+(\S+)/.exec(line);
-        for (i++; i < lines.length && !lines[i].trim().startsWith(fence[1]); i++) code.push(lines[i]);
-        const view = info && decisions ? decisions.find((v) => v && v.block === info[1]) : undefined;
-        if (info && view) {
+        /** @param {string} l */
+        const closes = (l) => { const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(l); return !!m && m[1][0] === mark[0] && m[1].length >= mark.length; };
+        for (i++; i < lines.length && !closes(lines[i]); i++) code.push(lines[i]);
+        // a decision block is found by the line of its fence, as the hub gave each one's state
+        const view = decisions && /^decision\b/.test(fence[2].trim()) ? decisions.find((v) => v && v.line === at) : undefined;
+        if (view) {
           const wrap = make('div', 'hub-docdec');
-          wrap.dataset.block = info[1];
-          docBlocks.set(info[1], { wrap, view, code: code.join('\n') });
-          fillDecision(info[1]);
+          wrap.dataset.block = String(view.block || '');
+          docBlocks.set(at, { wrap, view, code: code.join('\n') });
+          fillDecision(at);
           out.appendChild(wrap);
           continue;
         }
@@ -391,10 +397,10 @@
 
   /**
    * Draws one decision block of the open document in its place, by its state.
-   * @param {string} block
+   * @param {number} line the line of its fence
    */
-  function fillDecision(block) {
-    const at = docBlocks.get(block);
+  function fillDecision(line) {
+    const at = docBlocks.get(line);
     if (!at) return;
     const { wrap, view, code } = at;
     const p = H.payload;
@@ -432,7 +438,7 @@
     if (!docBlocks.size) return;
     const active = /** @type {HTMLElement | null} */ (document.activeElement || null);
     const keep = want || (active && active.dataset && typeof active.dataset.focus === 'string' && active.dataset.focus.startsWith('doc:') && typeof scroll.contains === 'function' && scroll.contains(active) ? active.dataset.focus : null);
-    for (const [block, at] of docBlocks) if (at.view.state === 'open' || at.view.state === 'changed') fillDecision(block);
+    for (const [line, at] of docBlocks) if (at.view.state === 'open' || at.view.state === 'changed') fillDecision(line);
     if (!keep) return;
     /** @param {Element} el @returns {HTMLElement | null} */
     const find = (el) => {
@@ -532,7 +538,7 @@
   async function openDocument(id, block) {
     if (L.showColumn) L.showColumn('document');
     if (openId !== id) await openDoc(id);
-    const at = block ? docBlocks.get(block) : undefined;
+    const at = block ? [...docBlocks.values()].find((x) => x.view.block === block) : undefined;
     if (at && typeof at.wrap.scrollIntoView === 'function') at.wrap.scrollIntoView({ block: 'start' });
   }
   L.openDocument = openDocument;

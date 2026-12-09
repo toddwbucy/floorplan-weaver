@@ -717,11 +717,21 @@ export function offerDocument(name, { document, by } = {}, docs, env = process.e
     if (typeof document !== 'string' || !document) return { ok: false, status: 400, problems: ['Name the document to offer.'] };
     if (by !== undefined && by !== null && typeof by !== 'string') return { ok: false, status: 400, problems: ['Who proposed it (by) must be a name'] };
     const got = docs.read(document);
-    if (!got) return { ok: false, problems: [`There is no such document as ${document} here, or it is too large to offer.`] };
     const { plan, problems: planProblems } = loadPlan(f);
     if (planProblems.length) return { ok: false, problems: planProblems };
     const read = readChoiceFile(f);
     if (read.notList) return { ok: false, problems: read.problems };
+    if (!got) {
+      // gone (renamed or removed): its open choices are withdrawn, so no card is left that nothing can pick
+      const left = read.items.filter((c) => c.source && c.source.document === document);
+      if (!left.length) return { ok: false, problems: [`There is no such document as ${document} here, or it is too large to offer.`] };
+      for (const c of left) {
+        const dropped = dropLeftApprovals(f, c.id, null);
+        if (!dropped.ok) return dropped;
+      }
+      writeJsonAtomic(f.choices, read.entries.filter((x) => !left.includes(/** @type {Choice} */ (x))));
+      return { ok: true, title: document, lines: left.map((c) => ({ block: c.source ? c.source.block : null, outcome: /** @type {const} */ ('withdrawn'), id: c.id, problem: `${c.source ? c.source.block : 'its block'}: its document is gone` })) };
+    }
     const { blocks, bad } = parseDecisions(got.text);
     const at = new Date().toISOString();
     const known = new Set([...plan.goals.map((g) => g.id), ...plan.steps.map((s) => s.id)]);

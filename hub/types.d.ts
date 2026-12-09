@@ -207,7 +207,7 @@ export interface OfferLine {
 /** What offering a document gives back. */
 export type OfferResult = { ok: true; title: string; lines: OfferLine[] } | WriteRefusal;
 /** A decision block read from a Markdown document (hub/lib/decisions.mjs): its id, question, options as key and meaning, the key recommended, the goals or steps it is about, and the sha256 of its inner lines. */
-export interface DecisionBlock { id: string; question: string; options: { key: string; meaning: string }[]; recommend: string | null; about: string[]; digest: string }
+export interface DecisionBlock { id: string; question: string; options: { key: string; meaning: string }[]; recommend: string | null; about: string[]; digest: string; line: number }
 /** A malformed decision block: its id when it has one, the line of its fence (from 1), and what is wrong. */
 export interface DecisionProblem { id: string | null; line: number; problem: string }
 /** What a pick recorded (Ruling.choice): every option, the index picked (null for None of these), and the approval it became (null when none). */
@@ -460,6 +460,8 @@ export interface MarkdownDocAnswer { title: string; markdown: string; decisions?
 /** One decision block of a document as the page draws it (hub/lib/decisions.mjs decisionViews): its state, the open choice or the ruling, and why a malformed one is not a decision. */
 export interface DocDecisionView {
   block: string;
+  /** The line of the block's fence in the Markdown answered (from 1): the page finds the block by it. */
+  line: number;
   state: 'open' | 'changed' | 'settled' | 'ruled-earlier' | 'not-offered' | 'malformed';
   choiceId?: string;
   ruling?: { id: string; answer: string; by: string; at: Moment; note?: string };
@@ -718,13 +720,13 @@ export interface HubLib {
   stageRect: () => DOMRect | null;
   // ui/73-hub-approvals.js
   approvalBuilders?: { decision: (a: DecisionApproval, payload: Payload) => HTMLElement; merge: (a: MergeApproval, payload: Payload) => HTMLElement };
-  /** "1 step added, 1 goal changed" from a diff; empty when it changes nothing. */
   /** The Choices column's card for an open choice, drawn by the Document column in place of a document's decision block (78-hub-choices.js). */
   choiceCard?: (card: ChoiceCard, opts?: { inDocument?: boolean }) => HTMLElement | null;
   /** Opens a document in the Document column, scrolled to one of its decision blocks when named (76-hub-documents.js). */
   openDocument?: (id: string, block?: string) => Promise<void>;
   /** Draws the open document's decision cards again, the keyboard focus kept or given to want (76-hub-documents.js). */
   drawDocChoices?: (want: string | null) => void;
+  /** "1 step added, 1 goal changed" from a diff; empty when it changes nothing. */
   changeWords?: (diff: Partial<Diff> | null | undefined) => string;
   // ui/71-hub-layout.js: opens a folded column (on a laptop, the Documents view for the document column)
   showColumn?: (id: ColumnId, opts?: { ifRoom?: boolean }) => void;

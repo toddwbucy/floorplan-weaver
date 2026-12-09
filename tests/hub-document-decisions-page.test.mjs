@@ -110,8 +110,8 @@ test('a document\'s open decision is drawn as the choice\'s card in place, with 
 
 test('a settled decision shows its ruling, and one ruled against an earlier version says so', async () => {
   const doc = await docAnswer();
-  doc.decisions = doc.decisions.map((v) => (v.block === 'd1' ? { block: 'd1', state: 'settled', ruling: { id: 'r-1', answer: 'Picked: yes', by: 'Todd', at: '2026-12-08T20:00:00.000Z', note: 'Only for the agent.' } }
-    : v.block === 'd2' ? { block: 'd2', state: 'ruled-earlier', ruling: { id: 'r-2', answer: 'None of these', by: 'Todd', at: '2026-12-08T20:00:00.000Z' } } : v));
+  doc.decisions = doc.decisions.map((v) => (v.block === 'd1' ? { block: 'd1', line: v.line, state: 'settled', ruling: { id: 'r-1', answer: 'Picked: yes', by: 'Todd', at: '2026-12-08T20:00:00.000Z', note: 'Only for the agent.' } }
+    : v.block === 'd2' ? { block: 'd2', line: v.line, state: 'ruled-earlier', ruling: { id: 'r-2', answer: 'None of these', by: 'Todd', at: '2026-12-08T20:00:00.000Z' } } : v));
   const { H } = await opened({ doc });
   const d1 = textOf(inDoc(H, 'd1'));
   assert.match(d1, /Picked: yes/);
@@ -152,6 +152,23 @@ test('a not-offered or malformed block stays text with its note', async () => {
   const d4 = inDoc(H, 'd4');
   assert.ok(all(d4).some((e) => e.tagName === 'PRE'));
   assert.match(textOf(d4), /waits for its session to offer it/);
+});
+
+test('a decision fence never closed is drawn as the hub reads it: the blocks after it keep their places and cards', async () => {
+  // d9 has no closing fence: it runs to d8's closing fence, as the hub reads it; d2 after them is open
+  const markdown = ['# The note', '', `${F}decision d9`, ...D2, '', block('d8', D1), '', 'Text between.', '', block('d2', D2), '', 'After.', '', `${F}decision`, ...D2, F].join('\n');
+  const { choices, plan } = await readRecord('shop', env);
+  const doc = { title: 'The note', markdown, decisions: decisionViews(markdown, DOC, choices, plan.rulings) };
+  const { H } = await opened({ doc });
+  const prose = all(docCol(H));
+  const pres = prose.filter((e) => e.tagName === 'PRE').map((e) => e.textContent);
+  assert.ok(!pres.some((t) => t.includes('Text between.') || t.includes('After.')), 'the text after stays text');
+  const d2 = inDoc(H, 'd2');
+  assert.ok(d2 && all(d2).some((e) => e.dataset && e.dataset.choice === ids.d2), 'd2 keeps its card');
+  assert.match(textOf(inDoc(H, 'd9')), /Not read as a decision/);
+  const noId = prose.filter((e) => e.dataset && e.dataset.block === '');
+  assert.equal(noId.length, 1, 'a block with no id has its place too');
+  assert.match(textOf(noId[0]), /Not read as a decision: it has no id/);
 });
 
 test('a pick sends the note', async () => {

@@ -481,11 +481,11 @@ async function documentsRoute(res, name, rawId, key) {
     const answer = openMarkdown(where, id);
     if (!answer || id === null) return json(res, 404, { error: missing });
     // each decision block's state, so the page draws it without reading it (open, settled, changed, …)
-    const text = readDocument(found.file);
-    if (text !== null && /^ {0,3}(`{3,}|~{3,})\s*decision\b/m.test(text)) {
+    // read from the Markdown answered, so each view's line is the line the page draws
+    if (/^ {0,3}(`{3,}|~{3,})[ \t]*decision\b/m.test(answer.markdown)) {
       try {
         const { choices, plan } = await readRecord(name, env);
-        answer.decisions = decisionViews(text, id, choices, plan.rulings);
+        answer.decisions = decisionViews(answer.markdown, id, choices, plan.rulings);
       } catch { /* drawn as text, as a document with no record is */ }
     }
     return json(res, 200, answer);

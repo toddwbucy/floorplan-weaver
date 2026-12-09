@@ -72,6 +72,13 @@ test('a block missing its question, with one option, with five options, with a r
   }
 });
 
+test('each block and each malformed one carries the line of its fence', () => {
+  const { blocks, bad } = parseDecisions(`Intro\n\n${block(GOOD)}\n\n${F}decision\n${GOOD.join('\n')}\n${F}\n`);
+  assert.equal(blocks[0].line, 3);
+  assert.equal(bad[0].line, 3 + GOOD.length + 3);
+  assert.equal(bad[0].id, null);
+});
+
 test('two blocks with the same id are both malformed', () => {
   const { blocks, bad } = parseDecisions(`${block(GOOD)}\n\n${block(GOOD)}`);
   assert.deepEqual(blocks, []);

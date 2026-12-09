@@ -115,6 +115,22 @@ test('a settled block is left; a settled block that changed says how to ask agai
   });
 });
 
+test('offering a document that is gone withdraws its open choices; with none open it is refused', async () => {
+  await withProject(async (env, name, dir) => {
+    const docs = reader({ [DOC]: docOf(block('d1', D1), block('d2', D2)) });
+    const first = await offer(env, name, docs);
+    docs.set(DOC, null);
+    const r = await offer(env, name, docs);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.deepEqual(r.lines.map((l) => [l.id, l.outcome]).sort(), first.lines.map((l) => [l.id, 'withdrawn']).sort());
+    for (const l of r.lines) assert.match(l.problem, /document is gone/);
+    assert.deepEqual(choicesOf(dir), []);
+    const again = await offer(env, name, docs);
+    assert.equal(again.ok, false);
+    assert.match(again.problems.join(' '), /no such document/i);
+  });
+});
+
 test('a malformed block is not offered and says why', async () => {
   await withProject(async (env, name, dir) => {
     const docs = reader({ [DOC]: docOf(block('d1', ['options:', '- a: x', '- b: y'])) });
