@@ -180,6 +180,10 @@ export interface Choice {
   question: string;
   options: ChoiceOption[];
 }
+/** A decision block read from a Markdown document (hub/lib/decisions.mjs): its id, question, options as key and meaning, the key recommended, the goals or steps it is about, and the sha256 of its inner lines. */
+export interface DecisionBlock { id: string; question: string; options: { key: string; meaning: string }[]; recommend: string | null; about: string[]; digest: string }
+/** A malformed decision block: its id when it has one, the line of its fence (from 1), and what is wrong. */
+export interface DecisionProblem { id: string | null; line: number; problem: string }
 /** What a pick recorded (Ruling.choice): every option, the index picked (null for None of these), and the approval it became (null when none). */
 export interface ChoiceRecord { options: ChoiceOption[]; picked: number | null; approval: string | null }
 
