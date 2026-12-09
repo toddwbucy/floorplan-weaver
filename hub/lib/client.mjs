@@ -87,15 +87,20 @@ export async function callHub(s, method, apiPath, body, { timeout } = {}) {
 }
 
 /**
- * The plan in lines: goals with their steps and statuses, what waits for approval, what is blocked.
+ * The plan in lines: goals with their steps and statuses, what waits for approval, what is blocked. With links,
+ * each step's links under it (show prints them; the briefing leaves them out, for room).
  * @param {Payload} p
+ * A step with a headline gives it in place of its note; with notes, the note follows on a line of its own (show prints
+ * it; the briefing leaves it out, for room).
+ * @param {{ links?: boolean, notes?: boolean, ownerFirst?: boolean }} [opts]
  * @returns {string[]}
  */
-export function planSummary(p) {
+export function planSummary(p, opts = {}) {
   /** @type {string[]} */
   const out = [];
   out.push(`Project: ${p.project.name} (${p.project.root})`);
   out.push('');
+  const goalsAt = out.length;
   out.push('Goals');
   if (!p.plan.goals.length) out.push('  none yet');
   for (const g of p.plan.goals) {
@@ -106,9 +111,13 @@ export function planSummary(p) {
       const st = statusOf(s);
       const known = /** @type {Status} */ (st.status);
       const word = STATUSES.includes(known) ? STATUS_WORDS[known] : STATUS_WORDS['not started'];
-      out.push(`    ${s.id}: ${s.title || s.id}: ${word}${st.note ? ` (${st.note})` : ''}`);
+      const head = typeof s.headline === 'string' && s.headline ? s.headline : '';
+      out.push(`    ${s.id}: ${s.title || s.id}: ${word}${head ? `: ${head}` : st.note ? ` (${st.note})` : ''}`);
+      if (head && st.note && opts.notes) out.push(`      ${st.note}`);
+      if (opts.links && Array.isArray(s.links)) for (const l of s.links) out.push(`      ${l.label}: ${l.url}`);
     }
   }
+  const goalsEnd = out.length;
   out.push('');
   out.push('Waiting for approval');
   if (!p.approvals.length) out.push('  none');
@@ -148,6 +157,8 @@ export function planSummary(p) {
   out.push('Blocked');
   if (!(p.blockers || []).length) out.push('  none');
   for (const b of p.blockers || []) out.push(`  ${[b.step, b.reason].filter(Boolean).join(': ') || JSON.stringify(b)}`);
+  // what waits on the owner before the goals: a summary cut for length (the briefing) then loses goals, not approvals
+  if (opts.ownerFirst) return [...out.slice(0, goalsAt), ...out.slice(goalsEnd + 1), '', ...out.slice(goalsAt, goalsEnd)];
   return out;
 }
 

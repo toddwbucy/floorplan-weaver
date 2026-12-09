@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { projectDir, readJson, readSettings, settingsProblem, writeJsonAtomic, snapshot, messageOf } from './state.mjs';
-import { emptyPlan, validatePlan, applyChanges, diffPlans, today, stampBlock, STATUSES, SCHEMA_VERSION } from './plan.mjs';
+import { emptyPlan, validatePlan, applyChanges, diffPlans, today, stampBlock, STATUSES, SCHEMA_VERSION, webAddress, linkLabel, MAX_LINKS } from './plan.mjs';
 import { findConflicts } from './conflicts.mjs';
 import { parseDecisions, MAX_NOTE } from './decisions.mjs';
 
@@ -17,6 +17,10 @@ import { parseDecisions, MAX_NOTE } from './decisions.mjs';
 /** @typedef {import('../types.js').QuestionBody} QuestionBody */
 /** @typedef {import('../types.js').ApproveBody} ApproveBody */
 /** @typedef {import('../types.js').StatusBody} StatusBody */
+/** @typedef {import('../types.js').LinkBody} LinkBody */
+/** @typedef {import('../types.js').LinkResult} LinkResult */
+/** @typedef {import('../types.js').Step} StepItem */
+/** @typedef {import('../types.js').StepLink} StepLink */
 /** @typedef {import('../types.js').UndoBody} UndoBody */
 /** @typedef {import('../types.js').Change} Change */
 /** @typedef {import('../types.js').Diff} Diff */
@@ -933,9 +937,25 @@ export function undoLast(name, opts = {}, env = process.env) {
     if (want !== null && target.id !== want) return { ok: false, error: NEWER_RULING };
     const snap = snapshotPlan(f, target.before);
     if (!snap) return { ok: false, error: `The saved copy from before that ruling (${target.before}) is gone, so it cannot be undone.` };
-    // goals and steps come back; each step still present keeps its daily log
+    // goals and steps come back; each step still present keeps its daily log, and what is logged without a ruling
+    // (its links and its headline) unless the ruling undone set that field itself
     const now = new Map(current.steps.map((s) => [s.id, s]));
-    const steps = snap.steps.map((s) => { const kept = now.get(s.id); return kept ? { ...s, history: kept.history || {} } : s; });
+    /** @param {string} id @param {string} field */
+    const setBy = (id, field) => (target.changes || []).some((c) => c && c.kind === 'step' && c.id === id && (c.op === 'add' || (c.value !== undefined && c.value !== null && Object.hasOwn(c.value, field)) || (target.undoes && Array.isArray(c.fields) && c.fields.includes(field))));
+    const steps = snap.steps.map((s) => {
+      const kept = now.get(s.id);
+      if (!kept) return s;
+      /** @type {Record<string, unknown>} */
+      const out = { ...s, history: kept.history || {} };
+      /** @type {Record<string, unknown>} */
+      const now1 = kept;
+      for (const field of ['links', 'headline']) {
+        // a change can set links, never a headline (only a status does), so the step's latest headline always stays
+        if (field === 'links' && setBy(s.id, field)) continue;
+        if (now1[field] !== undefined) out[field] = now1[field]; else delete out[field];
+      }
+      return /** @type {StepItem} */ (out);
+    });
     const restored = { goals: snap.goals, steps };
     const d = diffPlans(current, restored);
     /** @type {Change[]} */
@@ -967,7 +987,7 @@ export function undoLast(name, opts = {}, env = process.env) {
  * @param {Env} [env]
  * @returns {Promise<WriteResult>}
  */
-export function setStatus(name, { step, status, note, now = new Date() } = {}, env = process.env) {
+export function setStatus(name, { step, status, note, headline, now = new Date() } = {}, env = process.env) {
   return queued(name, () => {
     const f = files(name, env);
     const { settings, problem } = settingsFor(f);
@@ -979,10 +999,15 @@ export function setStatus(name, { step, status, note, now = new Date() } = {}, e
     if (!s) return { ok: false, problems: [`Step ${step} does not exist`] };
     const n = typeof note === 'string' ? note.trim() : '';
     if (status === 'waiting on you' && !n) return { ok: false, problems: [`Say what it waits on: status ${step} "waiting on you" --note "<what the owner is to do, such as: PR 9 ready to merge>"`] };
+    if (headline !== undefined && (typeof headline !== 'string' || headline.length > 120 || /[\r\n]/.test(headline))) return { ok: false, problems: ['A headline is one line of at most 120 characters: the gist, with the detail in --note'] };
+    const head = typeof headline === 'string' ? headline.trim() : '';
     const date = today(settings.timeZone, now);
     const text = n ? `${status} (${n})` : status;
     const pending = pendingOutside(f, plan);
-    s.history = { ...(s.history || {}), [date]: text };
+    // the headline belongs to this status: a status logged without one clears the last, so it never goes stale
+    /** @param {StepItem} x */
+    const setHead = (x) => { x.history = { ...(x.history || {}), [date]: text }; if (head) x.headline = head; else delete x.headline; };
+    setHead(s);
     const bad = validatePlan(plan);
     if (bad.length) return { ok: false, problems: bad };
     if (!pending) { writePlan(f, plan); return { ok: true }; }
@@ -991,9 +1016,70 @@ export function setStatus(name, { step, status, note, now = new Date() } = {}, e
     writeJsonAtomic(f.plan, versioned(plan));
     if (base) {
       const bs = base.steps.find((x) => x.id === step);
-      if (bs) { bs.history = { ...(bs.history || {}), [date]: text }; writeJsonAtomic(f.baseline, versioned(base)); }
+      if (bs) { setHead(bs); writeJsonAtomic(f.baseline, versioned(base)); }
     }
     return { ok: true };
+  });
+}
+
+/**
+ * setLink(name, { step, url, label, remove }, env) -> { ok, label } or the problems: a link on a step, added (or
+ * relabelled, for an address the step has) or taken off. No ruling, like a status: links are the log of where the
+ * work is, not a decision.
+ * @param {string} name
+ * @param {Partial<LinkBody>} [body]
+ * @param {Env} [env]
+ * @returns {Promise<LinkResult>}
+ */
+export function setLink(name, { step, url, label, remove } = {}, env = process.env) {
+  return queued(name, () => {
+    const f = files(name, env);
+    const { problem } = settingsFor(f);
+    if (problem) return { ok: false, problems: [problem] };
+    if (!webAddress(url)) return { ok: false, problems: [`"${String(url)}": a link is an http or https address, such as https://github.com/owner/repo/pull/12`] };
+    const address = /** @type {string} */ (url);
+    if (label !== undefined && (typeof label !== 'string' || label.length > 120)) return { ok: false, problems: ['A link\'s label is words, at most 120 characters'] };
+    const { plan, problems } = loadPlan(f);
+    if (problems.length) return { ok: false, problems };
+    const s = plan.steps.find((x) => x.id === step);
+    if (!s) return { ok: false, problems: [`Step ${step} does not exist`] };
+    const links = Array.isArray(s.links) ? [...s.links] : [];
+    const at = links.findIndex((l) => l && l.url === address);
+    /** @type {string} */
+    let said;
+    if (remove) {
+      if (at < 0) return { ok: false, problems: [`Step ${step} has no link to ${address}`] };
+      said = links[at].label;
+      links.splice(at, 1);
+    } else {
+      said = label && label.trim() ? label.trim() : at >= 0 ? links[at].label : linkLabel(address);
+      if (at >= 0) links[at] = { label: said, url: address };
+      else if (links.length >= MAX_LINKS) return { ok: false, problems: [`Step ${step} has ${MAX_LINKS} links already: unlink one first`] };
+      else links.push({ label: said, url: address });
+    }
+    const write = (/** @type {StepItem} */ x, /** @type {StepLink[]} */ list) => { if (list.length) x.links = list; else delete x.links; };
+    const pending = pendingOutside(f, plan);
+    write(s, links);
+    const bad = validatePlan(plan);
+    if (bad.length) return { ok: false, problems: bad };
+    if (!pending) { writePlan(f, plan); return { ok: true, label: said }; }
+    // a hand edit is still waiting for a ruling: the baseline takes the link too, as it takes a status
+    const base = readBaseline(f);
+    const bs = base ? base.steps.find((x) => x.id === step) : undefined;
+    if (base && bs) {
+      // the same change on the baseline's own list, so a hand edit to the links stays flagged; both lists are
+      // checked before either file is written
+      const own = (Array.isArray(bs.links) ? bs.links : []).filter((l) => l && l.url !== address);
+      const was = Array.isArray(bs.links) ? bs.links.findIndex((l) => l && l.url === address) : -1;
+      if (!remove) {
+        if (was < 0 && own.length >= MAX_LINKS) return { ok: false, problems: [`Step ${step} has ${MAX_LINKS} links already, as the hub last wrote the plan: unlink one first`] };
+        if (was >= 0) own.splice(was, 0, { label: said, url: address }); else own.push({ label: said, url: address });
+      }
+      write(bs, own);
+    }
+    writeJsonAtomic(f.plan, versioned(plan));
+    if (base && bs) writeJsonAtomic(f.baseline, versioned(base));
+    return { ok: true, label: said };
   });
 }
 

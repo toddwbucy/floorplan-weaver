@@ -61,6 +61,41 @@ function parseEntry(text) {
   return null;
 }
 
+/** A step carries at most this many links. */
+export const MAX_LINKS = 20;
+const LINK_SHAPE = `"links" must be a list of up to ${MAX_LINKS} links, each {"label": "…", "url": "https://…"}`;
+/**
+ * webAddress(url): whether url is an http or https address the page may open (at most 2000 characters).
+ * @param {unknown} url
+ * @returns {boolean}
+ */
+export function webAddress(url) {
+  // as the page reads it too: the address itself starts http:// or https://, with nothing before it
+  if (typeof url !== 'string' || url.length > 2000 || !/^https?:\/\/[^\s]+$/i.test(url)) return false;
+  try { const u = new URL(url); return u.protocol === 'http:' || u.protocol === 'https:'; } catch { return false; }
+}
+/**
+ * @param {unknown} l
+ * @returns {boolean}
+ */
+const goodLink = (l) => isObj(l) && typeof l.label === 'string' && !!l.label.trim() && l.label.length <= 120 && webAddress(l.url);
+/**
+ * linkLabel(url) -> a short label for an address given none: "shop #384" for a GitHub pull request or issue, else the
+ * host and the path's last part.
+ * @param {string} url
+ * @returns {string}
+ */
+export function linkLabel(url) {
+  const u = new URL(url);
+  const gh = /^\/[^/]+\/([^/]+)\/(?:pull|issues)\/(\d+)/.exec(u.pathname);
+  if (u.hostname === 'github.com' && gh) return `${gh[1]} #${gh[2]}`;
+  const last = u.pathname.split('/').filter(Boolean).at(-1);
+  /** @type {string | undefined} */
+  let shown = last;
+  try { if (last) shown = decodeURIComponent(last); } catch { /* a stray % is shown as it is */ }
+  return (shown ? `${u.hostname}: ${shown}` : u.hostname).slice(0, 120);
+}
+
 /**
  * validatePlan(input) -> what is wrong with a plan read from a file, in words ([] when nothing). Checked here, as
  * serde would check it: the plan read is then used as a Plan.
@@ -125,7 +160,7 @@ export function validatePlan(input) {
 
   for (const s of steps) {
     if (!s || typeof s.id !== 'string') continue;
-    if (!goalIds.has(s.goal)) problems.push(`Step ${s.id} belongs to goal ${s.goal}, which does not exist`);
+    if (!goalIds.has(s.goal)) problems.push(`Step ${s.id}: there is no goal ${String(s.goal)} (${goalIds.size ? `the goals are ${[...goalIds].join(', ')}` : 'the plan has no goals yet: add one, in the same list'})`);
     if (s.waitsOn !== undefined) {
       if (!Array.isArray(s.waitsOn)) problems.push(`Step ${s.id}: "waitsOn" must be a list of steps`);
       else for (const w of s.waitsOn) if (!stepIds.has(w)) problems.push(`Step ${s.id} waits on ${w}, which is not a step`);
@@ -137,6 +172,8 @@ export function validatePlan(input) {
       const ok = Array.isArray(s.prs) && s.prs.every((p) => isObj(p) && typeof p.repo === 'string' && REPO_RE.test(p.repo) && Number.isInteger(p.number) && p.number > 0);
       if (!ok) problems.push(`Step ${s.id}: "prs" must be a list of pull requests, each { "repo": "owner/name", "number": 12 }`);
     }
+    if (s.headline !== undefined && !(typeof s.headline === 'string' && s.headline.length <= 120 && !/[\r\n]/.test(s.headline))) problems.push(`Step ${s.id}: "headline" is one line of words, at most 120 characters`);
+    if (s.links !== undefined && (!Array.isArray(s.links) || s.links.length > MAX_LINKS || !s.links.every(goodLink))) problems.push(`Step ${s.id}: ${LINK_SHAPE}`);
     if (s.history !== undefined) {
       if (!isObj(s.history)) problems.push(`Step ${s.id}: the history must be a set of dates and statuses`);
       else for (const [d, v] of Object.entries(s.history)) {
@@ -223,6 +260,34 @@ export const stampBlock = (value, { by, at } = {}) => {
 };
 
 /**
+ * The change format, with an example of each kind: printed by propose.mjs ask --help (and choose --help, whose
+ * options carry the same changes). Each example is one line, and they apply in order to a plan with goal g1 and step s1.
+ */
+export const CHANGE_FORMAT = `The changes are a JSON list. Each change is
+  {"op": "add" | "update" | "remove", "kind": "goal" | "step", "id": "<its id>", "value": { <its fields> }}
+The id is the goal's or step's own id: letters, digits, dots, dashes and underscores, starting with a letter or digit.
+Everything about the goal or step goes inside "value", a step's goal too:
+  a goal: "title", "summary", "touches" (map references), "block"
+  a step: "goal" (needed when it is added), "title", "waitsOn" (step ids), "touches", "repos", "prs" ([{"repo": "owner/name", "number": 12}]), "links" ([{"label": "…", "url": "https://…"}]), "block"
+A status is never changed here: log it with propose.mjs status. A link can be added without a question: propose.mjs link.
+
+Add a goal:
+  [{"op":"add","kind":"goal","id":"g2","value":{"title":"Reports for the team"}}]
+Add a step to it:
+  [{"op":"add","kind":"step","id":"s4","value":{"goal":"g2","title":"Send the weekly report","waitsOn":["s1"]}}]
+Update a step (rename it, move it, change what it waits on):
+  [{"op":"update","kind":"step","id":"s4","value":{"title":"Send the weekly report by email"}}]
+Block a step (the hub records who decided and when):
+  [{"op":"update","kind":"step","id":"s4","value":{"block":{"reason":"Waits on the mail server"}}}]
+Clear a block:
+  [{"op":"update","kind":"step","id":"s4","value":{"block":null}}]
+Remove a step:
+  [{"op":"remove","kind":"step","id":"s4"}]
+Several changes go in one list, applied in order: a goal added first can take steps after it.`;
+
+const CHANGE_KEYS = ['op', 'kind', 'id', 'value'];
+
+/**
  * Pure: returns a new plan and the problems found. A change that has a problem is skipped. The changes come from
  * a proposal, so each is checked before it is used.
  * @param {Plan} plan
@@ -234,17 +299,33 @@ export function applyChanges(plan, changes, { by, at } = {}) {
   const next = structuredClone(plan);
   /** @type {string[]} */
   const problems = [];
-  for (const c of changes || []) {
-    const key = c && Object.hasOwn(KINDS, c.kind) ? KINDS[c.kind] : null;
-    // goals and steps alike: an item of either kind goes into the list of its kind
-    const list = key ? /** @type {Array<Goal | Step>} */ (next[key]) : null;
-    if (!list || !['add', 'update', 'remove'].includes(c.op) || typeof c.id !== 'string') {
-      problems.push(`The change "${c && c.op} ${c && c.kind} ${c && c.id}" is not one the plan understands`);
+  // a goal for the examples in the words below: the one the change names, or the plan's first
+  /** @param {unknown} given */
+  const goalFor = (given) => (typeof given === 'string' && given ? given : (next.goals[0] && next.goals[0].id) || 'g1');
+  for (const c0 of changes || []) {
+    // each wrong shape is named with the shape expected (CHANGE_FORMAT has an example of each kind)
+    if (!isObj(c0)) { problems.push('A change is an object, such as {"op":"update","kind":"step","id":"s1","value":{"title":"…"}}'); continue; }
+    const c = /** @type {Change & Record<string, unknown>} */ (c0);
+    if (!Object.hasOwn(KINDS, c.kind)) { problems.push(`A change's "kind" is "goal" or "step"; this one has ${JSON.stringify(c.kind)}`); continue; }
+    if (!['add', 'update', 'remove'].includes(c.op)) { problems.push(`A change's "op" is "add", "update" or "remove"; this one has ${JSON.stringify(c.op)}`); continue; }
+    const asked = isObj(c.value) ? /** @type {Record<string, unknown>} */ (c.value) : {};
+    if (typeof c.id !== 'string' || !c.id) {
+      const like = c.kind === 'step' ? `{"op":"${c.op}","kind":"step","id":"s4"${c.op === 'remove' ? '' : `,"value":{"goal":"${goalFor(c.goal ?? asked.goal)}","title":"…"}`}}` : `{"op":"${c.op}","kind":"goal","id":"g2"${c.op === 'remove' ? '' : ',"value":{"title":"…"}'}}`;
+      problems.push(`A change needs the "id" of the goal or step it adds, changes or removes, such as ${like}`);
       continue;
     }
+    // goals and steps alike: an item of either kind goes into the list of its kind
+    const list = /** @type {Array<Goal | Step>} */ (next[KINDS[c.kind]]);
     const label = `${noun(c.kind)} ${c.id}`;
+    const stray = Object.keys(c).find((k) => !CHANGE_KEYS.includes(k));
+    if (stray !== undefined) { problems.push(`${label}: "${stray}" is not a field of a change: a goal's or step's own fields, such as "goal" and "title", go inside "value"`); continue; }
     const at0 = list.findIndex((x) => x.id === c.id);
-    if (c.op !== 'remove' && c.value !== undefined && c.value !== null && !isObj(c.value)) { problems.push(`${label}: the value must be a set of fields`); continue; }
+    if (c.op !== 'remove' && c.value !== undefined && c.value !== null && !isObj(c.value)) { problems.push(`${label}: "value" is a set of fields, such as {"title":"…"}`); continue; }
+    // whether the goal exists is checked on the whole list's plan (validatePlan): a goal may be added after its steps
+    if (c.kind === 'step' && c.op !== 'remove' && asked.goal !== undefined && (typeof asked.goal !== 'string' || !asked.goal)) {
+      problems.push(`${label}: "goal" is a goal's id, such as "${goalFor(null)}"`);
+      continue;
+    }
     // block: null clears a block: the key goes, and nothing is stamped
     const clear = isObj(c.value) && c.value.block === null;
     const stamped = stampBlock(c.value, { by, at });
@@ -254,13 +335,19 @@ export function applyChanges(plan, changes, { by, at } = {}) {
     for (const [k, v] of Object.entries(stamped || {})) if (k !== 'id' && !(k === 'block' && clear)) value[k] = v;
     if (c.op === 'add') {
       if (at0 >= 0) { problems.push(`${label} already exists`); continue; }
+      if (c.kind === 'step' && asked.goal === undefined) {
+        problems.push(`${label} needs its goal inside "value", such as {"op":"add","kind":"step","id":"${c.id}","value":{"goal":"${goalFor(null)}","title":"…"}}`);
+        continue;
+      }
       if (value.history !== undefined && c.kind === 'goal') { problems.push(`${label}: a goal has no status history`); continue; }
+      if (value.headline !== undefined) { problems.push(`${label}: the headline belongs to a status: log it with propose.mjs status --headline`); continue; }
       const item = /** @type {Goal | Step} */ ({ id: c.id, ...value });
       if (c.kind === 'step' && /** @type {Step} */ (item).history === undefined) /** @type {Step} */ (item).history = {};
       list.push(item);
     } else if (c.op === 'update') {
       if (at0 < 0) { problems.push(`${label} does not exist`); continue; }
       if (value.history !== undefined) { problems.push(`${label}: the status history cannot be changed here; change the status through its own action`); continue; }
+      if (value.headline !== undefined) { problems.push(`${label}: the headline belongs to a status: log it with propose.mjs status --headline`); continue; }
       /** @type {Goal | Step} */
       const item = { ...list[at0], ...value, id: c.id };
       if (clear) delete item.block;

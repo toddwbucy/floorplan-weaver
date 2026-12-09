@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { SKILL, shopApp, scanAndBuild, readGraph, readJson, mapPath, cleanup } from './helpers.mjs';
-import { renderPage, emptyGraph } from '../skills/floorplan/scripts/lib/page.mjs';
+import { renderPage, emptyGraph, pageStamp } from '../skills/floorplan/scripts/lib/page.mjs';
 import { withPolicy } from '../skills/floorplan/assets/page-safety.mjs';
 
 test("the build's map page is exactly what renderPage makes from its graph", () => {
@@ -16,6 +16,18 @@ test("the build's map page is exactly what renderPage makes from its graph", () 
     const name = readJson(mapPath(root, 'architecture.json')).project.name;
     const written = fs.readFileSync(mapPath(root, 'index.html'), 'utf8');
     assert.ok(written === withPolicy(renderPage(graph, { title: `${name} map` }), 'local'), 'index.html differs from renderPage');
+  } finally { cleanup(root); }
+});
+
+test('every page carries the stamp of the page code it was made with', () => {
+  const stamp = pageStamp();
+  assert.match(stamp, /^[0-9a-f]{64}$/);
+  const tag = `<meta name="floorplan-page" content="${stamp}">`;
+  assert.ok(renderPage(emptyGraph('Shop', '/x'), { title: 'Shop' }).includes(tag), 'the empty page');
+  const root = shopApp();
+  try {
+    scanAndBuild(root);
+    assert.ok(fs.readFileSync(mapPath(root, 'index.html'), 'utf8').includes(tag), "the build's page");
   } finally { cleanup(root); }
 });
 

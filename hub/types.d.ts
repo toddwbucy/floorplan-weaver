@@ -94,10 +94,17 @@ export type Goal = {
   block?: Block;
 };
 
+/** A link a step carries: a pull request, a report page, a release. Only http and https addresses. */
+export interface StepLink { label: string; url: string }
+
 export type Step = {
   id: ItemId;
   goal: ItemId;
   title?: string;
+  /** Up to 20 links, added with propose.mjs link (no approval round) or by a question's changes. */
+  links?: StepLink[];
+  /** The latest status's one-line headline (status --headline), shown before its note; the next status without one clears it. */
+  headline?: string;
   /** One entry per local date. A step added by a ruling starts with {}; a hand-written one may have none. */
   history?: Record<Day, HistoryText>;
   touches?: string[];
@@ -110,7 +117,8 @@ export type Step = {
 /** What a change sets on a goal: any of its fields but the id. `block: null` in an update clears the block. */
 export type GoalValue = Partial<Omit<Goal, 'id' | 'block'>> & { block?: Block | null };
 /** What a change sets on a step: any of its fields but the id. `block: null` in an update clears the block. */
-export type StepValue = Partial<Omit<Step, 'id' | 'block'>> & { block?: Block | null };
+// a step's headline and daily log come only from status, never from a change
+export type StepValue = Partial<Omit<Step, 'id' | 'block' | 'headline' | 'history'>> & { block?: Block | null };
 export type ChangeOp = 'add' | 'update' | 'remove';
 
 /** A change to a goal. A ruling's record of an Undo names the fields it changed instead of a value. */
@@ -552,7 +560,11 @@ export interface StreamEvents { plan: PlanEvent; problem: ProblemEvent }
 /** questions: a proposal, from propose.mjs (with the hub's token). */
 export interface QuestionBody { question: string; recommendation?: string; changes?: Change[]; by?: string }
 /** status: a step's status for today. */
-export interface StatusBody { step: ItemId; status: Status; note?: string }
+export interface StatusBody { step: ItemId; status: Status; note?: string; /** One line, at most 120 characters, shown before the note. */ headline?: string }
+/** POST links: a link added to a step (or relabelled, for an address it has), or with remove, taken off. */
+export interface LinkBody { step: ItemId; url: string; label?: string; remove?: boolean }
+/** What links answers: ok with the link's label, or the problems. */
+export type LinkResult = { ok: true; label: string } | WriteRefusal;
 /** approve (page only): note becomes the ruling's answer; empty means "Approved". */
 export interface ApproveBody { id: string; note?: string }
 /** decline (page only). */

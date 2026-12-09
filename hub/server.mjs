@@ -18,9 +18,9 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/page-safety.mjs';
 import { MAP_DIR, oldMapDir, oldMapLineFor } from '../skills/floorplan/scripts/lib/common.mjs';
-import { renderPage, emptyGraph } from '../skills/floorplan/scripts/lib/page.mjs';
+import { renderPage, emptyGraph, pageStamp } from '../skills/floorplan/scripts/lib/page.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
-import { readRecord, askQuestion, approve, decline, undoLast, setStatus, withdraw as withdrawQuestion, choose, pick, noneOfThese, withdrawChoice, offerDocument } from './lib/record.mjs';
+import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setLink, withdraw as withdrawQuestion, choose, pick, noneOfThese, withdrawChoice, offerDocument } from './lib/record.mjs';
 import { decisionViews } from './lib/decisions.mjs';
 import { today as dateIn } from './lib/plan.mjs';
 import { loadMap } from './lib/maplookup.mjs';
@@ -41,6 +41,7 @@ import { toldLines } from './lib/client.mjs';
 /** @typedef {import('./types.js').StreamEvents} StreamEvents */
 /** @typedef {import('./types.js').WriteResult} WriteResult */
 /** @typedef {import('./types.js').MapLookup} MapLookup */
+/** @typedef {import('./types.js').LinkBody} LinkBody */
 /** @typedef {import('./types.js').StatusBody} StatusBody */
 /** @typedef {import('./types.js').DocReader} DocReader */
 /** @typedef {import('./types.js').OfferResult} OfferResult */
@@ -96,6 +97,8 @@ const pageKey = crypto.randomBytes(16).toString('hex');
 // (docKeyOf), so a report that sends its own address somewhere gives away only the way back to itself
 const docKey = crypto.randomBytes(32);
 configureMaps({ token, pageKey });
+// the page code is read now, once: every page the hub makes matches the code it runs, even after a pull
+pageStamp();
 
 // ---------- pages ----------
 /**
@@ -672,7 +675,8 @@ const WRITES = {
     : offerFrom(name, b, settings)) },
   'choices/pick': { page: true, run: (name, b, settings) => pick(name, { id: b.id, option: b.option, note: b.note }, env, docReader(name, settings)) },
   'choices/none': { page: true, run: (name, b, settings) => noneOfThese(name, { id: b.id, note: b.note }, env, docReader(name, settings)) },
-  status: { page: false, run: (name, b) => setStatus(name, /** @type {Partial<StatusBody>} */ ({ step: b.step, status: b.status, note: b.note }), env) },
+  status: { page: false, run: (name, b) => setStatus(name, /** @type {Partial<StatusBody>} */ ({ step: b.step, status: b.status, note: b.note, headline: b.headline }), env) },
+  links: { page: false, run: (name, b) => setLink(name, /** @type {Partial<LinkBody>} */ ({ step: b.step, url: b.url, label: b.label, remove: b.remove === true }), env) },
   approve: { page: true, run: async (name, b, settings) => {
     const { plan } = await readRecord(name, env);
     const prs = prsByStep(plan, pullRequests(settings, prsOf(name), plan, settings.timeZone || 'America/Chicago'));
