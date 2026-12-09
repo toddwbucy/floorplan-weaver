@@ -401,7 +401,7 @@ test('the payload lists the documents without their text; the documents route ha
 
 // ---------- the column ----------
 
-const FILES = ['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '76-hub-documents.js', '77-hub-tray.js'];
+const FILES = ['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '76-hub-documents.js', '77-hub-tray.js', '79-hub-report-sheet.js'];
 const HUB = { base: '/hub/', token: 'tok', project: 'shop', pageKey: 'pk', mapBase: '/p/shop/' };
 const pause = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const all = (el) => [el, ...(el.children || []).flatMap(all)];
@@ -615,4 +615,85 @@ test('with no reports the latest list is hidden', async () => {
   const { col } = await column({ docs: [DOCS[0]] });
   const latest = all(col).find((x) => x.className === 'hub-latest');
   assert.ok(!latest || latest.hidden);
+});
+
+// ---------- the report sheet over the map (t40) ----------
+
+const HTML_ID = 'r:2026-12-02-morning-review.html';
+const sheetOf = (win) => all(win.document.body).find((x) => String(x.className || '').split(' ').includes('hub-sheet'));
+const barOf = (win) => all(win.document.body).find((x) => String(x.className || '').split(' ').includes('hub-sheetbar'));
+const openIn = async (col, id) => { all(col).find((x) => x.dataset && x.dataset.doc === id).dispatch('click'); await pause(); };
+async function sheetOpen() {
+  const c = await column();
+  await openIn(c.col, HTML_ID);
+  buttons(c.col, 'Open over the map')[0].dispatch('click');
+  await pause();
+  return { ...c, sheet: sheetOf(c.win), bar: barOf(c.win) };
+}
+
+test('Open over the map is offered for an HTML report, not for a Markdown one', async () => {
+  const { col } = await column();
+  await openIn(col, 'r:2026-12-03-refunds.md');
+  assert.equal(buttons(col, 'Open over the map').length, 0, 'a Markdown document stays in the column');
+  await openIn(col, HTML_ID);
+  assert.equal(buttons(col, 'Open over the map').length, 1);
+});
+
+test('the sheet shows the report centred over the map, in the sealed frame opened by its own key', async () => {
+  const { sheet, H } = await sheetOpen();
+  assert.ok(sheet && !sheet.hidden, 'the sheet is open');
+  const frames = all(sheet).filter((x) => x.tagName === 'IFRAME');
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0].getAttribute('sandbox'), 'allow-scripts', 'scripts but no same-origin');
+  assert.equal(frames[0].src, '/hub/api/projects/shop/documents/' + encodeURIComponent(HTML_ID) + '?key=abc123');
+  assert.ok(!frames[0].src.includes('tok'), 'never the hub\'s token');
+  assert.match(textOf(sheet), /Morning review, 2 December/);
+  const m = H.lib.lastLayout().columns.find((c) => c.id === 'map');
+  const w = Math.min(1600, Math.round(m.width * 0.9));
+  assert.equal(sheet.style.width, w + 'px', 'about 90% of the map, at most 1600 px');
+  assert.equal(sheet.style.left, Math.round(m.left + (m.width - w) / 2) + 'px', 'centred over the map');
+  assert.equal(sheet.style.height, Math.round(1440 * 0.88) + 'px', '88% of the window');
+});
+
+test('Minimise keeps the report and shows a bar; the bar brings it back; Close removes it', async () => {
+  const { sheet, bar } = await sheetOpen();
+  const frame = all(sheet).find((x) => x.tagName === 'IFRAME');
+  buttons(sheet, 'Minimise')[0].dispatch('click');
+  assert.ok(sheet.classList.contains('hub-min'), 'minimised');
+  assert.ok(bar && !bar.hidden, 'the bar shows');
+  assert.match(textOf(bar), /Morning review, 2 December/);
+  assert.ok(all(sheet).includes(frame), 'the frame is kept, not reloaded');
+  bar.dispatch('click');
+  assert.ok(!sheet.classList.contains('hub-min') && bar.hidden, 'back where it was');
+  assert.ok(all(sheet).includes(frame), 'the same frame');
+  buttons(sheet, 'Close')[0].dispatch('click');
+  assert.ok(sheet.hidden && bar.hidden, 'closed');
+  assert.ok(!all(sheet).some((x) => x.tagName === 'IFRAME'), 'the frame is gone');
+});
+
+test('a changed report is read again in the sheet; a report that goes away closes it', async () => {
+  const { win, sheet } = await sheetOpen();
+  const first = all(sheet).find((x) => x.tagName === 'IFRAME');
+  const changed = DOCS.map((d) => (d.id === HTML_ID ? { ...d, rev: 'r2', key: 'def456' } : d));
+  win.__events[0].emit('plan', { ...PAYLOAD, documents: changed });
+  await pause();
+  const now = all(sheet).find((x) => x.tagName === 'IFRAME');
+  assert.ok(now && now !== first, 'a new frame');
+  assert.match(now.src, /\?key=def456$/);
+  win.__events[0].emit('plan', { ...PAYLOAD, documents: DOCS.filter((d) => d.id !== HTML_ID) });
+  await pause();
+  assert.ok(sheet.hidden, 'the sheet closes when its report is gone');
+});
+
+test('Details offers Open over the map beside an HTML report about the selected goal', async () => {
+  const docs = DOCS.map((d) => (d.id === HTML_ID ? { ...d, about: ['g1'] } : d));
+  const { win, sections } = await column({ docs });
+  win.FloorplanHub.selection = { kind: 'goal', id: 'g1' };
+  const box = win.document.createElement('div');
+  sections.item[0](null).bind(box);
+  const open = buttons(box, 'Open over the map');
+  assert.equal(open.length, 1, 'beside the HTML report only, not the Markdown one');
+  open[0].dispatch('click');
+  await pause();
+  assert.ok(sheetOf(win) && !sheetOf(win).hidden, 'the sheet opens');
 });

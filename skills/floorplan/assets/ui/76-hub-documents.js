@@ -343,7 +343,9 @@
       rows.push(links);
     }
     const acts = make('div', 'hub-row');
-    acts.append(addBtn, button('Close', 'btn', closeDoc), why);
+    // an HTML report reads best wide: the sheet over the map (ui/79) shows it there
+    const over = doc.kind === 'html' && L.openReportSheet ? [button('Open over the map', 'btn', () => { if (L.openReportSheet) L.openReportSheet(doc.id); })] : [];
+    acts.append(...over, addBtn, button('Close', 'btn', closeDoc), why);
     rows.push(acts);
     head.replaceChildren(...rows);
     updateAdd();
@@ -637,6 +639,7 @@
     for (const d of found) {
       const li = make('li');
       li.append(button(d.title, 'hub-dlink', () => showDoc(d.id)), make('span', 'hub-sub', `${sourceWord(d)}, ${dateOf(d)}`));
+      if (d.kind === 'html' && L.openReportSheet) li.append(button('Open over the map', 'btn', () => { if (L.openReportSheet) L.openReportSheet(d.id); }));
       ul.appendChild(li);
     }
     sec.append(h, ul);

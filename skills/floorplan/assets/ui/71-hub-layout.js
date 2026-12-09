@@ -14,6 +14,7 @@
   /** @typedef {import('../../../../hub/types.js').Layout} Layout */
   /** @typedef {import('../../../../hub/types.js').LayoutState} LayoutState */
   /** @typedef {import('../../../../hub/types.js').Box} Box */
+  /** @typedef {import('../../../../hub/types.js').LayoutEvent} LayoutEvent */
   /** @typedef {import('../../../../hub/types.js').Slots} Slots */
   /** @typedef {import('../../../../hub/types.js').Payload} Payload */
   /** @typedef {Partial<LayoutState> | null | undefined} StateIn */
@@ -649,6 +650,9 @@
     stripGap.addEventListener('pointercancel', end);
   });
 
+  /** The layout as apply placed it last, for a part that starts after the first one (ui/79's sheet). @type {LayoutEvent | null} */
+  let last = null;
+  H.lib.lastLayout = () => last;
   function apply() {
     const top = headerHeight() + 16;
     const height = columnHeight();
@@ -712,7 +716,8 @@
       }
     }
     SC.setStageBox(stage);
-    H.emit('layout', { mode: lay.mode, columns: lay.columns, stage });
+    last = { mode: lay.mode, columns: lay.columns, stage };
+    H.emit('layout', last);
   }
 
   /**
