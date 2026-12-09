@@ -104,7 +104,7 @@
     // a step waiting on you says what it waits on, under its title
     const st = L.statusOf(step);
     if (st.status === 'waiting on you' && st.note) t.appendChild(make('span', 'hub-why', String(st.note)));
-    b.append(make('span', 'hub-n', String(n)), t, ...L.stepChips(step, payload.blockers).map(chip));
+    b.append(make('span', 'hub-n', String(n)), t, ...L.stepChips(step, payload.blockers, payload).map(chip));
     b.addEventListener('click', () => pick('step', step.id, String(step.title || step.id)));
     Object.assign(b.dataset, { hubKind: 'step', hubId: step.id, hubLabel: String(step.title || step.id) });
     row.appendChild(b);
@@ -213,7 +213,7 @@
     root.appendChild(section('Steps', steps.map((s) => {
       const li = make('li');
       const row = make('div', 'hub-chips');
-      row.append(make('span', '', String(s.title || s.id)), ...L.stepChips(s, p.blockers).map(chip));
+      row.append(make('span', '', String(s.title || s.id)), ...L.stepChips(s, p.blockers, p).map(chip));
       li.appendChild(row);
       const st = L.statusOf(s);
       const since = st.since ? L.dateWords(st.since, tz) : '';

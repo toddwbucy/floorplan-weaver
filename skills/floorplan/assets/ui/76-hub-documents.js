@@ -16,6 +16,7 @@
   /** @typedef {import('../../../../hub/types.js').DocumentsAnswer} DocumentsAnswer */
   /** @typedef {import('../../../../hub/types.js').MarkdownDocAnswer} MarkdownDocAnswer */
   /** @typedef {import('../../../../hub/types.js').PanelSection} PanelSection */
+  /** @typedef {import('../../../../hub/types.js').DocDecisionView} DocDecisionView */
   const hubIn = window.FloorplanHub;
   const scIn = window.Floorplan;
   const hubConfig = window.FLOORPLAN_HUB;
@@ -151,6 +152,11 @@
   /** @type {HTMLElement | null} */
   let prose = null;
   let picked = ''; // the last text selected in the open document, kept for the click on Stage for Claude Code
+  /** The open document's decision blocks: where each is drawn, its state as the hub said, and its text. */
+  /** @type {Map<string, { wrap: HTMLElement, view: DocDecisionView, code: string }>} */
+  let docBlocks = new Map();
+  /** The open choices' ids when the open document was drawn: a pick or an offer reads its decisions again. */
+  let choicesKey = '';
 
   const tz = () => (L.timeZoneOf ? L.timeZoneOf(H.payload) : 'America/Chicago');
   /** @param {DocMeta} d */
@@ -324,10 +330,13 @@
   /**
    * renderMarkdown(text) -> the document as elements: headings and fenced code as text, every other block
    * through the viewer's md (it escapes before it formats).
+   * A decision block is drawn by its state as the hub gave it (decisions): an open one as the choice's card, a
+   * settled one with its ruling, any other as its text with a line saying why it is not a card.
    * @param {string} src
+   * @param {DocDecisionView[]} [decisions]
    * @returns {HTMLElement}
    */
-  function renderMarkdown(src) {
+  function renderMarkdown(src, decisions) {
     const out = make('div', 'hub-prose');
     const lines = String(src).replace(/\r\n?/g, '\n').split('\n');
     /** @type {string[]} */
@@ -348,7 +357,17 @@
         flush();
         /** @type {string[]} */
         const code = [];
+        const info = /^\s*(?:```|~~~)\s*decision\s+(\S+)/.exec(line);
         for (i++; i < lines.length && !lines[i].trim().startsWith(fence[1]); i++) code.push(lines[i]);
+        const view = info && decisions ? decisions.find((v) => v && v.block === info[1]) : undefined;
+        if (info && view) {
+          const wrap = make('div', 'hub-docdec');
+          wrap.dataset.block = info[1];
+          docBlocks.set(info[1], { wrap, view, code: code.join('\n') });
+          fillDecision(info[1]);
+          out.appendChild(wrap);
+          continue;
+        }
         out.appendChild(make('pre', '', code.join('\n')));
         continue;
       }
@@ -370,14 +389,77 @@
     return out;
   }
 
-  /** @param {string} id */
-  async function openDoc(id) {
+  /**
+   * Draws one decision block of the open document in its place, by its state.
+   * @param {string} block
+   */
+  function fillDecision(block) {
+    const at = docBlocks.get(block);
+    if (!at) return;
+    const { wrap, view, code } = at;
+    const p = H.payload;
+    const card = view.choiceId ? list(p && p.choices).find((c) => c && c.id === view.choiceId) : undefined;
+    if ((view.state === 'open' || view.state === 'changed') && card && L.choiceCard) {
+      const el = L.choiceCard(card, { inDocument: true });
+      if (el) { wrap.replaceChildren(el); return; }
+    }
+    /** @type {HTMLElement[]} */
+    const kids = [make('pre', '', code)];
+    const zone = L.timeZoneOf ? L.timeZoneOf(p) : undefined;
+    if (view.state === 'settled' || view.state === 'ruled-earlier') {
+      const r = view.ruling;
+      const box = make('article', 'hub-appr');
+      if (view.state === 'ruled-earlier') box.appendChild(make('p', 'hub-overlap', `Ruled against an earlier version of this passage${r ? ` (ruled ${L.dateWords ? L.dateWords(r.at, zone) : r.at})` : ''}.`));
+      if (r) {
+        box.appendChild(make('h4', '', String(r.answer || '')));
+        box.appendChild(make('p', 'hub-asked', `Decided by ${String(r.by || '')}${L.dateWords && L.dateWords(r.at, zone) ? ', ' + L.dateWords(r.at, zone) : ''}`));
+        if (r.note) box.appendChild(make('p', 'hub-what', `Note: ${String(r.note)}`));
+      }
+      kids.push(box);
+    } else if (view.state === 'not-offered') kids.push(make('p', 'hub-note', 'This decision waits for its session to offer it.'));
+    else if (view.state === 'malformed') kids.push(make('p', 'hub-note', `Not read as a decision: ${String(view.problem || '')}`));
+    else if (view.state === 'changed') kids.push(make('p', 'hub-note', 'This passage changed after it was offered: there is no pick until the session offers it again.'));
+    else kids.push(make('p', 'hub-note', 'This decision is open in Choices.'));
+    wrap.replaceChildren(...kids);
+  }
+
+  /**
+   * The open document's decision cards drawn again (the Choices column calls it after each of its draws), the
+   * keyboard focus kept on its button, or given to want (a card here asked for it).
+   * @param {string | null} want
+   */
+  L.drawDocChoices = (want) => {
+    if (!docBlocks.size) return;
+    const active = /** @type {HTMLElement | null} */ (document.activeElement || null);
+    const keep = want || (active && active.dataset && typeof active.dataset.focus === 'string' && active.dataset.focus.startsWith('doc:') && typeof scroll.contains === 'function' && scroll.contains(active) ? active.dataset.focus : null);
+    for (const [block, at] of docBlocks) if (at.view.state === 'open' || at.view.state === 'changed') fillDecision(block);
+    if (!keep) return;
+    /** @param {Element} el @returns {HTMLElement | null} */
+    const find = (el) => {
+      const h = /** @type {HTMLElement} */ (el);
+      if (h.dataset && h.dataset.focus === keep) return h;
+      for (const k of Array.from(el.children || [])) { const got = find(k); if (got) return got; }
+      return null;
+    };
+    const target = find(scroll);
+    if (target && typeof target.focus === 'function') { try { target.focus(); } catch { /* gone */ } }
+  };
+
+  /** @param {Payload | null | undefined} p */
+  const choiceIds = (p) => JSON.stringify(list(p && p.choices).map((c) => c && c.id));
+
+  /**
+   * @param {string} id
+   * @param {boolean} [again] read once more where it is open (a pick or an offer changed its decisions): the place kept
+   */
+  async function openDoc(id, again = false) {
     const doc = docs.find((d) => d.id === id);
     if (!doc) return;
     openId = id;
     const seq = ++openSeq;
     prose = null;
     picked = '';
+    docBlocks = new Map();
     view.hidden = false;
     root.classList.add('hub-reading');
     drawList();
@@ -397,7 +479,7 @@
     }
     scroll.classList.remove('hub-framed');
     sealed.hidden = true;
-    scroll.replaceChildren(make('p', 'hub-dnote', 'Reading the document...'));
+    if (!again) scroll.replaceChildren(make('p', 'hub-dnote', 'Reading the document...'));
     let problem = '';
     try {
       const r = await fetch(API + '/documents/' + encodeURIComponent(id), { headers: { 'x-hub-token': HUB.token } });
@@ -407,9 +489,12 @@
       if (seq !== openSeq) return;
       const got = out && typeof out === 'object' ? /** @type {Partial<MarkdownDocAnswer> & { error?: unknown }} */ (out) : null;
       if (r.ok && got && typeof got.markdown === 'string') {
-        prose = renderMarkdown(got.markdown);
+        docBlocks = new Map();
+        choicesKey = choiceIds(H.payload);
+        const keepAt = again ? scroll.scrollTop : 0;
+        prose = renderMarkdown(got.markdown, Array.isArray(got.decisions) ? got.decisions : undefined);
         scroll.replaceChildren(prose);
-        scroll.scrollTop = 0;
+        scroll.scrollTop = keepAt;
       } else problem = String((got && got.error) || `The hub answered ${r.status}.`);
     } catch { problem = 'The hub could not be reached.'; }
     if (seq !== openSeq) return;
@@ -438,6 +523,20 @@
     if (openId !== id) openDoc(id);
   }
 
+  /**
+   * openDocument(id, block): the document open in the column, scrolled to one of its decision blocks when named.
+   * @param {string} id
+   * @param {string} [block]
+   * @returns {Promise<void>}
+   */
+  async function openDocument(id, block) {
+    if (L.showColumn) L.showColumn('document');
+    if (openId !== id) await openDoc(id);
+    const at = block ? docBlocks.get(block) : undefined;
+    if (at && typeof at.wrap.scrollIntoView === 'function') at.wrap.scrollIntoView({ block: 'start' });
+  }
+  L.openDocument = openDocument;
+
   H.on('payload', (p) => {
     const next = list(p && p.documents).filter((d) => d && typeof d.id === 'string').sort(newestFirst);
     const key = JSON.stringify(next);
@@ -453,6 +552,8 @@
       // the open document changed on disk: read it again
       if (was && now && JSON.stringify(was) !== JSON.stringify(now)) { openDoc(now.id); return; }
     }
+    // a pick, an offer or a withdrawal changed the open choices: the open document's decisions are read again
+    if (openId && docBlocks.size && choiceIds(p) !== choicesKey) { openDoc(openId, true); return; }
     // the plan's titles may have changed: the links follow
     const doc = current();
     if (doc) drawHead(doc);

@@ -689,7 +689,7 @@ export interface HubLib {
   statusWord: (step: Step) => string;
   progressOf: (plan: Partial<Plan> | null | undefined) => Record<ItemId, Progress>;
   goalCards: (payload: Payload | null, draft?: Plan | DecisionApproval | null) => GoalCard[];
-  stepChips: (step: Step, blockers: Blocker[]) => string[];
+  stepChips: (step: Step, blockers: Blocker[], payload?: Payload | null) => string[];
   goalStatus: (payload: Payload | null, goalId: ItemId) => string;
   cardMarks: (payload: Payload | null, approval?: DecisionApproval | null) => Record<string, string[]>;
   cardIdOf: (payload: Payload | null, ref: string) => string | null;
@@ -719,6 +719,12 @@ export interface HubLib {
   // ui/73-hub-approvals.js
   approvalBuilders?: { decision: (a: DecisionApproval, payload: Payload) => HTMLElement; merge: (a: MergeApproval, payload: Payload) => HTMLElement };
   /** "1 step added, 1 goal changed" from a diff; empty when it changes nothing. */
+  /** The Choices column's card for an open choice, drawn by the Document column in place of a document's decision block (78-hub-choices.js). */
+  choiceCard?: (card: ChoiceCard, opts?: { inDocument?: boolean }) => HTMLElement | null;
+  /** Opens a document in the Document column, scrolled to one of its decision blocks when named (76-hub-documents.js). */
+  openDocument?: (id: string, block?: string) => Promise<void>;
+  /** Draws the open document's decision cards again, the keyboard focus kept or given to want (76-hub-documents.js). */
+  drawDocChoices?: (want: string | null) => void;
   changeWords?: (diff: Partial<Diff> | null | undefined) => string;
   // ui/71-hub-layout.js: opens a folded column (on a laptop, the Documents view for the document column)
   showColumn?: (id: ColumnId, opts?: { ifRoom?: boolean }) => void;
