@@ -381,7 +381,7 @@ function entryFor(id, found) {
   counts.parsed += 1;
   const parsed = parseDocument(text, found.kind, found.name);
   /** @type {Doc} */
-  const doc = { id, source: found.source, file: found.name, title: parsed.title, date: parsed.date, about: parsed.about, summary: parsed.summary, kind: found.kind, rev: stamp, text: parsed.text };
+  const doc = { id, source: found.source, file: found.name, title: parsed.title, date: parsed.date, about: parsed.about, summary: parsed.summary, kind: found.kind, rev: stamp, added: new Date(st.mtimeMs).toISOString(), text: parsed.text };
   const bodyAt = found.kind === 'md' ? text.length - splitHeader(text).body.length : 0;
   const entry = { stamp, doc, bodyAt };
   cache.set(key, entry);
@@ -504,4 +504,4 @@ function newestFirst(a, b) {
  * @param {Doc} doc
  * @returns {DocMeta}
  */
-export const metaOf = ({ id, source, file, title, date, about, summary, kind, rev }) => ({ id, source, file, title, date, about, summary, kind, rev });
+export const metaOf = ({ id, source, file, title, date, about, summary, kind, rev, added }) => ({ id, source, file, title, date, about, summary, kind, rev, added });

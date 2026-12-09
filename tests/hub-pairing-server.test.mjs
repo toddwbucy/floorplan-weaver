@@ -47,6 +47,23 @@ test('pair/start pairs and returns the briefing', async () => {
   }, { projects: projects() });
 });
 
+test('the briefing names the reports folder by its full path, even when the hub was given a relative one', async () => {
+  for (const relativeState of [false, true]) {
+    await withHub(async (hub) => {
+      const r = await body(await hub.post(`${API}/pair/start`, { sessionId: 's-1', source: 'startup', pid: 4242 }));
+      const folder = path.join(hub.stateDir, 'projects', 'shop', 'reports');
+      // quoted as the briefing quotes it for a shell: an apostrophe in the temp folder's name is written '\''
+      const shown = `'${folder.replace(/'/g, "'\\''")}'`;
+      assert.ok(r.data.briefing.includes(`Reports for the owner go in ${shown}`), `relativeState ${relativeState}: ${r.data.briefing.split('\n').find((l) => l.startsWith('Reports')) || 'no line'}`);
+      // a report's path, which a staged passage hands the session to read, is the same full path
+      fs.mkdirSync(folder, { recursive: true });
+      fs.writeFileSync(path.join(folder, '2026-12-09-refunds.md'), '# Refunds\n\nThe list shipped.\n');
+      const doc = (await payload(hub)).documents.find((d) => d.id === 'r:2026-12-09-refunds.md');
+      assert.equal(doc && doc.path, path.join(folder, '2026-12-09-refunds.md'), `relativeState ${relativeState}: the report's path`);
+    }, { projects: projects(), relativeState });
+  }
+});
+
 test('the full round: stage, send, collect, confirm', async () => {
   await withHub(async (hub) => {
     await hub.post(`${API}/pair/start`, { sessionId: 's-1', source: 'startup', pid: null });

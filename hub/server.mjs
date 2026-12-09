@@ -80,7 +80,9 @@ const opt = (name, dflt) => { const i = argv.indexOf('--' + name); return i < 0 
 /** @param {string} name */
 const has = (name) => argv.includes('--' + name);
 
-const env = process.env;
+// a state folder given by a relative name is made absolute once, here: every path the hub hands a session or a
+// browser (the briefing's reports folder, a report's path) then names the folder the hub reads, from anywhere
+const env = process.env.FLOORPLAN_HUB_STATE ? { ...process.env, FLOORPLAN_HUB_STATE: path.resolve(process.env.FLOORPLAN_HUB_STATE) } : process.env;
 const STATE = stateDir(env);
 const SERVER_FILE = path.join(STATE, 'server.json');
 const wantPort = Number(opt('port', 4370));
@@ -736,7 +738,7 @@ const WRITES = {
     const told = await toldSince(name, started.since, 3000);
     const heard = told.lines.length ? `\n\nSince the planner last told this session, the owner ruled:\n${told.lines.join('\n\n')}` : '';
     // heard moves once the hook says it printed this (pair/heard)
-    return { ok: true, briefing: briefing(await payloadFor(name), CLONE) + heard, heardUpTo: told.upTo };
+    return { ok: true, briefing: briefing(await payloadFor(name), CLONE, { reports: path.join(projectDir(name, env), 'reports') }) + heard, heardUpTo: told.upTo };
   } },
   'pair/collect': { page: false, run: async (name, b) => {
     const c = await pairing.collect(name, { id: String(b.sessionId ?? ''), prompt: String(b.prompt ?? ''), pid: typeof b.pid === 'number' ? b.pid : null }, env);

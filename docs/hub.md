@@ -56,7 +56,7 @@ The hub reads a map only from `.floorplan_weaver/`. A project whose map is only 
 
 ### The Document column
 
-It lists the project's reports and its own documents, newest first. Reports are Markdown or HTML files in the project's state folder under `reports/`. The project's own documents are the Markdown files under its `docs/` folder. A search box matches titles, summaries and text, and every word must match. One document is open at a time. A report's header can link it to goals, steps and cards. Select text in a Markdown document and choose **Stage for Claude Code** to put that passage in the tray. Nothing outside the reports folder and `docs/` is ever shown.
+At the top, **Latest reports** lists the five reports whose files were written last, newest first, so a new report is one click away wherever its own date sorts it; each says when its file was written, and the list folds away while a document is open. Below that, it lists the project's reports and its own documents, newest first. Reports are Markdown or HTML files in the project's state folder under `reports/`. The project's own documents are the Markdown files under its `docs/` folder. A search box matches titles, summaries and text, and every word must match. One document is open at a time. A report's header can link it to goals, steps and cards. Select text in a Markdown document and choose **Stage for Claude Code** to put that passage in the tray. Nothing outside the reports folder and `docs/` is ever shown.
 
 A Markdown document can carry decisions for you to rule on, each as a fenced block that reads as plain text anywhere else:
 
@@ -93,7 +93,7 @@ The hooks never get in Claude Code's way. Outside a hub project, while the hub i
 
 ### What a paired session knows
 
-Every Claude Code session in a hub project's folder (or a folder inside it) is briefed when it starts, after `/clear` and after compaction: how to work with the hub, how to look things up in the map, how to propose plan changes and log a step's status, and where the plan stands now. The plan is the session's memory, so when a session grows long, clear it: it is briefed again from the plan.
+Every Claude Code session in a hub project's folder (or a folder inside it) is briefed when it starts, after `/clear` and after compaction: how to work with the hub, how to look things up in the map, how to propose plan changes and log a step's status, where to file reports (the project's reports folder, by its full path, with the `hub:about`, `hub:date` and `hub:summary` tags an HTML report carries), and where the plan stands now. The plan is the session's memory, so when a session grows long, clear it: it is briefed again from the plan.
 
 The latest session to start in the folder is the paired one. A session you `/clear` or that compacts keeps the pairing. A session that started while the hub was not running is found by its status line or its first message: it is paired if nothing is, if the paired session's terminal has closed, or if it runs in that same terminal; otherwise it is listed for you to pick. The tray's header says which session is paired ("Paired with the session started 9:02 AM, last message 10:14 AM") and links to it on claude.ai when Remote Control is on. Under **Other sessions here** you can pick another session that started or was found in the folder recently; your pick holds until you pick again, a new session starts there, or the hub finds a session running after your pick's terminal has closed.
 

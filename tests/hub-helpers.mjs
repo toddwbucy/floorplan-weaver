@@ -24,9 +24,10 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
  * get and post send the hub token and return fetch's Response; post sends the hub's own Origin, and with
  * page: true also the page key (a string is sent as given).
  */
-export async function withHub(fn, { projects = [], settings = null, programs = null } = {}) {
+export async function withHub(fn, { projects = [], settings = null, programs = null, relativeState = false } = {}) {
   const { defaultSettings, writeJsonAtomic, projectDir } = await importFile(path.join(REPO, 'hub', 'lib', 'state.mjs'));
-  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-test-state-'));
+  // relativeState: under the temp folder's real path, so the hub's own working folder spells it the same way (macOS links it)
+  const stateDir = fs.mkdtempSync(path.join(relativeState ? fs.realpathSync.native(os.tmpdir()) : os.tmpdir(), 'hub-test-state-'));
   const fakes = programs || fakePrograms();
   assertFakePrograms(fakes.env, fakes.dir);
   const claudeDir = path.join(stateDir, 'claude-config');
@@ -37,8 +38,11 @@ export async function withHub(fn, { projects = [], settings = null, programs = n
   }
   if (settings) writeJsonAtomic(path.join(stateDir, 'settings.json'), settings);
   const port = 20000 + Math.floor(Math.random() * 20000);
+  // relativeState: the hub is started beside its state folder and told it by a relative name
+  const childEnv = relativeState ? { ...env, FLOORPLAN_HUB_STATE: path.basename(stateDir) } : env;
   const child = spawn(process.execPath, [HUB_SERVER, '--port', String(port), '--no-open'], {
-    env: { ...process.env, ...fakes.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, ...fakes.env, ...childEnv }, stdio: ['ignore', 'pipe', 'pipe'],
+    ...(relativeState ? { cwd: path.dirname(stateDir) } : {}),
   });
   let out = '';
   child.stdout.on('data', (d) => { out += d; });
