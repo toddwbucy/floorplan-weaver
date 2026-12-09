@@ -335,8 +335,13 @@
 
   /** The open report's Open over the map button, drawn again with the header. @type {HTMLButtonElement | null} */
   let overBtn = null;
-  /** Focus back to that button as it is now, when the sheet closes (ui/79). */
-  const focusOver = () => { if (overBtn) overBtn.focus(); else input.focus(); };
+  /** Focus back to that button as it is now, when the sheet closes (ui/79); to the column's rail when it is folded. */
+  const focusOver = () => {
+    const rail = L.railFor ? L.railFor('document') : null;
+    if (rail) rail.focus();
+    else if (overBtn) overBtn.focus();
+    else input.focus();
+  };
   /** @param {DocMeta} doc */
   function drawHead(doc) {
     const rows = [make('h3', 'hub-vt', doc.title), make('p', 'hub-dnote', `${sourceWord(doc)}, ${dateOf(doc)}, ${doc.file}`)];
@@ -644,7 +649,16 @@
     for (const d of found) {
       const li = make('li');
       li.append(button(d.title, 'hub-dlink', () => showDoc(d.id)), make('span', 'hub-sub', `${sourceWord(d)}, ${dateOf(d)}`));
-      if (d.kind === 'html' && L.openReportSheet) li.append(button('Open over the map', 'btn', () => { if (L.openReportSheet) L.openReportSheet(d.id); }));
+      if (d.kind === 'html' && L.openReportSheet) {
+        const over = button('Open over the map', 'btn', () => { if (L.openReportSheet) L.openReportSheet(d.id, back); });
+        // focus back here when the sheet closes, or to Details' rail if it was folded meanwhile
+        const back = () => {
+          const rail = L.railFor ? L.railFor('details') : null;
+          if (rail) rail.focus();
+          else if (over.isConnected !== false) over.focus();
+        };
+        li.append(over);
+      }
       ul.appendChild(li);
     }
     sec.append(h, ul);

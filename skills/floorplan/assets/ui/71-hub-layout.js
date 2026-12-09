@@ -510,6 +510,8 @@
 
   H.slots = slots;
   H.lib.body = (id) => bodies[id] || slots[id] || null;
+  // a folded column's rail while it shows: the visible way back to that column (the sheet gives it focus, ui/79)
+  H.lib.railFor = (id) => { const r = rails[id]; return r && !r.hidden ? r : null; };
   // a column opened from another part (a document chosen in Details): a folded one opens; on a laptop the
   // document column is the Documents view
   // With { ifRoom: true } it opens only where no other side column folds or shrinks for it, so the column the

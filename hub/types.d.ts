@@ -744,6 +744,8 @@ export interface HubLib {
   changeWords?: (diff: Partial<Diff> | null | undefined) => string;
   /** The layout as it was placed last, or null before the first (ui/71-hub-layout.js). */
   lastLayout?: () => LayoutEvent | null;
+  /** A folded column's rail while it shows, else null (ui/71-hub-layout.js). */
+  railFor?: (id: ColumnId) => HTMLButtonElement | null;
   /** Opens an HTML report in the sheet over the map; back gives focus to what opened it when the sheet closes (ui/79-hub-report-sheet.js). */
   openReportSheet?: (id: string, back?: () => void) => void;
   // ui/71-hub-layout.js: opens a folded column (on a laptop, the Documents view for the document column)

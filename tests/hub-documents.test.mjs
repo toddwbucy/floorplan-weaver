@@ -774,3 +774,30 @@ test('with the column\'s report closed, Close in the sheet gives focus to the se
   const search = all(col).find((x) => x.tagName === 'INPUT');
   assert.ok(search.focused && !old.focused, 'the search, not a button in a hidden view');
 });
+
+test('with the Document column folded, Close in the sheet gives focus to its rail', async () => {
+  const { win, col, sheet } = await sheetOpen();
+  const page = all(win.document.body);
+  page.find((x) => x.tagName === 'BUTTON' && x.getAttribute('aria-label') === 'Fold Document').dispatch('click');
+  buttons(sheet, 'Close')[0].dispatch('click');
+  const rail = all(win.document.body).find((x) => x.tagName === 'BUTTON' && x.getAttribute('aria-label') === 'Open Document');
+  assert.ok(rail && !rail.hidden, 'the column is folded to its rail');
+  assert.ok(rail.focused, 'focus goes to the rail, the visible way back to the column');
+  assert.ok(!buttons(col, 'Open over the map')[0].focused);
+});
+
+test('opened from Details, with Details folded, Close in the sheet gives focus to its rail', async () => {
+  const docs = DOCS.map((d) => (d.id === HTML_ID ? { ...d, about: ['g1'] } : d));
+  const { win, sections } = await column({ docs });
+  win.FloorplanHub.selection = { kind: 'goal', id: 'g1' };
+  const box = win.document.createElement('div');
+  sections.item[0](null).bind(box);
+  const fromDetails = buttons(box, 'Open over the map')[0];
+  fromDetails.focus();
+  fromDetails.dispatch('click');
+  await pause();
+  all(win.document.body).find((x) => x.tagName === 'BUTTON' && x.getAttribute('aria-label') === 'Fold Details').dispatch('click');
+  buttons(sheetOf(win), 'Close')[0].dispatch('click');
+  const rail = all(win.document.body).find((x) => x.tagName === 'BUTTON' && x.getAttribute('aria-label') === 'Open Details');
+  assert.ok(rail && !rail.hidden && rail.focused, 'the rail, the visible way back');
+});
