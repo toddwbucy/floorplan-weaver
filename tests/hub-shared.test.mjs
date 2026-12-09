@@ -201,3 +201,65 @@ test('server: a copy goes once its pull request reads merged or closed; open, un
     assert.equal(fs.readdirSync(path.join(projectDir('shop', hub.env), 'shared')).filter((f) => f.endsWith('.md')).length, 2, 'the files went too');
   }, { projects: [{ name: 'shop', root, settings: { repos: ['acme/shop'] } }] });
 });
+
+// ---------- propose.mjs share / unshare ----------
+const { spawnSync } = await import('node:child_process');
+const PROPOSE = path.join(REPO, 'hub', 'propose.mjs');
+const propose = (hub, cwd, ...args) => spawnSync(process.execPath, [PROPOSE, ...args], { cwd, env: { ...process.env, ...hub.env }, encoding: 'utf8', timeout: 20000 });
+/** A project root with a .git folder, and a worktree of it outside it (its .git a file), holding docs/specs/x-design.md. */
+const withWorktree = (t) => {
+  const root = shopRoot(t);
+  fs.mkdirSync(path.join(root, '.git', 'worktrees', 'wt'), { recursive: true });
+  const away = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-shared-wt-'));
+  t.after(() => cleanup(away));
+  const wt = path.join(away, 'wt');
+  fs.mkdirSync(path.join(wt, 'docs', 'specs'), { recursive: true });
+  fs.writeFileSync(path.join(wt, '.git'), `gitdir: ${path.join(root, '.git', 'worktrees', 'wt')}\n`);
+  fs.writeFileSync(path.join(wt, 'docs', 'specs', 'x-design.md'), '# X design\n\nOn the branch.\n');
+  return { root, wt };
+};
+
+test('propose share, from a worktree outside the project, sends the file under its path in the repository; unshare takes it away', async (t) => {
+  const { root, wt } = withWorktree(t);
+  await withHub(async (hub) => {
+    const r = propose(hub, path.join(wt, 'docs'), 'share', 'specs/x-design.md', '--pr', '7', '--step', 't4');
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /Shared docs\/specs\/x-design\.md for pull request 7/);
+    assert.match(r.stdout, /Proposed/);
+    const copy = (await docsOf(hub)).find((d) => d.source === 'shared');
+    assert.deepEqual([copy.share.source, copy.share.number, copy.share.step], ['docs/specs/x-design.md', 7, 't4']);
+    const u = propose(hub, wt, 'unshare', 'docs/specs/x-design.md', '--pr', '7');
+    assert.equal(u.status, 0, u.stderr);
+    assert.match(u.stdout, /Took away the shared copy of docs\/specs\/x-design\.md/);
+    assert.equal((await docsOf(hub)).filter((d) => d.source === 'shared').length, 0);
+    // from the project's own folder (a .git folder), the path is the file's in the project
+    fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'docs', 'prd.md'), '# PRD\n');
+    const own = propose(hub, root, 'share', 'docs/prd.md', '--pr', '8');
+    assert.equal(own.status, 0, own.stderr);
+    assert.match(own.stdout, /Shared docs\/prd\.md for pull request 8/);
+  }, { projects: [{ name: 'shop', root, settings: { repos: ['acme/shop'] } }] });
+});
+
+test('propose share refuses with one line: no --pr, a bad number, a missing file, another kind of file, more than 5 MiB, a flag it does not take', async (t) => {
+  const { root, wt } = withWorktree(t);
+  fs.writeFileSync(path.join(wt, 'notes.txt'), 'x');
+  fs.writeFileSync(path.join(wt, 'big.md'), 'x'.repeat(5 * 1024 * 1024 + 1));
+  await withHub(async (hub) => {
+    for (const [args, want] of [
+      [['share', 'docs/specs/x-design.md'], /--pr/],
+      [['share', 'docs/specs/x-design.md', '--pr', 'seven'], /--pr/],
+      [['share', 'docs/specs/gone.md', '--pr', '7'], /Cannot read/],
+      [['share', 'notes.txt', '--pr', '7'], /\.md or \.html/],
+      [['share', 'big.md', '--pr', '7'], /5 MiB/],
+      [['share', 'docs/specs/x-design.md', '--pr', '7', '--note', 'x'], /not a flag of share/],
+      [['share', '--pr', '7'], /one file/],
+      [['unshare', 'docs/specs/x-design.md', '--pr', '7', '--step', 't4'], /not a flag of unshare/],
+    ]) {
+      const r = propose(hub, wt, ...args);
+      assert.equal(r.status, 1, `${args.join(' ')}: ${r.stdout}`);
+      assert.match(r.stderr, want, `${args.join(' ')}: ${r.stderr}`);
+    }
+    assert.equal((await docsOf(hub)).filter((d) => d.source === 'shared').length, 0);
+  }, { projects: [{ name: 'shop', root, settings: { repos: ['acme/shop'] } }] });
+});
