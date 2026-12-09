@@ -18,34 +18,39 @@
   const L = H.lib;
   const { make } = L;
   const API = HUB.base + 'api/projects/' + encodeURIComponent(HUB.project);
-  const WIDTH = 0.9, MAX_WIDTH = 1600, HEIGHT = 0.88, BOTTOM = 16;
+  const WIDTH = 0.9, MAX_WIDTH = 1600, HEIGHT = 0.88, BOTTOM = 16, BAR_GAP = 12;
 
   const style = make('style');
   style.textContent = `
-    .hub-sheet { position: fixed; z-index: 40; display: flex; flex-direction: column; box-sizing: border-box; padding: 12px 16px 16px; gap: 10px;
+    /* hidden means hidden: this file's own display: flex would otherwise win over the browser's rule */
+    .hub-sheet[hidden], .hub-sheetbar[hidden] { display: none; }
+    /* above the panes and the header (10), under the menus (30) and the command palette (40) */
+    .hub-sheet { position: fixed; z-index: 20; display: flex; flex-direction: column; box-sizing: border-box; padding: 12px 16px 16px; gap: 10px;
       background: var(--surface); border: 1px solid var(--hair-2); border-radius: var(--r-panel) var(--r-panel) 12px 12px;
-      box-shadow: 0 18px 60px rgba(0, 0, 0, .28); transition: transform .22s ease, opacity .22s ease; }
-    .hub-sheet.hub-min { transform: translateY(calc(100% + 40px)); opacity: 0; visibility: hidden; pointer-events: none; }
+      box-shadow: 0 18px 60px rgba(0, 0, 0, .28); transition: transform .22s ease, opacity .22s ease, visibility 0s; }
+    /* minimised: it slides down first, then goes out of sight (kept loaded: the report keeps its place) */
+    .hub-sheet.hub-min { transform: translateY(calc(100% + 40px)); opacity: 0; visibility: hidden; pointer-events: none; transition: transform .22s ease, opacity .22s ease, visibility 0s linear .22s; }
     .hub-sheet .hub-sh { display: flex; align-items: center; gap: 12px; min-width: 0; }
     .hub-sheet .hub-st { flex: 1; min-width: 0; margin: 0; font-size: 21px; font-weight: 600; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .hub-sheet .hub-sm { flex: none; font-family: var(--mono); font-size: 14px; color: var(--text-2); }
     .hub-sheet .hub-sb { flex: 1; min-height: 0; display: flex; }
     .hub-sheet iframe { flex: 1; width: 100%; height: 100%; border: 1px solid var(--hair-2); border-radius: 10px; background: #fff; }
     .hub-sheet button:focus-visible, .hub-sheetbar:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-    .hub-sheetbar { position: fixed; z-index: 40; display: flex; align-items: center; gap: 10px; box-sizing: border-box; height: 44px; padding: 0 18px;
+    .hub-sheetbar { position: fixed; z-index: 20; display: flex; align-items: center; gap: 10px; box-sizing: border-box; height: 44px; padding: 0 18px;
       border: 1px solid var(--hair-2); border-radius: 999px; background: var(--surface); color: var(--text); font: inherit; font-size: 17px;
       box-shadow: 0 8px 28px rgba(0, 0, 0, .22); cursor: pointer; }
     .hub-sheetbar .hub-bt { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .hub-sheetbar .hub-bw { flex: none; font-size: 14px; color: var(--text-2); }
-    @media (prefers-reduced-motion: reduce) { .hub-sheet { transition: none; } }
+    @media (prefers-reduced-motion: reduce) { .hub-sheet, .hub-sheet.hub-min { transition: none; } }
   `;
   document.head.appendChild(style);
 
   const sheet = make('section', 'hub-sheet');
   sheet.setAttribute('role', 'dialog');
-  sheet.setAttribute('aria-label', 'Report');
   sheet.hidden = true;
   const title = make('h2', 'hub-st');
+  title.id = 'hub-sheet-title';
+  sheet.setAttribute('aria-labelledby', title.id);
   const meta = make('span', 'hub-sm');
   /**
    * @param {string} word
@@ -77,12 +82,15 @@
   const barTitle = make('span', 'hub-bt');
   bar.append(barTitle, make('span', 'hub-bw', 'Show the report'));
   bar.addEventListener('click', () => restore());
-  document.body.append(sheet, bar);
+  // in the hub's own area, beside its other parts (its [hidden] rule covers them too)
+  (document.getElementById('hub-cockpit') || document.body).append(sheet, bar);
 
   /** The report in the sheet, and the revision and key its frame was opened with. */
   /** @type {string | null} */
   let openId = null;
   let openedAt = '';
+  /** Where focus was when the sheet opened, to go back to when it closes. @type {HTMLElement | null} */
+  let opener = null;
 
   /** @returns {DocListed[]} */
   const docs = () => (H.payload && Array.isArray(H.payload.documents) ? H.payload.documents : []);
@@ -99,7 +107,10 @@
     const h = Math.round(window.innerHeight * HEIGHT);
     Object.assign(sheet.style, { left: Math.round(left + (mapWidth - w) / 2) + 'px', width: w + 'px', height: h + 'px', bottom: BOTTOM + 'px' });
     const bw = Math.min(560, Math.round(mapWidth * 0.6));
-    Object.assign(bar.style, { left: Math.round(left + (mapWidth - bw) / 2) + 'px', width: bw + 'px', bottom: BOTTOM + 'px' });
+    // the bar sits at the foot of the map itself, clear of the timeline below it
+    const st = lay && lay.stage && lay.stage.height > 0 ? lay.stage : null;
+    const barBottom = st ? Math.round(window.innerHeight - (st.top + st.height) + BAR_GAP) : BOTTOM;
+    Object.assign(bar.style, { left: Math.round(left + (mapWidth - bw) / 2) + 'px', width: bw + 'px', bottom: barBottom + 'px' });
   }
   H.on('layout', place);
 
@@ -129,6 +140,10 @@
   function open(id) {
     const d = docs().find((x) => x.id === id);
     if (!d || d.kind !== 'html') return;
+    const active = /** @type {HTMLElement | null} */ (document.activeElement);
+    if (active && typeof active.focus === 'function' && !sheet.contains(active) && active !== bar) opener = active;
+    // the report already in the sheet, unchanged: brought back as it was, not read again
+    if (id === openId && stamp(d) === openedAt) { restore(); return; }
     openId = id;
     drawHead(d);
     frameFor(d);
@@ -161,6 +176,10 @@
     sheet.classList.remove('hub-min');
     sheet.hidden = true;
     bar.hidden = true;
+    // focus back to the button that opened it, when it is still on the page
+    const back = opener;
+    opener = null;
+    if (back && back.isConnected !== false && typeof back.focus === 'function') back.focus();
   }
 
   // the open report follows its file: changed, it is read again; gone, the sheet closes

@@ -697,3 +697,36 @@ test('Details offers Open over the map beside an HTML report about the selected 
   await pause();
   assert.ok(sheetOf(win) && !sheetOf(win).hidden, 'the sheet opens');
 });
+
+test('the sheet and its bar stay hidden until a report is opened, under the palette and above the panes', async () => {
+  const { win } = await column();
+  // the fake page applies no CSS: the rules themselves are checked
+  const css = all(win.document.head).filter((x) => x.tagName === 'STYLE').map((x) => x.textContent).join('\n');
+  assert.match(css, /\.hub-sheet\[hidden\][^{]*\.hub-sheetbar\[hidden\]\s*\{\s*display:\s*none/, 'a hidden sheet or bar is not shown (its own display: flex would win over the browser\'s rule)');
+  const z = [...css.matchAll(/\.hub-sheet(?:bar)?\s*\{[^}]*z-index:\s*(\d+)/g)].map((m) => Number(m[1]));
+  assert.equal(z.length, 2);
+  assert.ok(z.every((n) => n > 10 && n < 30), `z-index ${z}: above the panes and header (10), under menus (30) and the palette (40)`);
+  assert.ok(sheetOf(win).hidden && barOf(win).hidden);
+});
+
+test('opening the report already in the sheet keeps it; Close gives focus back to the button that opened it', async () => {
+  const { col, sheet } = await sheetOpen();
+  const frame = all(sheet).find((x) => x.tagName === 'IFRAME');
+  buttons(sheet, 'Minimise')[0].dispatch('click');
+  const again = buttons(col, 'Open over the map')[0];
+  again.focus();
+  again.dispatch('click');
+  assert.ok(!sheet.classList.contains('hub-min'), 'brought back');
+  assert.equal(all(sheet).find((x) => x.tagName === 'IFRAME'), frame, 'not read again: its place is kept');
+  buttons(sheet, 'Close')[0].dispatch('click');
+  assert.ok(again.focused, 'focus goes back where it came from');
+});
+
+test('the sheet is named by its report, and the bar sits above the timeline', async () => {
+  const { win, sheet, bar, H } = await sheetOpen();
+  const title = all(sheet).find((x) => x.tagName === 'H2');
+  assert.ok(title.id, 'the title has an id');
+  assert.equal(sheet.getAttribute('aria-labelledby'), title.id);
+  const st = H.lib.lastLayout().stage;
+  assert.equal(bar.style.bottom, Math.round(win.innerHeight - (st.top + st.height) + 12) + 'px', 'over the map, clear of the strip below it');
+});
