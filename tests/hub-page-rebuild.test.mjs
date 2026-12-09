@@ -1,0 +1,79 @@
+// A project's page carries the page code it was built with. The hub makes it again from its graph.json before it
+// serves it, when that code is not the hub's own (t35): no program runs, and only index.html changes.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { shopApp, scanAndBuild, cleanup, REPO, importFile, mapPath, readGraph } from './helpers.mjs';
+import { withHub } from './hub-helpers.mjs';
+
+const maps = await importFile(path.join(REPO, 'hub', 'lib', 'maps.mjs'));
+const { renderPage, pageStamp } = await importFile(path.join(REPO, 'skills', 'floorplan', 'scripts', 'lib', 'page.mjs'));
+const { withPolicy } = await importFile(path.join(REPO, 'skills', 'floorplan', 'assets', 'page-safety.mjs'));
+
+const STAMP = /<meta name="floorplan-page" content="[0-9a-f]{64}">\n?/;
+/** The project's page as an older build left it: no stamp, or another one. */
+function age(root, stamp) {
+  const file = mapPath(root, 'index.html');
+  const html = fs.readFileSync(file, 'utf8');
+  assert.match(html, STAMP);
+  fs.writeFileSync(file, html.replace(STAMP, stamp ? `<meta name="floorplan-page" content="${stamp}">\n` : '').replace('</body>', '<!-- old page code --></body>'));
+}
+const expected = (root) => { const g = readGraph(root); return withPolicy(renderPage(g, { title: `${g.project.name} map` }), 'local'); };
+
+test('a page with no stamp, or another, is made again from graph.json: exactly what the build writes', () => {
+  const root = shopApp();
+  try {
+    scanAndBuild(root);
+    const graph = fs.readFileSync(mapPath(root, 'graph.json'), 'utf8');
+    for (const stamp of [null, 'a'.repeat(64)]) {
+      age(root, stamp);
+      assert.equal(maps.freshenPage(root), 'rebuilt');
+      const html = fs.readFileSync(mapPath(root, 'index.html'), 'utf8');
+      assert.ok(html === expected(root), 'the page is what renderPage makes');
+      assert.ok(html.includes(`<meta name="floorplan-page" content="${pageStamp()}">`));
+      assert.equal(fs.readFileSync(mapPath(root, 'graph.json'), 'utf8'), graph, 'the graph is left as it was');
+    }
+  } finally { cleanup(root); }
+});
+
+test('a page with the current stamp is left alone', () => {
+  const root = shopApp();
+  try {
+    scanAndBuild(root);
+    const file = mapPath(root, 'index.html');
+    fs.appendFileSync(file, '<!-- mine -->');
+    const before = fs.statSync(file);
+    assert.equal(maps.freshenPage(root), 'current');
+    assert.ok(fs.readFileSync(file, 'utf8').endsWith('<!-- mine -->'));
+    assert.equal(fs.statSync(file).mtimeMs, before.mtimeMs);
+  } finally { cleanup(root); }
+});
+
+test('a graph.json that cannot be read leaves the old page, and says why', () => {
+  const root = shopApp();
+  try {
+    scanAndBuild(root);
+    age(root, null);
+    const old = fs.readFileSync(mapPath(root, 'index.html'), 'utf8');
+    fs.writeFileSync(mapPath(root, 'graph.json'), '{ not json');
+    const notes = [];
+    assert.equal(maps.freshenPage(root, (l) => notes.push(l)), 'failed');
+    assert.equal(fs.readFileSync(mapPath(root, 'index.html'), 'utf8'), old);
+    assert.equal(notes.length, 1);
+    assert.match(notes[0], /could not be made again/);
+  } finally { cleanup(root); }
+});
+
+test('the hub serves a project page made again with its own page code', async () => {
+  const root = shopApp();
+  try {
+    scanAndBuild(root);
+    age(root, null);
+    await withHub(async (hub) => {
+      const page = await (await fetch(hub.url + '/p/shop/')).text();
+      assert.ok(page.includes(`<meta name="floorplan-page" content="${pageStamp()}">`), 'served with the current stamp');
+      assert.doesNotMatch(page, /old page code/);
+    }, { projects: [{ name: 'shop', root }] });
+  } finally { cleanup(root); }
+});
