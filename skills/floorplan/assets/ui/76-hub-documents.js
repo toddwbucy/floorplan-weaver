@@ -335,12 +335,23 @@
 
   /** The open report's Open over the map button, drawn again with the header. @type {HTMLButtonElement | null} */
   let overBtn = null;
-  /** Focus back to that button as it is now, when the sheet closes (ui/79); to the column's rail when it is folded. */
-  const focusOver = () => {
-    const rail = L.railFor ? L.railFor('document') : null;
-    if (rail) rail.focus();
-    else if (overBtn) overBtn.focus();
-    else input.focus();
+  /** The report that button opens. */
+  let overFor = '';
+  /** Details' Open over the map buttons by report, as Details drew them last. @type {Map<string, HTMLButtonElement>} */
+  const detailsOver = new Map();
+  /**
+   * When the sheet closes (ui/79), focus goes back to the report's Open over the map button as it is now, in the
+   * column or Details where it was opened. A column that is not showing gets the visible way back to it instead:
+   * its rail, or on a laptop the switch's view button. With no such button, the column's search.
+   * @param {'document' | 'details'} where
+   * @param {string} id
+   */
+  const focusBack = (where, id) => {
+    const way = L.wayTo ? L.wayTo(where) : null;
+    if (way) { way.focus(); return; }
+    const b = where === 'document' ? (overFor === id ? overBtn : null) : detailsOver.get(id);
+    if (b && b.isConnected !== false) { b.focus(); return; }
+    if (where === 'document') input.focus();
   };
   /** @param {DocMeta} doc */
   function drawHead(doc) {
@@ -353,7 +364,8 @@
     }
     const acts = make('div', 'hub-row');
     // an HTML report reads best wide: the sheet over the map (ui/79) shows it there
-    overBtn = doc.kind === 'html' && L.openReportSheet ? button('Open over the map', 'btn', () => { if (L.openReportSheet) L.openReportSheet(doc.id, focusOver); }) : null;
+    overFor = doc.id;
+    overBtn = doc.kind === 'html' && L.openReportSheet ? button('Open over the map', 'btn', () => { if (L.openReportSheet) L.openReportSheet(doc.id, () => focusBack('document', doc.id)); }) : null;
     acts.append(...(overBtn ? [overBtn] : []), addBtn, button('Close', 'btn', closeDoc), why);
     rows.push(acts);
     head.replaceChildren(...rows);
@@ -570,6 +582,7 @@
 
   function closeDoc() {
     overBtn = null; // the sheet's Close then gives focus to the search, not a button in the hidden view
+    overFor = '';
     openId = null;
     openSeq++;
     prose = null;
@@ -650,13 +663,8 @@
       const li = make('li');
       li.append(button(d.title, 'hub-dlink', () => showDoc(d.id)), make('span', 'hub-sub', `${sourceWord(d)}, ${dateOf(d)}`));
       if (d.kind === 'html' && L.openReportSheet) {
-        const over = button('Open over the map', 'btn', () => { if (L.openReportSheet) L.openReportSheet(d.id, back); });
-        // focus back here when the sheet closes, or to Details' rail if it was folded meanwhile
-        const back = () => {
-          const rail = L.railFor ? L.railFor('details') : null;
-          if (rail) rail.focus();
-          else if (over.isConnected !== false) over.focus();
-        };
+        const over = button('Open over the map', 'btn', () => { if (L.openReportSheet) L.openReportSheet(d.id, () => focusBack('details', d.id)); });
+        detailsOver.set(d.id, over);
         li.append(over);
       }
       ul.appendChild(li);

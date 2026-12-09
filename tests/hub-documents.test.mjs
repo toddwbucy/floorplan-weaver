@@ -422,14 +422,14 @@ const PAYLOAD = {
   documents: DOCS, mapIds: { 'GET /api/orders': 'r:GET /api/orders' },
 };
 
-async function column({ docs = DOCS, failTexts = false } = {}) {
+async function column({ docs = DOCS, failTexts = false, width } = {}) {
   const sections = { overview: [], item: [] };
   const revealed = [];
   const asked = [];
   const posts = [];
   const payload = { ...PAYLOAD, documents: docs };
   const win = loadUi(FILES, {
-    hub: HUB, payload,
+    hub: HUB, payload, ...(width ? { width } : {}),
     floorplan: { addPanelSection: (where, fn) => sections[where].push(fn), reveal: (id) => revealed.push(id) },
     fetch: (url, opts = {}) => {
       asked.push(url);
@@ -800,4 +800,36 @@ test('opened from Details, with Details folded, Close in the sheet gives focus t
   buttons(sheetOf(win), 'Close')[0].dispatch('click');
   const rail = all(win.document.body).find((x) => x.tagName === 'BUTTON' && x.getAttribute('aria-label') === 'Open Details');
   assert.ok(rail && !rail.hidden && rail.focused, 'the rail, the visible way back');
+});
+
+test('on a laptop, after switching away from Documents, Close in the sheet gives focus to the Documents switch', async () => {
+  const { win, col } = await column({ width: 1280 });
+  const page = () => all(win.document.body);
+  const view = (word) => page().find((x) => x.tagName === 'BUTTON' && x.textContent === word && x.getAttribute('aria-pressed') !== null);
+  assert.ok(view('Documents'), 'the laptop layout has its switch');
+  view('Documents').dispatch('click');
+  await openIn(col, HTML_ID);
+  buttons(col, 'Open over the map')[0].dispatch('click');
+  await pause();
+  view('Map').dispatch('click');
+  buttons(sheetOf(win), 'Close')[0].dispatch('click');
+  assert.ok(view('Documents').focused, 'the visible way back to the report');
+});
+
+test('opened from Details, Close in the sheet gives focus to the Details button drawn since', async () => {
+  const docs = DOCS.map((d) => (d.id === HTML_ID ? { ...d, about: ['g1'] } : d));
+  const { win, sections } = await column({ docs });
+  win.FloorplanHub.selection = { kind: 'goal', id: 'g1' };
+  const box = win.document.createElement('div');
+  sections.item[0](null).bind(box);
+  const first = buttons(box, 'Open over the map')[0];
+  first.focus();
+  first.dispatch('click');
+  await pause();
+  // an update draws Details again
+  const again = win.document.createElement('div');
+  sections.item[0](null).bind(again);
+  const now = buttons(again, 'Open over the map')[0];
+  buttons(sheetOf(win), 'Close')[0].dispatch('click');
+  assert.ok(now.focused && !first.focused, 'the button there now');
 });
