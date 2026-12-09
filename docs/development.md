@@ -31,6 +31,7 @@ skills/floorplan/
     recent.mjs     facts for marking recent work
     open.mjs       start or reuse the map's server, and open the browser
     lib/           extraction, import resolution, Nuxt auto-imports, route matching, Health, screens, which agent is running, the map page (page.mjs), helpers
+      extract/     extraction's parts, one file per language (extract.mjs picks one and re-exports what the rest uses)
   assets/
     viewer.html    the map (template the build fills in)
     ui/            viewer extensions: Theme button, blueprints, glossary, Health, recent work, screens, tour
