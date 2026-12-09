@@ -588,7 +588,8 @@ test('the briefing names the project\'s reports folder, and the tags a report ca
   assert.match(words, /hub:about/);
   assert.match(words, /hub:date/);
   assert.match(words, /hub:summary/);
-  assert.match(words, /never the old report hub/);
+  assert.match(words, /and nowhere else/);
+  assert.ok(words.split('\n').find((l) => l.startsWith('Reports for the owner')).length < 260, 'the line is short: the plan needs the room');
   assert.ok(!/Reports for the owner/.test(briefing(p, '/clone')), 'no folder given, no line');
 });
 
@@ -603,6 +604,8 @@ test('the column lists the five newest reports at the top, by when they were add
   assert.match(textOf(latest), /Latest reports/);
   const rows = all(latest).filter((x) => x.tagName === 'BUTTON');
   assert.deepEqual(rows.map((x) => x.dataset.latest), ['r:2026-12-02-r1.md', 'r:2026-12-07-r6.md', 'r:2026-12-06-r5.md', 'r:2026-12-05-r4.md', 'r:2026-12-04-r3.md'], 'reports only, newest added first, five of them');
+  assert.match(textOf(rows[0]), /Written 9 Dec 2026/, 'a row says when its file was written');
+  assert.equal(rows[0].dataset.hubKind, 'file', 'a row can be staged, as in the list');
   rows[0].dispatch('click');
   await pause();
   assert.ok(asked.some((u) => u.endsWith('/documents/' + encodeURIComponent('r:2026-12-02-r1.md'))), 'a click opens the report');

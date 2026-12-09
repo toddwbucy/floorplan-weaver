@@ -31,7 +31,8 @@ export function briefing(p, clone, opts = {}) {
     'A reference such as [goal g2 "Plan on the map"], [step s3 "..."], [card <id> "..."], [pr <repo>#<n>] or [file <path>] names one of the hub\'s goals, steps, map cards, pull requests or the project\'s files.',
     'A passage of a document comes as [passage docs/<path> "..."], a passage of one of the project\'s own documents at that path in this folder, or as [passage hub report <file> <full path> "..."], a passage of a report the hub keeps, which you can read at that full path. The quoted words are the start of the passage.',
     'Things the owner attaches from the planner arrive as "From the planner, the owner attached:" followed by one reference per line.',
-    ...(opts.reports ? [`Reports for the owner go in ${quoted(opts.reports)}, never the old report hub: one HTML or Markdown file each, named YYYY-MM-DD-<topic>.html (the hub-report skill writes them). An HTML report names what it is about, its date and its summary in <meta name="hub:about" content="g1, s3">, <meta name="hub:date" content="YYYY-MM-DD"> and <meta name="hub:summary" content="..."> tags; the owner reads it in the page's Document column.`] : []),
+    // kept short: every character here is one the plan cannot use
+    ...(opts.reports ? [`Reports for the owner go in ${quoted(opts.reports)} and nowhere else, as YYYY-MM-DD-<topic>.html or .md; an HTML report carries hub:about, hub:date and hub:summary meta tags.`] : []),
     '',
     'Where the plan stands now:',
   ].join('\n');

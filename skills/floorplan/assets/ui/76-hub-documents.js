@@ -84,6 +84,7 @@
     .hub-docs .hub-dlist { flex: none; max-height: 34%; overflow: auto; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; max-width: 760px; }
     .hub-docs.hub-reading .hub-dlist { max-height: 26%; }
     .hub-latest { flex: none; max-width: 760px; }
+    .hub-docs.hub-reading .hub-latest { display: none; }
     .hub-latest .hub-lh { margin: 0 0 4px; padding: 0 10px; font-size: 15px; font-weight: 600; color: var(--text-2); }
     .hub-latest .hub-lrows { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
     .hub-lrow { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 6px 10px; border: 0; border-radius: var(--r-ctl); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
@@ -203,9 +204,13 @@
     rows.replaceChildren(...newest.map((d) => {
       const b = make('button', 'hub-lrow' + (d.id === openId ? ' hub-sel' : ''));
       b.type = 'button';
+      // the whole document, staged by its path (ui/77), as in the list below
+      Object.assign(b.dataset, { hubKind: 'file', hubId: String(d.path || d.file), hubLabel: d.title });
       b.dataset.latest = d.id;
       b.setAttribute('aria-pressed', String(d.id === openId));
-      b.append(make('span', 'hub-lt', d.title), make('span', 'hub-lm', dateOf(d)));
+      // the time its file was written, which is what the list goes by (its own date may be older)
+      const written = L.dateWords ? L.dateWords(d.added, tz()) : '';
+      b.append(make('span', 'hub-lt', d.title), make('span', 'hub-lm', written ? `Written ${written}` : dateOf(d)));
       b.addEventListener('click', () => { if (d.id === openId) closeDoc(); else openDoc(d.id); });
       const li = make('li');
       li.appendChild(b);
