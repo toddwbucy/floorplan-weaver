@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { projectDir, readJson, readSettings, settingsProblem, writeJsonAtomic, snapshot, messageOf } from './state.mjs';
 import { emptyPlan, validatePlan, applyChanges, diffPlans, today, stampBlock, STATUSES, SCHEMA_VERSION } from './plan.mjs';
 import { findConflicts } from './conflicts.mjs';
+import { parseDecisions, MAX_NOTE } from './decisions.mjs';
 
 /** @typedef {import('./state.mjs').Env} Env */
 /** @typedef {import('../types.js').Settings} Settings */
@@ -32,6 +33,10 @@ import { findConflicts } from './conflicts.mjs';
 /** @typedef {import('../types.js').ChoiceBody} ChoiceBody */
 /** @typedef {import('../types.js').PickBody} PickBody */
 /** @typedef {import('../types.js').PickResult} PickResult */
+/** @typedef {import('../types.js').DocReader} DocReader */
+/** @typedef {import('../types.js').OfferLine} OfferLine */
+/** @typedef {import('../types.js').OfferResult} OfferResult */
+/** @typedef {import('../types.js').ChoiceSource} ChoiceSource */
 
 /** @type {Map<string, Promise<unknown>>} */
 const queues = new Map();
@@ -58,7 +63,7 @@ function queued(name, fn) {
  */
 const files = (name, env) => {
   const dir = projectDir(name, env);
-  return { dir, hub: path.join(dir, 'hub.json'), plan: path.join(dir, 'plan.json'), questions: path.join(dir, 'questions.json'), choices: path.join(dir, 'choices.json'), written: path.join(dir, '.written'), baseline: path.join(dir, '.written.json'), history: path.join(dir, '.history') };
+  return { dir, hub: path.join(dir, 'hub.json'), plan: path.join(dir, 'plan.json'), questions: path.join(dir, 'questions.json'), choices: path.join(dir, 'choices.json'), decided: path.join(dir, 'decided'), written: path.join(dir, '.written'), baseline: path.join(dir, '.written.json'), history: path.join(dir, '.history') };
 };
 
 /** @typedef {ReturnType<typeof files>} Files */
@@ -597,35 +602,200 @@ function dropLeftApprovals(f, choiceId, keep) {
  * @param {number | null} picked
  * @param {string | null} approval
  * @param {string} at
+ * @param {{ note: string | null, read: { text: string, docDigest: string } | null }} [extra] the owner's note, and for a document's choice the document as read for the pick
  * @returns {PickResult}
  */
-function settle(f, settings, { choice, entries, plan }, picked, approval, at) {
+function settle(f, settings, { choice, entries, plan }, picked, approval, at, { note, read } = { note: null, read: null }) {
+  const id = uniqueId('r', new Set(plan.rulings.map((r) => r.id)));
   /** @type {Ruling} */
   const ruling = {
-    id: uniqueId('r', new Set(plan.rulings.map((r) => r.id))), at, by: personOf(settings), byPrincipal: decider(settings),
+    id, at, by: personOf(settings), byPrincipal: decider(settings),
     questionId: choice.id, question: choice.question,
     answer: picked === null ? 'None of these' : `Picked: ${choice.options[picked].name}`,
     changes: [], warnings: [], outside: pendingOutside(f, plan),
     choice: { options: choice.options, picked, approval },
   };
+  if (note) ruling.note = note;
+  if (choice.source && read && ruling.choice) {
+    const copy = `decided/${id}.md`;
+    ruling.choice.source = { document: choice.source.document, block: choice.source.block, digest: choice.source.digest, docDigest: read.docDigest, copy };
+  }
   const next = { ...plan, rulings: [...plan.rulings, ruling] };
   const bad = validatePlan(next);
   if (bad.length) return { ok: false, problems: bad };
+  // the copy of what was ruled on goes first: a hub that stops before the ruling leaves only a copy no ruling names
+  if (ruling.choice && ruling.choice.source && read) writeTextAtomic(path.join(f.decided, `${id}.md`), read.text);
   writePlan(f, next);
   writeJsonAtomic(f.choices, entries.filter((x) => x !== choice));
   return { ok: true, ruling, approval };
 }
 
 /**
- * pick(name, { id, option }, env) -> { ok, ruling, approval } or why not: the page picks an option. The pick is a
+ * The owner's note with a pick, checked: none, or words of at most MAX_NOTE characters, kept verbatim.
+ * @param {unknown} note
+ * @returns {{ ok: true, note: string | null } | { ok: false, status: number, problems: string[] }}
+ */
+function noteOf(note) {
+  if (note === undefined || note === null || note === '') return { ok: true, note: null };
+  if (typeof note !== 'string') return { ok: false, status: 400, problems: ['A note with a pick must be words.'] };
+  if (note.length > MAX_NOTE) return { ok: false, status: 400, problems: [`A note with a pick is at most ${MAX_NOTE} characters; this one has ${note.length}.`] };
+  return { ok: true, note: note.trim() ? note : null };
+}
+
+/**
+ * Writes text to a file by a temporary file and a rename, as writeJsonAtomic writes JSON.
+ * @param {string} file
+ * @param {string} text
+ */
+function writeTextAtomic(file, text) {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = `${file}.tmp-${process.pid}`;
+  try {
+    fs.writeFileSync(tmp, text, { mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* nothing to clean */ }
+    throw e;
+  }
+}
+
+/** @param {string} text */
+const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
+
+/**
+ * blockState(choice, docs) -> 'same', 'changed' or 'gone': a document's choice against its passage as the document
+ * reads now (a choice not from a document is always 'same'). A block now malformed counts as changed.
+ * @param {Choice} choice
+ * @param {DocReader} docs
+ * @returns {'same' | 'changed' | 'gone'}
+ */
+export function blockState(choice, docs) {
+  const src = choice.source;
+  if (!src) return 'same';
+  const got = docs.read(src.document);
+  if (!got) return 'gone';
+  const { blocks, bad } = parseDecisions(got.text);
+  const b = blocks.find((x) => x.id === src.block);
+  if (b) return b.digest === src.digest ? 'same' : 'changed';
+  return bad.some((x) => x.id === src.block) ? 'changed' : 'gone';
+}
+
+/**
+ * The document a choice came from, read again for a pick: refused when its document or passage is gone or the
+ * passage changed after it was offered, whatever the page showed. A choice not from a document needs no reading.
+ * @param {Choice} choice
+ * @param {DocReader | undefined} docs
+ * @returns {{ ok: true, read: { text: string, docDigest: string } | null } | { ok: false, status: number, problems: string[] }}
+ */
+function passageNow(choice, docs) {
+  if (!choice.source) return { ok: true, read: null };
+  if (!docs) return { ok: false, status: 409, problems: ['The hub cannot read the document this choice came from.'] };
+  const state = blockState(choice, docs);
+  if (state === 'gone') return { ok: false, status: 409, problems: ['Its document or passage is gone: the session offers it again, or withdraws it.'] };
+  if (state === 'changed') return { ok: false, status: 409, problems: ['This passage changed after it was offered: the session offers it again.'] };
+  const got = docs.read(choice.source.document);
+  if (!got) return { ok: false, status: 409, problems: ['Its document or passage is gone: the session offers it again, or withdraws it.'] };
+  return { ok: true, read: { text: got.text, docDigest: sha256(got.text) } };
+}
+
+/**
+ * offerDocument(name, { document, by }, docs, env) -> { ok, title, lines } or why not: a session offers a
+ * document's decision blocks. Each new block becomes a choice (its options change nothing in the plan); an open one
+ * whose block is unchanged stays; one whose block changed is withdrawn and offered again; one whose block is gone or
+ * malformed is withdrawn; a settled block is left, and one changed since its ruling says how to ask again.
+ * @param {string} name
+ * @param {{ document?: unknown, by?: unknown }} body
+ * @param {DocReader} docs
+ * @param {Env} [env]
+ * @returns {Promise<OfferResult>}
+ */
+export function offerDocument(name, { document, by } = {}, docs, env = process.env) {
+  return queued(name, () => {
+    const f = files(name, env);
+    const { problem } = settingsFor(f);
+    if (problem) return { ok: false, problems: [problem] };
+    if (typeof document !== 'string' || !document) return { ok: false, status: 400, problems: ['Name the document to offer.'] };
+    if (by !== undefined && by !== null && typeof by !== 'string') return { ok: false, status: 400, problems: ['Who proposed it (by) must be a name'] };
+    const got = docs.read(document);
+    if (!got) return { ok: false, status: 404, problems: [`There is no such document as ${document} here, or it is too large to offer.`] };
+    const { plan, problems: planProblems } = loadPlan(f);
+    if (planProblems.length) return { ok: false, problems: planProblems };
+    const read = readChoiceFile(f);
+    if (read.notList) return { ok: false, problems: read.problems };
+    const { blocks, bad } = parseDecisions(got.text);
+    const at = new Date().toISOString();
+    const known = new Set([...plan.goals.map((g) => g.id), ...plan.steps.map((s) => s.id)]);
+    const taken = new Set([...read.items.map((c) => c.id), ...plan.rulings.map((r) => r && r.questionId).filter(isText)]);
+    const fromHere = read.items.filter((c) => c.source && c.source.document === document);
+    /** @type {unknown[]} */
+    let entries = [...read.entries];
+    /** @type {OfferLine[]} */
+    const lines = [];
+    /** @type {Set<Choice>} */
+    const handled = new Set();
+    /** @param {Choice} c @param {string} why */
+    const withdrawOne = (c, why) => {
+      entries = entries.filter((x) => x !== c);
+      handled.add(c);
+      lines.push({ block: c.source ? c.source.block : null, outcome: 'withdrawn', id: c.id, problem: why });
+    };
+    for (const b of blocks) {
+      const open = fromHere.find((c) => c.source && c.source.block === b.id);
+      const settled = plan.rulings.filter((r) => r && r.choice && r.choice.source && r.choice.source.document === document && r.choice.source.block === b.id).at(-1);
+      if (open && open.source && open.source.digest === b.digest) { handled.add(open); lines.push({ block: b.id, outcome: 'open', id: open.id }); continue; }
+      if (!open && settled && settled.choice && settled.choice.source) {
+        lines.push(settled.choice.source.digest === b.digest
+          ? { block: b.id, outcome: 'settled', ruling: settled.id }
+          : { block: b.id, outcome: 'settled-changed', ruling: settled.id, problem: `${b.id} has changed since its ruling: to ask again, give it a new id.` });
+        continue;
+      }
+      if (open) { entries = entries.filter((x) => x !== open); handled.add(open); }
+      const id = uniqueId('c', taken);
+      taken.add(id);
+      /** @type {Choice} */
+      const c = {
+        id, asked: at, by: isText(by) && by ? by : 'Claude Code', question: b.question,
+        options: b.options.map((o) => ({ name: o.key, tradeoff: o.meaning, changes: [] })),
+        source: { document, block: b.id, digest: b.digest, offered: at },
+      };
+      if (b.about.length) c.about = b.about;
+      if (b.recommend !== null) c.recommend = b.recommend;
+      entries.push(c);
+      const unknown = b.about.filter((x) => !known.has(x));
+      /** @type {OfferLine} */
+      const line = { block: b.id, outcome: open ? 'again' : 'offered', id };
+      if (open) line.replaced = open.id;
+      if (unknown.length) line.problem = `about: names ${unknown.join(', ')}, which the plan does not have`;
+      lines.push(line);
+    }
+    for (const p of bad) {
+      lines.push({ block: p.id, outcome: 'malformed', problem: p.problem });
+      const open = fromHere.find((c) => c.source && c.source.block === p.id && !handled.has(c));
+      if (open) withdrawOne(open, `${p.id} is no longer a well-formed decision in the document`);
+    }
+    for (const c of fromHere) if (!handled.has(c)) withdrawOne(c, `${c.source ? c.source.block : 'its block'} is no longer in the document`);
+    for (const c of handled) {
+      if (entries.includes(c)) continue;
+      const dropped = dropLeftApprovals(f, c.id, null);
+      if (!dropped.ok) return dropped;
+    }
+    writeJsonAtomic(f.choices, entries);
+    return { ok: true, title: got.title, lines };
+  });
+}
+
+/**
+ * pick(name, { id, option, note }, env, docs) -> { ok, ruling, approval } or why not: the page picks an option, with
+ * the owner's note if any; a document's choice is read again first (docs), and refused if its passage changed. The pick is a
  * ruling (it changes nothing in the plan); an option with changes becomes a question in Approvals first (fromChoice
  * names the choice), so a hub that stops between the two leaves that question, and picking again finds it.
  * @param {string} name
- * @param {Partial<PickBody> | { id?: unknown, option?: unknown }} [body]
+ * @param {Partial<PickBody> | { id?: unknown, option?: unknown, note?: unknown }} [body]
  * @param {Env} [env]
+ * @param {DocReader} [docs]
  * @returns {Promise<PickResult>}
  */
-export function pick(name, { id, option } = {}, env = process.env) {
+export function pick(name, { id, option, note } = {}, env = process.env, docs) {
   return queued(name, () => {
     const f = files(name, env);
     const { settings, problem } = settingsFor(f);
@@ -636,6 +806,10 @@ export function pick(name, { id, option } = {}, env = process.env) {
     if (typeof option !== 'number' || !Number.isInteger(option) || option < 0 || option >= choice.options.length) {
       return { ok: false, status: 400, problems: [`Pick one of the ${choice.options.length} options of choice ${choice.id} (0 to ${choice.options.length - 1}).`] };
     }
+    const words = noteOf(note);
+    if (!words.ok) return words;
+    const read = passageNow(choice, docs);
+    if (!read.ok) return read;
     const o = choice.options[option];
     const at = new Date().toISOString();
     /** @type {string | null} */
@@ -660,28 +834,33 @@ export function pick(name, { id, option } = {}, env = process.env) {
     // a question left by an earlier pick of another option (the hub stopped) gives way to this pick
     const dropped = dropLeftApprovals(f, choice.id, approval);
     if (!dropped.ok) return dropped;
-    return settle(f, settings, open, option, approval, at);
+    return settle(f, settings, open, option, approval, at, { note: words.note, read: read.read });
   });
 }
 
 /**
- * noneOfThese(name, { id }, env) -> { ok, ruling } or why not: the page settles a choice with nothing picked. It is
- * recorded, as a pick is; nothing in the plan changes.
+ * noneOfThese(name, { id, note }, env, docs) -> { ok, ruling } or why not: the page settles a choice with nothing
+ * picked, with the owner's note if any (their own answer). It is recorded, as a pick is; nothing in the plan changes.
  * @param {string} name
- * @param {{ id?: unknown }} [body]
+ * @param {{ id?: unknown, note?: unknown }} [body]
  * @param {Env} [env]
+ * @param {DocReader} [docs]
  * @returns {Promise<PickResult>}
  */
-export function noneOfThese(name, { id } = {}, env = process.env) {
+export function noneOfThese(name, { id, note } = {}, env = process.env, docs) {
   return queued(name, () => {
     const f = files(name, env);
     const { settings, problem } = settingsFor(f);
     if (problem) return { ok: false, problems: [problem] };
     const open = openChoice(f, id);
     if (!open.ok) return open;
+    const words = noteOf(note);
+    if (!words.ok) return words;
+    const read = passageNow(open.choice, docs);
+    if (!read.ok) return read;
     const dropped = dropLeftApprovals(f, open.choice.id, null);
     if (!dropped.ok) return dropped;
-    return settle(f, settings, open, null, null, new Date().toISOString());
+    return settle(f, settings, open, null, null, new Date().toISOString(), { note: words.note, read: read.read });
   });
 }
 
