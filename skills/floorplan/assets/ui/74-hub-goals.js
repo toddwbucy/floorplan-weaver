@@ -62,6 +62,8 @@
   const emptyLine = body && body.children && body.children[0];
   /** @type {Map<string, boolean>} */
   const toggled = new Map(); // goal id -> open or closed, as the person chose this visit
+  /** @type {Set<string>} */
+  const openNotes = new Set(); // steps whose full note the person opened in Details: Details is made again on each payload
   /**
    * @param {string} word
    * @param {string} cls
@@ -258,13 +260,14 @@
       li.appendChild(make('span', 'hub-sub', line));
       if (head && st.note) {
         const full = make('p', 'hub-sub hub-fullnote', String(st.note));
-        full.hidden = true;
+        const shown = () => { fold.setAttribute('aria-expanded', String(!full.hidden)); fold.textContent = full.hidden ? 'Show the note' : 'Hide the note'; };
         const fold = button('Show the note', 'btn hub-fold', () => {
           full.hidden = !full.hidden;
-          fold.setAttribute('aria-expanded', String(!full.hidden));
-          fold.textContent = full.hidden ? 'Show the note' : 'Hide the note';
+          if (full.hidden) openNotes.delete(s.id); else openNotes.add(s.id);
+          shown();
         });
-        fold.setAttribute('aria-expanded', 'false');
+        full.hidden = !openNotes.has(s.id);
+        shown();
         li.append(fold, full);
       }
       const links = linkList(s);

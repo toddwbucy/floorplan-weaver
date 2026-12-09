@@ -45,6 +45,21 @@ test('a status sets its headline, the next status without one clears it, and a h
   assert.match(plan.validatePlan({ ...PLAN, steps: [{ ...PLAN.steps[0], headline: 7 }] }).join('\n'), /Step s1: "headline" is one line of words, at most 120 characters/);
 });
 
+test('an undo keeps the headline of the latest status, and a question cannot set one', async () => {
+  const dir = fresh();
+  await rec.setStatus('shop', { step: 's1', status: 'in review', headline: 'PR 50 in review' }, env);
+  const q = await rec.askQuestion('shop', { question: 'Rename?', recommendation: 'Yes', changes: [{ op: 'update', kind: 'step', id: 's1', value: { title: 'Ship it now' } }] }, env);
+  assert.equal((await rec.approve('shop', { id: q.id }, undefined, env)).ok, true);
+  await rec.setStatus('shop', { step: 's1', status: 'in work', note: 'fixing review', headline: 'Fixing review comments' }, env);
+  const u = await rec.undoLast('shop', {}, env);
+  assert.equal(u.ok, true);
+  assert.equal(planNow(dir).steps[0].headline, 'Fixing review comments');
+  assert.equal(planNow(dir).steps[0].title, 'Ship it');
+  assert.ok(!JSON.stringify(u.ruling.changes).includes('headline'));
+  const r = plan.applyChanges({ ...PLAN }, [{ op: 'update', kind: 'step', id: 's1', value: { headline: 'Set by a question' } }]);
+  assert.match(r.problems[0], /Step s1: the headline belongs to a status: log it with propose\.mjs status --headline/);
+});
+
 test('status --headline from the terminal; show puts the headline first and the note under it; the briefing gives the headline alone', async () => {
   await withHub(async (hub) => {
     writeJsonAtomic(path.join(projectDir('shop', hub.env), 'plan.json'), PLAN);
@@ -97,4 +112,10 @@ test('the page shows the headline first, and the note behind Show the note', asy
   fold.dispatch('click');
   assert.equal(fold.getAttribute('aria-expanded'), 'true');
   assert.equal(hidden.hidden, false);
+  // Details is made again on every payload: an opened note stays open
+  const again = { children: [], appendChild(x) { this.children.push(x); return x; } };
+  sections.find((x) => x.where === 'item').fn().bind(again);
+  const fold2 = all(again).find((e) => e.tagName === 'BUTTON' && /the note$/.test(e.textContent || ''));
+  assert.equal(fold2.getAttribute('aria-expanded'), 'true');
+  assert.equal(all(again).find((e) => (e.textContent || '').includes('seven stacked')).hidden, false);
 });

@@ -21,5 +21,8 @@ Status: written 2026-12-08 for the overnight stack. Todd approves the design and
 
 ## Calls made (mine)
 
+- **Only a status sets a headline.** A question's changes that set `headline` are refused, with words pointing to `status --headline`, and an undo keeps the step's latest headline, as it keeps the daily log.
+- An opened note stays open while Details is made again on each payload, for as long as the page is open.
+
 - One headline per step, the latest. Past headlines are not kept, because the history's notes keep the detail.
 - The fold is a button, not `<details>`, to match the rest of the hub's columns (and the test page).

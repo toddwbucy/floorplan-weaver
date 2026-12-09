@@ -938,20 +938,22 @@ export function undoLast(name, opts = {}, env = process.env) {
     const snap = snapshotPlan(f, target.before);
     if (!snap) return { ok: false, error: `The saved copy from before that ruling (${target.before}) is gone, so it cannot be undone.` };
     // goals and steps come back; each step still present keeps its daily log, and what is logged without a ruling
-    // (its links) unless the ruling undone set that field itself
+    // (its links and its headline) unless the ruling undone set that field itself
     const now = new Map(current.steps.map((s) => [s.id, s]));
     /** @param {string} id @param {string} field */
     const setBy = (id, field) => (target.changes || []).some((c) => c && c.kind === 'step' && c.id === id && (c.op === 'add' || (c.value !== undefined && c.value !== null && Object.hasOwn(c.value, field)) || (Array.isArray(c.fields) && c.fields.includes(field))));
     const steps = snap.steps.map((s) => {
       const kept = now.get(s.id);
       if (!kept) return s;
-      /** @type {StepItem} */
+      /** @type {Record<string, unknown>} */
       const out = { ...s, history: kept.history || {} };
-      for (const field of /** @type {const} */ (['links'])) {
+      /** @type {Record<string, unknown>} */
+      const now1 = kept;
+      for (const field of ['links', 'headline']) {
         if (setBy(s.id, field)) continue;
-        if (kept[field] !== undefined) out[field] = kept[field]; else delete out[field];
+        if (now1[field] !== undefined) out[field] = now1[field]; else delete out[field];
       }
-      return out;
+      return /** @type {StepItem} */ (out);
     });
     const restored = { goals: snap.goals, steps };
     const d = diffPlans(current, restored);
