@@ -119,3 +119,15 @@ test('the page shows the headline first, and the note behind Show the note', asy
   assert.equal(fold2.getAttribute('aria-expanded'), 'true');
   assert.equal(all(again).find((e) => (e.textContent || '').includes('seven stacked')).hidden, false);
 });
+
+test('an undo of a ruling that removed and added a step back keeps the latest headline', async () => {
+  const dir = fresh();
+  await rec.setStatus('shop', { step: 's1', status: 'in work', headline: 'Old line' }, env);
+  const q = await rec.askQuestion('shop', { question: 'Start s1 over?', recommendation: 'Yes', changes: [{ op: 'remove', kind: 'step', id: 's1' }, { op: 'add', kind: 'step', id: 's1', value: { goal: 'g1', title: 'Ship it again' } }] }, env);
+  assert.equal((await rec.approve('shop', { id: q.id }, undefined, env)).ok, true);
+  await rec.setStatus('shop', { step: 's1', status: 'in review', headline: 'New line' }, env);
+  assert.equal((await rec.undoLast('shop', {}, env)).ok, true);
+  // a change cannot set a headline, so the one logged since is the step's latest, whatever the ruling did
+  assert.equal(planNow(dir).steps[0].headline, 'New line');
+  assert.equal(planNow(dir).steps[0].title, 'Ship it');
+});

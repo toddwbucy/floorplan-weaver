@@ -950,7 +950,8 @@ export function undoLast(name, opts = {}, env = process.env) {
       /** @type {Record<string, unknown>} */
       const now1 = kept;
       for (const field of ['links', 'headline']) {
-        if (setBy(s.id, field)) continue;
+        // a change can set links, never a headline (only a status does), so the step's latest headline always stays
+        if (field === 'links' && setBy(s.id, field)) continue;
         if (now1[field] !== undefined) out[field] = now1[field]; else delete out[field];
       }
       return /** @type {StepItem} */ (out);
@@ -1064,18 +1065,20 @@ export function setLink(name, { step, url, label, remove } = {}, env = process.e
     if (!pending) { writePlan(f, plan); return { ok: true, label: said }; }
     // a hand edit is still waiting for a ruling: the baseline takes the link too, as it takes a status
     const base = readBaseline(f);
-    writeJsonAtomic(f.plan, versioned(plan));
-    if (base) {
-      const bs = base.steps.find((x) => x.id === step);
-      if (bs) {
-        // the same change on the baseline's own list, so a hand edit to the links stays flagged
-        const own = (Array.isArray(bs.links) ? bs.links : []).filter((l) => l && l.url !== address);
-        const was = Array.isArray(bs.links) ? bs.links.findIndex((l) => l && l.url === address) : -1;
-        if (!remove) { if (was >= 0) own.splice(was, 0, { label: said, url: address }); else own.push({ label: said, url: address }); }
-        write(bs, own);
-        writeJsonAtomic(f.baseline, versioned(base));
+    const bs = base ? base.steps.find((x) => x.id === step) : undefined;
+    if (base && bs) {
+      // the same change on the baseline's own list, so a hand edit to the links stays flagged; both lists are
+      // checked before either file is written
+      const own = (Array.isArray(bs.links) ? bs.links : []).filter((l) => l && l.url !== address);
+      const was = Array.isArray(bs.links) ? bs.links.findIndex((l) => l && l.url === address) : -1;
+      if (!remove) {
+        if (was < 0 && own.length >= MAX_LINKS) return { ok: false, problems: [`Step ${step} has ${MAX_LINKS} links already, as the hub last wrote the plan: unlink one first`] };
+        if (was >= 0) own.splice(was, 0, { label: said, url: address }); else own.push({ label: said, url: address });
       }
+      write(bs, own);
     }
+    writeJsonAtomic(f.plan, versioned(plan));
+    if (base && bs) writeJsonAtomic(f.baseline, versioned(base));
     return { ok: true, label: said };
   });
 }

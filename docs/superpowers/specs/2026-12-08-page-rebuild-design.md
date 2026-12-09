@@ -29,7 +29,7 @@ A project's page is its `.floorplan_weaver/index.html`. The build writes that fi
 
 ## Not in this step
 
-- **A build racing the hub's write.** If `build.mjs` runs for the project in the ~50 ms between the hub's read of `graph.json` and its write, the hub's page (the current stamp, the older data) lands last. It is put right by the next build. This was found in review and left alone.
+- **A build racing the hub's write** is not locked out. If `build.mjs` runs for the project in the ~50 ms between the hub's read of `graph.json` and its write, the hub's page (the older data) can land last. Instead of a lock that the build and the hub would both have to honour, each page also carries the stamp of the graph it shows (`<meta name="floorplan-graph">`, a sha256 of the graph as JSON). The hub makes a page again whenever that stamp is not the `graph.json` beside it. It also checks `graph.json` again after writing, and makes the page again if it changed. A page that loses the race is therefore put right at the next map start at the latest (CodeRabbit's review).
 - **A newer viewer over an older `graph.json`.** The viewer has always read older graphs (the page's data and `graph.json` are the same object), so this matters only if the viewer ever stops tolerating fields that older graphs lack.
 
 - The local copies of `serve.mjs` and `query.mjs` in each map folder are not refreshed. The hub runs its own clone's `serve.mjs`.

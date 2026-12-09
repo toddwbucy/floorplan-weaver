@@ -1554,11 +1554,11 @@ export function buildHealth({ graph, scan, arch, root }) {
 
   // ---------- Supabase tables anyone can read and change ----------
   // a supabase/ folder inside a test fixture or an example is not the app's own, as for the tables read below
-  const usesSupabase = scan.files.some((f) => (live(pathInRepo(f)) && /(^|\/)supabase\/(migrations\/|config\.toml$|functions\/)/.test(f.path)) || findings(f.path).some((x) => x.k === 'uses-supabase'));
+  const usesSupabase = scan.files.some((f) => (live(f.path) && /(^|\/)supabase\/(migrations\/|config\.toml$|functions\/)/.test(f.path)) || findings(f.path).some((x) => x.k === 'uses-supabase'));
   let supabaseTables = 0; // for "What was checked"
   if (usesSupabase) {
     const byRepo = new Map(); // repo -> [file, …] in path order (migrations are named by timestamp)
-    for (const f of scan.files) if (f.lang === 'sql' && live(pathInRepo(f)) && findings(f.path).some((x) => x.k.startsWith('sql-'))) { const k = f.repo ?? ''; if (!byRepo.has(k)) byRepo.set(k, []); byRepo.get(k).push(f.path); }
+    for (const f of scan.files) if (f.lang === 'sql' && live(f.path) && findings(f.path).some((x) => x.k.startsWith('sql-'))) { const k = f.repo ?? ''; if (!byRepo.has(k)) byRepo.set(k, []); byRepo.get(k).push(f.path); }
     for (const [repo, sqlFiles] of byRepo) {
       const tables = new Map(); // table -> { file, line, rls, off }
       const policies = [];

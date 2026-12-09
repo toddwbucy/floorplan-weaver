@@ -140,3 +140,17 @@ test("the page shows a step's links as links that open apart, and never one that
   assert.equal(links[0].textContent, 'shop #384');
   assert.ok(!all(goals).some((e) => /javascript:/.test(e.getAttribute ? String(e.getAttribute('href') || '') : '')));
 });
+
+test('a link refused by the baseline\'s limit changes neither file while a hand edit waits', async () => {
+  const dir = fresh();
+  for (let i = 0; i < 20; i++) assert.equal((await rec.setLink('shop', { step: 's1', url: `${PR}${i}` }, env)).ok, true);
+  // a hand edit takes one link off; the baseline (as the hub last wrote it) still has 20
+  const hand = planNow(dir); hand.steps[0].links.pop(); fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(hand, null, 2) + '\n');
+  const planBefore = fs.readFileSync(path.join(dir, 'plan.json'), 'utf8');
+  const baseBefore = fs.readFileSync(path.join(dir, '.written.json'), 'utf8');
+  const r = await rec.setLink('shop', { step: 's1', url: 'https://example.com/new' }, env);
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join('\n'), /20 links/);
+  assert.equal(fs.readFileSync(path.join(dir, 'plan.json'), 'utf8'), planBefore);
+  assert.equal(fs.readFileSync(path.join(dir, '.written.json'), 'utf8'), baseBefore);
+});

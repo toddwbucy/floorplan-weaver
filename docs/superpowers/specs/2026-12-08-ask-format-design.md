@@ -36,8 +36,8 @@ The format was written down only in the briefing's single example, which clears 
 ## Calls made (mine)
 
 - `--help` is a call for help only as the first word after the command, so a `--question -h` is still words.
-- A change carrying a key other than `op`, `kind`, `id`, `value` and `fields` is now refused (before, the key was ignored). An open question on disk with such a key could no longer be approved; none is open in either project tonight.
+- A change carrying a key other than `op`, `kind`, `id` and `value` is now refused (before, the key was ignored). An open question on disk with such a key could no longer be approved; none is open in either project tonight.
 
-- The `fields` key stays allowed beside a change, because an Undo's record names fields.
+- `fields` is refused in a proposal too. Only an Undo's own record names fields, and an undo reads them only from an undo ruling: a proposal carrying `fields` made a later undo wipe links (found in the whole-diff review).
 - The hint follows every refused `ask` or `choose` with status 400 or 409, including the few refusals that are not about changes (an unreadable `plan.json`, more than 200 changes). Adding a field to every refusal for this was not worth it.
 - No sixth example for `update a goal`: it is the step update with `"kind":"goal"`, and the fields list says what a goal takes.

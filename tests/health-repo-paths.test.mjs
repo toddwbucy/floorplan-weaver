@@ -99,3 +99,19 @@ test('the same app gets the same Health findings whether its repository is named
   assert.ok(core.length >= 3, `the sample has findings: ${core.length}`);
   assert.deepEqual(findings('tests'), core);
 });
+
+test('a test fixture inside a repository does not hide a missing RLS rule, beside a repository named tests', () => {
+  // web/tests/ is a test folder inside web; the sibling repository's name (tests) must not take it for web's own code
+  const root = makeProject({
+    'web/package.json': JSON.stringify({ name: 'web', dependencies: { '@supabase/supabase-js': '^2.45.0' } }),
+    'web/src/db.js': "import { createClient } from '@supabase/supabase-js';\nexport const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_ANON_KEY);\n",
+    'web/supabase/migrations/001_init.sql': 'create table public.orders (id uuid primary key, total int);\n',
+    'web/tests/zzz.sql': 'alter table public.orders enable row level security;\n',
+    'tests/src/main.js': `export const hello = () => 'hi';\n`,
+  }, { repos: ['web', 'tests'], arch: ARCH });
+  try {
+    scanAndBuild(root);
+    const rules = (readGraph(root).health.issues || []).filter((i) => i.kind === 'database-rules').map((i) => i.title);
+    assert.ok(rules.some((t) => /orders/.test(t)), JSON.stringify(rules));
+  } finally { cleanup(root); }
+});

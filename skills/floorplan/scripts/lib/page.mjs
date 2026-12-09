@@ -59,6 +59,16 @@ export function pageStamp() {
   return pageParts().stamp;
 }
 
+/**
+ * The stamp of the map a page carries: a sha256 of the graph as JSON. The hub makes a page again when it is not
+ * the stamp of the graph.json beside it, so a page written over a newer build's is put right at the next start.
+ * @param {object} graph
+ * @returns {string}
+ */
+export function graphStamp(graph) {
+  return createHash('sha256').update(JSON.stringify(graph)).digest('hex');
+}
+
 function escapeHtml(s) { return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
 
 /**
@@ -79,6 +89,7 @@ export function renderPage(graph, { title }) {
     .replace(/__FLOORPLAN_LOGO__/g, () => p.logo)
     .replace(/__FLOORPLAN_FAVICON__/g, () => p.favicon)
     .replace('__FLOORPLAN_PAGE__', () => p.stamp)
+    .replace('__FLOORPLAN_GRAPH__', () => graphStamp(graph))
     .replace('<!--__UI_EXTENSIONS__-->', () => p.uiScripts)
     .replace('/*__FLOORPLAN_DATA__*/null', () => scriptJson(graph));
 }

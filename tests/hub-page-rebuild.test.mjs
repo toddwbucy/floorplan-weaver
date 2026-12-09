@@ -95,3 +95,33 @@ test('the hub serves a project page made again with its own page code', async ()
     }, { projects: [{ name: 'shop', root }] });
   } finally { cleanup(root); }
 });
+
+test('a graph.json without the parts the viewer reads leaves the old page', () => {
+  const root = shopApp();
+  try {
+    scanAndBuild(root);
+    age(root, null);
+    const old = fs.readFileSync(mapPath(root, 'index.html'), 'utf8');
+    for (const bad of ['{}', '[]', '{"meta":{},"nodes":"x","files":[]}']) {
+      fs.writeFileSync(mapPath(root, 'graph.json'), bad);
+      const notes = [];
+      assert.equal(maps.freshenPage(root, (l) => notes.push(l)), 'failed', bad);
+      assert.equal(fs.readFileSync(mapPath(root, 'index.html'), 'utf8'), old, bad);
+      assert.match(notes.join('\n'), /graph\.json is not a map/);
+    }
+  } finally { cleanup(root); }
+});
+
+test('a page whose map is not graph.json\'s (a refresh that lost a race with a build) is made again', () => {
+  const root = shopApp();
+  try {
+    scanAndBuild(root);
+    // the page carries this hub's code, but the graph beside it has moved on since it was made
+    const g = readGraph(root);
+    g.project.summary = 'A newer build said this.';
+    fs.writeFileSync(mapPath(root, 'graph.json'), JSON.stringify(g, null, 2));
+    assert.equal(maps.freshenPage(root), 'rebuilt');
+    assert.ok(fs.readFileSync(mapPath(root, 'index.html'), 'utf8').includes('A newer build said this.'));
+    assert.equal(maps.freshenPage(root), 'current', 'and then it is current');
+  } finally { cleanup(root); }
+});
