@@ -6,6 +6,7 @@
 // usage (run from anywhere inside the project's folder):
 //   node <clone>/hub/propose.mjs ask --question <text> --recommendation <text> [--changes <json> | --changes-file <file>] [--by <name>]
 //   node <clone>/hub/propose.mjs choose --question <text> [--options <json> | --options-file <file>] [--by <name>]   (a choice between 2 to 4 options)
+//   node <clone>/hub/propose.mjs choose --document <file> [--by <name>]   (a document's decision blocks, each a choice)
 //   node <clone>/hub/propose.mjs status <step id> "<status>" [--note <text>]   (waiting on you needs --note)
 //   node <clone>/hub/propose.mjs wait <question or choice id>
 //   node <clone>/hub/propose.mjs withdraw <question or choice id>   (take back your own open question or choice, to ask a better one)
@@ -22,12 +23,14 @@ import { findProject, readHubFile, callHub, planSummary, rulingLines, declinedLi
 /** @typedef {import('./types.js').Ruling} Ruling */
 /** @typedef {import('./types.js').DeclinedQuestion} DeclinedQuestion */
 /** @typedef {import('./types.js').ChoiceOption} ChoiceOption */
+/** @typedef {import('./types.js').OfferLine} OfferLine */
 
 const clone = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const env = process.env;
 const USAGE = `Usage:
   node ${clone}/hub/propose.mjs ask --question <text> --recommendation <text> [--changes <json> | --changes-file <file>] [--by <name>]
   node ${clone}/hub/propose.mjs choose --question <text> [--options <json> | --options-file <file>] [--by <name>]   (2 to 4 options, each { "name", "tradeoff", "changes" })
+  node ${clone}/hub/propose.mjs choose --document <file> [--by <name>]   (each \`\`\`decision block in a report or docs/<path>, offered as a choice)
   node ${clone}/hub/propose.mjs status <step id> "<status>" [--note <text>]   (waiting on you needs --note: what the owner is to do)
   node ${clone}/hub/propose.mjs wait <question or choice id>
   node ${clone}/hub/propose.mjs withdraw <question or choice id>   (take back your own open question or choice, to ask a better one)
@@ -48,7 +51,7 @@ const flags = {};
 const rest = [];
 // the flags each command takes: any other is refused, so a mistyped one never drops what it carried
 /** @type {Record<string, string[]>} */
-const FLAGS = { ask: ['question', 'recommendation', 'changes', 'changes-file', 'by'], choose: ['question', 'options', 'options-file', 'by'], status: ['note'], wait: [], withdraw: [], show: [] };
+const FLAGS = { ask: ['question', 'recommendation', 'changes', 'changes-file', 'by'], choose: ['question', 'options', 'options-file', 'by', 'document'], status: ['note'], wait: [], withdraw: [], show: [] };
 for (let i = 0; i < args.length; i++) {
   if (args[i].startsWith('--')) {
     const k = args[i].slice(2);
@@ -171,6 +174,30 @@ if (command === 'ask') {
   // each path in single quotes, as a shell reads it, like the briefing's
   const self = `'${path.join(clone, 'hub', 'propose.mjs').replace(/'/g, `'\\''`)}'`;
   console.log(`Proposed as ${id}. It now waits for approval on the hub page. To hear the ruling as soon as the owner makes it, run this in the background: node ${self} wait ${id}`);
+} else if (command === 'choose' && flags.document !== undefined) {
+  if (flags.question !== undefined || flags.options !== undefined || flags['options-file'] !== undefined) fail('Give --document alone, or --question with --options: not both.');
+  /** @type {{ document: string, by?: string }} */
+  const body = { document: flags.document };
+  if (flags.by) body.by = flags.by;
+  const r = await call(hub, 'POST', `${base}/choices`, body);
+  if (!r.ok) fail(words(r.data, r.status));
+  const self = `'${path.join(clone, 'hub', 'propose.mjs').replace(/'/g, `'\\''`)}'`;
+  const lines = /** @type {OfferLine[]} */ ((/** @type {{ lines?: unknown }} */ (r.data)).lines || []);
+  /** @type {string[]} */
+  const fresh = [];
+  for (const l of lines) {
+    const b = l.block || '(a block with no id)';
+    if (l.outcome === 'offered') { console.log(`Offered ${b} as ${l.id}`); fresh.push(String(l.id)); }
+    else if (l.outcome === 'again') { console.log(`Offered ${b} again as ${l.id}: it changed`); fresh.push(String(l.id)); }
+    else if (l.outcome === 'open') console.log(`${b} is open as ${l.id}`);
+    else if (l.outcome === 'settled') console.log(`${b} was settled in ${l.ruling}`);
+    else if (l.outcome === 'settled-changed') console.log(`${b} was settled in ${l.ruling}, and has changed since: to ask again, give it a new id`);
+    else if (l.outcome === 'malformed') console.log(`${b} is not offered: ${l.problem}`);
+    else if (l.outcome === 'withdrawn') console.log(`Withdrew ${l.id}: ${l.problem || `${b} is no longer in the document`}`);
+    if (l.problem && (l.outcome === 'offered' || l.outcome === 'again')) console.log(`  Note: ${l.problem}`);
+  }
+  if (!lines.length) console.log('The document has no decision blocks.');
+  for (const id of fresh) console.log(`To hear the pick as soon as the owner makes it, run this in the background: node ${self} wait ${id}`);
 } else if (command === 'choose') {
   if (!flags.question) fail(`choose needs --question.\n${USAGE}`);
   if ((flags.options === undefined) === (flags['options-file'] === undefined)) fail('Give --options or --options-file (one of them).');

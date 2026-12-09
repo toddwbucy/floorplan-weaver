@@ -20,7 +20,8 @@ import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/pa
 import { MAP_DIR, oldMapDir, oldMapLineFor } from '../skills/floorplan/scripts/lib/common.mjs';
 import { renderPage, emptyGraph } from '../skills/floorplan/scripts/lib/page.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
-import { readRecord, askQuestion, approve, decline, undoLast, setStatus, withdraw as withdrawQuestion, choose, pick, noneOfThese, withdrawChoice } from './lib/record.mjs';
+import { readRecord, askQuestion, approve, decline, undoLast, setStatus, withdraw as withdrawQuestion, choose, pick, noneOfThese, withdrawChoice, offerDocument } from './lib/record.mjs';
+import { decisionViews } from './lib/decisions.mjs';
 import { today as dateIn } from './lib/plan.mjs';
 import { loadMap } from './lib/maplookup.mjs';
 import { computeProject, pullRequests, prsByStep, stripRange, rangeProblem, addDays, STRIP_MAX_DAYS } from './lib/computed.mjs';
@@ -41,6 +42,8 @@ import { toldLines } from './lib/client.mjs';
 /** @typedef {import('./types.js').WriteResult} WriteResult */
 /** @typedef {import('./types.js').MapLookup} MapLookup */
 /** @typedef {import('./types.js').StatusBody} StatusBody */
+/** @typedef {import('./types.js').DocReader} DocReader */
+/** @typedef {import('./types.js').OfferResult} OfferResult */
 /** @typedef {import('./types.js').ApproveBody} ApproveBody */
 /** @typedef {import('./types.js').DeclineBody} DeclineBody */
 /** @typedef {import('./types.js').PairStartBody} PairStartBody */
@@ -354,7 +357,7 @@ function refreshAll() {
  */
 const payloadFor = async (name) => {
   const settings = settingsOf(name);
-  const computed = await computeProject(name, { map: mapFor(settings.root), prs: prsOf(name), documents: listDocuments(name, settings) }, env);
+  const computed = await computeProject(name, { map: mapFor(settings.root), prs: prsOf(name), documents: listDocuments(name, settings), docs: docReader(name, settings) }, env);
   // whether the map is there: the empty page reloads into the map page once it is
   return { ...computed, map: hasMap(settings.root) };
 };
@@ -367,6 +370,42 @@ const payloadFor = async (name) => {
  * @returns {{ reportsDir: string, root: string | null }}
  */
 const docPlaces = (name, settings) => ({ reportsDir: path.join(projectDir(name, env), 'reports'), root: typeof settings.root === 'string' ? settings.root : null });
+
+/**
+ * Reads a project's Markdown documents for the record (offering a document's decisions, a pick on one): the whole
+ * text and its title, or null for an id that names no Markdown document there, or one larger than the hub serves.
+ * @param {string} name
+ * @param {Settings} settings
+ * @returns {DocReader}
+ */
+const docReader = (name, settings) => {
+  const where = docPlaces(name, settings);
+  return {
+    read: (id) => {
+      const found = resolveDocument(where, id);
+      if (!found || found.kind !== 'md') return null;
+      const text = readDocument(found.file);
+      if (text === null) return null;
+      const open = openMarkdown(where, id);
+      return { text, title: open ? open.title : found.name };
+    },
+  };
+};
+
+/**
+ * The document id a session names: an id as the Document column has it (r:<file>, d:<path>), docs/<path> for one
+ * of the project's own documents, a report's file name, or a report's full path inside the reports folder.
+ * @param {{ reportsDir: string, root: string | null }} where
+ * @param {unknown} given
+ * @returns {unknown}
+ */
+const docIdFor = (where, given) => {
+  if (typeof given !== 'string' || !given) return given;
+  if (given.startsWith('r:') || given.startsWith('d:')) return given;
+  if (given.startsWith('docs/')) return 'd:' + given.slice(5);
+  if (path.isAbsolute(given)) return path.dirname(given) === where.reportsDir ? 'r:' + path.basename(given) : given;
+  return 'r:' + given;
+};
 
 /**
  * A document's key: HMAC-SHA256 of the project and the id under docKey, as hex.
@@ -418,9 +457,9 @@ function reportPage(html) {
  * @param {string} name
  * @param {string | undefined} rawId
  * @param {string | null} key the document's key from the address, when the request had no token in its header
- * @returns {void}
+ * @returns {Promise<void>}
  */
-function documentsRoute(res, name, rawId, key) {
+async function documentsRoute(res, name, rawId, key) {
   /** @type {Settings} */
   let settings;
   try { settings = settingsOf(name); } catch (e) { return json(res, 500, { error: messageOf(e) }); }
@@ -440,7 +479,16 @@ function documentsRoute(res, name, rawId, key) {
     // the title and the header's end as the index found them (cached), not parsed again here
     /** @type {MarkdownDocAnswer | null} */
     const answer = openMarkdown(where, id);
-    return answer ? json(res, 200, answer) : json(res, 404, { error: missing });
+    if (!answer || id === null) return json(res, 404, { error: missing });
+    // each decision block's state, so the page draws it without reading it (open, settled, changed, …)
+    // read from the Markdown answered, so each view's line is the line the page draws
+    if (/^ {0,3}(`{3,}|~{3,})[ \t]*decision\b/m.test(answer.markdown)) {
+      try {
+        const { choices, plan } = await readRecord(name, env);
+        answer.decisions = decisionViews(answer.markdown, id, choices, plan.rulings);
+      } catch { /* drawn as text, as a document with no record is */ }
+    }
+    return json(res, 200, answer);
   }
   const content = readDocument(found.file);
   if (content === null) return json(res, 404, { error: missing });
@@ -618,9 +666,12 @@ const MAX_BODY = 1024 * 1024;
 const WRITES = {
   questions: { page: false, run: (name, b) => askQuestion(name, { question: b.question, recommendation: b.recommendation, changes: b.changes, by: b.by }, env) },
   // a decision between options: the page picks one (or none), and a picked option with changes becomes an approval
-  choices: { page: false, run: (name, b) => choose(name, { question: b.question, options: b.options, by: b.by }, env) },
-  'choices/pick': { page: true, run: (name, b) => pick(name, { id: b.id, option: b.option }, env) },
-  'choices/none': { page: true, run: (name, b) => noneOfThese(name, { id: b.id }, env) },
+  // a document's decision blocks are offered as choices ({ document }), each its own
+  choices: { page: false, run: (name, b, settings) => (b.document === undefined
+    ? choose(name, { question: b.question, options: b.options, by: b.by }, env)
+    : offerFrom(name, b, settings)) },
+  'choices/pick': { page: true, run: (name, b, settings) => pick(name, { id: b.id, option: b.option, note: b.note }, env, docReader(name, settings)) },
+  'choices/none': { page: true, run: (name, b, settings) => noneOfThese(name, { id: b.id, note: b.note }, env, docReader(name, settings)) },
   status: { page: false, run: (name, b) => setStatus(name, /** @type {Partial<StatusBody>} */ ({ step: b.step, status: b.status, note: b.note }), env) },
   approve: { page: true, run: async (name, b, settings) => {
     const { plan } = await readRecord(name, env);
@@ -768,6 +819,27 @@ async function jsonBody(req, res) {
   }
   if (body === null || typeof body !== 'object' || Array.isArray(body)) { json(res, 400, { error: 'The request must be a JSON object.' }); return null; }
   return body;
+}
+
+/**
+ * Offers a document's decisions, and notes each choice the offer withdrew (a changed block offered again, a block
+ * gone), so a session waiting on one hears it was withdrawn.
+ * @param {string} name
+ * @param {Body} b
+ * @param {Settings} settings
+ * @returns {Promise<OfferResult>}
+ */
+async function offerFrom(name, b, settings) {
+  if (b.options !== undefined || b.question !== undefined) return { ok: false, status: 400, problems: ['Offer a --document, or give a --question and --options: not both.'] };
+  const before = (await readRecord(name, env)).choices;
+  const r = await offerDocument(name, { document: docIdFor(docPlaces(name, settings), b.document), by: b.by }, docReader(name, settings), env);
+  if (!r.ok) return r;
+  for (const l of r.lines) {
+    const gone = l.outcome === 'withdrawn' ? l.id : l.outcome === 'again' ? l.replaced : undefined;
+    const c = gone ? before.find((x) => x.id === gone) : undefined;
+    if (gone && c) await pairing.noteWithdrawn(name, { id: gone, question: String(c.question || '') }, env);
+  }
+  return r;
 }
 
 /**

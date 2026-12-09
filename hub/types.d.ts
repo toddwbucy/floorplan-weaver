@@ -145,6 +145,8 @@ export interface Ruling {
   questionId?: string;
   /** For a pick or None of these on a choice (2026-12-08): every option, the one picked and the approval it became. */
   choice?: ChoiceRecord;
+  /** The owner's note with a pick or None of these, verbatim (2026-12-08). */
+  note?: string;
 }
 
 /** plan.json: the ratified plan. Also .written.json (the plan as the hub last wrote it) and each .history snapshot. */
@@ -179,9 +181,41 @@ export interface Choice {
   by: string;
   question: string;
   options: ChoiceOption[];
+  /** For a choice offered from a document's decision block (2026-12-08): where it came from, as offered. */
+  source?: ChoiceSource;
+  /** The goals or steps it is about, from the block's about: (a document's choice). */
+  about?: ItemId[];
+  /** The option name recommended, from the block's recommend: (a document's choice). */
+  recommend?: string;
 }
+/** Where a document's choice came from: the document's id as the Document column knows it, the block's id, the sha256 of its lines and when it was offered. */
+export interface ChoiceSource { document: string; block: string; digest: string; offered: Moment }
+/** Reads a document for the record (hub/server.mjs builds it): its text and title, or null when it is gone or larger than the hub serves. */
+export interface DocReader { read(id: string): { text: string; title: string } | null }
+/** One line of an offer: what became of one block, or of an open choice from the document. */
+export interface OfferLine {
+  block: string | null;
+  outcome: 'offered' | 'again' | 'open' | 'settled' | 'settled-changed' | 'malformed' | 'withdrawn';
+  /** The choice's id (offered, again, open, withdrawn). */
+  id?: string;
+  /** For again: the choice it replaced. */
+  replaced?: string;
+  /** For settled: the ruling. */
+  ruling?: string;
+  problem?: string;
+}
+/** What offering a document gives back. */
+export type OfferResult = { ok: true; title: string; lines: OfferLine[] } | WriteRefusal;
+/** A decision block read from a Markdown document (hub/lib/decisions.mjs): its id, question, options as key and meaning, the key recommended, the goals or steps it is about, and the sha256 of its inner lines. */
+export interface DecisionBlock { id: string; question: string; options: { key: string; meaning: string }[]; recommend: string | null; about: string[]; digest: string; line: number }
+/** A malformed decision block: its id when it has one, the line of its fence (from 1), and what is wrong. */
+export interface DecisionProblem { id: string | null; line: number; problem: string }
 /** What a pick recorded (Ruling.choice): every option, the index picked (null for None of these), and the approval it became (null when none). */
-export interface ChoiceRecord { options: ChoiceOption[]; picked: number | null; approval: string | null }
+export interface ChoiceRecord {
+  options: ChoiceOption[]; picked: number | null; approval: string | null;
+  /** For a document's choice: its document and block, the block's sha256, the whole document's sha256 as read for the pick, and the copy kept of it (relative to the project's state folder). */
+  source?: { document: string; block: string; digest: string; docDigest: string; copy: string };
+}
 
 // ---------- stored: <state folder>/ ----------
 
@@ -302,8 +336,10 @@ export interface OptionCard extends ChoiceOption {
   problems: string[];
 }
 /** An open choice as the page shows it: each option drawn, and the open questions and choices that change the same goals or steps. */
-export interface ChoiceCard extends Omit<Choice, 'options'> {
+export interface ChoiceCard extends Omit<Choice, 'options' | 'source'> {
   options: OptionCard[];
+  /** For a document's choice: its document, block and title, and whether its passage is as offered ('same'), changed or gone. */
+  source?: { document: string; block: string; title: string; state: 'same' | 'changed' | 'gone' };
   overlaps: { question: string; ids: ItemId[] }[];
 }
 /** An open pull request into another one's branch, riding inside its stack's merge approval. */
@@ -420,7 +456,18 @@ export interface Doc extends DocMeta { text: string }
 /** GET /hub/api/projects/<name>/documents: every document with its text, for the page's search. */
 export interface DocumentsAnswer { documents: Doc[] }
 /** GET /hub/api/projects/<name>/documents/<id> for a Markdown document (an HTML report is served as its own page). */
-export interface MarkdownDocAnswer { title: string; markdown: string }
+export interface MarkdownDocAnswer { title: string; markdown: string; decisions?: DocDecisionView[] }
+/** One decision block of a document as the page draws it (hub/lib/decisions.mjs decisionViews): its state, the open choice or the ruling, and why a malformed one is not a decision. */
+export interface DocDecisionView {
+  block: string;
+  /** The line of the block's fence in the Markdown answered (from 1): the page finds the block by it. */
+  line: number;
+  state: 'open' | 'changed' | 'settled' | 'ruled-earlier' | 'not-offered' | 'malformed';
+  choiceId?: string;
+  ruling?: { id: string; answer: string; by: string; at: Moment; note?: string };
+  offered?: Moment;
+  problem?: string;
+}
 
 /** GET /hub/api/projects: one line per project on the front page. */
 export interface ProjectSummary {
@@ -513,7 +560,7 @@ export interface DeclineBody { id: string }
 /** choices: a decision between two to four options. */
 export interface ChoiceBody { question: string; options: ChoiceOption[]; by?: string }
 /** choices/pick (page only): the index of the option picked. choices/none (page only) takes { id }. */
-export interface PickBody { id: string; option: number }
+export interface PickBody { id: string; option: number; note?: string }
 /** undo (page only): with ruling, only when that ruling is the newest one that can be undone. */
 export interface UndoBody { ruling?: string }
 /** POST /hub/api/projects (page only): a new project from a folder in the projects folder. */
@@ -644,7 +691,7 @@ export interface HubLib {
   statusWord: (step: Step) => string;
   progressOf: (plan: Partial<Plan> | null | undefined) => Record<ItemId, Progress>;
   goalCards: (payload: Payload | null, draft?: Plan | DecisionApproval | null) => GoalCard[];
-  stepChips: (step: Step, blockers: Blocker[]) => string[];
+  stepChips: (step: Step, blockers: Blocker[], payload?: Payload | null) => string[];
   goalStatus: (payload: Payload | null, goalId: ItemId) => string;
   cardMarks: (payload: Payload | null, approval?: DecisionApproval | null) => Record<string, string[]>;
   cardIdOf: (payload: Payload | null, ref: string) => string | null;
@@ -673,6 +720,12 @@ export interface HubLib {
   stageRect: () => DOMRect | null;
   // ui/73-hub-approvals.js
   approvalBuilders?: { decision: (a: DecisionApproval, payload: Payload) => HTMLElement; merge: (a: MergeApproval, payload: Payload) => HTMLElement };
+  /** The Choices column's card for an open choice, drawn by the Document column in place of a document's decision block (78-hub-choices.js). */
+  choiceCard?: (card: ChoiceCard, opts?: { inDocument?: boolean }) => HTMLElement | null;
+  /** Opens a document in the Document column, scrolled to one of its decision blocks when named (76-hub-documents.js). */
+  openDocument?: (id: string, block?: string) => Promise<void>;
+  /** Draws the open document's decision cards again, the keyboard focus kept or given to want (76-hub-documents.js). */
+  drawDocChoices?: (want: string | null) => void;
   /** "1 step added, 1 goal changed" from a diff; empty when it changes nothing. */
   changeWords?: (diff: Partial<Diff> | null | undefined) => string;
   // ui/71-hub-layout.js: opens a folded column (on a laptop, the Documents view for the document column)

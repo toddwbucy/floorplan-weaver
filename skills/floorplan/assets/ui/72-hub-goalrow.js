@@ -160,14 +160,18 @@
   }
 
   /**
-   * stepChips(step, blockers) -> the status word, plus "Blocked" when any blocker names the step.
+   * stepChips(step, blockers, payload) -> the status word, plus "Blocked" when any blocker names the step, and "Your
+   * pick" while an open choice is about it (a document's decision names the steps it is about): it waits on the
+   * owner, as "waiting on you" does, so it is not Blocked.
    * @param {Step} step
    * @param {Blocker[]} blockers
+   * @param {Payload | null} [payload]
    * @returns {string[]}
    */
-  function stepChips(step, blockers) {
+  function stepChips(step, blockers, payload) {
     const out = [statusWord(step)];
     if (list(blockers).some((b) => b && b.step === step.id)) out.push('Blocked');
+    if (list(payload && payload.choices).some((c) => c && list(c.about).includes(step.id))) out.push('Your pick');
     return out;
   }
 
@@ -371,7 +375,7 @@
   };
   /** A status chip: the word on its tint (Done, Blocked, the waiting words, or To do on raise). */
   /** @type {Record<string, string>} */
-  const CHIP = { Done: 'hub-done', Blocked: 'hub-blk', 'In progress': 'hub-wait', 'In review': 'hub-wait', 'Waiting on you': 'hub-wait' };
+  const CHIP = { Done: 'hub-done', Blocked: 'hub-blk', 'In progress': 'hub-wait', 'In review': 'hub-wait', 'Waiting on you': 'hub-wait', 'Your pick': 'hub-wait' };
   /** @param {string} word */
   const chip = (word) => make('span', 'hub-st ' + (CHIP[word] || ''), word);
   /** A progress line: the bar and "done/total", or "2/4 -> 2/6" when a draft changes the numbers. */

@@ -3,12 +3,13 @@
 // (progress, each open question as a draft with its diff and conflicts, blockers, the pull requests grouped into
 // stacks, a merge approval for each open one into main, the dated events, and the strip under the map for any range
 // of days). Reads only.
-import { readRecord, waitsForChoice } from './record.mjs';
+import { readRecord, waitsForChoice, blockState } from './record.mjs';
 import { applyChanges, diffPlans, validatePlan, progress as progressOf, today as dateIn } from './plan.mjs';
 import { findConflicts } from './conflicts.mjs';
 import { findBlockers } from './blockers.mjs';
 import { repoNames, stacks as stacksOf, sameRepo, DEFAULT_BRANCH } from './github.mjs';
 import { readPairing } from './pairing.mjs';
+/** @typedef {import('../types.js').DocReader} DocReader */
 /** @typedef {import('./state.mjs').Env} Env */
 /** @typedef {import('../types.js').Settings} Settings */
 /** @typedef {import('../types.js').Plan} Plan */
@@ -360,11 +361,11 @@ function mapIdsOf(plans, map, more = []) {
  * repo, number, title, url, checks, review, stackedOn: null, opened, steps, stacked: [{ number, title, url, checks,
  * review, draft, stackedOn, steps }] }.
  * @param {string} name
- * @param {{ map?: MapLookup | null, prs?: PrsHeld, documents?: DocListed[] }} [inputs]
+ * @param {{ map?: MapLookup | null, prs?: PrsHeld, documents?: DocListed[], docs?: DocReader | null }} [inputs] docs reads a document's choice's passage again, to say whether it changed
  * @param {Env} [env]
  * @returns {Promise<Omit<Payload, 'map'>>}
  */
-export async function computeProject(name, { map = null, prs = {}, documents = [] } = {}, env = process.env) {
+export async function computeProject(name, { map = null, prs = {}, documents = [], docs = null } = {}, env = process.env) {
   const { settings, plan, questions, choices, problems, outside } = await readRecord(name, env);
   const timeZone = settings.timeZone || DEFAULT_ZONE;
   const stuckDays = Number.isFinite(settings.stuckDays) ? settings.stuckDays : DEFAULT_STUCK;
@@ -410,7 +411,13 @@ export async function computeProject(name, { map = null, prs = {}, documents = [
         return /** @type {OptionCard} */ ({ ...o, draft: plan, diff: { added: [], changed: [], removed: [] }, conflicts: [], problems: [`This option cannot be shown on the plan: ${e instanceof Error ? e.message : String(e)}`] });
       }
     });
-    return { ...c, options, overlaps };
+    const { source, ...rest } = c;
+    if (!source) return { ...rest, options, overlaps };
+    // a document's choice: its title as listed, and whether its passage still reads as offered (no reader: as offered)
+    const listed = documents.find((d) => d && d.id === source.document);
+    const read = docs ? docs.read(source.document) : null;
+    const title = (listed && listed.title) || (read && read.title) || source.document;
+    return { ...rest, options, overlaps, source: { document: source.document, block: source.block, title, state: docs ? blockState(c, docs) : 'same' } };
   });
   /** @type {StripEvent[]} */
   const events = [];

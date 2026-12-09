@@ -3,7 +3,9 @@
 // two to four options. Each option says its trade-off and what it changes, with Pick and Show on map (it selects the
 // option: the map, the goal row and the banner show its draft, as for an approval under review). Pick and None of
 // these ask to confirm, since a pick is recorded as a ruling. A picked option with changes becomes a card in
-// Approvals, to approve and time like any other; the card here gives way to a short note saying so.
+// Approvals, to approve and time like any other; the card here gives way to a short note saying so. A note box goes
+// with every pick. A choice from a document's decision block says where it came from, opens it, and offers no pick
+// once its passage changed or is gone. The Document column draws the same card in place (FloorplanHub.lib.choiceCard).
 (() => {
   /** @typedef {import('../../../../hub/types.js').Payload} Payload */
   /** @typedef {import('../../../../hub/types.js').Plan} Plan */
@@ -30,7 +32,8 @@
     .hub-choice .hub-opt.hub-sel { outline: 2px solid var(--ring); outline-offset: 2px; }
     .hub-choice h4 { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.35; }
     .hub-choice .hub-opt > .hub-mk { align-self: flex-start; }
-    .hub-choice .hub-ask { margin: 0; font-size: 16px; line-height: 1.5; color: var(--text); }`;
+    .hub-choice .hub-ask { margin: 0; font-size: 16px; line-height: 1.5; color: var(--text); }
+    .hub-choice textarea.hub-notebox { width: 100%; min-height: 64px; padding: 10px 12px; border-radius: var(--r-ctl); border: 1px solid var(--hair-2); background: var(--surface); color: var(--text); font: inherit; font-size: 16px; line-height: 1.5; resize: vertical; box-sizing: border-box; }`;
   document.head.appendChild(style);
 
   const bodyIn = L.body ? L.body('choices') : null;
@@ -38,7 +41,8 @@
   const body = bodyIn;
   const emptyLine = body.children && body.children[0];
   /** What each card is doing: the option being confirmed ('none' for None of these), sending, and the hub's refusal. */
-  /** @type {Map<string, { confirming: number | 'none' | null, busy: boolean, error: string }>} */
+  /** The owner's note is kept here too, so it outlives a redraw and is the same in both columns. */
+  /** @type {Map<string, { confirming: number | 'none' | null, busy: boolean, error: string, note: string }>} */
   const ui = new Map();
   /** @type {Set<string>} */
   const settled = new Set(); // choices settled here, hidden until a payload without them arrives
@@ -63,7 +67,7 @@
   /** @param {string} id */
   const stateOf = (id) => {
     let st = ui.get(id);
-    if (!st) { st = { confirming: null, busy: false, error: '' }; ui.set(id, st); }
+    if (!st) { st = { confirming: null, busy: false, error: '', note: '' }; ui.set(id, st); }
     return st;
   };
   /** @param {{ problems?: string[], error?: string } | null | undefined} r */
@@ -105,15 +109,20 @@
    * @param {OptionCard} o
    * @param {number} i
    * @param {Payload} payload
+   * @param {boolean} inDoc drawn in the Document column (its focus keys are its own)
    * @returns {HTMLElement}
    */
-  function optionBlock(c, o, i, payload) {
+  function optionBlock(c, o, i, payload, inDoc) {
     const st = stateOf(c.id);
+    const k = (/** @type {string} */ key) => (inDoc ? 'doc:' : '') + key;
+    const stale = !!(c.source && c.source.state !== 'same');
     const id = optionId(c.id, i);
     const selected = !!(H.selection && H.selection.kind === 'option' && H.selection.id === id);
     const block = make('div', 'hub-opt' + (selected ? ' hub-sel' : ''));
     block.dataset.option = String(i);
     block.appendChild(make('h4', '', String(o.name || '')));
+    // recommended by whoever asked, never picked for the owner
+    if (c.recommend && c.recommend === o.name) block.appendChild(make('span', 'hub-mk', 'Recommended'));
     if (o.tradeoff) block.appendChild(make('p', 'hub-what', String(o.tradeoff)));
     const words = L.changeWords ? L.changeWords(o.diff) : '';
     block.appendChild(words ? make('span', 'hub-mk', words) : make('span', 'hub-mk hub-absent', 'no change to the plan'));
@@ -135,17 +144,20 @@
       block.appendChild(make('p', 'hub-ask', changes
         ? `Pick "${String(o.name)}"? It is recorded as a ruling, and its changes go to Approvals to approve.`
         : `Pick "${String(o.name)}"? It is recorded as a ruling; it changes nothing in the plan.`));
-      block.appendChild(confirmRow(c, () => send(c, i)));
+      block.appendChild(confirmRow(c, () => send(c, i), inDoc));
       return block;
     }
     const acts = make('div', 'hub-acts');
-    const pick = button('Pick', 'primary', () => { st.confirming = i; st.error = ''; focusKey = `confirm:${c.id}`; draw(true); });
-    pick.dataset.focus = `pick:${c.id}:${i}`;
-    pick.disabled = st.busy || problems.length > 0;
+    if (!stale) {
+      const pick = button('Pick', 'primary', () => { st.confirming = i; st.error = ''; focusKey = k(`confirm:${c.id}`); draw(true); });
+      pick.dataset.focus = k(`pick:${c.id}:${i}`);
+      pick.disabled = st.busy || problems.length > 0;
+      acts.appendChild(pick);
+    }
     const show = button('Show on map', 'soft', () => H.select(selected ? null : { kind: 'option', id, label: String(o.name || id) }));
-    show.dataset.focus = `show:${id}`;
+    show.dataset.focus = k(`show:${id}`);
     show.setAttribute('aria-pressed', String(selected));
-    acts.append(pick, show);
+    acts.appendChild(show);
     block.appendChild(acts);
     return block;
   }
@@ -154,21 +166,23 @@
    * Confirm and Cancel, for a pick or None of these.
    * @param {ChoiceCard} c
    * @param {() => void} onConfirm
+   * @param {boolean} inDoc
    * @returns {HTMLElement}
    */
-  function confirmRow(c, onConfirm) {
+  function confirmRow(c, onConfirm, inDoc) {
     const st = stateOf(c.id);
+    const k = (/** @type {string} */ key) => (inDoc ? 'doc:' : '') + key;
     const acts = make('div', 'hub-acts');
-    const confirm = button('Confirm', 'primary', () => { focusKey = `confirm:${c.id}`; onConfirm(); });
+    const confirm = button('Confirm', 'primary', () => { focusKey = k(`confirm:${c.id}`); onConfirm(); });
     confirm.disabled = st.busy;
-    confirm.dataset.focus = `confirm:${c.id}`;
+    confirm.dataset.focus = k(`confirm:${c.id}`);
     const cancel = button('Cancel', '', () => {
       if (st.busy) return;
       // back to the button that asked
-      focusKey = st.confirming === 'none' ? `none:${c.id}` : `pick:${c.id}:${st.confirming}`;
+      focusKey = k(st.confirming === 'none' ? `none:${c.id}` : `pick:${c.id}:${st.confirming}`);
       st.confirming = null; st.error = ''; draw(true);
     });
-    cancel.dataset.focus = `cancel:${c.id}`;
+    cancel.dataset.focus = k(`cancel:${c.id}`);
     acts.append(confirm, cancel);
     if (st.busy) acts.appendChild(make('span', 'hub-note', 'Sending...'));
     return acts;
@@ -177,10 +191,13 @@
   /**
    * @param {ChoiceCard} c
    * @param {Payload} payload
+   * @param {boolean} [inDoc] drawn in the Document column, where its passage is
    * @returns {HTMLElement}
    */
-  function choiceCard(c, payload) {
+  function choiceCard(c, payload, inDoc = false) {
     const st = stateOf(c.id);
+    const k = (/** @type {string} */ key) => (inDoc ? 'doc:' : '') + key;
+    const stale = !!(c.source && c.source.state !== 'same');
     const card = make('article', 'hub-appr hub-choice');
     card.dataset.choice = c.id;
     card.appendChild(make('h3', '', String(c.question || '')));
@@ -189,15 +206,38 @@
     const asked = L.dateWords(c.asked, L.timeZoneOf(payload));
     head.appendChild(make('span', 'hub-asked', `Asked by ${String(c.by || 'Claude Code')}${asked ? ', ' + asked : ''}`));
     card.appendChild(head);
+    // a document's choice: where it came from, opened at the block (from this column), and whether it still reads so
+    const src = c.source;
+    if (src && !inDoc) {
+      const from = make('div', 'hub-row');
+      from.appendChild(make('span', 'hub-asked', `From ${String(src.title || src.document)}`));
+      const open = button('Open in document', 'soft', () => { if (L.openDocument) L.openDocument(src.document, src.block); });
+      open.dataset.focus = `open:${c.id}`;
+      from.appendChild(open);
+      card.appendChild(from);
+    }
+    if (src && src.state === 'changed') card.appendChild(make('p', 'hub-overlap', 'This passage changed after it was offered: there is no pick until the session offers it again. The options are as they were offered.'));
+    if (src && src.state === 'gone') card.appendChild(make('p', 'hub-overlap', 'Its document or passage is gone: there is no pick until the session offers it again, or withdraws it.'));
     for (const o of list(c.overlaps)) card.appendChild(make('p', 'hub-overlap', overlapLine(c, o, payload)));
-    list(c.options).forEach((o, i) => card.appendChild(optionBlock(c, o, i, payload)));
+    list(c.options).forEach((o, i) => card.appendChild(optionBlock(c, o, i, payload, inDoc)));
+    if (!stale) {
+      // the owner's own words with the pick: a reason, a condition, or with None of these their own answer
+      const box = /** @type {HTMLTextAreaElement} */ (make('textarea', 'hub-notebox'));
+      box.value = st.note;
+      box.maxLength = 2000;
+      box.setAttribute('placeholder', 'A note with your pick (optional): a reason, a condition, or with None of these, your own answer');
+      box.setAttribute('aria-label', 'A note with your pick');
+      box.dataset.focus = k(`note:${c.id}`);
+      box.addEventListener('input', () => { st.note = String(box.value || ''); });
+      card.appendChild(box);
+    }
     if (st.confirming === 'none') {
       card.appendChild(make('p', 'hub-ask', 'Settle this with none of these? It is recorded as a ruling; nothing in the plan changes.'));
-      card.appendChild(confirmRow(c, () => send(c, null)));
-    } else {
+      card.appendChild(confirmRow(c, () => send(c, null), inDoc));
+    } else if (!stale) {
       const acts = make('div', 'hub-acts');
-      const none = button('None of these', '', () => { st.confirming = 'none'; st.error = ''; focusKey = `confirm:${c.id}`; draw(true); });
-      none.dataset.focus = `none:${c.id}`;
+      const none = button('None of these', '', () => { st.confirming = 'none'; st.error = ''; focusKey = k(`confirm:${c.id}`); draw(true); });
+      none.dataset.focus = k(`none:${c.id}`);
       none.disabled = st.busy;
       acts.appendChild(none);
       card.appendChild(acts);
@@ -218,7 +258,8 @@
     if (st.busy) return;
     st.busy = true; st.error = '';
     draw(true);
-    const r = option === null ? await H.write('choices/none', { id: c.id }) : await H.write('choices/pick', { id: c.id, option });
+    const words = st.note.trim() ? { note: st.note } : {};
+    const r = option === null ? await H.write('choices/none', { id: c.id, ...words }) : await H.write('choices/pick', { id: c.id, option, ...words });
     st.busy = false;
     if (!r || !r.ok) { st.error = refusal(r); draw(true); return; }
     ui.delete(c.id);
@@ -277,8 +318,20 @@
       };
       const target = find(body);
       if (target && typeof target.focus === 'function') { try { target.focus(); } catch { /* gone */ } }
+      // not here: a card in the Document column asked for it
+      else if (L.drawDocChoices) { L.drawDocChoices(want); return; }
     }
+    if (L.drawDocChoices) L.drawDocChoices(null);
   }
+
+  /**
+   * choiceCard(card, { inDocument }) -> the card for an open choice, as this column draws it; the Document column
+   * draws a document's choice with it in place of its block. Both share what the card is doing and its note.
+   * @param {ChoiceCard} card
+   * @param {{ inDocument?: boolean }} [opts]
+   * @returns {HTMLElement | null}
+   */
+  L.choiceCard = (card, opts) => (H.payload ? choiceCard(card, H.payload, !!(opts && opts.inDocument)) : null);
 
   H.on('payload', () => draw(false));
   H.on('select', () => draw(false));

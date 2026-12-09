@@ -319,6 +319,8 @@ test('the briefing tells the session to wait for each ruling in the background',
     // one open question per decision: change your own by withdrawing it, never by asking another beside it
     assert.match(r.briefing, /propose\.mjs' withdraw <question or choice id>/);
     assert.match(r.briefing, /propose\.mjs' choose --question <text> --options <json>/);
+    // a document's decision blocks are offered as choices, one wait each
+    assert.match(r.briefing, /propose\.mjs' choose --document <file>/);
     assert.match(r.briefing, /never ask a second question beside it/);
   }, { projects: projects() });
 });
@@ -426,7 +428,7 @@ test('a ruling longer than the whole budget is cut, never blocking the ones afte
   const t = toldLines([huge, next], [], '2026-12-07T00:00:00.000Z', 3000);
   assert.equal(t.lines.length, 1);
   assert.ok(t.lines[0].length <= 3000);
-  assert.match(t.lines[0], /^Approved q-1 at [\s\S]*…$/);
+  assert.match(t.lines[0], /^Approved q-1 at [\s\S]*… \(cut short here: propose\.mjs wait q-1 prints it whole\)$/);
   assert.equal(t.upTo, huge.at, 'heard moves past it');
   assert.equal(t.more, 1);
 });
