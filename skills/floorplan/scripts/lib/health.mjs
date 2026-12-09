@@ -11,7 +11,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { git, compileGlob, blockComments, blankBlockComments, forwardIndexOf, callArgs } from './common.mjs';
+import { git, compileGlob, blockComments, blankBlockComments, forwardIndexOf, callArgs, pathInRepo, inRepoPath } from './common.mjs';
 import { csRoutes, csCors, csStripeEvents, csStripeVerified, csBuildContext, csFinding } from './health-csharp.mjs';
 import { stripPhp, phpBare, phpBrackets, phpBudget, phpParts, phpSplit, phpStr, phpArrayBody, phpNamed, phpPairs } from './extract.mjs';
 
@@ -36,18 +36,6 @@ function entropy(s) {
 
 // Files where keys are usually fake: tests, fixtures, examples, docs.
 const TEST_FILE = /(^|\/)(tests?|__tests__|__mocks__|spec|specs|e2e|fixtures?|testdata|mocks?)\/|\.(test|spec|stories)\.[a-z]+$|(^|\/)test_[^/]*\.py$|_test\.(py|go)$|(^|\/)conftest\.py$/i;
-// A file's path inside its own repository: in a workspace of several, a path starts with the repository's folder,
-// whose name (demo, docs, examples) says nothing about whether the file is a test or an example.
-/** @param {{ path: string, repo?: string }} f */
-const pathInRepo = (f) => (f.repo && f.repo !== '.' && f.path.startsWith(f.repo + '/') ? f.path.slice(f.repo.length + 1) : f.path);
-// The same for a bare path (the map's files and endpoints carry no repository): the deepest repository folder of
-// the workspace that holds it is taken off.
-/** @param {{ path?: string }[] | undefined} repos @param {string} p */
-const inRepoPath = (repos, p) => {
-  let best = '';
-  for (const r of repos || []) { const d = r && typeof r.path === 'string' ? r.path : ''; if (d && d !== '.' && p.startsWith(d + '/') && d.length > best.length) best = d; }
-  return best ? p.slice(best.length + 1) : p;
-};
 const EXAMPLE_FILE = /(^|\/)(examples?|samples?|docs?|demo)\/|\.(example|sample|template|dist|tmpl)(\.|$)|(^|\/)[^/]*example[^/]*$/i;
 // The same "your key here" and "change this" words in Portuguese, Spanish, French and German, whole words only
 // (between separators), so a random key that happens to hold the letters "sua" or "ici" is still a key.
@@ -340,7 +328,7 @@ export function maskSecrets(src, file) {
   if (prose) out = out.replace(BARE_RANDOM, (v) => looksGenerated(v) ? HIDDEN : v);
   // and the lines Health itself flags (config files may leave values unquoted)
   const flagged = [];
-  try { findSecrets(out, { path: where.path || '', lang: where.lang, category: where.category }, flagged); } catch {}
+  try { findSecrets(out, { path: where.path || '', repo: where.repo, lang: where.lang, category: where.category }, flagged); } catch {}
   if (!flagged.length) return out;
   const lines = out.split('\n');
   for (const { line } of flagged) {

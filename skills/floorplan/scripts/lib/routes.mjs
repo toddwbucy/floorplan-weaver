@@ -1,6 +1,7 @@
 // Turn per-file route definitions + mounts into full paths, then match HTTP call literals to them.
 // This is what links a frontend repo to a backend repo when no import connects them.
 import { csRoutePath, csAccess, csAttrNames } from './extract.mjs';
+import { pathInRepo } from './common.mjs';
 
 export const routeSegments = (p) => p.split('/').filter(Boolean).map((s) =>
   /^(<[^>]*>|\{[^}]*\}|:\w+|\[\.{0,3}[^\]]*\]|\*{1,2}|\$\{[^}]*\})$/.test(s) || /\$\{|\{[^}]*\}/.test(s) ? '*' : s);
@@ -12,10 +13,7 @@ const TEST_FILE = /(^|\/)(tests?|__tests__|spec|specs|e2e|fixtures?)\/|\.(test|s
 const DOTNET_TEST_FILE = /(^|\/)[\w-]+(?:\.[\w-]+)*\.\w*Tests?\/(?:[^/]+\/)*[^/]+\.cs$/;
 // judged by the file's path inside its own repository: a repository named tests or spec is an app like any other
 /** @param {{ path: string, repo?: string | null }} f */
-const isTestFile = (f) => {
-  const p = f.repo && f.repo !== '.' && f.path.startsWith(f.repo + '/') ? f.path.slice(f.repo.length + 1) : f.path;
-  return TEST_FILE.test(p) || DOTNET_TEST_FILE.test(p);
-};
+const isTestFile = (f) => { const p = pathInRepo(f); return TEST_FILE.test(p) || DOTNET_TEST_FILE.test(p); };
 
 /** offset → 1-based line number in src, from one pass over it. */
 const lineIndex = (src) => {

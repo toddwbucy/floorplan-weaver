@@ -40,3 +40,62 @@ test('the endpoints of a repository named tests are on the map; a tests/ folder 
     assert.ok(!routes.some((r) => r.includes('/api/stub')), JSON.stringify(routes));
   } finally { cleanup(root); }
 });
+
+test('a repository named tests keeps its Serverless endpoints; a tests/ folder inside a repository adds none', () => {
+  const yml = 'service: tasks\nfunctions:\n  list:\n    handler: src/tasks.list\n    events:\n      - http: GET /tasks\n';
+  const root = makeProject({
+    'tests/serverless.yml': yml,
+    'tests/src/tasks.js': 'export const list = async () => ({ statusCode: 200, body: "[]" });\n',
+    'web/src/main.js': `export const hello = () => 'hi';\n`,
+    'web/tests/serverless.yml': yml.replace('/tasks', '/stub'),
+    'web/tests/src/tasks.js': 'export const list = async () => ({});\n',
+  }, { repos: ['tests', 'web'], arch: ARCH });
+  try {
+    scanAndBuild(root);
+    const routes = readGraph(root).routes.map((r) => `${r.m} ${r.p}`);
+    assert.ok(routes.includes('GET /tasks'), JSON.stringify(routes));
+    assert.ok(!routes.includes('GET /stub'), JSON.stringify(routes));
+  } finally { cleanup(root); }
+});
+
+for (const name of ['e2e', 'stories']) {
+  test(`a frontend repository named ${name} gets its screens`, () => {
+    const files = (front) => ({
+      [`${front}/app/orders/page.tsx`]: "'use client';\nimport { useEffect, useState } from 'react';\nexport default function Orders() {\n  const [orders, setOrders] = useState([]);\n  useEffect(() => { fetch('/api/orders').then((r) => r.json()).then(setOrders); }, []);\n  return <ul>{orders.map((o) => <li key={o.id}>{o.name}</li>)}</ul>;\n}\n",
+      [`${front}/package.json`]: '{"name":"front","dependencies":{"next":"14.0.0","react":"18.2.0"}}',
+      'server/app.js': "import express from 'express';\nconst app = express();\napp.get('/api/orders', (req, res) => res.json([]));\napp.listen(3000);\n",
+    });
+    const arch = (front) => ({ project: { name: 'Sample', summary: 'A sample app.' }, nodes: [
+      { id: 'front', label: 'Website', kind: 'ui', summary: 'The website.', paths: [`${front}/**`] },
+      { id: 'api', label: 'API', kind: 'service', summary: 'The server.', paths: ['server/**'] },
+    ] });
+    const screensOf = (front) => {
+      const root = makeProject(files(front), { repos: [front, 'server'], arch: arch(front) });
+      try { scanAndBuild(root); return readGraph(root).screens || []; } finally { cleanup(root); }
+    };
+    const control = screensOf('web');
+    assert.ok(control.length >= 1, 'the sample makes a screen when its repository is named web');
+    assert.equal(screensOf(name).length, control.length, `named ${name}`);
+  });
+}
+
+test('the same app gets the same Health findings whether its repository is named core or tests', () => {
+  const big = Array.from({ length: 1100 }, (_, i) => `export const v${i} = ${i};`).join('\n') + '\n';
+  const app = (name) => ({
+    [`${name}/src/server.js`]: "import express from 'express';\nconst app = express();\napp.delete('/api/orders/:id', (req, res) => res.json({ ok: true }));\napp.listen(3000);\n",
+    [`${name}/src/config.js`]: CONFIG,
+    [`${name}/src/values.js`]: big,
+    'web/src/main.js': `export const hello = () => 'hi';\n`,
+  });
+  const findings = (name) => {
+    const root = makeProject(app(name), { repos: [name, 'web'], arch: ARCH });
+    try {
+      scanAndBuild(root);
+      // what was found and where, not the wording (which names the repository)
+      return (readGraph(root).health.issues || []).map((i) => JSON.stringify({ kind: i.kind, severity: i.severity, items: i.items, locations: i.locations }).replaceAll(`${name}/`, 'R/').replaceAll(`:${name}`, ':R')).sort();
+    } finally { cleanup(root); }
+  };
+  const core = findings('core');
+  assert.ok(core.length >= 3, `the sample has findings: ${core.length}`);
+  assert.deepEqual(findings('tests'), core);
+});
