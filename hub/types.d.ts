@@ -434,13 +434,41 @@ export interface Payload {
 // ---------- documents: the project's reports and its own Markdown docs ----------
 
 /** Where a document comes from: the project's reports (<project state>/reports/) or its own docs/ folder. */
-export type DocSource = 'report' | 'docs';
+/** A shared copy as hub/lib/shared.mjs lists it in <project state>/shared/shared.json. */
+export interface Share {
+  /** The copy's file name in the shared folder: the source's base name, 8 hex of a hash, its extension. */
+  file: string;
+  /** The document's path in its repository, such as docs/superpowers/specs/x.md. */
+  source: string;
+  repo: RepoName;
+  /** The pull request whose merge or close removes the copy. */
+  number: number;
+  step: string | null;
+  /** When it was shared (ISO). */
+  at: string;
+  sha256: string;
+}
+/** POST /hub/api/projects/<name>/shared: share a copy, or take one away with remove: true (no text then). */
+export interface ShareBody {
+  source: string;
+  number: number;
+  /** One of the project's repositories; may be left out when it has exactly one. */
+  repo?: RepoName;
+  step?: string;
+  text?: string;
+  remove?: boolean;
+}
+export type DocSource = 'report' | 'docs' | 'shared';
+/** Where a project's documents are (hub/server.mjs docPlaces): its reports folder, its root, its shared copies' folder. */
+export interface DocPlaces { reportsDir: string; root: string | null; sharedDir: string }
+/** What a shared copy is a copy of, as its document entry carries it. */
+export type ShareInfo = Pick<Share, 'source' | 'repo' | 'number' | 'step' | 'at'>;
 /** A document as the payload lists it: everything but its text. */
 export interface DocMeta {
-  /** r:<file> for a report, d:<path under docs/> for one of the project's own docs. */
+  /** r:<file> for a report, d:<path under docs/> for one of the project's own docs, s:<file> for a shared copy. */
   id: string;
   source: DocSource;
-  /** A report's file name, or docs/<path> for one of the project's own docs. */
+  /** A report's or a shared copy's file name, or docs/<path> for one of the project's own docs. */
   file: string;
   title: string;
   /** From the header, else a leading YYYY-MM-DD in the file name; null when neither gives one. */
@@ -451,6 +479,8 @@ export interface DocMeta {
   kind: 'md' | 'html';
   /** The file's revision (its time and size as the hub last read it): it changes when any of the file changes. */
   rev: string;
+  /** A shared copy's: what it is a copy of, and the pull request whose merge or close removes it. */
+  share?: ShareInfo;
   /** When the file was last written (ISO time): the Document column's Latest reports go by it. */
   added: string;
 }
@@ -586,6 +616,8 @@ export interface WriteRefusal { ok: false; problems?: string[]; error?: string; 
 export type WriteResult<T extends object = {}> = ({ ok: true } & T) | WriteRefusal;
 /** questions */
 export type AskResult = WriteResult<{ id: string }>;
+/** shared: the copy kept and its document id (nothing more when one is taken away). */
+export type ShareResult = WriteResult<{ share?: Share, id?: string }>;
 /** approve, undo */
 export type RulingResult = WriteResult<{ ruling: Ruling }>;
 /** pick: the ruling, and the approval the picked option became (null when it changes nothing in the plan). */

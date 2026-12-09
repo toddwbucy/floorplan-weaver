@@ -15,6 +15,7 @@
 // the file name, and it is about nothing.
 import fs from 'node:fs';
 import path from 'node:path';
+import { readShares, SHARE_NAME } from './shared.mjs';
 
 /** @typedef {import('../types.js').Doc} Doc */
 /** @typedef {import('../types.js').DocMeta} DocMeta */
@@ -25,7 +26,7 @@ export const TEXT_CAP = 20000;
 export const REPORT_NAME = /^[A-Za-z0-9._ -]+\.(md|html)$/;
 const MAX_DOCS = 500; // listed at most, reports first
 const READ_CAP = 1024 * 1024; // read at most this much of a file to index it
-const SERVE_CAP = 5 * 1024 * 1024; // a document larger than this is not served
+export const SERVE_CAP = 5 * 1024 * 1024; // a document larger than this is not served (nor shared)
 const MAX_DEPTH = 8; // folders under docs/
 const SUMMARY_CAP = 240;
 const ABOUT_MAX = 50;
@@ -47,13 +48,21 @@ const realOrNull = (p) => { try { return fs.realpathSync(p); } catch { return nu
  * resolveDocument({ reportsDir, root }, id) -> { file, kind, source, name } for a document id, or null when the id
  * names nothing inside the reports folder or <root>/docs/ (after following links), or not a file.
  * r:<file>: a report, its name matching REPORT_NAME. d:<path>: a Markdown file under <root>/docs/.
- * @param {{ reportsDir: string | null, root: string | null }} where
+ * @param {{ reportsDir: string | null, root: string | null, sharedDir?: string | null }} where
  * @param {unknown} id
- * @returns {{ file: string, kind: 'md' | 'html', source: 'report' | 'docs', name: string } | null}
+ * @returns {{ file: string, kind: 'md' | 'html', source: 'report' | 'docs' | 'shared', name: string } | null}
  */
-export function resolveDocument({ reportsDir, root }, id) {
+export function resolveDocument({ reportsDir, root, sharedDir = null }, id) {
   if (typeof id !== 'string' || id.length > 1024 || id.includes('\0')) return null;
   const rest = id.slice(2);
+  if (id.startsWith('s:')) {
+    // a shared copy: only one the index lists, a regular file in the shared folder itself
+    if (!sharedDir || !SHARE_NAME.test(rest) || !readShares(sharedDir).some((x) => x.file === rest)) return null;
+    const dir = realOrNull(sharedDir);
+    const file = realOrNull(path.join(sharedDir, rest));
+    if (!dir || !file || path.dirname(file) !== dir || !isFile(file)) return null;
+    return { file, kind: rest.endsWith('.html') ? 'html' : 'md', source: 'shared', name: rest };
+  }
   if (id.startsWith('r:')) {
     if (!reportsDir || !REPORT_NAME.test(rest)) return null;
     const dir = realOrNull(reportsDir);
@@ -351,7 +360,7 @@ export const readCounts = () => ({ ...counts });
 
 /**
  * @param {string} id
- * @param {{ file: string, kind: 'md' | 'html', source: 'report' | 'docs', name: string }} found
+ * @param {{ file: string, kind: 'md' | 'html', source: 'report' | 'docs' | 'shared', name: string }} found
  * @returns {Doc | null}
  */
 function docFor(id, found) {
@@ -361,7 +370,7 @@ function docFor(id, found) {
 /**
  * The cache's entry for a document, read and parsed again when its size or time changed.
  * @param {string} id
- * @param {{ file: string, kind: 'md' | 'html', source: 'report' | 'docs', name: string }} found
+ * @param {{ file: string, kind: 'md' | 'html', source: 'report' | 'docs' | 'shared', name: string }} found
  * @returns {{ stamp: string, doc: Doc, bodyAt: number } | null}
  */
 function entryFor(id, found) {
@@ -395,7 +404,7 @@ function entryFor(id, found) {
 /**
  * The document without its text, enough to sort it: from `dates` while its size and time are unchanged, else read.
  * @param {string} id
- * @param {{ file: string, kind: 'md' | 'html', source: 'report' | 'docs', name: string }} found
+ * @param {{ file: string, kind: 'md' | 'html', source: 'report' | 'docs' | 'shared', name: string }} found
  * @returns {Doc | null}
  */
 function sortableFor(id, found) {
@@ -410,7 +419,7 @@ function sortableFor(id, found) {
  * openMarkdown(where, id) -> { title, markdown } for a Markdown document: its title as indexed and its text after
  * the header, split where the index split it (cached; nothing is parsed again for an unchanged file). Null when
  * the id names no Markdown document, or it is larger than a document may be served.
- * @param {{ reportsDir: string | null, root: string | null }} where
+ * @param {{ reportsDir: string | null, root: string | null, sharedDir?: string | null }} where
  * @param {unknown} id
  * @returns {{ title: string, markdown: string } | null}
  */
@@ -453,19 +462,29 @@ function walkDocs(dir, rel, depth, out, seen) {
  * indexDocuments({ reportsDir, root }) -> Doc[]: the project's reports and its own docs, newest first (a document
  * with no date after those with one, then by title). Doc = { id, source: 'report'|'docs', file, title, date,
  * about, summary, kind: 'md'|'html', text }; text is plain, at most TEXT_CAP characters. At most 500 are listed.
- * @param {{ reportsDir: string | null, root: string | null }} where
+ * @param {{ reportsDir: string | null, root: string | null, sharedDir?: string | null }} where
  * @returns {Doc[]}
  */
-export function indexDocuments({ reportsDir, root }) {
+export function indexDocuments({ reportsDir, root, sharedDir = null }) {
   /** @type {Doc[]} */
   const docs = [];
   /** @param {string} id */
   const add = (id) => {
     if (docs.length >= MAX_DOCS) return;
-    const found = resolveDocument({ reportsDir, root }, id);
+    const found = resolveDocument({ reportsDir, root, sharedDir }, id);
     const doc = found ? docFor(id, found) : null;
     if (doc) docs.push(doc);
   };
+  // shared copies first, so the reports never crowd them out; each with what it is a copy of
+  if (sharedDir) {
+    for (const sh of readShares(sharedDir)) {
+      if (docs.length >= MAX_DOCS) break;
+      const id = 's:' + sh.file;
+      const found = resolveDocument({ reportsDir, root, sharedDir }, id);
+      const doc = found ? docFor(id, found) : null;
+      if (doc) docs.push({ ...doc, share: { source: sh.source, repo: sh.repo, number: sh.number, step: sh.step, at: sh.at } });
+    }
+  }
   if (reportsDir) {
     /** @type {string[]} */
     let names = [];
@@ -504,4 +523,4 @@ function newestFirst(a, b) {
  * @param {Doc} doc
  * @returns {DocMeta}
  */
-export const metaOf = ({ id, source, file, title, date, about, summary, kind, rev, added }) => ({ id, source, file, title, date, about, summary, kind, rev, added });
+export const metaOf = ({ id, source, file, title, date, about, summary, kind, rev, added, share }) => ({ id, source, file, title, date, about, summary, kind, rev, added, ...(share ? { share } : {}) });
