@@ -111,6 +111,7 @@ export const hasMap = (root) => typeof root === 'string' && fs.existsSync(graphF
 export function freshenPage(root, say = (line) => console.error(line)) {
   const dir = path.join(root, MAP_DIR);
   const file = path.join(dir, 'index.html');
+  let wrote = false;
   try {
     // never through a linked map folder, nor one with a file where its folders go: the scripts refuse those too
     const problem = mapDirProblem(dir);
@@ -130,14 +131,22 @@ export function freshenPage(root, say = (line) => console.error(line)) {
       if (code && code[1] === pageStamp() && made && made[1] === graphStamp(graph)) return 'current';
       const name = graph.project && typeof graph.project.name === 'string' && graph.project.name ? graph.project.name : path.basename(root);
       writeMapFile(dir, file, withPolicy(renderPage(graph, { title: `${name} map` }), 'local'));
+      wrote = true;
       if (fs.readFileSync(graphPath, 'utf8') === text) {
         say(`The page of ${root} was made again with this hub's page code.`);
         return 'rebuilt';
       }
     }
-    throw new Error('graph.json kept changing while the page was made; it is made again at the next start');
+    // a page was written, from a graph a build has since replaced: it carries that graph's stamp, so the next start
+    // makes it again
+    say(`The page of ${root} was made again, but graph.json kept changing meanwhile; it is checked again at the next start.`);
+    return 'rebuilt';
   } catch (e) {
-    say(`The page of ${root} could not be made again, so the old one is served: ${e instanceof Error ? e.message : String(e)}`);
+    const why = e instanceof Error ? e.message : String(e);
+    // a retry that failed after a page was written: that page stands, made from the graph.json read first, and its
+    // graph stamp sends the next start to make it again
+    if (wrote) { say(`The page of ${root} was made again from an earlier graph.json, then: ${why}; it is checked again at the next start.`); return 'rebuilt'; }
+    say(`The page of ${root} could not be made again, so the old one is kept: ${why}`);
     return 'failed';
   }
 }

@@ -125,3 +125,20 @@ test('a page whose map is not graph.json\'s (a refresh that lost a race with a b
     assert.equal(maps.freshenPage(root), 'current', 'and then it is current');
   } finally { cleanup(root); }
 });
+
+test('a page written before a retry fails is reported as made again, not as the old page kept', () => {
+  const root = shopApp();
+  const rename = fs.renameSync;
+  try {
+    scanAndBuild(root);
+    age(root, null);
+    // a build replaces graph.json right after the hub writes the page, and its file is not readable yet
+    fs.renameSync = (from, to) => { rename(from, to); if (String(to).endsWith('index.html')) fs.writeFileSync(mapPath(root, 'graph.json'), '{ half'); };
+    const notes = [];
+    const r = maps.freshenPage(root, (l) => notes.push(l));
+    fs.renameSync = rename;
+    assert.equal(r, 'rebuilt');
+    assert.match(notes.join('\n'), /was made again from an earlier graph\.json, then/);
+    assert.ok(!/old one/.test(notes.join('\n')));
+  } finally { fs.renameSync = rename; cleanup(root); }
+});
