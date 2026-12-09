@@ -8,6 +8,7 @@
 // variables (${opt:stage}, ${self:custom.x}) are kept as text; ${file(./other.yml)} is read in place.
 
 import path from 'node:path';
+import { pathInRepo } from './common.mjs';
 
 const CONFIG_NAME = /(^|\/)serverless[\w.-]*\.ya?ml$/i;
 // samples in a test folder describe no real endpoints (the folders whose routes the other frameworks skip too)
@@ -231,7 +232,8 @@ const FILE_REF = /^\$\{file\(\s*['"]?([^'")]+?)['"]?\s*\)(?::([\w.-]+))?(?:\s*,[
 export function serverlessRoutes(files, read) {
   const byPath = new Map(files.map((f) => [f.path, f]));
   // (a config too big for the scan to read is left alone too, rather than read here after all)
-  const configs = files.filter((f) => isServerlessConfig(f.path) && !TEST_DIR.test(f.path) && !f.tooLarge);
+  // a test folder inside a repository, never the repository's own name (a repository may be called tests)
+  const configs = files.filter((f) => isServerlessConfig(f.path) && !TEST_DIR.test(pathInRepo(f)) && !f.tooLarge);
   if (!configs.length) return { routes: [], triggers: [], configs: [], unresolved: [] };
   const parsed = new Map();
   const load = (p) => { if (!parsed.has(p)) parsed.set(p, byPath.has(p) && !byPath.get(p).tooLarge ? parseYaml(read(p)) : null); return parsed.get(p); };
