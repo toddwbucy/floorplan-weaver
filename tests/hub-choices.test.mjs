@@ -174,6 +174,38 @@ test('a pick that stopped after its approval was written finds that approval ins
   });
 });
 
+test('an approval left by a pick that stopped goes when the choice is settled another way or withdrawn', async () => {
+  for (const settleIt of [
+    (env, name, id) => rec.pick(name, { id, option: 2 }, env),
+    (env, name, id) => rec.noneOfThese(name, { id }, env),
+    (env, name, id) => rec.withdrawChoice(name, { id }, env),
+  ]) {
+    await withProject(async (env, name, dir) => {
+      const c = await choose(env, name);
+      const other = await rec.askQuestion(name, { question: 'Another question?', changes: [addGoal('g9')] }, env);
+      // the hub stopped after writing option 0's approval, before the ruling
+      writeJsonAtomic(path.join(dir, 'questions.json'), [...questionsOf(dir), { id: 'q-left', asked: new Date().toISOString(), by: 'Claude Code', question: 'Where does the audit go? Picked: Its own goal', changes: OPTIONS[0].changes, fromChoice: c.id }]);
+      assert.equal((await settleIt(env, name, c.id)).ok, true);
+      assert.deepEqual(questionsOf(dir).map((q) => q.id), [other.id], 'the left approval is gone; the other question stays');
+    });
+  }
+});
+
+test('a choice left beside its ruling is not shown, and is cleared by the next try to settle it', async () => {
+  await withProject(async (env, name, dir) => {
+    const c = await choose(env, name);
+    const kept = choicesOf(dir);
+    await rec.pick(name, { id: c.id, option: 2 }, env);
+    // the hub stopped between the ruling and dropping the choice
+    writeJsonAtomic(path.join(dir, 'choices.json'), kept);
+    assert.deepEqual((await rec.readRecord(name, env)).choices, [], 'settled: not open');
+    const again = await rec.noneOfThese(name, { id: c.id }, env);
+    assert.equal(again.ok, false);
+    assert.match(again.problems.join(' '), /settled already/);
+    assert.deepEqual(choicesOf(dir), [], 'the stale entry is cleared');
+  });
+});
+
 test('a pick whose changes no longer apply is refused with the reason, and None of these still works', async () => {
   await withProject(async (env, name) => {
     const c = await choose(env, name);
@@ -359,5 +391,20 @@ test('a choice and a question that change the same goal name each other', async 
     const a = p.approvals.find((x) => x.id === qid);
     assert.deepEqual(a.conflicts.filter((x) => x.kind === 'overlap').map((x) => [x.question, x.ids]), [[id, ['m6']]]);
     assert.deepEqual(p.choices[0].overlaps, [{ question: qid, ids: ['m6'] }]);
+  }, { projects: projects() });
+});
+
+test('show and the briefing list open choices; the status line says the owner picked, not approved', async () => {
+  await withHub(async (hub) => {
+    await hub.post(`${API}/pair/start`, { sessionId: 's-1', source: 'startup', pid: process.pid });
+    const id = chooseCmd(hub);
+    const shown = propose(hub, 'show');
+    assert.match(shown.stdout, new RegExp(`\\nWaiting for your pick\\n  ${id}: Where does the audit go\\?\\n    Option: Its own goal: Kept apart from this week's work\\.\\n    Option: Not now: Nothing changes yet\\.\\n`));
+    await pause(20);
+    await hub.post(`${API}/choices/pick`, { id, option: 1 }, { page: true });
+    const line = (await (await hub.post(`${API}/pair/line`, { sessionId: 's-1' })).json()).line;
+    assert.equal(line, `Planner: paired · the owner picked an option for ${id}`);
+    const gone = propose(hub, 'wait', 'c-never');
+    assert.match(gone.stderr, /There is no open question or choice c-never/);
   }, { projects: projects() });
 });

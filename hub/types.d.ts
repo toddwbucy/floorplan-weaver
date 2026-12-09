@@ -512,7 +512,7 @@ export interface ApproveBody { id: string; note?: string }
 export interface DeclineBody { id: string }
 /** choices: a decision between two to four options. */
 export interface ChoiceBody { question: string; options: ChoiceOption[]; by?: string }
-/** pick (page only): the index of the option picked. choice-none (page only) takes { id }. */
+/** choices/pick (page only): the index of the option picked. choices/none (page only) takes { id }. */
 export interface PickBody { id: string; option: number }
 /** undo (page only): with ruling, only when that ruling is the newest one that can be undone. */
 export interface UndoBody { ruling?: string }

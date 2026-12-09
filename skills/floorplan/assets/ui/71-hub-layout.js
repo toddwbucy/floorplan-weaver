@@ -4,7 +4,7 @@
 // Code tray). Choices starts as its rail: it opens by itself when a choice arrives, where there is room, and folds
 // again when none is left. Side columns fold to a 44px rail and resize by dragging the 16px gap beside them (or with the arrow
 // keys and Home on a focused gap); the map gives or takes the difference. The map never folds; the tray is a side
-// column like the others. Narrower than the map and one side column need (lib.WIDE, 1848px), the page is the laptop
+// column like the others. Narrower than the map and one side column need (lib.WIDE, 1908px), the page is the laptop
 // layout: the map's area and the tray (40% of the width, at most its 480px) side by side, with a Map / Documents /
 // Work switch.
 // Each column's element is in FloorplanHub.slots; later parts fill their slot. Without the hub nothing happens.
@@ -735,9 +735,16 @@
     const n = p && Array.isArray(p.choices) ? p.choices.length : 0;
     const before = choicesSeen;
     choicesSeen = n;
-    if (n > (before ?? 0)) { if (H.lib.showColumn) H.lib.showColumn('choices', { ifRoom: true }); }
-    else if (n === 0 && (before ?? 0) > 0 && state.folded.choices !== true) setState({ ...copy(state), folded: { ...state.folded, choices: true } }, true);
-    if (before !== null && (n > 0) !== (before > 0)) apply();
+    // a page opened while a choice is open shows it too, unless the owner folded Choices by hand
+    const arrived = before === null ? n > 0 && state.folded.choices !== true : n > before;
+    if (arrived) { if (H.lib.showColumn) H.lib.showColumn('choices', { ifRoom: true }); }
+    else if (n === 0 && (before ?? 0) > 0) {
+      // back to its rail as at first, not a fold the owner made: a later page with a choice open shows it again
+      const folded = { ...state.folded };
+      delete folded.choices;
+      setState({ ...copy(state), folded }, true);
+    }
+    if ((n > 0) !== ((before ?? 0) > 0)) apply();
   });
 
   // ---------- dragging a gap or a rail ----------

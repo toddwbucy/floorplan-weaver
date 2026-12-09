@@ -114,7 +114,7 @@ async function wait(id) {
     if (data && data.state === 'declined' && data.declined) { console.log(declinedLine(data.declined)); await heard(s, id); return; }
     if (data && data.state === 'withdrawn' && data.withdrawn) { console.log(`Withdrawn ${id} at ${momentWords(data.withdrawn.at)}: ${data.withdrawn.question}. Nothing in the plan changed.`); return; }
     if (data && data.state === 'gone') {
-      if (!seenOpen) fail(`There is no open question ${id}: it was never asked in this project, or it was declined or withdrawn more than a day ago.`);
+      if (!seenOpen) fail(`There is no open question or choice ${id}: it was never asked in this project, or it was declined or withdrawn more than a day ago.`);
       // no note says which: the owner declined it, or a session withdrew it, more than a moment ago
       console.log(`${id} is no longer open: it was declined or withdrawn. Nothing in the plan changed.`);
       await heard(s, id);

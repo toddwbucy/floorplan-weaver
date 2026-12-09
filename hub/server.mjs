@@ -154,10 +154,13 @@ function summary(name) {
     const settings = settingsOf(name);
     // what waits for the owner: the open questions and the open choices
     let waiting = 0;
-    for (const file of ['questions.json', 'choices.json']) {
-      const at = path.join(projectDir(name, env), file);
-      try { const q = fs.existsSync(at) ? readJson(at) : []; waiting += Array.isArray(q) ? q.length : 0; } catch { /* counted as none */ }
-    }
+    /** @param {string} file */
+    const entries = (file) => { const at = path.join(projectDir(name, env), file); try { const q = fs.existsSync(at) ? readJson(at) : []; return Array.isArray(q) ? q : []; } catch { return []; } };
+    // a choice left beside its ruling (the hub stopped between the two writes) is settled, not waiting
+    /** @type {Set<unknown>} */
+    let settled = new Set();
+    try { const plan = /** @type {{ rulings?: unknown }} */ (readJson(path.join(projectDir(name, env), 'plan.json')) || {}); settled = new Set((Array.isArray(plan.rulings) ? plan.rulings : []).map((/** @type {{ questionId?: unknown }} */ r) => r && r.questionId)); } catch { /* none settled */ }
+    waiting = entries('questions.json').length + entries('choices.json').filter((c) => !(c && settled.has(c.id))).length;
     return { name, root: settings.root, waiting, paired: !!pairing.readPairing(name, env).paired, map: hasMap(settings.root) };
   } catch (e) {
     return { name, root: null, waiting: 0, paired: false, map: false, problem: messageOf(e) };

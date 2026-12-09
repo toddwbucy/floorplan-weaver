@@ -532,7 +532,7 @@ export function statusLine(name, { id, rulings = [] }, env = process.env) {
   const waited = new Set((s.waited || []).map((w) => w.id));
   /** @type {{ at: string, words: string, id: string }[]} */
   const unheard = [
-    ...rulings.filter((r) => r.at > since && !(r.questionId && waited.has(r.questionId))).map((r) => ({ at: r.at, id: r.questionId || '', words: r.undoes ? 'undid an earlier ruling' : r.questionId ? `approved ${r.questionId}` : 'made a ruling' })),
+    ...rulings.filter((r) => r.at > since && !(r.questionId && waited.has(r.questionId))).map((r) => ({ at: r.at, id: r.questionId || '', words: r.undoes ? 'undid an earlier ruling' : r.choice ? `picked ${r.choice.picked === null ? 'none of the options' : 'an option'} for ${r.questionId}` : r.questionId ? `approved ${r.questionId}` : 'made a ruling' })),
     ...s.declined.filter((d) => d.at > since && !waited.has(d.id)).map((d) => ({ at: d.at, id: d.id, words: `declined ${d.id}` })),
   ].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   if (!unheard.length) return head;

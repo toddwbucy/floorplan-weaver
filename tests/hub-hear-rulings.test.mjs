@@ -75,7 +75,7 @@ test('wait on a question that was never open fails and says so', async () => {
   await withHub(async (hub) => {
     const r = await waitFor(hub, 'q-nothere').done;
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /There is no open question q-nothere/);
+    assert.match(r.stderr, /There is no open question or choice q-nothere/);
   }, { projects: projects() });
 });
 

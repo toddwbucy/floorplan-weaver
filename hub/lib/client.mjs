@@ -120,6 +120,16 @@ export function planSummary(p) {
     for (const c of a.conflicts || []) out.push(`    Conflict: ${c.message || JSON.stringify(c)}`);
     for (const x of a.problems || []) out.push(`    Problem: ${x}`);
   }
+  // open choices, while there are any: each option with its trade-off
+  const choices = Array.isArray(p.choices) ? p.choices : [];
+  if (choices.length) {
+    out.push('');
+    out.push('Waiting for your pick');
+    for (const c of choices) {
+      out.push(`  ${c.id}: ${c.question}`);
+      for (const o of c.options || []) out.push(`    Option: ${o.name}: ${o.tradeoff}`);
+    }
+  }
   out.push('');
   // steps waiting on the owner: not held up, so not under Blocked; each says what it waits on
   out.push('Waiting on you');

@@ -151,6 +151,23 @@ test('Show on map selects the option, and the map, the goal row and the banner s
   assert.equal(lib.reviewed(H.payload, { kind: 'option', id: 'c-gone/0', label: 'x' }), null);
 });
 
+test('a page opened while a choice is open shows it, unless the owner folded Choices by hand; a laptop Work view shows it too', async () => {
+  const col = (win) => all(win.document.body).find((e) => e.classList && e.classList.contains('hub-pane') && e.dataset.col === 'choices');
+  const opened = await page({ width: 5120 });
+  assert.ok(!col(opened.win).hidden, 'open on load: a choice waits');
+  const key = 'floorplan-hub:layout:shop';
+  const folded = await (async () => {
+    const posts = [];
+    const win = loadUi(FILES, { hub: HUB, width: 5120, storage: { [key]: JSON.stringify({ widths: {}, folded: { choices: true } }) }, floorplan: { addPanelSection: () => {}, markCards: () => {} }, fetch: () => ({ ok: true, status: 200, json: async () => payload }) });
+    await tick();
+    return { win, posts };
+  })();
+  assert.ok(col(folded.win).hidden, 'folded by hand: it stays a rail on load');
+  const laptop = loadUi(FILES, { hub: HUB, width: 1800, storage: { [key]: JSON.stringify({ widths: {}, folded: {}, view: 'work' }) }, floorplan: { addPanelSection: () => {}, markCards: () => {} }, fetch: () => ({ ok: true, status: 200, json: async () => payload }) });
+  await tick();
+  assert.ok(!col(laptop).hidden, 'the Work view shows the open choice above Approvals');
+});
+
 test('the Choices column opens when a choice arrives where there is room, and folds when none is left', async () => {
   const empty = { ...plain(payload), choices: [] };
   const { H, win } = await page({ data: empty, width: 5120 });

@@ -292,7 +292,8 @@ export async function readRecord(name, env = process.env) {
   }
   return {
     settings, plan, questions: read.questions, problems: [...problems, ...read.problems, ...chosen.problems], outside, planBad: !!bad, questionsBad: read.notList,
-    choices: chosen.items, choicesBad: chosen.notList,
+    // a choice left beside its ruling (the hub stopped between the two writes) is settled, not open
+    choices: chosen.items.filter((c) => !plan.rulings.some((r) => r && r.questionId === c.id)), choicesBad: chosen.notList,
   };
 }
 
@@ -545,8 +546,28 @@ function openChoice(f, id) {
   const { plan, problems } = loadPlan(f);
   if (problems.length) return { ok: false, problems };
   const done = plan.rulings.find((r) => r && r.questionId === choice.id);
-  if (done) return { ok: false, problems: [`Choice ${choice.id} was settled already, in ruling ${done.id}.`] };
+  if (done) {
+    // left beside its ruling when the hub stopped between the two writes: cleared now, so it never stays listed
+    writeJsonAtomic(f.choices, read.entries.filter((x) => x !== choice));
+    return { ok: false, problems: [`Choice ${choice.id} was settled already, in ruling ${done.id}.`] };
+  }
   return { ok: true, choice, entries: read.entries, plan };
+}
+
+/**
+ * Drops any question a stopped pick left for this choice (fromChoice), but the one kept: a choice settled another
+ * way, or withdrawn, leaves no approval for an option nobody picked.
+ * @param {Files} f
+ * @param {string} choiceId
+ * @param {string | null} keep
+ * @returns {{ ok: true } | { ok: false, problems: string[] }}
+ */
+function dropLeftApprovals(f, choiceId, keep) {
+  const read = readQuestionFile(f);
+  if (read.notList) return { ok: false, problems: read.problems };
+  const left = read.questions.filter((q) => q.fromChoice === choiceId && q.id !== keep);
+  if (left.length) writeJsonAtomic(f.questions, read.entries.filter((x) => !left.includes(/** @type {Question} */ (x))));
+  return { ok: true };
 }
 
 /**
@@ -613,10 +634,12 @@ export function pick(name, { id, option } = {}, env = process.env) {
         approval = uniqueId('q', new Set([...read.questions.map((q) => q.id), ...plan.rulings.map((r) => r && r.questionId).filter(isText)]));
         /** @type {Question} */
         const q = { id: approval, asked: at, by: choice.by || 'Claude Code', question: words, recommendation: o.tradeoff, changes: o.changes, fromChoice: choice.id };
-        // a question left by an earlier pick of another option (the hub stopped) gives way to this one
-        writeJsonAtomic(f.questions, [...read.entries.filter((x) => x !== left), q]);
+        writeJsonAtomic(f.questions, [...read.entries, q]);
       }
     }
+    // a question left by an earlier pick of another option (the hub stopped) gives way to this pick
+    const dropped = dropLeftApprovals(f, choice.id, approval);
+    if (!dropped.ok) return dropped;
     return settle(f, settings, open, option, approval, at);
   });
 }
@@ -636,6 +659,8 @@ export function noneOfThese(name, { id } = {}, env = process.env) {
     if (problem) return { ok: false, problems: [problem] };
     const open = openChoice(f, id);
     if (!open.ok) return open;
+    const dropped = dropLeftApprovals(f, open.choice.id, null);
+    if (!dropped.ok) return dropped;
     return settle(f, settings, open, null, null, new Date().toISOString());
   });
 }
@@ -655,6 +680,8 @@ export function withdrawChoice(name, { id } = {}, env = process.env) {
     if (problem) return { ok: false, problems: [problem] };
     const open = openChoice(f, id);
     if (!open.ok) return open;
+    const dropped = dropLeftApprovals(f, open.choice.id, null);
+    if (!dropped.ok) return dropped;
     writeJsonAtomic(f.choices, open.entries.filter((x) => x !== open.choice));
     return { ok: true, question: String(open.choice.question || '') };
   });
