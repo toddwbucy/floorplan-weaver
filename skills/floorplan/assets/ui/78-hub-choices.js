@@ -45,6 +45,9 @@
   /** The note a settled choice leaves for a while: its question and what happened. */
   /** @type {{ id: string, question: string, text: string, timer: ReturnType<typeof setTimeout> | null } | null} */
   let note = null;
+  /** The button to give the keyboard focus to after the next draw (a confirmation shown, or Cancel pressed). */
+  /** @type {string | null} */
+  let focusKey = null;
 
   /**
    * @param {string} word
@@ -136,7 +139,8 @@
       return block;
     }
     const acts = make('div', 'hub-acts');
-    const pick = button('Pick', 'primary', () => { st.confirming = i; st.error = ''; draw(true); });
+    const pick = button('Pick', 'primary', () => { st.confirming = i; st.error = ''; focusKey = `confirm:${c.id}`; draw(true); });
+    pick.dataset.focus = `pick:${c.id}:${i}`;
     pick.disabled = st.busy || problems.length > 0;
     const show = button('Show on map', 'soft', () => H.select(selected ? null : { kind: 'option', id, label: String(o.name || id) }));
     show.setAttribute('aria-pressed', String(selected));
@@ -154,9 +158,15 @@
   function confirmRow(c, onConfirm) {
     const st = stateOf(c.id);
     const acts = make('div', 'hub-acts');
-    const confirm = button('Confirm', 'primary', onConfirm);
+    const confirm = button('Confirm', 'primary', () => { focusKey = `confirm:${c.id}`; onConfirm(); });
     confirm.disabled = st.busy;
-    acts.append(confirm, button('Cancel', '', () => { if (st.busy) return; st.confirming = null; st.error = ''; draw(true); }));
+    confirm.dataset.focus = `confirm:${c.id}`;
+    acts.append(confirm, button('Cancel', '', () => {
+      if (st.busy) return;
+      // back to the button that asked
+      focusKey = st.confirming === 'none' ? `none:${c.id}` : `pick:${c.id}:${st.confirming}`;
+      st.confirming = null; st.error = ''; draw(true);
+    }));
     if (st.busy) acts.appendChild(make('span', 'hub-note', 'Sending...'));
     return acts;
   }
@@ -183,7 +193,8 @@
       card.appendChild(confirmRow(c, () => send(c, null)));
     } else {
       const acts = make('div', 'hub-acts');
-      const none = button('None of these', '', () => { st.confirming = 'none'; st.error = ''; draw(true); });
+      const none = button('None of these', '', () => { st.confirming = 'none'; st.error = ''; focusKey = `confirm:${c.id}`; draw(true); });
+      none.dataset.focus = `none:${c.id}`;
       none.disabled = st.busy;
       acts.appendChild(none);
       card.appendChild(acts);
@@ -245,8 +256,25 @@
       n.appendChild(make('p', 'hub-what', note.text));
       cards.unshift(n);
     }
+    // a redraw for another reason (a payload, the selection) keeps the button that had the keyboard focus
+    const active = /** @type {HTMLElement | null} */ (document.activeElement || null);
+    if (!focusKey && active && active.dataset && active.dataset.focus && typeof body.contains === 'function' && body.contains(active)) focusKey = active.dataset.focus;
     if (!cards.length) body.replaceChildren(...(emptyLine ? [emptyLine] : []));
     else body.replaceChildren(...cards);
+    // the keyboard stays where the owner is: on the confirmation shown, or the button Cancel came back to
+    if (focusKey) {
+      const want = focusKey;
+      focusKey = null;
+      /** @param {Element} el @returns {HTMLElement | null} */
+      const find = (el) => {
+        const h = /** @type {HTMLElement} */ (el);
+        if (h.dataset && h.dataset.focus === want) return h;
+        for (const k of Array.from(el.children || [])) { const got = find(k); if (got) return got; }
+        return null;
+      };
+      const target = find(body);
+      if (target && typeof target.focus === 'function') { try { target.focus(); } catch { /* gone */ } }
+    }
   }
 
   H.on('payload', () => draw(false));

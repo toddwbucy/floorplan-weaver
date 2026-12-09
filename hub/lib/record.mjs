@@ -349,6 +349,22 @@ export function askQuestion(name, { question, recommendation, changes, by } = {}
   });
 }
 
+/**
+ * Why a question from a choice cannot be approved yet, or null: it waits until a pick of its choice names it (a pick
+ * that stopped after writing it leaves it waiting, and the choice could still be settled another way).
+ * @param {Question} q
+ * @param {Plan} plan
+ * @returns {string | null}
+ */
+export function waitsForChoice(q, plan) {
+  if (!q.fromChoice) return null;
+  const settled = plan.rulings.find((r) => r && r.questionId === q.fromChoice && r.choice);
+  if (settled && settled.choice && settled.choice.approval === q.id) return null;
+  // settled without this option (only a hand edit leaves such a question): nothing will pick it now
+  if (settled) return `Its choice ${q.fromChoice} was settled without this option: decline it.`;
+  return `Not picked yet: this waits for its choice ${q.fromChoice}. Pick this option in Choices first.`;
+}
+
 /** @param {Question} q */
 const touchedBy = (q) => [...new Set((q.changes || []).map((c) => c && c.id).filter(Boolean))];
 
@@ -384,6 +400,9 @@ export function approve(name, { id, note } = {}, ctx, env = process.env) {
     if (!q) return { ok: false, problems: [`There is no open question ${id}`] };
     const { plan: current, problems: planProblems } = loadPlan(f);
     if (planProblems.length) return { ok: false, problems: planProblems };
+    // a picked option's approval only once its pick is recorded (a pick that stopped leaves it waiting)
+    const waits = waitsForChoice(q, current);
+    if (waits) return { ok: false, problems: [waits] };
     // one ruling per question: a question left open after its ruling was written (the hub stopped in between)
     const done = current.rulings.find((r) => r && r.questionId === q.id);
     if (done) return { ok: false, problems: [`Question ${q.id} was already approved in ruling ${done.id}. Decline it to clear it.`] };
@@ -625,12 +644,13 @@ export function pick(name, { id, option } = {}, env = process.env) {
       const read = readQuestionFile(f);
       if (read.notList) return { ok: false, problems: read.problems };
       const words = `${choice.question} Picked: ${o.name}`;
+      // checked against the plan as it is now, an approval a stopped pick left included: the plan may have moved since
+      const checked = applyChanges(plan, o.changes, { by: personOf(settings), at });
+      const invalid = checked.problems.length ? checked.problems : validatePlan(checked.plan);
+      if (invalid.length) return { ok: false, problems: [`"${o.name}" no longer applies to the plan: ${invalid.join('; ')}. Pick another option, or None of these.`] };
       const left = read.questions.find((q) => q.fromChoice === choice.id);
       if (left && left.question === words) approval = left.id;
       else {
-        const checked = applyChanges(plan, o.changes, { by: personOf(settings), at });
-        const invalid = checked.problems.length ? checked.problems : validatePlan(checked.plan);
-        if (invalid.length) return { ok: false, problems: [`"${o.name}" no longer applies to the plan: ${invalid.join('; ')}. Pick another option, or None of these.`] };
         approval = uniqueId('q', new Set([...read.questions.map((q) => q.id), ...plan.rulings.map((r) => r && r.questionId).filter(isText)]));
         /** @type {Question} */
         const q = { id: approval, asked: at, by: choice.by || 'Claude Code', question: words, recommendation: o.tradeoff, changes: o.changes, fromChoice: choice.id };

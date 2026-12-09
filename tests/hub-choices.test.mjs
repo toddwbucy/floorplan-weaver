@@ -206,6 +206,37 @@ test('a choice left beside its ruling is not shown, and is cleared by the next t
   });
 });
 
+test('an approval left by a stopped pick waits for its choice: it cannot be approved, and a retry checks it still applies', async () => {
+  await withProject(async (env, name, dir) => {
+    const c = await choose(env, name);
+    writeJsonAtomic(path.join(dir, 'questions.json'), [{ id: 'q-left', asked: new Date().toISOString(), by: 'Claude Code', question: 'Where does the audit go? Picked: Its own goal', changes: OPTIONS[0].changes, fromChoice: c.id }]);
+    const early = await rec.approve(name, { id: 'q-left' }, undefined, env);
+    assert.equal(early.ok, false);
+    assert.match(early.problems.join(' '), /waits for its choice/);
+    // the plan moves: m6 is added by another approval, so the left one no longer applies
+    const q = await rec.askQuestion(name, { question: 'Add m6 first?', changes: [addGoal('m6', 'Code upkeep')] }, env);
+    assert.equal((await rec.approve(name, { id: q.id }, undefined, env)).ok, true);
+    const r = await rec.pick(name, { id: c.id, option: 0 }, env);
+    assert.equal(r.ok, false);
+    assert.match(r.problems.join(' '), /no longer applies/);
+    assert.equal(choicesOf(dir).length, 1, 'the choice stays open');
+  });
+});
+
+test('the page shows an approval waiting for its choice with the reason, so Approve waits too', async () => {
+  await withProject(async (env, name, dir) => {
+    const c = await choose(env, name);
+    writeJsonAtomic(path.join(dir, 'questions.json'), [{ id: 'q-left', asked: new Date().toISOString(), by: 'Claude Code', question: 'Where does the audit go? Picked: Its own goal', changes: OPTIONS[0].changes, fromChoice: c.id }]);
+    const { computeProject } = await hubLib('computed.mjs');
+    const p = await computeProject(name, {}, env);
+    assert.match(p.approvals.find((a) => a.id === 'q-left').problems.join(' '), /waits for its choice/);
+    // once the pick takes it, it is an approval like any other
+    await rec.pick(name, { id: c.id, option: 0 }, env);
+    const after = await computeProject(name, {}, env);
+    assert.deepEqual(after.approvals.find((a) => a.id === 'q-left').problems, []);
+  });
+});
+
 test('a pick whose changes no longer apply is refused with the reason, and None of these still works', async () => {
   await withProject(async (env, name) => {
     const c = await choose(env, name);

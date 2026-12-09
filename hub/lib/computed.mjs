@@ -3,7 +3,7 @@
 // (progress, each open question as a draft with its diff and conflicts, blockers, the pull requests grouped into
 // stacks, a merge approval for each open one into main, the dated events, and the strip under the map for any range
 // of days). Reads only.
-import { readRecord } from './record.mjs';
+import { readRecord, waitsForChoice } from './record.mjs';
 import { applyChanges, diffPlans, validatePlan, progress as progressOf, today as dateIn } from './plan.mjs';
 import { findConflicts } from './conflicts.mjs';
 import { findBlockers } from './blockers.mjs';
@@ -386,7 +386,8 @@ export async function computeProject(name, { map = null, prs = {}, documents = [
       const applied = applyChanges(plan, q.changes, { by: settings.person, at });
       const draft = applied.plan;
       const conflicts = findConflicts({ ratified: plan, draft, map, prs: linked, today, otherQuestions: othersThan(q.id) });
-      return /** @type {DecisionApproval} */ ({ kind: 'decision', ...q, draft, diff: diffPlans(plan, draft), conflicts, problems: [...applied.problems, ...validatePlan(draft)] });
+      const waits = waitsForChoice(q, plan);
+      return /** @type {DecisionApproval} */ ({ kind: 'decision', ...q, draft, diff: diffPlans(plan, draft), conflicts, problems: [...(waits ? [waits] : []), ...applied.problems, ...validatePlan(draft)] });
     } catch (e) {
       return /** @type {DecisionApproval} */ ({ kind: 'decision', ...q, draft: plan, diff: { added: [], changed: [], removed: [] }, conflicts: [], problems: [`This question cannot be shown on the plan: ${e instanceof Error ? e.message : String(e)}`] });
     }

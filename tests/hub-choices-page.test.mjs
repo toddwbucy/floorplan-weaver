@@ -107,6 +107,22 @@ test('Pick asks to confirm, then sends the pick with the page key and says where
   assert.ok(!choiceCard(H), 'the card gives way to the note');
 });
 
+test('the confirmation takes the keyboard focus, and Cancel gives it back to the button pressed', async () => {
+  const { H } = await page();
+  buttons(optionOf(H, 0), 'Pick')[0].dispatch('click');
+  await tick();
+  assert.equal(buttons(choiceCard(H), 'Confirm')[0].focused, true, 'Confirm has the focus');
+  buttons(choiceCard(H), 'Cancel')[0].dispatch('click');
+  await tick();
+  assert.equal(buttons(optionOf(H, 0), 'Pick')[0].focused, true, 'back on Pick');
+  buttons(choiceCard(H), 'None of these')[0].dispatch('click');
+  await tick();
+  assert.equal(buttons(choiceCard(H), 'Confirm')[0].focused, true);
+  buttons(choiceCard(H), 'Cancel')[0].dispatch('click');
+  await tick();
+  assert.equal(buttons(choiceCard(H), 'None of these')[0].focused, true);
+});
+
 test('a pick with no changes says it is recorded only; a refusal is shown on the card', async () => {
   const ok = await page({ answers: { 'choices/pick': { ok: true, approval: null, ruling: { id: 'r9' } } } });
   buttons(optionOf(ok.H, 1), 'Pick')[0].dispatch('click');

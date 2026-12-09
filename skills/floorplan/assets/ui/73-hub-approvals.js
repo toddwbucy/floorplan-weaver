@@ -285,7 +285,10 @@
     acts.append(approve, review, decline);
     if (st.busy) acts.appendChild(make('span', 'hub-note', 'Sending...'));
     card.appendChild(acts);
-    if (problems.length) card.appendChild(make('p', 'hub-note', 'Approve waits until these changes apply to the plan as it is now.'));
+    // an approval from a choice that is not picked yet waits for the pick, not for the plan
+    if (problems.length) card.appendChild(make('p', 'hub-note', a.fromChoice && problems.length === 1 && /its choice/.test(String(problems[0]))
+      ? 'Approve waits until its choice is settled in Choices.'
+      : 'Approve waits until these changes apply to the plan as it is now.'));
     if (st.error) card.appendChild(msg());
     card.appendChild(make('p', 'hub-note', `Approve records a ruling: Decided by ${L.personOf(payload)}, with the date.`));
     return card;
