@@ -52,7 +52,9 @@ test('the briefing names the reports folder by its full path, even when the hub 
     await withHub(async (hub) => {
       const r = await body(await hub.post(`${API}/pair/start`, { sessionId: 's-1', source: 'startup', pid: 4242 }));
       const folder = path.join(hub.stateDir, 'projects', 'shop', 'reports');
-      assert.ok(r.data.briefing.includes(`Reports for the owner go in '${folder}'`), `relativeState ${relativeState}: ${r.data.briefing.split('\n').find((l) => l.startsWith('Reports')) || 'no line'}`);
+      // quoted as the briefing quotes it for a shell: an apostrophe in the temp folder's name is written '\''
+      const shown = `'${folder.replace(/'/g, "'\\''")}'`;
+      assert.ok(r.data.briefing.includes(`Reports for the owner go in ${shown}`), `relativeState ${relativeState}: ${r.data.briefing.split('\n').find((l) => l.startsWith('Reports')) || 'no line'}`);
       // a report's path, which a staged passage hands the session to read, is the same full path
       fs.mkdirSync(folder, { recursive: true });
       fs.writeFileSync(path.join(folder, '2026-12-09-refunds.md'), '# Refunds\n\nThe list shipped.\n');
