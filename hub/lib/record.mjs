@@ -941,7 +941,7 @@ export function undoLast(name, opts = {}, env = process.env) {
     // (its links and its headline) unless the ruling undone set that field itself
     const now = new Map(current.steps.map((s) => [s.id, s]));
     /** @param {string} id @param {string} field */
-    const setBy = (id, field) => (target.changes || []).some((c) => c && c.kind === 'step' && c.id === id && (c.op === 'add' || (c.value !== undefined && c.value !== null && Object.hasOwn(c.value, field)) || (Array.isArray(c.fields) && c.fields.includes(field))));
+    const setBy = (id, field) => (target.changes || []).some((c) => c && c.kind === 'step' && c.id === id && (c.op === 'add' || (c.value !== undefined && c.value !== null && Object.hasOwn(c.value, field)) || (target.undoes && Array.isArray(c.fields) && c.fields.includes(field))));
     const steps = snap.steps.map((s) => {
       const kept = now.get(s.id);
       if (!kept) return s;

@@ -105,3 +105,30 @@ test('the briefing gives the change shape and points to ask --help', () => {
   assert.match(b, /a step's goal goes inside "value": \[\{"op":"add","kind":"step","id":"s4","value":\{"goal":"g1","title":"…"\}\}\]/);
   assert.match(b, /ask --help shows an example of each kind/);
 });
+
+test('a briefing cut for length keeps what waits on the owner: it comes before the goals', () => {
+  const goals = ['g1', 'g2', 'g3'].map((id) => ({ id, title: `The ${id} goal, said in a few plain words` }));
+  const steps = Array.from({ length: 30 }, (_, i) => ({ id: `s${i + 1}`, goal: goals[i % 3].id, title: `Step ${i + 1}: a piece of the work, said in a sentence of ordinary length`, history: { '2026-12-01': 'in work (Under way; the tests come next)' } }));
+  steps[29].history = { '2026-12-01': 'waiting on you (PR 9 ready to merge)' };
+  const p = {
+    project: { name: 'shop', root: '/home/someone/git/shop' },
+    plan: { goals, steps, rulings: [] },
+    progress: Object.fromEntries(goals.map((g) => [g.id, { done: 0, total: 10 }])),
+    approvals: [{ id: 'q-open1', question: 'Add a step for the checkout?', recommendation: 'Yes' }],
+    blockers: [{ step: 's2', reason: 'waits on the payment keys' }],
+    choices: [], prs: [], strip: null,
+  };
+  const b = briefing(p, REPO);
+  assert.ok(b.length <= 6000, `${b.length}`);
+  assert.ok(b.includes('… (more:'), 'the sample is long enough to be cut');
+  assert.match(b, /q-open1: Add a step for the checkout\?/);
+  assert.match(b, /s30: .*: PR 9 ready to merge/);
+  assert.match(b, /s2: waits on the payment keys/);
+  assert.ok(b.indexOf('Waiting for approval') < b.indexOf('Goals'), 'what waits on the owner comes first');
+});
+
+test('a proposal cannot carry "fields", which only an undo records', () => {
+  // an undo reads "fields" to know what a ruling set; a proposal carrying it would make that undo wipe later links
+  const [a] = problemOf({ op: 'update', kind: 'step', id: 's1', value: { title: 'T' }, fields: ['links'] });
+  assert.match(a || '', /"fields" is not a field of a change/);
+});

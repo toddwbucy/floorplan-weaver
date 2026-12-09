@@ -34,7 +34,7 @@ export function briefing(p, clone) {
     'Where the plan stands now:',
   ].join('\n');
   const more = `\n… (more: ${propose} show)`;
-  let out = head + '\n' + planSummary(p).join('\n');
+  let out = head + '\n' + planSummary(p, { ownerFirst: true }).join('\n');
   if (out.length > MAX_BRIEFING) {
     const room = MAX_BRIEFING - more.length;
     // cut at the end of a line, so no reference or id is left half written

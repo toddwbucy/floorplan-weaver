@@ -117,7 +117,8 @@ export type Step = {
 /** What a change sets on a goal: any of its fields but the id. `block: null` in an update clears the block. */
 export type GoalValue = Partial<Omit<Goal, 'id' | 'block'>> & { block?: Block | null };
 /** What a change sets on a step: any of its fields but the id. `block: null` in an update clears the block. */
-export type StepValue = Partial<Omit<Step, 'id' | 'block'>> & { block?: Block | null };
+// a step's headline and daily log come only from status, never from a change
+export type StepValue = Partial<Omit<Step, 'id' | 'block' | 'headline' | 'history'>> & { block?: Block | null };
 export type ChangeOp = 'add' | 'update' | 'remove';
 
 /** A change to a goal. A ruling's record of an Undo names the fields it changed instead of a value. */

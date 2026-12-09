@@ -285,7 +285,7 @@ Remove a step:
   [{"op":"remove","kind":"step","id":"s4"}]
 Several changes go in one list, applied in order: a goal added first can take steps after it.`;
 
-const CHANGE_KEYS = ['op', 'kind', 'id', 'value', 'fields'];
+const CHANGE_KEYS = ['op', 'kind', 'id', 'value'];
 
 /**
  * Pure: returns a new plan and the problems found. A change that has a problem is skipped. The changes come from
