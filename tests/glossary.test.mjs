@@ -186,3 +186,26 @@ test('a word given twice that looks like a secret is named by its place in the w
   assert.match(out, /glossary words 1 and 2 are the same word/);
   assert.ok(!out.includes(FAKE_PASSWORD));
 });
+
+/** Everything a build printed, in --json mode, whether it passed or failed. */
+const buildOutput = (root) => { try { return run('build.mjs', root, '--no-claude-md', '--json'); } catch (e) { return String(e.stdout) + String(e.stderr); } };
+
+test('a secret-looking word whose explanation is secret too is never printed in the note about hidden secrets', (t) => {
+  const root = makeProject(app, { arch: arch({ [`DB_PASSWORD=${FAKE_PASSWORD}`]: `DB_PASSWORD=${FAKE_PASSWORD}` }) });
+  t.after(() => cleanup(root));
+  run('scan.mjs', root);
+  const out = buildOutput(root);
+  assert.match(out, /glossary word 1/);
+  assert.ok(!out.includes(FAKE_PASSWORD));
+});
+
+test('words that differ only in case from a secret-looking word are all named by their places', (t) => {
+  const key = ['AKIA', 'ABCDEFGHIJKLMNOP'].join('');
+  const root = makeProject(app, { arch: arch({ [key.toLowerCase()]: 'x', [key]: 'y', [key[0] + key.slice(1).toLowerCase()]: 'z' }) });
+  t.after(() => cleanup(root));
+  run('scan.mjs', root);
+  const out = buildOutput(root);
+  assert.match(out, /glossary words 1 and 2 are the same word/);
+  assert.match(out, /glossary words 1 and 3 are the same word/);
+  assert.ok(!out.toLowerCase().includes(key.toLowerCase()), 'a case form of the key was printed');
+});

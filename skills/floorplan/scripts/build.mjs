@@ -107,6 +107,11 @@ const scrub = (text, file, field) => {
   if (out !== text) hiddenSecrets.push({ file, field });
   return out;
 };
+/**
+ * The lower-case forms of the glossary words that look like a secret. Every word with one of these forms (the same
+ * word in other letter cases too) is named by its place, never by its text, in anything the build prints.
+ */
+const riskyGlossary = (g) => new Set(Object.keys(g).filter((k) => maskSecrets(k) !== k).map((k) => k.trim().toLowerCase()));
 /** Masks the string (or list-of-strings) fields `keys` of obj in place. */
 const scrubFields = (obj, keys, file, where) => {
   if (!obj || typeof obj !== 'object') return;
@@ -122,7 +127,13 @@ const scrubFields = (obj, keys, file, where) => {
   if (Array.isArray(arch.edges)) arch.edges.forEach((e, i) => scrubFields(e, ['label', 'description'], A, `edges[${i}]`));
   if (Array.isArray(arch.flows)) arch.flows.forEach((f, i) => { scrubFields(f, ['title', 'description'], A, `flows[${i}]`); if (Array.isArray(f?.steps)) f.steps.forEach((s, j) => scrubFields(s, ['note'], A, `flows[${i}].steps[${j}]`)); });
   if (Array.isArray(arch.tour)) arch.tour.forEach((s, i) => scrubFields(s, ['title', 'note'], A, `tour[${i}]`));
-  if (arch.glossary && typeof arch.glossary === 'object' && !Array.isArray(arch.glossary)) scrubFields(arch.glossary, Object.keys(arch.glossary), A, 'glossary');
+  // a glossary word is a field name here: in a group of words that look like a secret, it is named by its place only
+  if (arch.glossary && typeof arch.glossary === 'object' && !Array.isArray(arch.glossary)) {
+    const risky = riskyGlossary(arch.glossary);
+    Object.keys(arch.glossary).forEach((k, i) => {
+      if (typeof arch.glossary[k] === 'string') arch.glossary[k] = scrub(arch.glossary[k], A, risky.has(k.trim().toLowerCase()) ? `glossary word ${i + 1}` : `glossary.${k}`);
+    });
+  }
   if (Array.isArray(arch.annotations)) arch.annotations.forEach((a, i) => scrubFields(a, ['note', 'tags'], A, `annotations[${i}]`));
 }
 // what the scan read from the code: comments and docstrings, and a blueprint's names and descriptions from plan.json
@@ -170,6 +181,7 @@ if (arch.glossary !== undefined) {
   if (!arch.glossary || typeof arch.glossary !== 'object' || Array.isArray(arch.glossary)) err('glossary must be an object: { "<word>": "<what it means here>" } or false to switch a built-in term off');
   else {
     const words = Object.keys(arch.glossary);
+    const risky = riskyGlossary(arch.glossary);
     if (words.length > GLOSSARY_MAX) err(`glossary has ${words.length} words: at most ${GLOSSARY_MAX}`);
     /** @type {Map<string, string>} */
     const seen = new Map();
@@ -180,13 +192,12 @@ if (arch.glossary !== undefined) {
       const low = word.trim().toLowerCase();
       if (!seen.has(low)) { seen.set(low, word.trim()); at.set(low, n); return; }
       const first = /** @type {number} */ (at.get(low));
-      const secret = maskSecrets(word) !== word || maskSecrets(words[first]) !== words[first];
-      warn(secret ? `glossary words ${first + 1} and ${n + 1} are the same word: the last one is used` : `glossary gives "${seen.get(low)}" and "${word.trim()}": the last one is used`);
+      warn(risky.has(low) ? `glossary words ${first + 1} and ${n + 1} are the same word: the last one is used` : `glossary gives "${seen.get(low)}" and "${word.trim()}": the last one is used`);
     });
     Object.entries(arch.glossary).forEach(([word, value], n) => {
     // a word is shown as the pop-up's title: one that looks like a secret is refused, named by its place only
     const secret = maskSecrets(word) !== word;
-    const shown = secret ? `${n + 1}` : `"${word.length > GLOSSARY_WORD ? `${word.slice(0, GLOSSARY_WORD)}...` : word}"`;
+    const shown = risky.has(word.trim().toLowerCase()) ? `${n + 1}` : `"${word.length > GLOSSARY_WORD ? `${word.slice(0, GLOSSARY_WORD)}...` : word}"`;
     if (secret) err(`glossary word ${shown} looks like a secret: take it out`);
     else if (!word.trim()) err('glossary has an empty word');
     else if (word.length > GLOSSARY_WORD) err(`glossary word ${shown} is longer than ${GLOSSARY_WORD} characters`);
