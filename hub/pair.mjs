@@ -244,7 +244,12 @@ async function status() {
   out.push(`hub-report skill: ${skillLine}`);
   let stray = null;
   try { stray = strayBackup(configDir()); } catch { stray = null; }
-  if (stray) out.push(`  ${stray} is inside the skills folder, so Claude Code loads it as a second skill: run install to move it to ${skillPlaces(configDir()).before}.`);
+  if (stray) {
+    const { before } = skillPlaces(configDir());
+    out.push(fs.existsSync(before)
+      ? `  ${stray} is inside the skills folder, so Claude Code loads it as a second skill, and ${before} is there too: keep what you need from it in ${before}, then move it out of the skills folder.`
+      : `  ${stray} is inside the skills folder, so Claude Code loads it as a second skill: run install to move it to ${before}.`);
+  }
   const hub = readHubFile(env);
   const answer = hub ? await callHub(hub, 'GET', '/hub/api/projects', undefined, { timeout: HUB_WAIT }) : null;
   out.push(`Hub: ${answer && answer.ok ? `running at ${hub && hub.url}` : 'not running'}`);
