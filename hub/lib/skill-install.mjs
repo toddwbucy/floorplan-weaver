@@ -179,11 +179,12 @@ export function installSkill(configDir, srcDir) {
       said.push(`${moved} was moved to ${before}, so nothing of yours was overwritten. Put the rules of yours to keep in ${path.join(dir, LOCAL)}: the skill reads them, and install never touches that file.`);
       fs.mkdirSync(dir, { recursive: true });
       const local = lstat(path.join(before, LOCAL));
-      // a link moves as the link itself, never through it; a relative one is made again from its new place, so it
-      // still reaches the file it named (which stays in .before-hub)
-      if (local && local.isSymbolicLink() && !path.isAbsolute(fs.readlinkSync(path.join(before, LOCAL)))) {
-        const target = path.resolve(before, fs.readlinkSync(path.join(before, LOCAL)));
-        fs.symlinkSync(path.relative(dir, target), path.join(dir, LOCAL));
+      // a link moves as the link itself, never through it. A relative one is made again from its new place: the way
+      // to .before-hub, then the link's own text, never tidied, so a step through a linked folder ("alias/../x")
+      // still goes where it went
+      const linkText = local && local.isSymbolicLink() ? fs.readlinkSync(path.join(before, LOCAL)) : null;
+      if (linkText !== null && !path.isAbsolute(linkText)) {
+        fs.symlinkSync(path.relative(dir, before) + path.sep + linkText, path.join(dir, LOCAL));
         fs.unlinkSync(path.join(before, LOCAL));
         said.push(`Your ${LOCAL} stays beside the skill, in ${dir}.`);
       } else if (local && (local.isFile() || local.isSymbolicLink())) { fs.renameSync(path.join(before, LOCAL), path.join(dir, LOCAL)); said.push(`Your ${LOCAL} stays beside the skill, in ${dir}.`); }

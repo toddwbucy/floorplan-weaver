@@ -388,3 +388,18 @@ test('a local.md that is a relative link still reaches its rules after the folde
   assert.equal(read(path.join(c.skill, 'local.md')), 'my rules\n');
   assert.equal(read(path.join(c.before, 'rules.md')), 'my rules\n');
 });
+
+test("a relative local.md link through a linked folder (alias/../rules.md) keeps its own path, so it still reaches its rules", (t) => {
+  const c = config(t);
+  fs.mkdirSync(path.join(c.skill, 'elsewhere', 'inner'), { recursive: true });
+  fs.writeFileSync(path.join(c.skill, 'SKILL.md'), 'my own skill\n');
+  fs.writeFileSync(path.join(c.skill, 'elsewhere', 'rules.md'), 'my rules\n');
+  try {
+    fs.symlinkSync(path.join('elsewhere', 'inner'), path.join(c.skill, 'alias'), 'dir');
+    fs.symlinkSync(`alias${path.sep}..${path.sep}rules.md`, path.join(c.skill, 'local.md')); // not path.join: it would tidy the text
+  } catch { t.skip('links cannot be made here'); return; }
+  assert.equal(read(path.join(c.skill, 'local.md')), 'my rules\n');
+  const r = c.run('install');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(read(path.join(c.skill, 'local.md')), 'my rules\n');
+});
