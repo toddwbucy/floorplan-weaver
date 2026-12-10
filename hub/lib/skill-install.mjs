@@ -210,6 +210,8 @@ export function installSkill(configDir, srcDir) {
       // recorded after each file, so a stop partway leaves no file of the hub's unrecorded
       writeFresh(path.join(dir, MANIFEST), JSON.stringify({ files: rec }, null, 2) + '\n');
     }
+    // after an install that stopped partway, the owner's moved folder is still there: say so again
+    if (!movedAside && lstat(before)) said.push(`Your earlier hub-report folder is still in ${before}.`);
     said.unshift(`hub-report skill: ${had ? 'updated' : 'installed'} in ${dir}.`);
     return { ok: true, words: said.join('\n') };
   } catch (e) {
@@ -219,7 +221,7 @@ export function installSkill(configDir, srcDir) {
       ok: false,
       words: `The hub-report skill could not be installed in ${dir}: ${why(e)}. Your folder had already been moved to ${before}, where your files are`
         + (local ? `; your ${LOCAL} is at ${local}.` : '.')
-        + ` To start again, move ${before} back to ${dir} and run this again.`,
+        + ` Leave both where they are, fix the cause and run this again: it carries on in ${dir} and does not touch them.`,
     };
   }
 }

@@ -424,4 +424,13 @@ test('when install fails after moving your folder aside, it says where your fold
   assert.equal(read(path.join(c.before, 'SKILL.md')), 'my own skill\n');
   assert.equal(read(path.join(c.skill, 'local.md')), 'my rules\n');
   assert.match(r.words, /local\.md/);
+  // the advice is to run it again, never to move the folder back over the half-done one
+  assert.match(r.words, /run this again/);
+  assert.doesNotMatch(r.words, /move .* back/);
+  const again = c.run('install');
+  assert.equal(again.status, 0, again.stderr);
+  assert.ok(again.stdout.includes(c.before), again.stdout);
+  assert.equal(read(path.join(c.skill, 'local.md')), 'my rules\n');
+  assert.equal(read(path.join(c.before, 'SKILL.md')), 'my own skill\n');
+  assert.notEqual(read(path.join(c.skill, 'SKILL.md')), 'my own skill\n');
 });
