@@ -734,3 +734,19 @@ test("status never promises install moves a stray when install would refuse: an 
   assert.match(out, /second skill/);
   assert.doesNotMatch(out, /run install to move it/);
 });
+
+test("status never promises install moves a stray when the skill's folder is a link or not a folder, which install leaves alone", (t) => {
+  const c = config(t);
+  fs.mkdirSync(c.oldBefore, { recursive: true });
+  fs.writeFileSync(path.join(c.oldBefore, 'SKILL.md'), 'older\n');
+  fs.writeFileSync(c.skill, 'not a folder\n');
+  let out = c.run('status').stdout;
+  assert.match(out, /second skill/);
+  assert.doesNotMatch(out, /run install to move it/);
+  fs.rmSync(c.skill);
+  const elsewhere = path.join(c.dir, 'elsewhere');
+  fs.mkdirSync(elsewhere);
+  try { fs.symlinkSync(elsewhere, c.skill, 'dir'); } catch { t.skip('links cannot be made here'); return; }
+  out = c.run('status').stdout;
+  assert.doesNotMatch(out, /run install to move it/);
+});

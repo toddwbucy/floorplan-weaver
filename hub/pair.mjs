@@ -240,23 +240,26 @@ async function status() {
   out.push(`Status line: ${settings.statusLine && settings.statusLine.command === LINE ? 'installed' : settings.statusLine && carriesLine(settings.statusLine.command) ? 'your own (it seems to run the planner\'s line)' : settings.statusLine ? 'your own (the planner\'s line is not in it unless you added it)' : 'not installed'}`);
   /** @type {string} */
   let skillLine;
-  try { skillLine = skillWords(skillState(configDir(), SKILL_SRC)); } catch (e) { skillLine = `cannot be read (${e instanceof Error ? e.message : String(e)})`; }
+  /** @type {import('./types.js').SkillState | null} the skill's state, or null when it cannot be read */
+  let state = null;
+  try { state = skillState(configDir(), SKILL_SRC); skillLine = skillWords(state); } catch (e) { skillLine = `cannot be read (${e instanceof Error ? e.message : String(e)})`; }
   out.push(`hub-report skill: ${skillLine}`);
   let stray = null;
   try { stray = strayBackup(configDir()); } catch { stray = null; }
   if (stray) {
     // the same checks install makes before it moves a stray: something at the backup's place (a link counts, followed
-    // or not), or a folder of the owner's in the skill's place, and install moves nothing
+    // or not), or a skill folder install stops at (files of the owner's, a link, not a folder, or unreadable), and
+    // install moves nothing
     const { before } = skillPlaces(configDir());
     let taken = true;
     try { fs.lstatSync(before); } catch (e) { taken = !(e && typeof e === 'object' && 'code' in e && e.code === 'ENOENT'); }
-    let owners = false;
-    try { owners = ['own', 'edited'].includes(skillState(configDir(), SKILL_SRC)); } catch { owners = false; }
+    const stops = state === null || ['own', 'edited', 'link', 'notdir'].includes(state);
+    const reason = state === null ? 'the skill cannot be read' : state === 'own' || state === 'edited' ? "the skill's own folder holds files of yours" : 'install leaves the skill\'s folder alone';
     const second = `  ${stray} is inside the skills folder, so Claude Code loads it as a second skill`;
     out.push(taken
       ? `${second}, and ${before} is there too: keep what you need from it in ${before}, then move it out of the skills folder.`
-      : owners
-        ? `${second}, and the skill's own folder holds files of yours, so install will not move it: move it to ${before} yourself, then run install.`
+      : stops
+        ? `${second}, and ${reason}, so install will not move it: move it to ${before} yourself, then run install.`
         : `${second}: run install to move it to ${before}.`);
   }
   const hub = readHubFile(env);
