@@ -164,7 +164,12 @@ function remove() {
   const file = settingsFile();
   const { settings, raw, problem } = readClaudeSettings(file);
   if (!settings) { console.log(removeSkill(configDir()).words); return fail(problem || `${file} cannot be read.`); }
-  if (raw === null) { console.log(`Nothing to remove: there is no settings file.\n${removeSkill(configDir()).words}`); return; }
+  if (raw === null) {
+    const skill = removeSkill(configDir());
+    if (!skill.ok) { console.log('Nothing to remove: there is no settings file.'); return fail(skill.words); }
+    console.log(`Nothing to remove: there is no settings file.\n${skill.words}`);
+    return;
+  }
   const s = settings;
   let changed = false;
   /** @type {Set<string>} */
@@ -196,10 +201,12 @@ function remove() {
   const note = (composed ? `\nYour own status line seems to run ${LINE} too; it was left as it is. If it does, take that part out of it yourself.` : '')
     + (ownHooks.size ? `\nA hook of your own on ${[...ownHooks].join(' and ')} names this clone's pair.mjs (one install did not write, or one with a matcher); it was left as it is. Edit it yourself if it runs the planner.` : '');
   if (s.statusLine && s.statusLine.command === LINE) { delete s.statusLine; changed = true; }
-  const skill = removeSkill(configDir()).words;
-  if (!changed) { console.log('Nothing to remove: the hub\'s hooks and status line are not in ' + file + '.' + note + '\n' + skill); return; }
-  writeJsonAtomic(file, s);
-  console.log(`The hub's hooks and status line are out of ${file}.${note}\n${skill}`);
+  const skill = removeSkill(configDir());
+  if (changed) writeJsonAtomic(file, s);
+  const said = changed ? `The hub's hooks and status line are out of ${file}.${note}` : 'Nothing to remove: the hub\'s hooks and status line are not in ' + file + '.' + note;
+  // the settings are cleaned up either way; a skill that could not be removed makes the command fail
+  if (!skill.ok) { console.log(said); return fail(skill.words); }
+  console.log(`${said}\n${skill.words}`);
 }
 
 /**
@@ -227,7 +234,10 @@ async function status() {
   const out = [`Settings: ${file}`];
   for (const [event, words] of ENTRIES) out.push(`${event} hook: ${hasHook(settings, event, words) ? 'installed' : 'not installed'}`);
   out.push(`Status line: ${settings.statusLine && settings.statusLine.command === LINE ? 'installed' : settings.statusLine && carriesLine(settings.statusLine.command) ? 'your own (it seems to run the planner\'s line)' : settings.statusLine ? 'your own (the planner\'s line is not in it unless you added it)' : 'not installed'}`);
-  out.push(`hub-report skill: ${skillWords(skillState(configDir(), SKILL_SRC))}`);
+  /** @type {string} */
+  let skillLine;
+  try { skillLine = skillWords(skillState(configDir(), SKILL_SRC)); } catch (e) { skillLine = `cannot be read (${e instanceof Error ? e.message : String(e)})`; }
+  out.push(`hub-report skill: ${skillLine}`);
   const hub = readHubFile(env);
   const answer = hub ? await callHub(hub, 'GET', '/hub/api/projects', undefined, { timeout: HUB_WAIT }) : null;
   out.push(`Hub: ${answer && answer.ok ? `running at ${hub && hub.url}` : 'not running'}`);

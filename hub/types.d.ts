@@ -877,5 +877,5 @@ export interface ReportCheck {
 
 /** How the installed hub-report skill stands against the repository's. */
 export type SkillState = 'missing' | 'current' | 'outdated' | 'edited' | 'own' | 'link' | 'notdir';
-/** What install or remove did, in words for the terminal; ok false means nothing was changed. */
+/** What install or remove did, in words for the terminal; ok false means it did not succeed, and it may have done part of its work. */
 export interface SkillResult { ok: boolean; words: string }

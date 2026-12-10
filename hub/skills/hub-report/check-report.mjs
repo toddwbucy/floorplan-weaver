@@ -1361,9 +1361,12 @@ class Reader {
     const comment = () => {
       if (src[i + 4] === '>') return i + 5;
       if (src[i + 4] === '-' && src[i + 5] === '>') return i + 6;
-      const a = src.indexOf('-->', i + 4), b = src.indexOf('--!>', i + 4);
-      if (a < 0 && b < 0) return -1;
-      return a >= 0 && (b < 0 || a <= b) ? a + 3 : b + 4;
+      // the first -- followed by > or !>, found by walking the -- in order, so each comment costs only its own length
+      for (let p = src.indexOf('--', i + 4); p >= 0; p = src.indexOf('--', p + 1)) {
+        if (src[p + 2] === '>') return p + 3;
+        if (src[p + 2] === '!' && src[p + 3] === '>') return p + 4;
+      }
+      return -1;
     };
     /** A declaration, CDATA or bogus comment (<!...) at i: the index after it, or -1. */
     const decl = () => {

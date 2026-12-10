@@ -40,11 +40,18 @@ export function rendered(name, text) {
 }
 
 /**
- * The entry at a path, without following a link: null when there is nothing there.
+ * The entry at a path, without following a link: null when there is nothing there. Any other failure (a folder that
+ * cannot be searched) is thrown, so it is never taken for a missing skill.
  * @param {string} p
  * @returns {fs.Stats | null}
  */
-function lstat(p) { try { return fs.lstatSync(p); } catch { return null; } }
+function lstat(p) {
+  try { return fs.lstatSync(p); } catch (e) {
+    const code = /** @type {NodeJS.ErrnoException} */ (e).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+    throw e;
+  }
+}
 
 /** @param {string | Buffer} data */
 const sha = (data) => crypto.createHash('sha256').update(data).digest('hex');
@@ -172,7 +179,8 @@ export function installSkill(configDir, srcDir) {
       said.push(`${moved} was moved to ${before}, so nothing of yours was overwritten. Put the rules of yours to keep in ${path.join(dir, LOCAL)}: the skill reads them, and install never touches that file.`);
       fs.mkdirSync(dir, { recursive: true });
       const local = lstat(path.join(before, LOCAL));
-      if (local && local.isFile()) { fs.renameSync(path.join(before, LOCAL), path.join(dir, LOCAL)); said.push(`Your ${LOCAL} stays beside the skill, in ${dir}.`); }
+      // a link moves as the link itself, never through it
+      if (local && (local.isFile() || local.isSymbolicLink())) { fs.renameSync(path.join(before, LOCAL), path.join(dir, LOCAL)); said.push(`Your ${LOCAL} stays beside the skill, in ${dir}.`); }
     }
     fs.mkdirSync(dir, { recursive: true });
     const rec = record(dir);

@@ -324,3 +324,54 @@ test('install refuses a skill folder that is a link, and writes nothing through 
   assert.match(r.stderr, /is a link/);
   assert.deepEqual(fs.readdirSync(elsewhere), []);
 });
+
+// ---------- from the pull request's review ----------
+
+const asRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+
+test('a skills folder that cannot be searched is not taken for no skill: status and remove say so, and remove exits 1', { skip: asRoot || process.platform === 'win32' }, (t) => {
+  const c = config(t);
+  c.run('install');
+  const skills = path.dirname(c.skill);
+  // the permissions come back in the test itself: the folder's own cleanup runs first among the after hooks
+  fs.chmodSync(skills, 0o000);
+  let status, rm;
+  try { status = c.run('status'); rm = c.run('remove'); } finally { fs.chmodSync(skills, 0o755); }
+  assert.match(status.stdout, /hub-report skill: cannot be read/);
+  assert.equal(rm.status, 1);
+  assert.match(rm.stdout + rm.stderr, /could not be removed/);
+  assert.deepEqual(fs.readdirSync(c.skill).sort(), [...FILES, MANIFEST].sort());
+});
+
+test('remove exits 1 when it cannot delete the files it wrote', { skip: asRoot || process.platform === 'win32' }, (t) => {
+  const c = config(t);
+  c.run('install');
+  fs.chmodSync(c.skill, 0o555);
+  let rm;
+  try { rm = c.run('remove'); } finally { fs.chmodSync(c.skill, 0o755); }
+  assert.equal(rm.status, 1);
+  assert.match(rm.stdout + rm.stderr, /could not be removed/);
+});
+
+test("a local.md that is a link comes back beside the new skill as the same link", (t) => {
+  const c = config(t);
+  const rules = path.join(tmp(t, 'hub-report-rules-'), 'rules.md');
+  fs.writeFileSync(rules, 'my rules\n');
+  fs.mkdirSync(c.skill, { recursive: true });
+  fs.writeFileSync(path.join(c.skill, 'SKILL.md'), 'my own skill\n');
+  try { fs.symlinkSync(rules, path.join(c.skill, 'local.md')); } catch { t.skip('links cannot be made here'); return; }
+  const r = c.run('install');
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(fs.lstatSync(path.join(c.skill, 'local.md')).isSymbolicLink());
+  assert.equal(fs.readlinkSync(path.join(c.skill, 'local.md')), rules);
+  assert.equal(read(rules), 'my rules\n');
+});
+
+test('many comments are read in one pass: 40000 of them take well under five seconds', (t) => {
+  const file = path.join(tmp(t, 'hub-report-check-'), 'comments.html');
+  fs.writeFileSync(file, `<!doctype html><title>Comments</title><h2>Finding</h2><p>It holds. It ends.</p>${'<!--xxxxxxxxxxxxxxxxxxxx-->'.repeat(40000)}<h2>Evidence</h2><p>Done.</p><h2>Open questions</h2><ol><li>None? Unmeasured.</li></ol>`);
+  const started = Date.now();
+  const r = spawnSync(process.execPath, [CHECK, file, '--json'], { encoding: 'utf8', timeout: 20000 });
+  assert.equal(r.signal, null);
+  assert.ok(Date.now() - started < 5000, `${Date.now() - started} ms`);
+});
