@@ -164,12 +164,12 @@ function remove() {
   const file = settingsFile();
   const { settings, raw, problem } = readClaudeSettings(file);
   if (!settings) {
-    const skill = removeSkill(configDir());
+    const skill = removeSkill(configDir(), SKILL_SRC);
     (skill.ok ? console.log : console.error)(skill.words);
     return fail(problem || `${file} cannot be read.`);
   }
   if (raw === null) {
-    const skill = removeSkill(configDir());
+    const skill = removeSkill(configDir(), SKILL_SRC);
     if (!skill.ok) { console.log('Nothing to remove: there is no settings file.'); return fail(skill.words); }
     console.log(`Nothing to remove: there is no settings file.\n${skill.words}`);
     return;
@@ -205,7 +205,7 @@ function remove() {
   const note = (composed ? `\nYour own status line seems to run ${LINE} too; it was left as it is. If it does, take that part out of it yourself.` : '')
     + (ownHooks.size ? `\nA hook of your own on ${[...ownHooks].join(' and ')} names this clone's pair.mjs (one install did not write, or one with a matcher); it was left as it is. Edit it yourself if it runs the planner.` : '');
   if (s.statusLine && s.statusLine.command === LINE) { delete s.statusLine; changed = true; }
-  const skill = removeSkill(configDir());
+  const skill = removeSkill(configDir(), SKILL_SRC);
   if (changed) writeJsonAtomic(file, s);
   const said = changed ? `The hub's hooks and status line are out of ${file}.${note}` : 'Nothing to remove: the hub\'s hooks and status line are not in ' + file + '.' + note;
   // the settings are cleaned up either way; a skill that could not be removed makes the command fail

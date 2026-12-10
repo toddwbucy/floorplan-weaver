@@ -88,6 +88,19 @@ function untouched(dir, name, rec) {
 }
 
 /**
+ * Whether a skill file is the hub's as it would write it from srcDir, recorded or not (a stop between writing a file
+ * and recording it leaves one unrecorded): nothing of the owner's is in it.
+ * @param {string} dir
+ * @param {string} name
+ * @param {string} [srcDir]
+ */
+function asHub(dir, name, srcDir) {
+  if (!srcDir) return false;
+  const file = path.join(dir, name);
+  try { return fs.lstatSync(file).isFile() && fs.readFileSync(file, 'utf8') === rendered(name, fs.readFileSync(path.join(srcDir, name), 'utf8')); } catch { return false; }
+}
+
+/**
  * The skill folder for a Claude config folder, and the folder an owner's own skill is moved to.
  * @param {string} configDir
  * @returns {{ dir: string, before: string }}
@@ -106,19 +119,12 @@ export function skillPlaces(configDir) {
  */
 function ownFiles(dir, srcDir) {
   const rec = record(dir);
-  // a file whose text is the hub's as it would write it is the hub's, recorded or not (a stop between writing a file
-  // and recording it leaves one unrecorded): nothing of the owner's is in it
-  /** @param {string} name @param {string} file */
-  const asHub = (name, file) => {
-    if (!srcDir) return false;
-    try { return fs.readFileSync(file, 'utf8') === rendered(name, fs.readFileSync(path.join(srcDir, name), 'utf8')); } catch { return false; }
-  };
   /** @type {Array<{ name: string, edited: boolean }>} */
   const out = [];
   for (const name of SKILL_FILES) {
     const file = path.join(dir, name);
     const st = lstat(file);
-    if (!st || untouched(dir, name, rec) || (st.isFile() && asHub(name, file))) continue;
+    if (!st || untouched(dir, name, rec) || asHub(dir, name, srcDir)) continue;
     let edited = false;
     if (st.isFile() && rec[name]) { try { edited = fs.readFileSync(file, 'utf8').includes(MARK); } catch { edited = false; } }
     out.push({ name, edited });
@@ -188,7 +194,8 @@ function bringLocalBack(dir, before, said) {
     try { fs.symlinkSync(path.relative(dir, before) + path.sep + linkText, to); relinked = true; } catch { /* moved as it is, below */ }
     if (relinked) { fs.unlinkSync(from); said.push(`Your ${LOCAL} stays beside the skill, in ${dir}.`); return; }
     /** @param {string} f */
-    const fileAt = (f) => { try { return fs.statSync(f).isFile() ? fs.realpathSync(f) : null; } catch { return null; } };
+    // the system's own realpath: Node's own one (before Node 24 or so) tidies a link's text, losing "alias/.."
+  const fileAt = (f) => { try { return fs.statSync(f).isFile() ? fs.realpathSync.native(f) : null; } catch { return null; } };
     const was = fileAt(from);
     fs.renameSync(from, to);
     // the system says which file the link reached before the move and which it reaches now (a step through a linked
@@ -215,12 +222,13 @@ export function installSkill(configDir, srcDir) {
   const { dir, before } = skillPlaces(configDir);
   // set once the owner's folder is moved aside, so a failure after that says where their files went
   let movedAside = false;
+  /** @type {string[]} what this run has to tell, kept when it fails partway */
+  const said = [];
   try {
     const state = skillState(configDir, srcDir);
     if (state === 'link') return { ok: false, words: `${dir} is a link. Nothing was written: the hub-report skill was not installed. Make it a folder, or move it away, and run this again.` };
     if (state === 'notdir') return { ok: false, words: `${dir} is there and is not a folder. Nothing was written: move it away and run this again.` };
     if (state === 'current') return { ok: true, words: `hub-report skill: already current in ${dir}.` };
-    const said = [];
     if (state === 'own' || state === 'edited') {
       if (lstat(before)) return { ok: false, words: `${dir} holds ${state === 'edited' ? 'a file the hub installed that you edited' : 'a hub-report skill the hub did not install'}, and ${before} is there already from an earlier install. Nothing was changed: move one of them away and run this again.` };
       fs.renameSync(dir, before);
@@ -251,7 +259,9 @@ export function installSkill(configDir, srcDir) {
     said.unshift(`hub-report skill: ${had ? 'updated' : 'installed'} in ${dir}.`);
     return { ok: true, words: said.join('\n') };
   } catch (e) {
-    if (!movedAside) return { ok: false, words: `The hub-report skill could not be installed in ${dir}: ${why(e)}. Files of yours there were not touched.` };
+    // what the run had to tell before it stopped (a link that no longer reaches its rules) is said too
+    const told = said.filter((w) => !w.includes('so nothing of yours was overwritten')).map((w) => `\n${w}`).join('');
+    if (!movedAside) return { ok: false, words: `The hub-report skill could not be installed in ${dir}: ${why(e)}. Files of yours there were not touched.${told}` };
     let local = null;
     try { local = lstat(path.join(dir, LOCAL)) ? path.join(dir, LOCAL) : lstat(path.join(before, LOCAL)) ? path.join(before, LOCAL) : null; } catch { local = null; }
     return {
@@ -259,25 +269,28 @@ export function installSkill(configDir, srcDir) {
       words: `The hub-report skill could not be installed in ${dir}: ${why(e)}. Your folder had already been moved to ${before}, where your files are`
         + (local ? `; your ${LOCAL} is at ${local}.` : '.')
         + ` Leave ${local ? 'them' : 'it'} where ${local ? 'they are' : 'it is'}, fix the cause and run this again: it carries on in ${dir}`
-        + (local === path.join(before, LOCAL) ? `, and brings your ${LOCAL} back beside the skill.` : '.'),
+        + (local === path.join(before, LOCAL) ? `, and brings your ${LOCAL} back beside the skill.` : '.')
+        + told,
     };
   }
 }
 
 /**
- * remove: deletes the files install wrote and nobody changed, the record, and the folder when nothing else is left
- * in it. local.md, files the owner wrote or edited, and .before-hub stay.
+ * remove: deletes the files install wrote and nobody changed (recorded, or the hub's text exactly when srcDir is
+ * given), the record, and the folder when nothing else is left in it. local.md, files the owner wrote or edited, and
+ * .before-hub stay.
  * @param {string} configDir
+ * @param {string} [srcDir] the repository's skill
  * @returns {SkillResult}
  */
-export function removeSkill(configDir) {
+export function removeSkill(configDir, srcDir) {
   const { dir } = skillPlaces(configDir);
   try {
     const st = lstat(dir);
     if (!st || !st.isDirectory()) return { ok: true, words: `hub-report skill: not installed${st ? ` (${dir} is not a folder, so it was left alone)` : ''}.` };
     const rec = record(dir);
-    const gone = SKILL_FILES.filter((name) => untouched(dir, name, rec));
-    const edited = ownFiles(dir).filter((f) => f.edited).map((f) => f.name);
+    const gone = SKILL_FILES.filter((name) => untouched(dir, name, rec) || asHub(dir, name, srcDir));
+    const edited = ownFiles(dir, srcDir).filter((f) => f.edited).map((f) => f.name);
     if (!gone.length && !edited.length) return { ok: true, words: 'hub-report skill: not installed.' };
     for (const name of gone) fs.unlinkSync(path.join(dir, name));
     if (!edited.length && lstat(path.join(dir, MANIFEST))) fs.unlinkSync(path.join(dir, MANIFEST));

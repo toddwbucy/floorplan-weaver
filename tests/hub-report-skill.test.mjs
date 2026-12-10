@@ -475,7 +475,7 @@ test("a relative local.md link that cannot be made again says where the rules re
   let r;
   try { r = installSkill(c.dir, SKILL_SOURCE); } finally { fs.symlinkSync = real; }
   assert.equal(r.ok, true, r.words);
-  assert.ok(r.words.includes(path.join(fs.realpathSync(c.before), 'rules.md')), r.words);
+  assert.ok(r.words.includes(path.join(fs.realpathSync.native(c.before), 'rules.md')), r.words);
   assert.match(r.words, /no longer reaches/);
 });
 
@@ -508,7 +508,7 @@ test('a link that cannot be made again, to a file named "..rules.md" inside the 
   const r = relinkFails(t, c, '..rules.md', { '..rules.md': 'my rules\n' });
   if (!r) { t.skip('links cannot be made here'); return; }
   assert.match(r.words, /no longer reaches/);
-  assert.ok(r.words.includes(path.join(fs.realpathSync(c.before), '..rules.md')), r.words);
+  assert.ok(r.words.includes(path.join(fs.realpathSync.native(c.before), '..rules.md')), r.words);
 });
 
 test('a link that cannot be made again names its rules by its own text, never tidied (alias/../rules.md)', (t) => {
@@ -520,7 +520,7 @@ test('a link that cannot be made again names its rules by its own text, never ti
   if (!r) { t.skip('links cannot be made here'); return; }
   assert.match(r.words, /no longer reaches/);
   // named by where the system found it: through the linked folder, not the tidied text
-  assert.ok(r.words.includes(path.join(fs.realpathSync(c.before), 'elsewhere', 'rules.md')), r.words);
+  assert.ok(r.words.includes(path.join(fs.realpathSync.native(c.before), 'elsewhere', 'rules.md')), r.words);
 });
 
 test('a link that cannot be made again and still reaches the same file outside the folder says so', (t) => {
@@ -553,4 +553,30 @@ test('a .before-hub that is a link is never reached through by a later install',
   assert.equal(c.run('install').status, 0);
   assert.equal(read(path.join(elsewhere, 'local.md')), 'not for the skill\n');
   assert.ok(!fs.existsSync(path.join(c.skill, 'local.md')));
+});
+
+test("remove takes away a file of the hub's that a stopped install wrote but never recorded", (t) => {
+  const c = config(t);
+  fs.mkdirSync(c.skill, { recursive: true });
+  fs.writeFileSync(path.join(c.skill, 'SKILL.md'), rendered('SKILL.md', read(path.join(SKILL_SOURCE, 'SKILL.md'))));
+  const r = c.run('remove');
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stdout, /not installed/);
+  assert.ok(!fs.existsSync(path.join(c.skill, 'SKILL.md')));
+});
+
+test('a failure after the link warning keeps the warning in its words', (t) => {
+  const c = config(t);
+  fs.mkdirSync(c.skill, { recursive: true });
+  fs.writeFileSync(path.join(c.skill, 'SKILL.md'), 'my own skill\n');
+  fs.writeFileSync(path.join(c.skill, 'rules.md'), 'my rules\n');
+  try { fs.symlinkSync('rules.md', path.join(c.skill, 'local.md')); } catch { t.skip('links cannot be made here'); return; }
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-report-nosrc-'));
+  t.after(() => cleanup(empty));
+  const real = fs.symlinkSync;
+  fs.symlinkSync = () => { throw Object.assign(new Error('EPERM: not allowed'), { code: 'EPERM' }); };
+  let r;
+  try { r = installSkill(c.dir, empty); } finally { fs.symlinkSync = real; }
+  assert.equal(r.ok, false);
+  assert.match(r.words, /no longer reaches your rules/);
 });
