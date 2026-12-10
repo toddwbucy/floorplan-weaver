@@ -478,3 +478,46 @@ test("a relative local.md link that cannot be made again says where the rules re
   assert.ok(r.words.includes(path.join(c.before, 'rules.md')), r.words);
   assert.match(r.words, /no longer reaches/);
 });
+
+test("an install that finds every file current but one unrecorded records it, so remove later takes it away", (t) => {
+  const c = config(t);
+  assert.equal(c.run('install').status, 0);
+  const manifest = path.join(c.skill, '.hub-installed.json');
+  const rec = JSON.parse(read(manifest));
+  delete rec.files['check-report.mjs'];
+  fs.writeFileSync(manifest, JSON.stringify(rec));
+  assert.equal(c.run('install').status, 0);
+  assert.ok(JSON.parse(read(manifest)).files['check-report.mjs']);
+  assert.equal(c.run('remove').status, 0);
+  assert.ok(!fs.existsSync(path.join(c.skill, 'check-report.mjs')));
+});
+
+/** Installs over an own folder whose local.md links by `text`, with links that cannot be made again. */
+function relinkFails(t, c, text, files) {
+  fs.mkdirSync(c.skill, { recursive: true });
+  fs.writeFileSync(path.join(c.skill, 'SKILL.md'), 'my own skill\n');
+  for (const [f, body] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(c.skill, f)), { recursive: true }); fs.writeFileSync(path.join(c.skill, f), body); }
+  try { fs.symlinkSync(text, path.join(c.skill, 'local.md')); } catch { return null; }
+  const real = fs.symlinkSync;
+  fs.symlinkSync = () => { throw Object.assign(new Error('EPERM: not allowed'), { code: 'EPERM' }); };
+  try { return installSkill(c.dir, SKILL_SOURCE); } finally { fs.symlinkSync = real; }
+}
+
+test('a link that cannot be made again, to a file named "..rules.md" inside the folder, is said to no longer reach it', (t) => {
+  const c = config(t);
+  const r = relinkFails(t, c, '..rules.md', { '..rules.md': 'my rules\n' });
+  if (!r) { t.skip('links cannot be made here'); return; }
+  assert.match(r.words, /no longer reaches/);
+  assert.ok(r.words.includes(c.before + path.sep + '..rules.md'), r.words);
+});
+
+test('a link that cannot be made again names its rules by its own text, never tidied (alias/../rules.md)', (t) => {
+  const c = config(t);
+  fs.mkdirSync(path.join(c.skill, 'elsewhere', 'inner'), { recursive: true });
+  try { fs.symlinkSync(path.join('elsewhere', 'inner'), path.join(c.skill, 'alias'), 'dir'); } catch { t.skip('links cannot be made here'); return; }
+  const text = `alias${path.sep}..${path.sep}rules.md`;
+  const r = relinkFails(t, c, text, { [path.join('elsewhere', 'rules.md')]: 'my rules\n' });
+  if (!r) { t.skip('links cannot be made here'); return; }
+  assert.match(r.words, /no longer reaches/);
+  assert.ok(r.words.includes(c.before + path.sep + text), r.words);
+});

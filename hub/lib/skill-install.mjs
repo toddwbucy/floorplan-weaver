@@ -145,8 +145,13 @@ export function skillState(configDir, srcDir) {
   if (own.length) return own.some((f) => f.edited) ? 'edited' : 'own';
   const present = SKILL_FILES.filter((name) => lstat(path.join(dir, name)));
   if (!present.length) return 'missing';
-  const current = SKILL_FILES.every((name) => present.includes(name)
-    && fs.readFileSync(path.join(dir, name), 'utf8') === rendered(name, fs.readFileSync(path.join(srcDir, name), 'utf8')));
+  // current only with every file recorded too: one known by its text alone is outdated, so install records it
+  const rec = record(dir);
+  const current = SKILL_FILES.every((name) => {
+    if (!present.includes(name)) return false;
+    const want = rendered(name, fs.readFileSync(path.join(srcDir, name), 'utf8'));
+    return fs.readFileSync(path.join(dir, name), 'utf8') === want && rec[name] === sha(want);
+  });
   return current ? 'current' : 'outdated';
 }
 
@@ -183,11 +188,13 @@ function bringLocalBack(dir, before, said) {
     try { fs.symlinkSync(path.relative(dir, before) + path.sep + linkText, to); relinked = true; } catch { /* moved as it is, below */ }
     if (relinked) { fs.unlinkSync(from); said.push(`Your ${LOCAL} stays beside the skill, in ${dir}.`); return; }
     fs.renameSync(from, to);
-    const target = path.resolve(before, linkText);
-    const inside = !path.relative(before, target).startsWith('..') && !path.isAbsolute(path.relative(before, target));
-    said.push(inside
-      ? `Your ${LOCAL} link was moved into ${dir} as it is, and could not be made again from there, so it no longer reaches your rules: they are in ${target}. Copy them into ${to}.`
-      : `Your ${LOCAL} link was moved into ${dir} as it is, and still reaches ${target}.`);
+    // whether it still reaches a file is asked of the system, and its old place is named by its own text, never
+    // tidied: a step through a linked folder, or a name such as "..rules.md", is read as the system reads it
+    let reaches = false;
+    try { reaches = fs.statSync(to).isFile(); } catch { reaches = false; }
+    said.push(reaches
+      ? `Your ${LOCAL} link was moved into ${dir} as it is, and still reaches its file.`
+      : `Your ${LOCAL} link was moved into ${dir} as it is, and could not be made again from there, so it no longer reaches your rules: from their old place they were at ${before}${path.sep}${linkText}. Copy them into ${to}.`);
     return;
   }
   fs.renameSync(from, to);
