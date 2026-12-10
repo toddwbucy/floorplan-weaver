@@ -2,7 +2,9 @@
 // own architecture.json can add a term, give a built-in one its own explanation, or switch one off ("glossary").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeProject, run, readGraph, cleanup, FAKE_PASSWORD } from './helpers.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { makeProject, run, readGraph, cleanup, FAKE_PASSWORD, SKILL } from './helpers.mjs';
 import { loadUi } from './hub-helpers.mjs';
 
 /** The glossary as the page has it, for a map whose graph carries `glossary`. */
@@ -25,6 +27,9 @@ test('other built-in terms whose bare word means something else in plain English
     ['a bucket of ideas', 'the storage bucket for uploads', 'Storage bucket'],
     ['the container ship arrives', 'the Docker container runs it', 'Docker'],
     ['the roles people play', 'user roles decide who refunds', 'Permissions'],
+    ['a chat session with the agent', 'the login session ends at night', 'Session'],
+    ['two workers on the floor', 'a background worker sends it', 'Background job'],
+    ['a level of 60 dB', 'the DB keeps it', 'Database'],
   ]) {
     assert.equal(hit(g, plain), null, plain);
     assert.equal(hit(g, technical), name, technical);
@@ -47,11 +52,44 @@ test("a map's word that names a built-in term gives it the map's meaning, and th
   assert.equal(g.find('the data model').text, 'The language model the agent runs.');
 });
 
-test("a map's glossary gives a built-in term its own explanation, found by its name or any of its words", () => {
-  assert.equal(glossary({ Database: 'Where this app keeps its notes.' }).find('the database').text, 'Where this app keeps its notes.');
-  const byAlias = glossary({ db: 'Where this app keeps its notes.' }).find('the database');
-  assert.equal(byAlias.name, 'Database');
-  assert.equal(byAlias.text, 'Where this app keeps its notes.');
+test("a map's word that names a built-in term gives every word of that term the map's explanation", () => {
+  const g = glossary({ Database: 'Where this app keeps its notes.' });
+  assert.equal(g.find('the database').text, 'Where this app keeps its notes.');
+  assert.equal(g.find('two databases').text, 'Where this app keeps its notes.');
+});
+
+test("a map's word that is only one of a built-in term's words becomes its own term, and the term keeps its other words", () => {
+  const g = glossary({ 'background worker': 'The cleaner who comes at night.' });
+  assert.equal(g.find('the background worker').name, 'background worker');
+  assert.equal(g.find('the background worker').text, 'The cleaner who comes at night.');
+  assert.equal(g.find('a background job').name, 'Background job');
+  assert.notEqual(g.find('a background job').text, 'The cleaner who comes at night.');
+});
+
+test('false on one of a term\'s words silences that word only', () => {
+  const g = glossary({ 'background worker': false });
+  assert.equal(hit(g, 'the background worker'), null);
+  assert.equal(hit(g, 'a background job'), 'Background job');
+});
+
+test('an exact-case word of a built-in term (REST) is matched by its case: "rest" in a map is a word of its own', () => {
+  const g = glossary({ rest: 'A break between shifts.' });
+  assert.equal(g.find('after the rest').text, 'A break between shifts.');
+  assert.equal(g.find('a REST endpoint').name, 'REST');
+});
+
+test('a word with nothing to match, and a map that switches every term off, never stall the page', () => {
+  const started = Date.now();
+  assert.equal(hit(glossary({ '=': 'x' }), 'hello, world'), null);
+  assert.equal(hit(glossary({ '=REST': 'x' }), 'a REST call'), 'REST');
+  const all = Object.fromEntries(glossary().terms.map((t) => [t.name, false]));
+  assert.equal(hit(glossary(all), 'the database and the API'), null);
+  assert.ok(Date.now() - started < 3000);
+});
+
+test("map words are matched as whole words in any language: 'ber' does not fire inside 'uber' written with an umlaut", () => {
+  assert.equal(hit(glossary({ ber: 'A made-up word.' }), '\u00fcber alles'), null);
+  assert.equal(hit(glossary({ ber: 'A made-up word.' }), 'the ber here'), 'ber');
 });
 
 test("a map's glossary switches a built-in term off with false, every word of it", () => {
@@ -62,8 +100,9 @@ test("a map's glossary switches a built-in term off with false, every word of it
 });
 
 test("a glossary that is not an object, and entries that are neither text nor false, change nothing", () => {
-  assert.equal(hit(glossary(['model']), 'the model'), null);
-  assert.equal(hit(glossary({ api: 3, model: '' }), 'the API answers'), 'API');
+  assert.equal(hit(glossary(['data model']), 'the data model'), 'Model');
+  assert.notEqual(glossary({ api: 3, model: '' }).find('the API answers').text, 3);
+  assert.equal(glossary({ api: 3 }).find('the API answers').text, glossary().find('the API answers').text);
   assert.equal(hit(glossary({ api: 3, model: '' }), 'the model'), null);
 });
 
@@ -102,6 +141,32 @@ test('the build refuses a glossary in the wrong shape and names the entry', (t) 
     run('scan.mjs', root);
     assert.throws(() => run('build.mjs', root, '--no-claude-md'), (e) => said.test(String(e.stdout) + String(e.stderr)), JSON.stringify(bad).slice(0, 40));
   }
+});
+
+test('the build refuses a word that could not be matched, or one that looks like a secret, and warns about a word given twice', (t) => {
+  for (const [bad, said] of [
+    [{ '=REST': 'x' }, /glossary word "=REST" cannot start with =/],
+    [{ '--': 'x' }, /glossary word "--" has no letter or digit/],
+    [{ [`DB_PASSWORD=${FAKE_PASSWORD}`]: 'x' }, /glossary word 1 looks like a secret/],
+    [Object.fromEntries(Array.from({ length: 201 }, (_, i) => [`word${i}`, 'x'])), /glossary has 201 words: at most 200/],
+  ]) {
+    const root = makeProject(app, { arch: arch(bad) });
+    t.after(() => cleanup(root));
+    run('scan.mjs', root);
+    assert.throws(() => run('build.mjs', root, '--no-claude-md'), (e) => said.test(String(e.stdout) + String(e.stderr)) && !(String(e.stdout) + String(e.stderr)).includes(FAKE_PASSWORD), String(said));
+  }
+  const root = makeProject(app, { arch: arch({ Model: 'x', model: 'y' }) });
+  t.after(() => cleanup(root));
+  run('scan.mjs', root);
+  assert.match(run('build.mjs', root, '--no-claude-md'), /glossary gives "Model" and "model": the last one is used/);
+});
+
+test("workflow.json's architecture answer may carry a glossary, and the reword job keeps it", () => {
+  const W = JSON.parse(fs.readFileSync(path.join(SKILL, 'workflow.json'), 'utf8'));
+  assert.equal(W.schemas.architecture.properties.glossary.type, 'object');
+  assert.match(W.jobs.plain_language.instructions.join('\n'), /annotations, tour and glossary/);
+  assert.match(W.jobs.architecture.instructions.join('\n'), /glossary/);
+  assert.match(fs.readFileSync(path.join(SKILL, 'SKILL.md'), 'utf8'), /\*\*Glossary\.\*\*/);
 });
 
 test("a secret in a glossary entry is masked in the map, like any other text the map shows", (t) => {
