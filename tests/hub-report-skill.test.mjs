@@ -154,7 +154,7 @@ function config(t) {
   const dir = tmp(t, 'hub-report-config-');
   const env = { ...process.env, CLAUDE_CONFIG_DIR: dir, FLOORPLAN_HUB_STATE: tmp(t, 'hub-report-state-') };
   const run = (...args) => spawnSync(process.execPath, [PAIR, ...args], { env, cwd: os.tmpdir(), encoding: 'utf8', timeout: 20000 });
-  return { dir, skill: path.join(dir, 'skills', 'hub-report'), before: path.join(dir, 'skills', 'hub-report.before-hub'), run };
+  return { dir, skill: path.join(dir, 'skills', 'hub-report'), before: path.join(dir, 'hub-report.before-hub'), oldBefore: path.join(dir, 'skills', 'hub-report.before-hub'), run };
 }
 const MARK = /Installed by the floorplan-weaver hub/;
 const MANIFEST = '.hub-installed.json';
@@ -583,4 +583,170 @@ test('a failure after the link warning keeps the warning in its words', (t) => {
   assert.match(r.words, /no longer reaches your rules/);
   assert.equal(r.words.split('moved to ').length - 1, 1, r.words);
   assert.doesNotMatch(r.words, /stays beside the skill/);
+});
+
+test("install keeps the owner's moved folder out of the skills folder, so Claude Code never loads it as a second skill", (t) => {
+  const c = config(t);
+  fs.mkdirSync(c.skill, { recursive: true });
+  fs.writeFileSync(path.join(c.skill, 'SKILL.md'), 'my own skill\n');
+  assert.equal(c.run('install').status, 0);
+  const skills = path.join(c.dir, 'skills');
+  const loaded = fs.readdirSync(skills).filter((f) => fs.existsSync(path.join(skills, f, 'SKILL.md')));
+  assert.deepEqual(loaded, ['hub-report']);
+  assert.equal(read(path.join(c.before, 'SKILL.md')), 'my own skill\n');
+});
+
+test('a moved folder left inside the skills folder by an earlier install is named by status and moved out by install', (t) => {
+  const c = config(t);
+  assert.equal(c.run('install').status, 0);
+  fs.mkdirSync(c.oldBefore, { recursive: true });
+  fs.writeFileSync(path.join(c.oldBefore, 'SKILL.md'), 'my own skill\n');
+  assert.match(c.run('status').stdout, /second skill/);
+  const r = c.run('install');
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!fs.existsSync(c.oldBefore));
+  assert.equal(read(path.join(c.before, 'SKILL.md')), 'my own skill\n');
+  assert.ok(r.stdout.includes(c.before), r.stdout);
+  assert.doesNotMatch(c.run('status').stdout, /second skill/);
+});
+
+test('with a moved folder in both places, install moves neither and says so', (t) => {
+  const c = config(t);
+  for (const d of [c.before, c.oldBefore]) { fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'SKILL.md'), `${d}\n`); }
+  const r = c.run('install');
+  assert.equal(read(path.join(c.oldBefore, 'SKILL.md')), `${c.oldBefore}\n`);
+  assert.equal(read(path.join(c.before, 'SKILL.md')), `${c.before}\n`);
+  assert.match(r.stdout + r.stderr, /second skill/);
+});
+
+test('a relative local.md link to a file outside the folder still reaches it after the folder is moved aside', (t) => {
+  const c = config(t);
+  fs.mkdirSync(path.join(c.dir, 'shared'), { recursive: true });
+  fs.writeFileSync(path.join(c.dir, 'shared', 'rules.md'), 'my rules\n');
+  fs.mkdirSync(c.skill, { recursive: true });
+  fs.writeFileSync(path.join(c.skill, 'SKILL.md'), 'my own skill\n');
+  try { fs.symlinkSync(path.join('..', '..', 'shared', 'rules.md'), path.join(c.skill, 'local.md')); } catch { t.skip('links cannot be made here'); return; }
+  const r = c.run('install');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(read(path.join(c.skill, 'local.md')), 'my rules\n');
+});
+
+/** The layout an install before the fix left: the hub's skill, the owner's moved folder inside skills/, and a
+ * local.md link through it, as `text`. */
+function oldLayout(t, c, text, files = {}) {
+  assert.equal(c.run('install').status, 0);
+  fs.mkdirSync(c.oldBefore, { recursive: true });
+  fs.writeFileSync(path.join(c.oldBefore, 'SKILL.md'), 'my own skill\n');
+  for (const [f, body] of Object.entries(files)) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body); }
+  try { fs.symlinkSync(text, path.join(c.skill, 'local.md')); } catch { return false; }
+  return read(path.join(c.skill, 'local.md')) === 'my rules\n';
+}
+
+test("moving an earlier install's folder out of skills/ keeps a local.md link into it reaching its rules", (t) => {
+  const c = config(t);
+  if (!oldLayout(t, c, path.join('..', 'hub-report.before-hub', 'rules.md'), { [path.join(c.oldBefore, 'rules.md')]: 'my rules\n' })) { t.skip('links cannot be made here'); return; }
+  const r = c.run('install');
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!fs.existsSync(c.oldBefore));
+  assert.equal(read(path.join(c.skill, 'local.md')), 'my rules\n');
+});
+
+test("moving an earlier install's folder out of skills/ keeps a local.md link through it to a file outside reaching it", (t) => {
+  const c = config(t);
+  const text = `..${path.sep}hub-report.before-hub${path.sep}..${path.sep}..${path.sep}shared${path.sep}rules.md`;
+  if (!oldLayout(t, c, text, { [path.join(c.dir, 'shared', 'rules.md')]: 'my rules\n' })) { t.skip('links cannot be made here, or ".." is read by its text'); return; }
+  const r = c.run('install');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(read(path.join(c.skill, 'local.md')), 'my rules\n');
+});
+
+test('a local.md link through a linked folder inside the moved folder to a file outside still reaches it', (t) => {
+  const c = config(t);
+  fs.mkdirSync(path.join(c.dir, 'shared'), { recursive: true });
+  fs.writeFileSync(path.join(c.dir, 'shared', 'rules.md'), 'my rules\n');
+  fs.mkdirSync(c.skill, { recursive: true });
+  fs.writeFileSync(path.join(c.skill, 'SKILL.md'), 'my own skill\n');
+  try {
+    fs.symlinkSync(path.join('..', '..', 'shared'), path.join(c.skill, 'alias'), 'dir');
+    fs.symlinkSync(path.join('alias', 'rules.md'), path.join(c.skill, 'local.md'));
+  } catch { t.skip('links cannot be made here'); return; }
+  const r = c.run('install');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(read(path.join(c.skill, 'local.md')), 'my rules\n');
+});
+
+test('a local.md link to a file outside, left in the moved folder by a stopped install, is brought back reaching it', (t) => {
+  const c = config(t);
+  fs.mkdirSync(path.join(c.dir, 'shared'), { recursive: true });
+  fs.writeFileSync(path.join(c.dir, 'shared', 'rules.md'), 'my rules\n');
+  fs.mkdirSync(c.before, { recursive: true });
+  fs.writeFileSync(path.join(c.before, 'SKILL.md'), 'my own skill\n');
+  // written for the skill folder's place, two folders down from the config folder
+  try { fs.symlinkSync(path.join('..', '..', 'shared', 'rules.md'), path.join(c.before, 'local.md')); } catch { t.skip('links cannot be made here'); return; }
+  const r = c.run('install');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(read(path.join(c.skill, 'local.md')), 'my rules\n');
+});
+
+test("with an earlier install's folder in skills/ and a folder of the owner's in the skill's place, install changes nothing and names both", (t) => {
+  const c = config(t);
+  fs.mkdirSync(c.skill, { recursive: true });
+  fs.writeFileSync(path.join(c.skill, 'SKILL.md'), 'my own skill\n');
+  fs.mkdirSync(c.oldBefore, { recursive: true });
+  fs.writeFileSync(path.join(c.oldBefore, 'SKILL.md'), 'older skill\n');
+  const r = c.run('install');
+  assert.notEqual(r.status, 0);
+  assert.equal(read(path.join(c.oldBefore, 'SKILL.md')), 'older skill\n');
+  assert.equal(read(path.join(c.skill, 'SKILL.md')), 'my own skill\n');
+  assert.ok(!fs.existsSync(c.before));
+  assert.ok((r.stdout + r.stderr).includes(c.oldBefore), r.stdout + r.stderr);
+});
+
+test("status with a moved folder in both places does not promise that install moves it, and a move is said once", (t) => {
+  const c = config(t);
+  assert.equal(c.run('install').status, 0);
+  for (const d of [c.before, c.oldBefore]) { fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'SKILL.md'), 'x\n'); }
+  assert.doesNotMatch(c.run('status').stdout, /run install to move it/);
+  fs.rmSync(c.before, { recursive: true });
+  fs.rmSync(c.skill, { recursive: true });
+  const r = c.run('install');
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stdout, /is still in/);
+});
+
+test("status never promises install moves a stray when install would refuse: an owner's folder in the skill's place, or a link at the backup's place", (t) => {
+  const c = config(t);
+  fs.mkdirSync(c.skill, { recursive: true });
+  fs.writeFileSync(path.join(c.skill, 'SKILL.md'), 'my own skill\n');
+  fs.mkdirSync(c.oldBefore, { recursive: true });
+  fs.writeFileSync(path.join(c.oldBefore, 'SKILL.md'), 'older\n');
+  let out = c.run('status').stdout;
+  assert.match(out, /second skill/);
+  assert.doesNotMatch(out, /run install to move it/);
+  assert.ok(out.includes(c.before), out);
+  fs.rmSync(c.skill, { recursive: true });
+  assert.equal(c.run('install').status, 0);
+  fs.rmSync(c.before, { recursive: true });
+  fs.mkdirSync(c.oldBefore, { recursive: true });
+  fs.writeFileSync(path.join(c.oldBefore, 'SKILL.md'), 'older\n');
+  try { fs.symlinkSync(path.join(c.dir, 'nowhere'), c.before); } catch { t.skip('links cannot be made here'); return; }
+  out = c.run('status').stdout;
+  assert.match(out, /second skill/);
+  assert.doesNotMatch(out, /run install to move it/);
+});
+
+test("status never promises install moves a stray when the skill's folder is a link or not a folder, which install leaves alone", (t) => {
+  const c = config(t);
+  fs.mkdirSync(c.oldBefore, { recursive: true });
+  fs.writeFileSync(path.join(c.oldBefore, 'SKILL.md'), 'older\n');
+  fs.writeFileSync(c.skill, 'not a folder\n');
+  let out = c.run('status').stdout;
+  assert.match(out, /second skill/);
+  assert.doesNotMatch(out, /run install to move it/);
+  fs.rmSync(c.skill);
+  const elsewhere = path.join(c.dir, 'elsewhere');
+  fs.mkdirSync(elsewhere);
+  try { fs.symlinkSync(elsewhere, c.skill, 'dir'); } catch { t.skip('links cannot be made here'); return; }
+  out = c.run('status').stdout;
+  assert.doesNotMatch(out, /run install to move it/);
 });

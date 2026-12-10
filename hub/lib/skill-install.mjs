@@ -4,8 +4,8 @@
 // install wrote. Install records the sha256 of each file it writes in .hub-installed.json beside them: a file is the
 // hub's while it matches that record, or (to status, install and remove, which know the repository's skill) while its
 // text is exactly what install would write, which a stop between writing a file and recording it leaves. Any other file, one the owner wrote or edited (even with the installed-by
-// line still in it), is never overwritten or deleted: a folder holding one is moved whole to hub-report.before-hub,
-// once, and the owner's local.md is brought back beside the new skill. local.md is never written or removed.
+// line still in it), is never overwritten or deleted: a folder holding one is moved whole to hub-report.before-hub
+// beside the skills folder (inside it, Claude Code would load it as a second skill), once, and the owner's local.md is brought back beside the new skill. local.md is never written or removed.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -102,13 +102,74 @@ function asHub(dir, name, srcDir) {
 }
 
 /**
- * The skill folder for a Claude config folder, and the folder an owner's own skill is moved to.
+ * The skill folder for a Claude config folder; the folder an owner's own skill is moved to, outside the skills folder
+ * (Claude Code loads every folder in skills/ that holds a SKILL.md, so a moved skill there is a second skill); and
+ * where installs before this one moved it, inside the skills folder.
  * @param {string} configDir
- * @returns {{ dir: string, before: string }}
+ * @returns {{ dir: string, before: string, stray: string }}
  */
 export function skillPlaces(configDir) {
   const dir = path.join(configDir, 'skills', SKILL_NAME);
-  return { dir, before: `${dir}.before-hub` };
+  return { dir, before: path.join(configDir, `${SKILL_NAME}.before-hub`), stray: `${dir}.before-hub` };
+}
+
+/**
+ * A moved folder an earlier install left inside the skills folder, which Claude Code loads as a second skill, or null.
+ * @param {string} configDir
+ * @returns {string | null}
+ */
+export function strayBackup(configDir) {
+  const { stray } = skillPlaces(configDir);
+  return lstat(stray)?.isDirectory() ? stray : null;
+}
+
+/** @param {string} p the path with its links followed, as the system reads them, or the path itself */
+const realOf = (p) => { try { return fs.realpathSync.native(p); } catch { return p; } };
+
+/**
+ * Where the owner's local.md link reaches, asked of the system before their folder is moved: the file, or null when
+ * it reaches none, and the folder's own real place. Null when local.md is not a link.
+ * @param {string} dir
+ * @returns {{ real: string | null, dirReal: string } | null}
+ */
+function linkTarget(dir) {
+  const f = path.join(dir, LOCAL);
+  if (!lstat(f)?.isSymbolicLink()) return null;
+  let real = null;
+  try { if (fs.statSync(f).isFile()) real = fs.realpathSync.native(f); } catch { real = null; }
+  return { real, dirReal: realOf(dir) };
+}
+
+/** @param {string} f the file a path reaches, as the system reads it (Node's own realpath, before Node 24 or so,
+ * tidies a link's text, losing "alias/.."), or null when it reaches no file */
+const fileAt = (f) => { try { return fs.statSync(f).isFile() ? fs.realpathSync.native(f) : null; } catch { return null; } };
+
+/**
+ * Where a file under `fromReal` (a folder's real place before it moved to `toReal`) is now. A file outside it stays.
+ * @param {string} file @param {string} fromReal @param {string} toReal
+ */
+function movedWith(file, fromReal, toReal) {
+  const rel = path.relative(fromReal, file);
+  const inside = rel !== '' && !path.isAbsolute(rel) && rel.split(path.sep)[0] !== '..';
+  return inside ? path.join(toReal, rel) : file;
+}
+
+/**
+ * Makes `to` a relative link that reaches the file `want`, by a link under a temporary name that is checked and then
+ * renamed over `to`, so `to` is never left broken or missing. False when it cannot be made or does not reach `want`.
+ * @param {string} to @param {string} want
+ */
+function linkTo(to, want) {
+  const temp = path.join(path.dirname(to), `.${path.basename(to)}.${process.pid}.link`);
+  try {
+    fs.symlinkSync(path.relative(realOf(path.dirname(to)), want), temp);
+    if (fileAt(temp) !== want) { fs.unlinkSync(temp); return false; }
+    fs.renameSync(temp, to);
+    return true;
+  } catch {
+    try { fs.unlinkSync(temp); } catch { /* none made */ }
+    return false;
+  }
 }
 
 /**
@@ -178,34 +239,40 @@ const why = (e) => (e instanceof Error ? e.message : String(e));
 
 /**
  * Brings the owner's local.md from .before-hub into the skill folder. A link moves as the link itself, never through
- * it. A relative one is made again from its new place: the way to .before-hub, then the link's own text, never
- * tidied, so a step through a linked folder ("alias/../x") still goes where it went. If it cannot be made again, the
- * link is moved as it is, and the words say where its rules are.
+ * it. A relative one is made again to reach the same file, which the system named before the move (pre): one in the
+ * moved folder is now in .before-hub, one outside stays where it was. Without pre (an install that stopped partway),
+ * its text is tried from the skill folder, then read from .before-hub. If it cannot be made again, the link is moved
+ * as it is, and the words say where its rules are.
  * @param {string} dir
  * @param {string} before
  * @param {string[]} said
  * @param {string[]} warnings where a link's words go too, so a run that then fails still says them
+ * @param {{ real: string | null, dirReal: string } | null} [pre] where the link reached before the move
  */
-function bringLocalBack(dir, before, said, warnings) {
+function bringLocalBack(dir, before, said, warnings, pre = null) {
   const from = path.join(before, LOCAL), to = path.join(dir, LOCAL);
   const local = lstat(from);
   if (!local || !(local.isFile() || local.isSymbolicLink())) return;
   const linkText = local.isSymbolicLink() ? fs.readlinkSync(from) : null;
   if (linkText !== null && !path.isAbsolute(linkText)) {
-    let relinked = false;
-    try { fs.symlinkSync(path.relative(dir, before) + path.sep + linkText, to); relinked = true; } catch { /* moved as it is, below */ }
-    if (relinked) { fs.unlinkSync(from); said.push(`Your ${LOCAL} stays beside the skill, in ${dir}.`); return; }
-    // the system's own realpath: Node's own one (before Node 24 or so) tidies a link's text, losing "alias/.."
-    /** @param {string} f */
-    const fileAt = (f) => { try { return fs.statSync(f).isFile() ? fs.realpathSync.native(f) : null; } catch { return null; } };
-    const was = fileAt(from);
+    /** @type {string | null} the file the link reached, in its place now */
+    let was = null;
+    if (pre) {
+      was = pre.real && movedWith(pre.real, pre.dirReal, realOf(before));
+    } else {
+      // an install that stopped partway: the text was written for the skill folder's place, so it is tried there
+      // first (a file outside), then read from .before-hub (a file in the moved folder)
+      try { fs.symlinkSync(linkText, to); } catch { /* tried below */ }
+      if (fileAt(to)) { fs.unlinkSync(from); said.push(`Your ${LOCAL} stays beside the skill, in ${dir}.`); return; }
+      try { if (lstat(to)?.isSymbolicLink()) fs.unlinkSync(to); } catch { /* none made */ }
+      was = fileAt(from);
+    }
+    if (was && linkTo(to, was)) { fs.unlinkSync(from); said.push(`Your ${LOCAL} stays beside the skill, in ${dir}.`); return; }
     fs.renameSync(from, to);
-    // the system says which file the link reached before the move and which it reaches now (a step through a linked
-    // folder, or a name such as "..rules.md", is read as the system reads it), and only the same file "still reaches"
     const tell = (/** @type {string} */ w) => { said.push(w); warnings.push(w); };
     if (was && fileAt(to) === was) { tell(`Your ${LOCAL} link was moved into ${dir} as it is, and still reaches ${was}.`); return; }
     tell(`Your ${LOCAL} link was moved into ${dir} as it is, and could not be made again from there, so it no longer reaches your rules`
-      + (was ? `, which are in ${was}` : `; it reached no file before either (${before}${path.sep}${linkText})`)
+      + (was ? `, which are in ${was}` : `; it reached no file before the move either (${linkText})`)
       + `. Delete the link at ${to} and put a file there holding your rules: replace the link, never write through it.`);
     return;
   }
@@ -222,7 +289,7 @@ function bringLocalBack(dir, before, said, warnings) {
  * @returns {SkillResult}
  */
 export function installSkill(configDir, srcDir) {
-  const { dir, before } = skillPlaces(configDir);
+  const { dir, before, stray } = skillPlaces(configDir);
   // set once the owner's folder is moved aside, so a failure after that says where their files went
   let movedAside = false;
   /** @type {string[]} what this run has to tell, kept when it fails partway */
@@ -233,15 +300,42 @@ export function installSkill(configDir, srcDir) {
     const state = skillState(configDir, srcDir);
     if (state === 'link') return { ok: false, words: `${dir} is a link. Nothing was written: the hub-report skill was not installed. Make it a folder, or move it away, and run this again.` };
     if (state === 'notdir') return { ok: false, words: `${dir} is there and is not a folder. Nothing was written: move it away and run this again.` };
-    if (state === 'current') return { ok: true, words: `hub-report skill: already current in ${dir}.` };
+    // a moved folder an earlier install left inside the skills folder goes out of it, where Claude Code does not load it
+    let strayMoved = false;
+    if (strayBackup(configDir)) {
+      if (state === 'own' || state === 'edited') return { ok: false, words: `${dir} holds ${state === 'edited' ? 'a file the hub installed that you edited' : 'a hub-report skill the hub did not install'}, and ${stray} is there from an earlier install, inside the skills folder, where Claude Code loads it as a second skill. Nothing was changed: move ${stray} out of the skills folder${lstat(before) ? '' : ` (to ${before})`} and run this again.` };
+      if (lstat(before)) {
+        const w = `${stray} is inside the skills folder, so Claude Code loads it as a second skill. ${before} is there too, so it was not moved: keep what you need from it in ${before}, then move it out of the skills folder.`;
+        said.push(w); warnings.push(w);
+      } else {
+        const pre = linkTarget(dir), strayReal = realOf(stray);
+        try { fs.renameSync(stray, before); strayMoved = true; } catch (e) {
+          const w = `${stray} is inside the skills folder, where Claude Code loads it as a second skill, and could not be moved out (${why(e)}): move it to ${before}.`;
+          said.push(w); warnings.push(w);
+        }
+        if (strayMoved) {
+          const w = `Your earlier hub-report folder was moved out of the skills folder to ${before}: inside it, Claude Code loaded it as a second skill.`;
+          said.push(w); warnings.push(w);
+          // a local.md link an earlier install made through that folder is made again to reach the same file
+          const want = pre && pre.real && movedWith(pre.real, strayReal, realOf(before));
+          if (want && fileAt(path.join(dir, LOCAL)) !== want) {
+            const ok = linkTo(path.join(dir, LOCAL), want);
+            const lw = ok ? `Your ${LOCAL} link led through it, so it was made again to reach the same file, ${want}.` : `Your ${LOCAL} link led through it and could not be made again: your rules are in ${want}. Put a file holding them at ${path.join(dir, LOCAL)} in place of the link.`;
+            said.push(lw); warnings.push(lw);
+          }
+        }
+      }
+    }
+    if (state === 'current') return { ok: true, words: [`hub-report skill: already current in ${dir}.`, ...said].join('\n') };
     if (state === 'own' || state === 'edited') {
       if (lstat(before)) return { ok: false, words: `${dir} holds ${state === 'edited' ? 'a file the hub installed that you edited' : 'a hub-report skill the hub did not install'}, and ${before} is there already from an earlier install. Nothing was changed: move one of them away and run this again.` };
+      const pre = linkTarget(dir);
       fs.renameSync(dir, before);
       movedAside = true;
       const moved = state === 'edited' ? 'The hub-report folder, with the files you edited,' : 'Your own hub-report folder';
       said.push(`${moved} was moved to ${before}, so nothing of yours was overwritten. Put the rules of yours to keep in ${path.join(dir, LOCAL)}: the skill reads them, and install never touches that file.`);
       fs.mkdirSync(dir, { recursive: true });
-      bringLocalBack(dir, before, said, warnings);
+      bringLocalBack(dir, before, said, warnings, pre);
     }
     fs.mkdirSync(dir, { recursive: true });
     // an install that stopped after the move may have left local.md in .before-hub: this one finishes the move
@@ -260,7 +354,7 @@ export function installSkill(configDir, srcDir) {
     }
     // a skill folder made new beside the owner's moved one (an install that stopped partway, finished now): say
     // where their folder is again
-    if (!movedAside && state === 'missing' && lstat(before)) said.push(`Your earlier hub-report folder is still in ${before}.`);
+    if (!movedAside && !strayMoved && state === 'missing' && lstat(before)?.isDirectory()) said.push(`Your earlier hub-report folder is still in ${before}.`);
     said.unshift(`hub-report skill: ${had ? 'updated' : 'installed'} in ${dir}.`);
     return { ok: true, words: said.join('\n') };
   } catch (e) {
