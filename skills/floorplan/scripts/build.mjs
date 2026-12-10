@@ -173,10 +173,15 @@ if (arch.glossary !== undefined) {
     if (words.length > GLOSSARY_MAX) err(`glossary has ${words.length} words: at most ${GLOSSARY_MAX}`);
     /** @type {Map<string, string>} */
     const seen = new Map();
+    // a word that looks like a secret is named by its place only, here as in the checks below
+    /** @type {Map<string, number>} */
+    const at = new Map();
     words.forEach((word, n) => {
       const low = word.trim().toLowerCase();
-      if (seen.has(low)) warn(`glossary gives "${seen.get(low)}" and "${word.trim()}": the last one is used`);
-      else seen.set(low, word.trim());
+      if (!seen.has(low)) { seen.set(low, word.trim()); at.set(low, n); return; }
+      const first = /** @type {number} */ (at.get(low));
+      const secret = maskSecrets(word) !== word || maskSecrets(words[first]) !== words[first];
+      warn(secret ? `glossary words ${first + 1} and ${n + 1} are the same word: the last one is used` : `glossary gives "${seen.get(low)}" and "${word.trim()}": the last one is used`);
     });
     Object.entries(arch.glossary).forEach(([word, value], n) => {
     // a word is shown as the pop-up's title: one that looks like a secret is refused, named by its place only

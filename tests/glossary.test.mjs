@@ -176,3 +176,13 @@ test("a secret in a glossary entry is masked in the map, like any other text the
   run('build.mjs', root, '--no-claude-md');
   assert.ok(!JSON.stringify(readGraph(root)).includes(FAKE_PASSWORD));
 });
+
+test('a word given twice that looks like a secret is named by its place in the warning, never by its text', (t) => {
+  const root = makeProject(app, { arch: arch({ [`DB_PASSWORD=${FAKE_PASSWORD}`]: 'x', [`db_password=${FAKE_PASSWORD}`]: 'y' }) });
+  t.after(() => cleanup(root));
+  run('scan.mjs', root);
+  let out = '';
+  try { out = run('build.mjs', root, '--no-claude-md', '--json'); } catch (e) { out = String(e.stdout) + String(e.stderr); }
+  assert.match(out, /glossary words 1 and 2 are the same word/);
+  assert.ok(!out.includes(FAKE_PASSWORD));
+});
