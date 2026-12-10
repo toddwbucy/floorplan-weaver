@@ -138,6 +138,8 @@ export interface Ruling {
   byPrincipal?: Principal;
   question: string;
   recommendation?: string;
+  /** Why a step it adds names no files, as the proposer said (t46). */
+  noTouches?: string;
   /** The person's own words, or "Approved". */
   answer: string;
   changes: Change[];

@@ -194,9 +194,11 @@ const base = `/hub/api/projects/${encodeURIComponent(name)}`;
  */
 const bareSteps = (changes) => (Array.isArray(changes) ? changes : [])
   // only an add whose shape is otherwise sound: a change the plan cannot read gets the hub's words for that first
+  // (touches that are not a list are the hub's to refuse too); blank entries are no touches
   .filter((c) => c && typeof c === 'object' && c.op === 'add' && c.kind === 'step' && typeof c.id === 'string' && c.id
     && c.value && typeof c.value === 'object' && !Array.isArray(c.value) && Object.keys(c).every((k) => ['op', 'kind', 'id', 'value'].includes(k))
-    && !(Array.isArray(c.value.touches) && c.value.touches.length))
+    && typeof c.value.goal === 'string' && c.value.goal
+    && (c.value.touches === undefined || c.value.touches === null || (Array.isArray(c.value.touches) && !c.value.touches.some((/** @type {unknown} */ t) => typeof t === 'string' && t.trim()))))
   .map((c) => String(c.id));
 const TOUCHES_HINT = 'Each new step names what it touches, so the map can show where its work is: give it "touches", a list of the files or folders it changes (from the project root) or endpoints such as "GET /api/orders", for example "touches":["hub/server.mjs"]. A step that really touches no file (a decision, a hand check) can go with --no-touches "<why>".';
 const noTouches = flags['no-touches'];
@@ -226,7 +228,7 @@ if (command === 'ask') {
   const self = `'${path.join(clone, 'hub', 'propose.mjs').replace(/'/g, `'\\''`)}'`;
   console.log(`Proposed as ${id}. It now waits for approval on the hub page. To hear the ruling as soon as the owner makes it, run this in the background: node ${self} wait ${id}`);
 } else if (command === 'choose' && flags.document !== undefined) {
-  if (flags.question !== undefined || flags.options !== undefined || flags['options-file'] !== undefined) fail('Give --document alone, or --question with --options: not both.');
+  if (flags.question !== undefined || flags.options !== undefined || flags['options-file'] !== undefined || noTouches !== undefined) fail('Give --document alone, or --question with --options: not both. A document\'s decisions add no steps, so --no-touches is not needed.');
   /** @type {{ document: string, by?: string }} */
   const body = { document: flags.document };
   if (flags.by) body.by = flags.by;
@@ -258,7 +260,9 @@ if (command === 'ask') {
   let options = null;
   try { options = JSON.parse(raw); } catch { fail('The options are not valid JSON.'); }
   if (!Array.isArray(options)) fail('The options must be a JSON list of { "name", "tradeoff", "changes" }.');
-  const bare = options.map((o) => ({ name: o && o.name, ids: bareSteps(o && o.changes) })).filter((o) => o.ids.length);
+  // only a choice the hub would take otherwise: two to four options, each named
+  const sound = options.length >= 2 && options.length <= 4 && options.every((o) => o && typeof o === 'object' && typeof o.name === 'string');
+  const bare = sound ? options.map((o) => ({ name: o.name, ids: bareSteps(o.changes) })).filter((o) => o.ids.length) : [];
   if (bare.length && noTouches === undefined) fail(`${bare.map((o) => `"${String(o.name)}" adds ${o.ids.join(', ')}`).join('; ')}, naming no touches. ${TOUCHES_HINT}`);
   /** @type {import('./types.js').ChoiceBody} */
   const body = { question: flags.question, options: /** @type {ChoiceOption[]} */ (options) };

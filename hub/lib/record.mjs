@@ -441,6 +441,7 @@ export function approve(name, { id, note } = {}, ctx, env = process.env) {
     const ruling = {
       id: uniqueId('r', new Set(current.rulings.map((r) => r.id))), at, by: person, byPrincipal: decider(settings),
       questionId: q.id, question: q.question, ...(typeof q.recommendation === 'string' ? { recommendation: q.recommendation } : {}),
+      ...(typeof q.noTouches === 'string' ? { noTouches: q.noTouches } : {}),
       answer: (typeof note === 'string' && note.trim()) || 'Approved', changes: stampedChanges(q.changes, { by: person, at }), warnings, outside,
     };
     const next = { ...applied.plan, rulings: [...applied.plan.rulings, ruling] };

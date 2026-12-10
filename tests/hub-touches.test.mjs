@@ -118,4 +118,68 @@ test('the Approvals card says "Names no files" under a step with no touches, wit
   assert.match(textOf(card('Bare?')), /Names no files: A hand check/);
   assert.doesNotMatch(textOf(card('Touching?')), /Names no files/);
   assert.match(textOf(card('Old?')), /Names no files/);
+  // its own line, which wraps: not a fixed-height pill
+  const line = all(card('Bare?')).find((e) => /Names no files/.test(e.textContent || ''));
+  assert.match(line.className, /\bhub-notouch\b/);
+  assert.doesNotMatch(line.className, /\bhub-mk\b/);
+});
+
+test('a card with several changes names its bare steps by title', async () => {
+  const env = { FLOORPLAN_HUB_STATE: fs.mkdtempSync(path.join(os.tmpdir(), 'hub-touches-')) };
+  const dir = projectDir('shop', env);
+  writeJsonAtomic(path.join(dir, 'hub.json'), defaultSettings('shop', root));
+  writeJsonAtomic(path.join(dir, 'plan.json'), PLAN);
+  assert.equal((await rec.askQuestion('shop', { question: 'Mixed?', recommendation: 'R', changes: [bare('s5'), touching('s6')] }, env)).ok, true);
+  const payload = await computeProject('shop', {}, env);
+  const win = loadUi(['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '73-hub-approvals.js', '74-hub-goals.js'], {
+    hub: { base: '/hub/', token: 'tok', project: 'shop', pageKey: 'pk', mapBase: '/p/shop/' },
+    floorplan: { addPanelSection: () => {}, markCards: () => {} },
+    fetch: () => ({ ok: true, status: 200, json: async () => payload }),
+  });
+  await new Promise((r) => setTimeout(r, 30));
+  const all = (el) => [el, ...(el.children || []).flatMap(all)];
+  const line = all(win.FloorplanHub.lib.body('approvals') || win.FloorplanHub.slots.approvals).find((e) => /Names no files/.test(e.textContent || ''));
+  assert.match(line.textContent, /Names no files \(Step s5\)/);
+  assert.doesNotMatch(line.textContent, /s6/);
+});
+
+test('touches in the wrong form, or only blank, and other shape problems get the right words', async () => {
+  await withHub(async (hub) => {
+    seed(hub);
+    const ask = (changes, ...more) => propose(hub, 'ask', '--question', 'Q', '--recommendation', 'R', '--changes', JSON.stringify(changes), ...more);
+    // blank entries are not touches
+    const blank = ask([{ op: 'add', kind: 'step', id: 's2', value: { goal: 'g1', title: 'B', touches: ['', '  '] } }]);
+    assert.notEqual(blank.status, 0);
+    assert.match(blank.stderr, /s2 names no touches/);
+    // a string, not a list: the hub's words
+    const str = ask([{ op: 'add', kind: 'step', id: 's2', value: { goal: 'g1', title: 'B', touches: 'hub/server.mjs' } }]);
+    assert.notEqual(str.status, 0);
+    assert.match(str.stderr, /"touches" must be a list/);
+    // no goal: the hub's words
+    const nogoal = ask([{ op: 'add', kind: 'step', id: 's2', value: { title: 'B' } }]);
+    assert.notEqual(nogoal.status, 0);
+    assert.match(nogoal.stderr, /needs its goal inside "value"/);
+    assert.doesNotMatch(nogoal.stderr, /names no touches/);
+    // a choice of one option: the hub's words
+    const one = propose(hub, 'choose', '--question', 'Which?', '--options', JSON.stringify([{ name: 'A', tradeoff: 'a', changes: [bare('s2')] }]));
+    assert.notEqual(one.status, 0);
+    assert.match(one.stderr, /two to four options/);
+    // --no-touches with --document is refused, not dropped
+    const doc = propose(hub, 'choose', '--document', 'x.md', '--no-touches', 'why');
+    assert.notEqual(doc.status, 0);
+    assert.match(doc.stderr, /--document alone/);
+    assert.equal((await approvals(hub)).length, 0);
+  }, { projects: projects() });
+});
+
+test('the ruling keeps the reason a step named no files', async () => {
+  await withHub(async (hub) => {
+    seed(hub);
+    const r = propose(hub, 'ask', '--question', 'Q', '--recommendation', 'R', '--changes', JSON.stringify([bare('s2')]), '--no-touches', 'A hand check');
+    assert.equal(r.status, 0, r.stderr);
+    const [a] = await approvals(hub);
+    assert.equal((await hub.post('/hub/api/projects/shop/approve', { id: a.id }, { page: true })).status, 200);
+    const plan = JSON.parse(fs.readFileSync(path.join(projectDir('shop', hub.env), 'plan.json'), 'utf8'));
+    assert.equal(plan.rulings.at(-1).noTouches, 'A hand check');
+  }, { projects: projects() });
 });
