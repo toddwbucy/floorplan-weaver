@@ -10,6 +10,8 @@
 //   node <clone>/hub/propose.mjs status <step id> "<status>" [--note <text>]   (waiting on you needs --note)
 //   node <clone>/hub/propose.mjs wait <question or choice id>
 //   node <clone>/hub/propose.mjs withdraw <question or choice id>   (take back your own open question or choice, to ask a better one)
+//   node <clone>/hub/propose.mjs share <file> --pr <number> [--step <id>] [--repo <owner/name>]   (a reading copy, until the PR settles)
+//   node <clone>/hub/propose.mjs unshare <file> --pr <number> [--repo <owner/name>]   (or --source <path in its repository>)
 //   node <clone>/hub/propose.mjs show
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,6 +37,8 @@ const USAGE = `Usage:
   node ${clone}/hub/propose.mjs status <step id> "<status>" [--headline <one line>] [--note <text>]   (waiting on you needs --note: what the owner is to do)
   node ${clone}/hub/propose.mjs link <step id> <address> [--label <text>]   (a pull request, report page or release on the step; no approval needed)
   node ${clone}/hub/propose.mjs unlink <step id> <address>
+  node ${clone}/hub/propose.mjs share <file> --pr <number> [--step <id>] [--repo <owner/name>]   (a reading copy of a spec, PRD or report on a branch, under Proposed until the pull request is merged or closed)
+  node ${clone}/hub/propose.mjs unshare <file> --pr <number> [--repo <owner/name>]   (or --source <path in its repository>, as Proposed shows it, when the checkout is gone)
   node ${clone}/hub/propose.mjs wait <question or choice id>
   node ${clone}/hub/propose.mjs withdraw <question or choice id>   (take back your own open question or choice, to ask a better one)
   node ${clone}/hub/propose.mjs show`;
@@ -62,7 +66,7 @@ const flags = {};
 const rest = [];
 // the flags each command takes: any other is refused, so a mistyped one never drops what it carried
 /** @type {Record<string, string[]>} */
-const FLAGS = { ask: ['question', 'recommendation', 'changes', 'changes-file', 'by'], choose: ['question', 'options', 'options-file', 'by', 'document'], status: ['note', 'headline'], link: ['label'], unlink: [], wait: [], withdraw: [], show: [] };
+const FLAGS = { ask: ['question', 'recommendation', 'changes', 'changes-file', 'by'], choose: ['question', 'options', 'options-file', 'by', 'document'], status: ['note', 'headline'], link: ['label'], unlink: [], share: ['pr', 'step', 'repo'], unshare: ['pr', 'repo', 'source'], wait: [], withdraw: [], show: [] };
 for (let i = 0; i < args.length; i++) {
   if (args[i].startsWith('--')) {
     const k = args[i].slice(2);
@@ -70,6 +74,20 @@ for (let i = 0; i < args.length; i++) {
     if (i + 1 >= args.length) fail(`--${k} needs a value.\n${USAGE}`);
     flags[k] = args[++i];
   } else rest.push(args[i]);
+}
+
+const SHARE_CAP = 5 * 1024 * 1024; // as the hub serves and shares at most (hub/lib/documents.mjs SERVE_CAP)
+
+/**
+ * The top of the git repository or worktree holding dir: the nearest folder above with a .git folder or file.
+ * @param {string} dir
+ * @returns {string | null}
+ */
+function gitTop(dir) {
+  for (let d = dir; ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, '.git'))) return d;
+    if (path.dirname(d) === d) return null;
+  }
 }
 
 // ---------- the hub ----------
@@ -153,13 +171,16 @@ async function heard(s, id) {
   if (s) await callHub(s, 'POST', `${base}/pair/waited`, { question: id }, { timeout: 5000 });
 }
 
-if (command !== 'ask' && command !== 'choose' && command !== 'status' && command !== 'link' && command !== 'unlink' && command !== 'wait' && command !== 'withdraw' && command !== 'show') fail(USAGE);
+if (command !== 'ask' && command !== 'choose' && command !== 'status' && command !== 'link' && command !== 'unlink' && command !== 'share' && command !== 'unshare' && command !== 'wait' && command !== 'withdraw' && command !== 'show') fail(USAGE);
 // a word outside the flags (a changes file named without --changes-file, say) would be dropped without a word
-if (command !== 'status' && command !== 'link' && command !== 'unlink' && command !== 'wait' && command !== 'withdraw' && rest.length) fail(`${command} takes no words outside its flags: ${rest.join(' ')}\n${USAGE}`);
+if (command !== 'status' && command !== 'link' && command !== 'unlink' && command !== 'share' && command !== 'unshare' && command !== 'wait' && command !== 'withdraw' && rest.length) fail(`${command} takes no words outside its flags: ${rest.join(' ')}\n${USAGE}`);
 if (command === 'wait' && rest.length !== 1) fail(`wait needs one question or choice id.\n${USAGE}`);
 if (command === 'withdraw' && rest.length !== 1) fail(`withdraw needs one question or choice id.\n${USAGE}`);
+if (command === 'unshare' && flags.source !== undefined && rest.length) fail(`unshare takes a file or --source, not both.\n${USAGE}`);
+if ((command === 'share' || (command === 'unshare' && flags.source === undefined)) && rest.length !== 1) fail(`${command} needs one file: the document on the branch${command === 'unshare' ? ' (or --source <its path in the repository>)' : ''}.\n${USAGE}`);
+if ((command === 'share' || command === 'unshare') && !/^[1-9][0-9]{0,9}$/.test(flags.pr || '')) fail(`${command} needs --pr <number>: the pull request whose merge or close removes the copy.\n${USAGE}`);
 
-const name = findProject(process.cwd(), env);
+const name = findProject(process.cwd(), env, { worktrees: true });
 if (!name) fail(`No project found: ${process.cwd()} is not inside any project the hub knows. Run this from inside a project's folder.`);
 // wait asks for the hub's address on every round, so it can start while the hub is down or restarting
 const hub = command === 'wait' ? /** @type {ServerFile} */ (/** @type {unknown} */ (null)) : hubFile();
@@ -246,6 +267,30 @@ if (command === 'ask') {
   if (!r.ok) fail(words(r.data, r.status));
   const said = /** @type {{ label?: string }} */ (r.data).label || rest[1];
   console.log(`${command === 'link' ? 'Linked' : 'Unlinked'} ${rest[0]}: ${said}`);
+} else if (command === 'share' || command === 'unshare') {
+  const file = flags.source === undefined ? path.resolve(rest[0]) : '';
+  const top = flags.source === undefined ? gitTop(path.dirname(file)) : '';
+  if (top === null) fail(`${rest[0]} is not in a git repository: a shared copy is a file on a pull request's branch.`);
+  // the copy is known by the file's path in its repository, the same from any worktree of it; --source names it so
+  // when its checkout is gone (the hub checks the path)
+  const source = flags.source !== undefined ? flags.source : path.relative(/** @type {string} */ (top), file).split(path.sep).join('/');
+  const ext = path.posix.extname(source);
+  if (ext !== '.md' && ext !== '.html') fail('A shared copy is a .md or .html file.');
+  /** @type {import('./types.js').ShareBody} */
+  const body = { source, number: Number(flags.pr) };
+  if (flags.repo !== undefined) body.repo = flags.repo;
+  if (command === 'unshare') body.remove = true;
+  else {
+    let size = 0;
+    try { size = fs.statSync(file).size; } catch { fail(`Cannot read ${rest[0]}.`); }
+    if (size > SHARE_CAP) fail(`${rest[0]} is larger than 5 MiB, the most the hub shares.`);
+    try { body.text = fs.readFileSync(file, 'utf8'); } catch { fail(`Cannot read ${rest[0]}.`); }
+    if (flags.step !== undefined) body.step = flags.step;
+  }
+  const r = await call(hub, 'POST', `${base}/shared`, body);
+  if (!r.ok) fail(words(r.data, r.status));
+  if (command === 'unshare') console.log(`Took away the shared copy of ${source} for pull request ${body.number}.`);
+  else console.log(`Shared ${source} for pull request ${body.number}. It shows in the Document column under Proposed until the pull request is merged or closed; share it again after each change.`);
 } else if (command === 'wait') {
   await wait(rest[0]);
 } else if (command === 'withdraw') {

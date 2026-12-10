@@ -19,12 +19,53 @@ const real = (p) => { try { return fs.realpathSync(p); } catch { return path.res
 
 /**
  * The project whose root is `dir` or holds it, the deepest root if several do; links are followed on both sides.
+ * With worktrees (propose.mjs only), a git worktree of a project outside its folder counts too. The pairing hooks
+ * leave it out: a session started in such a worktree (an executor's) must not take the owner's pairing.
  * @param {string} dir
  * @param {NodeJS.ProcessEnv} [env]
+ * @param {{ worktrees?: boolean }} [opts]
  * @returns {string | null}
  */
-export function findProject(dir, env = process.env) {
-  const here = real(dir);
+export function findProject(dir, env = process.env, { worktrees = false } = {}) {
+  const here = projectAt(real(dir), env);
+  if (here || !worktrees) return here;
+  const top = worktreeRoot(real(dir));
+  return top ? projectAt(real(top), env) : null;
+}
+
+/**
+ * The folder a git worktree belongs to, read from its .git file (no program started): the nearest .git above dir,
+ * when it is a file saying "gitdir: <root>/.git/worktrees/<name>". Null for anything else.
+ * @param {string} dir
+ * @returns {string | null}
+ */
+export function worktreeRoot(dir) {
+  for (let d = path.resolve(dir); ; d = path.dirname(d)) {
+    const dotGit = path.join(d, '.git');
+    let st = null;
+    try { st = fs.lstatSync(dotGit); } catch { st = null; }
+    if (st && st.isDirectory()) return null; // a repository's own folder: findProject has looked there already
+    if (st && st.isFile()) {
+      let text = '';
+      try { text = fs.readFileSync(dotGit, 'utf8').slice(0, 4096); } catch { return null; }
+      const m = /^gitdir:[ \t]*(.+?)[ \t]*$/m.exec(text);
+      if (!m) return null;
+      const gitdir = path.resolve(d, m[1]);
+      const worktrees = path.dirname(gitdir);
+      if (path.basename(worktrees) !== 'worktrees' || path.basename(path.dirname(worktrees)) !== '.git') return null;
+      return path.dirname(path.dirname(worktrees));
+    }
+    if (path.dirname(d) === d) return null;
+  }
+}
+
+/**
+ * The project whose root holds `here` (a real path), the deepest root winning; null when none does.
+ * @param {string} here
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {string | null}
+ */
+function projectAt(here, env) {
   /** @type {{ name: string, len: number } | null} */
   let best = null;
   for (const name of listProjects(env)) {

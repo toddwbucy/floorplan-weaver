@@ -10,6 +10,37 @@ import { REPO, importFile, cleanup } from './helpers.mjs';
 const { findProject, readHubFile, callHub, planSummary } = await importFile(path.join(REPO, 'hub', 'lib', 'client.mjs'));
 const { defaultSettings, writeJsonAtomic, projectDir } = await importFile(path.join(REPO, 'hub', 'lib', 'state.mjs'));
 
+test('findProject finds the project of a git worktree outside its folder, by the worktree\'s .git file', (t) => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-client-state-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-client-root-'));
+  const away = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-client-away-'));
+  t.after(() => { cleanup(state); cleanup(root); cleanup(away); });
+  const env = { FLOORPLAN_HUB_STATE: state };
+  writeJsonAtomic(path.join(projectDir('shop', env), 'hub.json'), defaultSettings('shop', root));
+  fs.mkdirSync(path.join(root, '.git', 'worktrees', 'wt'), { recursive: true });
+  const wt = path.join(away, 'wt');
+  fs.mkdirSync(path.join(wt, 'docs', 'specs'), { recursive: true });
+  fs.writeFileSync(path.join(wt, '.git'), `gitdir: ${path.join(root, '.git', 'worktrees', 'wt')}\n`);
+  assert.equal(findProject(path.join(wt, 'docs', 'specs'), env, { worktrees: true }), 'shop', 'from deep inside the worktree');
+  // the pairing hooks ask without worktrees: a session started in a worktree outside the folder is not the project's
+  assert.equal(findProject(path.join(wt, 'docs', 'specs'), env), null, 'not for the hooks');
+  // a relative gitdir (git's worktree.useRelativePaths), read from the .git file's own real folder
+  const rel = path.join(away, 'rel');
+  fs.mkdirSync(rel);
+  fs.mkdirSync(path.join(root, '.git', 'worktrees', 'rel'), { recursive: true });
+  fs.writeFileSync(path.join(rel, '.git'), `gitdir: ${path.relative(rel, path.join(root, '.git', 'worktrees', 'rel'))}\n`);
+  assert.equal(findProject(rel, env, { worktrees: true }), 'shop', 'a relative gitdir');
+  // a worktree of some other repository, and a .git file that names no worktree, find nothing
+  const other = path.join(away, 'other');
+  fs.mkdirSync(other);
+  fs.writeFileSync(path.join(other, '.git'), `gitdir: ${path.join(away, 'elsewhere', '.git', 'worktrees', 'x')}\n`);
+  assert.equal(findProject(other, env, { worktrees: true }), null);
+  const odd = path.join(away, 'odd');
+  fs.mkdirSync(odd);
+  fs.writeFileSync(path.join(odd, '.git'), `gitdir: ${root}\n`);
+  assert.equal(findProject(odd, env, { worktrees: true }), null, 'only a gitdir under <root>/.git/worktrees/ counts');
+});
+
 test('findProject resolves links and picks the deepest root', (t) => {
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-client-state-'));
   const a = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-client-root-'));

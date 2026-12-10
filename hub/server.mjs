@@ -28,18 +28,22 @@ import { computeProject, pullRequests, prsByStep, stripRange, rangeProblem, addD
 import { fetchPrs, repoNames, stopGh, DEFAULT_LIMIT, MAX_LIMIT } from './lib/github.mjs';
 import { configureMaps, forward, hasMap, graphFile, stopAll, stopAllNow, FRAME_POLICY } from './lib/maps.mjs';
 import { newProject, listFolders } from './lib/projects.mjs';
-import { indexDocuments, resolveDocument, openMarkdown, readDocument, metaOf } from './lib/documents.mjs';
+import { indexDocuments, resolveDocument, openMarkdown, readDocument, metaOf, SERVE_CAP } from './lib/documents.mjs';
+import { putShare, dropShare, settleShares, readShares } from './lib/shared.mjs';
 import * as pairing from './lib/pairing.mjs';
 import { briefing } from './lib/briefing.mjs';
 import { toldLines } from './lib/client.mjs';
 /** @typedef {import('node:http').IncomingMessage} IncomingMessage */
 /** @typedef {import('node:http').ServerResponse} ServerResponse */
 /** @typedef {import('./types.js').Settings} Settings */
+/** @typedef {import('./types.js').Share} Share */
+/** @typedef {import('./types.js').DocPlaces} DocPlaces */
 /** @typedef {import('./types.js').Payload} Payload */
 /** @typedef {import('./types.js').PrsHeld} PrsHeld */
 /** @typedef {import('./types.js').PrFetch} PrFetch */
 /** @typedef {import('./types.js').StreamEvents} StreamEvents */
 /** @typedef {import('./types.js').WriteResult} WriteResult */
+/** @typedef {import('./types.js').WriteRefusal} WriteRefusal */
 /** @typedef {import('./types.js').MapLookup} MapLookup */
 /** @typedef {import('./types.js').LinkBody} LinkBody */
 /** @typedef {import('./types.js').StatusBody} StatusBody */
@@ -284,6 +288,11 @@ function refreshPrs(name) {
     });
     entry.repos = next;
     entry.at = Date.now();
+    // shared copies whose pull request now reads merged or closed go; the payload sent below no longer lists them
+    try {
+      const gone = settleShares(path.join(projectDir(name, env), 'shared'), next);
+      if (gone.length) console.log(`Removed ${gone.length} shared ${gone.length === 1 ? 'copy' : 'copies'} of ${name}: ${gone.length === 1 ? 'its pull request was' : 'their pull requests were'} merged or closed.`);
+    } catch (e) { console.error(`Shared copies of ${name} could not be settled: ${messageOf(e)}`); }
     // a read that failed counts too, so a page asking again does not start read after read; its status says why
     entry.since = since;
     return { ok: true };
@@ -369,12 +378,13 @@ const payloadFor = async (name) => {
 
 // ---------- documents: the project's reports (in its state folder) and its own docs (<root>/docs/**/*.md) ----------
 /**
- * Where a project's documents are: its reports folder, <project state>/reports/ (hub.json names no other), and its root.
+ * Where a project's documents are: its reports folder, <project state>/reports/ (hub.json names no other), its shared
+ * copies, <project state>/shared/, and its root.
  * @param {string} name
  * @param {Settings} settings
- * @returns {{ reportsDir: string, root: string | null }}
+ * @returns {DocPlaces}
  */
-const docPlaces = (name, settings) => ({ reportsDir: path.join(projectDir(name, env), 'reports'), root: typeof settings.root === 'string' ? settings.root : null });
+const docPlaces = (name, settings) => ({ reportsDir: path.join(projectDir(name, env), 'reports'), root: typeof settings.root === 'string' ? settings.root : null, sharedDir: path.join(projectDir(name, env), 'shared') });
 
 /**
  * Reads a project's Markdown documents for the record (offering a document's decisions, a pick on one): the whole
@@ -398,9 +408,10 @@ const docReader = (name, settings) => {
 };
 
 /**
- * The document id a session names: an id as the Document column has it (r:<file>, d:<path>), docs/<path> for one
+ * The document id a session names: an id as the Document column has it (r:<file>, d:<path>; a shared copy is for reading,
+ * so s:<file> is not one), docs/<path> for one
  * of the project's own documents, a report's file name, or a report's full path inside the reports folder.
- * @param {{ reportsDir: string, root: string | null }} where
+ * @param {DocPlaces} where
  * @param {unknown} given
  * @returns {unknown}
  */
@@ -432,14 +443,14 @@ const keyFits = (name, id, given) => {
 };
 /**
  * The project's documents as the payload lists them: no text, and each with its key and the path the session
- * opens (docs/<path> in the project, or a report's full path).
+ * opens (docs/<path> in the project, or a report's or shared copy's full path).
  * @param {string} name
  * @param {Settings} settings
  * @returns {DocListed[]}
  */
 function listDocuments(name, settings) {
   const where = docPlaces(name, settings);
-  return indexDocuments(where).map((d) => ({ ...metaOf(d), key: docKeyOf(name, d.id), path: d.source === 'report' ? path.join(where.reportsDir, d.file) : d.file }));
+  return indexDocuments(where).map((d) => ({ ...metaOf(d), key: docKeyOf(name, d.id), path: d.source === 'report' ? path.join(where.reportsDir, d.file) : d.source === 'shared' ? path.join(where.sharedDir, d.file) : d.file }));
 }
 
 /**
@@ -665,9 +676,72 @@ const noProject = (name) => `There is no project named "${name}".`;
 
 // ---------- writes ----------
 const MAX_BODY = 1024 * 1024;
+// a shared copy's body: its text (at most SERVE_CAP bytes) as JSON, room for quotes, backslashes and line ends escaped
+// (a text mostly of control characters, six bytes each when escaped, can go past it and is refused with 413)
+const SHARE_BODY = 2 * SERVE_CAP + 64 * 1024;
+
+/**
+ * Keeps or takes away a shared copy (POST .../shared). Its repository must be one of the project's: the one there
+ * is when it has one, else the one named. A project with none cannot share: nothing would ever remove the copy.
+ * @param {string} name
+ * @param {Body} b
+ * @param {Settings} settings
+ * @returns {import('./types.js').ShareResult}
+ */
+function shareWrite(name, b, settings) {
+  /** @param {string} words @returns {WriteRefusal} */
+  const bad = (words) => ({ ok: false, status: 400, problems: [words] });
+  /** @param {string} words @returns {WriteRefusal} */
+  const refused = (words) => ({ ok: false, problems: [words] });
+  const source = b.source;
+  if (typeof source !== 'string' || !source || source.length > 1024 || /[\u0000-\u001f\\]/.test(source) || source.startsWith('/') || /^[A-Za-z]:/.test(source)
+    || source.split('/').some((x) => !x || x === '.' || x === '..')) return bad('The source must be the file\'s path in its repository, such as docs/specs/2026-12-09-thing-design.md.');
+  // by the name's own extension: docs/.md has none
+  const ext = path.posix.extname(source);
+  if (ext !== '.md' && ext !== '.html') return bad('A shared copy is a .md or .html file.');
+  if (!Number.isInteger(b.number) || /** @type {number} */ (b.number) < 1) return bad('Give the pull request\'s number: the copy goes when that pull request is merged or closed.');
+  if (b.step !== undefined && (typeof b.step !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(b.step))) return bad('The step must be a step id, such as t4.');
+  if (b.repo !== undefined && typeof b.repo !== 'string') return bad('The repository must be owner/name.');
+  if (b.remove !== true && typeof b.text !== 'string') return bad('Send the document\'s text.');
+  if (typeof b.text === 'string' && Buffer.byteLength(b.text, 'utf8') > SERVE_CAP) return bad('A shared copy may be at most 5 MiB.');
+  const dir = path.join(projectDir(name, env), 'shared');
+  const number = /** @type {number} */ (b.number);
+  if (b.remove === true) {
+    // found by what was shared, so a copy of a repository no longer the project's can still be taken away
+    const given = typeof b.repo === 'string' ? b.repo.toLowerCase() : null;
+    const found = readShares(dir).filter((x) => x.source === source && x.number === number && (given === null || x.repo.toLowerCase() === given));
+    if (!found.length) return refused(`There is no shared copy of ${source} for pull request ${number}.`);
+    if (found.length > 1) return refused(`${source} is shared for pull request ${number} of more than one repository: say which with --repo (one of ${found.map((x) => x.repo).join(', ')}).`);
+    dropShare(dir, found[0]);
+    notify(name);
+    return { ok: true };
+  }
+  const names = repoNames(settings);
+  if (!names.length) return refused('This project has no repository, so nothing would ever remove a shared copy: add its repository in the project\'s settings first.');
+  let repo = names[0];
+  if (typeof b.repo === 'string') {
+    const given = b.repo.toLowerCase();
+    const named = names.find((n) => n.toLowerCase() === given);
+    if (!named) return refused(`${b.repo} is not one of the project's repositories (${names.join(', ')}).`);
+    repo = named;
+  } else if (names.length > 1) return refused(`The project has more than one repository: say which with --repo (one of ${names.join(', ')}).`);
+  // a pull request already read merged or closed would have its copy removed at the next read, without a word
+  const held = prsOf(name)[repo];
+  const settled = held && held.status === 'ok' ? held.items.find((p) => p.number === number && (p.state === 'merged' || p.state === 'closed')) : null;
+  if (settled) return refused(`Pull request ${number} is already ${settled.state}, so its copy would be removed at once: share a document of an open pull request.`);
+  const share = putShare(dir, { source, repo, number, step: typeof b.step === 'string' ? b.step : null, text: /** @type {string} */ (b.text) });
+  notify(name);
+  return { ok: true, share, id: 's:' + share.file };
+}
+
+/**
+ * Open pages of the project get a fresh payload (the shared folder is not watched).
+ * @param {string} name
+ */
+const notify = (name) => { const s = streams.get(name); if (s) changed(s, name); };
 // Anyone with the token may propose and log a status. Only the page (it holds the page key) may rule.
 // Each record function checks every field of the body it is given; the casts below say which body each one takes.
-/** @type {Record<string, { page: boolean, run: (name: string, b: Body, settings: Settings) => Promise<WriteResult> | WriteResult }>} */
+/** @type {Record<string, { page: boolean, limit?: number, run: (name: string, b: Body, settings: Settings) => Promise<WriteResult> | WriteResult }>} */
 const WRITES = {
   questions: { page: false, run: (name, b) => askQuestion(name, { question: b.question, recommendation: b.recommendation, changes: b.changes, by: b.by }, env) },
   // a decision between options: the page picks one (or none), and a picked option with changes becomes an approval
@@ -678,6 +752,8 @@ const WRITES = {
   'choices/pick': { page: true, run: (name, b, settings) => pick(name, { id: b.id, option: b.option, note: b.note }, env, docReader(name, settings)) },
   'choices/none': { page: true, run: (name, b, settings) => noneOfThese(name, { id: b.id, note: b.note }, env, docReader(name, settings)) },
   status: { page: false, run: (name, b) => setStatus(name, /** @type {Partial<StatusBody>} */ ({ step: b.step, status: b.status, note: b.note, headline: b.headline }), env) },
+  // a reading copy of a document on a branch, until its pull request is merged or closed (or taken away: remove)
+  shared: { page: false, limit: SHARE_BODY, run: (name, b, settings) => shareWrite(name, b, settings) },
   links: { page: false, run: (name, b) => setLink(name, /** @type {Partial<LinkBody>} */ ({ step: b.step, url: b.url, label: b.label, remove: b.remove === true }), env) },
   approve: { page: true, run: async (name, b, settings) => {
     const { plan } = await readRecord(name, env);
@@ -787,16 +863,17 @@ const WRITES = {
 
 /**
  * @param {IncomingMessage} req
+ * @param {number} [limit] bytes
  * @returns {Promise<string>}
  */
-function readBody(req) {
+function readBody(req, limit = MAX_BODY) {
   return new Promise((resolve, reject) => {
     /** @type {Buffer[]} */
     const chunks = [];
     let size = 0;
     req.on('data', (c) => {
       size += c.length;
-      if (size > MAX_BODY) { if (size - c.length <= MAX_BODY) reject(Object.assign(new Error('That request is too large (the limit is 1 MB).'), { status: 413 })); chunks.length = 0; return; }
+      if (size > limit) { if (size - c.length <= limit) reject(Object.assign(new Error(`That request is too large (the limit is ${Math.round(limit / (1024 * 1024))} MB).`), { status: 413 })); chunks.length = 0; return; }
       chunks.push(c);
     });
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
@@ -808,13 +885,14 @@ function readBody(req) {
 /**
  * @param {IncomingMessage} req
  * @param {ServerResponse} res
+ * @param {number} [limit] bytes
  * @returns {Promise<Body | null>}
  */
-async function jsonBody(req, res) {
+async function jsonBody(req, res, limit = MAX_BODY) {
   if (!/^application\/json\s*(;|$)/i.test(String(req.headers['content-type'] || ''))) { json(res, 400, { error: 'Send the request as JSON (Content-Type: application/json).' }); return null; }
   let body;
   try {
-    const raw = await readBody(req);
+    const raw = await readBody(req, limit);
     body = raw.trim() ? JSON.parse(raw) : {};
   } catch (caught) {
     // readBody's own refusal (too large) carries its status; anything else is JSON that does not parse
@@ -889,7 +967,7 @@ async function writeRoute(req, res, name, action) {
   if (req.method !== 'POST') return json(res, 405, { error: 'This address takes a POST.' });
   if (w.page && !fromPage(req)) return json(res, 403, { error: PAGE_ONLY });
   if (!projectExists(name)) return json(res, 404, { error: noProject(name) });
-  const body = await jsonBody(req, res);
+  const body = await jsonBody(req, res, w.limit || MAX_BODY);
   if (!body) return;
   /** @type {WriteResult} */
   let result;

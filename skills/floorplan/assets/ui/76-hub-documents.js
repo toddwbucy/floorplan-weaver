@@ -93,6 +93,9 @@
     .hub-lrow:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
     .hub-lrow .hub-lt { flex: 1; min-width: 0; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .hub-lrow .hub-lm { flex: none; font-family: var(--mono); font-size: 14px; color: var(--text-2); }
+    /* a copy's line (PR, step, a long path) gives way to its title and ends in an ellipsis; many copies scroll */
+    .hub-proposed .hub-lrow .hub-lm { flex: 0 1 auto; min-width: 0; max-width: 60%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hub-proposed .hub-lrows { max-height: 40vh; overflow-y: auto; }
     .hub-ditem { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--r-ctl); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
     .hub-ditem:hover { background: var(--raise); }
     .hub-ditem.hub-sel { background: var(--raise-2); }
@@ -125,6 +128,10 @@
   const latestEl = make('section', 'hub-latest');
   latestEl.setAttribute('aria-label', 'Latest reports');
   latestEl.hidden = true;
+  // reading copies of documents on a branch (propose.mjs share), above them: what waits for the owner to read
+  const proposedEl = make('section', 'hub-latest hub-proposed');
+  proposedEl.setAttribute('aria-label', 'Proposed');
+  proposedEl.hidden = true;
   const find = make('label', 'hub-find');
   const input = make('input');
   input.type = 'search';
@@ -142,7 +149,7 @@
   const sealed = make('p', 'hub-dnote', 'This report runs in a sealed frame: it cannot reach the hub, and a link it follows opens inside the frame.');
   sealed.hidden = true;
   view.append(head, scroll, sealed);
-  root.append(latestEl, find, note, listEl, view);
+  root.append(proposedEl, latestEl, find, note, listEl, view);
   body.replaceChildren(root);
 
   /** @type {DocListed[]} */
@@ -174,7 +181,7 @@
 
   const tz = () => (L.timeZoneOf ? L.timeZoneOf(H.payload) : 'America/Chicago');
   /** @param {DocMeta} d */
-  const sourceWord = (d) => (d.source === 'report' ? 'Report' : 'Project document');
+  const sourceWord = (d) => (d.source === 'report' ? 'Report' : d.source === 'shared' ? 'Proposed' : 'Project document');
   /** @param {DocMeta} d */
   const dateOf = (d) => (d.date && L.dateWords ? L.dateWords(d.date, tz()) : 'No date');
   /** @param {string} id */
@@ -191,6 +198,41 @@
     b.addEventListener('click', onClick);
     return b;
   };
+
+  // ---------- shared copies ----------
+  /** @param {DocMeta} d @returns {string} */
+  const shareLine = (d) => {
+    const sh = d.share;
+    if (!sh) return '';
+    const when = typeof sh.at === 'string' && sh.at ? (L.dateWords ? L.dateWords(sh.at, tz()) : sh.at.slice(0, 10)) : '';
+    return [`PR ${sh.number}`, ...(sh.step ? [sh.step] : []), sh.source, ...(when ? [`shared ${when}`] : [])].join(' · ');
+  };
+  /** The pull request's page on GitHub, for a repository named owner/name; null otherwise. @param {DocMeta} d */
+  const shareUrl = (d) => {
+    const sh = d.share;
+    return sh && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(sh.repo) && Number.isInteger(sh.number) ? `https://github.com/${sh.repo}/pull/${sh.number}` : null;
+  };
+  /** Every shared copy, the one shared last first. */
+  function drawProposed() {
+    const when = (/** @type {DocMeta} */ d) => (d.share && typeof d.share.at === 'string' ? d.share.at : '');
+    const copies = docs.filter((d) => d.source === 'shared' && d.share).sort((a, b) => (when(a) === when(b) ? 0 : when(a) < when(b) ? 1 : -1));
+    proposedEl.hidden = !copies.length;
+    if (!copies.length) { proposedEl.replaceChildren(); return; }
+    const rows = make('ol', 'hub-lrows');
+    rows.replaceChildren(...copies.map((d) => {
+      const b = make('button', 'hub-lrow' + (d.id === openId ? ' hub-sel' : ''));
+      b.type = 'button';
+      Object.assign(b.dataset, { hubKind: 'file', hubId: String(d.path || d.file), hubLabel: d.title });
+      b.dataset.proposed = d.id;
+      b.setAttribute('aria-pressed', String(d.id === openId));
+      b.append(make('span', 'hub-lt', d.title), make('span', 'hub-lm', shareLine(d)));
+      b.addEventListener('click', () => { if (d.id === openId) closeDoc(); else openDoc(d.id); });
+      const li = make('li');
+      li.appendChild(b);
+      return li;
+    }));
+    proposedEl.replaceChildren(make('h3', 'hub-lh', 'Proposed'), rows);
+  }
 
   // ---------- the latest reports ----------
   const LATEST = 5;
@@ -221,6 +263,7 @@
 
   // ---------- the list ----------
   function drawList() {
+    drawProposed();
     drawLatest();
     const withText = docs.map((d) => ({ ...d, text: texts.get(d.id) || '' }));
     const shown = searchDocs(withText, query);
@@ -361,7 +404,22 @@
   };
   /** @param {DocMeta} doc */
   function drawHead(doc) {
-    const rows = [make('h3', 'hub-vt', doc.title), make('p', 'hub-dnote', `${sourceWord(doc)}, ${dateOf(doc)}, ${doc.file}`)];
+    const rows = [make('h3', 'hub-vt', doc.title), make('p', 'hub-dnote', `${sourceWord(doc)}, ${dateOf(doc)}, ${doc.share ? doc.share.source : doc.file}`)];
+    // a shared copy: what it is a copy of, and the pull request whose merge or close removes it
+    if (doc.share) {
+      const line = make('p', 'hub-dnote', `A reading copy of ${doc.share.source} on the branch of `);
+      const url = shareUrl(doc);
+      const words = `pull request ${doc.share.number}`;
+      if (url) {
+        const a = make('a', '', words);
+        a.setAttribute('href', url);
+        a.setAttribute('target', '_blank');
+        a.setAttribute('rel', 'noopener noreferrer');
+        line.appendChild(a);
+      } else line.appendChild(document.createTextNode(words));
+      line.appendChild(document.createTextNode('. The hub removes it when the pull request is merged or closed.'));
+      rows.push(line);
+    }
     const about = list(doc.about);
     if (about.length) {
       const links = make('div', 'hub-row');
