@@ -91,7 +91,11 @@ test('it never reaches the internet: every request goes to the map\'s own local 
   const calls = find(/\bfetch\(\s*([^,)]+)/).map((x) => ({ ...x, arg: x.m[1].trim() }));
   const outside = calls.filter((c) => !LOCAL.test(c.arg));
   assert.deepEqual(outside.map((c) => `${c.file}: fetch(${c.arg}`), [], `requests that leave this computer. ${UPDATE}`);
-  assert.deepEqual(find(/\b(WebSocket|XMLHttpRequest|sendBeacon|importScripts)\b/).map((x) => `${x.file}: ${x.text}`), [], `other ways to reach a server. ${UPDATE}`);
+  // the hub-report checker names these only to find them in a report it reads; it imports node:fs and node:url and
+  // nothing else, so it can reach no server itself
+  const CHECKER = 'hub/skills/hub-report/check-report.mjs';
+  assert.deepEqual([...read(path.join(REPO, CHECKER)).matchAll(/^import .* from '([^']+)';$/gm)].map((m) => m[1]).sort(), ['node:fs', 'node:url'], `${CHECKER} imports. ${UPDATE}`);
+  assert.deepEqual(find(/\b(WebSocket|XMLHttpRequest|sendBeacon|importScripts)\b/).filter((x) => x.file !== CHECKER).map((x) => `${x.file}: ${x.text}`), [], `other ways to reach a server. ${UPDATE}`);
   assert.deepEqual(find(/new EventSource\(\s*(?!['"`]\/|API \+)/).map((x) => `${x.file}:${x.line}`), [], 'live reload only from the local server');
 
   // the map page loads nothing from the internet: layout engine and fonts are built in
