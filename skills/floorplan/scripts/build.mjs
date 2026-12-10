@@ -122,6 +122,7 @@ const scrubFields = (obj, keys, file, where) => {
   if (Array.isArray(arch.edges)) arch.edges.forEach((e, i) => scrubFields(e, ['label', 'description'], A, `edges[${i}]`));
   if (Array.isArray(arch.flows)) arch.flows.forEach((f, i) => { scrubFields(f, ['title', 'description'], A, `flows[${i}]`); if (Array.isArray(f?.steps)) f.steps.forEach((s, j) => scrubFields(s, ['note'], A, `flows[${i}].steps[${j}]`)); });
   if (Array.isArray(arch.tour)) arch.tour.forEach((s, i) => scrubFields(s, ['title', 'note'], A, `tour[${i}]`));
+  if (arch.glossary && typeof arch.glossary === 'object' && !Array.isArray(arch.glossary)) scrubFields(arch.glossary, Object.keys(arch.glossary), A, 'glossary');
   if (Array.isArray(arch.annotations)) arch.annotations.forEach((a, i) => scrubFields(a, ['note', 'tags'], A, `annotations[${i}]`));
 }
 // what the scan read from the code: comments and docstrings, and a blueprint's names and descriptions from plan.json
@@ -162,6 +163,19 @@ const ignoreGlobs = globsAt(isStrArr(arch.ignore) ? arch.ignore : [], 'ignore');
 const AUDIENCES = ['everyone', 'developers'];
 if (arch.audience !== undefined && !AUDIENCES.includes(arch.audience)) err(`audience "${arch.audience}" must be one of ${AUDIENCES.join(', ')}${didYouMean(String(arch.audience), AUDIENCES)}`);
 const audience = AUDIENCES.includes(arch.audience) ? arch.audience : 'everyone';
+// the map's own glossary: { "<word>": "<its explanation>" | false }. The viewer's glossary takes it: a word that is a
+// built-in term gets this explanation (false switches the term off), any other word becomes a term of its own.
+const GLOSSARY_WORD = 60, GLOSSARY_TEXT = 400;
+if (arch.glossary !== undefined) {
+  if (!arch.glossary || typeof arch.glossary !== 'object' || Array.isArray(arch.glossary)) err('glossary must be an object: { "<word>": "<what it means here>" } or false to switch a built-in term off');
+  else for (const [word, value] of Object.entries(arch.glossary)) {
+    const shown = word.length > GLOSSARY_WORD ? `${word.slice(0, GLOSSARY_WORD)}...` : word;
+    if (!word.trim()) err('glossary has an empty word');
+    else if (word.length > GLOSSARY_WORD) err(`glossary word "${shown}" is longer than ${GLOSSARY_WORD} characters`);
+    if (value !== false && (typeof value !== 'string' || !value.trim())) err(`glossary "${shown}" must be its explanation (text) or false`);
+    else if (typeof value === 'string' && value.length > GLOSSARY_TEXT) err(`glossary "${shown}" is longer than ${GLOSSARY_TEXT} characters`);
+  }
+}
 // the editor "Open in editor" opens: a preset's name or a link template (assets/page-safety.mjs); VS Code if unset
 const editor = editorTemplate(arch.editor);
 if (editor.error) err(`editor ${editor.error}`);
@@ -576,6 +590,7 @@ const graph = {
     counts: { files: included.length, loc: included.reduce((s, f) => s + f.loc, 0), unassigned: unassigned.length },
   },
   project: arch.project,
+  ...(arch.glossary && typeof arch.glossary === 'object' && !Array.isArray(arch.glossary) ? { glossary: arch.glossary } : {}),
   nodes: [
     ...nodes.map((n) => ({
       id: n.id, parent: n.parent || null, label: n.label, kind: n.kind, summary: n.summary || '', details: n.details || '',

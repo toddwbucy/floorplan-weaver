@@ -19,6 +19,7 @@ Contents: [Top level](#top-level) · [nodes](#nodes) · [Assignment rules](#how-
 | `include` | string[] | no | file categories to map. Default `["code"]`. Others: `config`, `docs`. The scan and the build list what's left out, by category, on their `NOT MAPPED` line |
 | `ignore` | string[] | no | globs for files to leave off the board entirely (generated code, vendored libs, fixtures) |
 | `editor` | string | no | the editor **Open in editor** opens. Default VS Code. A name (`vscode`, `vscode-insiders`, `vscodium`, `cursor`, `windsurf`, `zed`, `idea`, `phpstorm`) or a link with `{path}`, `{line}` and `{column}` in an editor's own scheme, like `"zed://file/{path}:{line}"`. Set it only when the user says which editor they use |
+| `glossary` | object | no | the map's own words for the viewer's glossary pop-ups: `{ "<word>": "<what it means in this project>" }`, one plain sentence each (at most 400 characters). A word the viewer already explains (its name, like `"Model"`, or one of its words, like `"db"`) takes this explanation instead, and the word itself is explained wherever it appears. `false` switches a built-in term off: `{ "session": false }`. Any other word becomes a term of its own. Use it when a technical word means something else here, such as `"model"` for the language model an agent runs |
 
 ## nodes
 
