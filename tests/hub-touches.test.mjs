@@ -1,6 +1,6 @@
 // Proposals name their touches (t46): propose.mjs ask and choose refuse an added step that names no files, folders
 // or endpoints in "touches", unless --no-touches gives the reason; the reason travels with the question, and the
-// Approvals card says "Names no files" under such a step. The plan's own rules do not change.
+// Approvals card says "Names no files" for such a question. The plan's own rules do not change.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -95,7 +95,7 @@ test('ask --help and the briefing say to name touches', async () => {
   }, { projects: projects() });
 });
 
-test('the Approvals card says "Names no files" under a step with no touches, with the reason, and nothing for one with touches', async () => {
+test('the Approvals card says "Names no files" for a question adding a step with no touches, with the reason, and nothing for one with touches', async () => {
   const env = { FLOORPLAN_HUB_STATE: fs.mkdtempSync(path.join(os.tmpdir(), 'hub-touches-')) };
   const dir = projectDir('shop', env);
   writeJsonAtomic(path.join(dir, 'hub.json'), defaultSettings('shop', root));
