@@ -11,7 +11,7 @@
 //   node <clone>/hub/propose.mjs wait <question or choice id>
 //   node <clone>/hub/propose.mjs withdraw <question or choice id>   (take back your own open question or choice, to ask a better one)
 //   node <clone>/hub/propose.mjs share <file> --pr <number> [--step <id>] [--repo <owner/name>]   (a reading copy, until the PR settles)
-//   node <clone>/hub/propose.mjs unshare <file> --pr <number> [--repo <owner/name>]
+//   node <clone>/hub/propose.mjs unshare <file> --pr <number> [--repo <owner/name>]   (or --source <path in its repository>)
 //   node <clone>/hub/propose.mjs show
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,7 +38,7 @@ const USAGE = `Usage:
   node ${clone}/hub/propose.mjs link <step id> <address> [--label <text>]   (a pull request, report page or release on the step; no approval needed)
   node ${clone}/hub/propose.mjs unlink <step id> <address>
   node ${clone}/hub/propose.mjs share <file> --pr <number> [--step <id>] [--repo <owner/name>]   (a reading copy of a spec, PRD or report on a branch, under Proposed until the pull request is merged or closed)
-  node ${clone}/hub/propose.mjs unshare <file> --pr <number> [--repo <owner/name>]
+  node ${clone}/hub/propose.mjs unshare <file> --pr <number> [--repo <owner/name>]   (or --source <path in its repository>, as Proposed shows it, when the checkout is gone)
   node ${clone}/hub/propose.mjs wait <question or choice id>
   node ${clone}/hub/propose.mjs withdraw <question or choice id>   (take back your own open question or choice, to ask a better one)
   node ${clone}/hub/propose.mjs show`;
@@ -66,7 +66,7 @@ const flags = {};
 const rest = [];
 // the flags each command takes: any other is refused, so a mistyped one never drops what it carried
 /** @type {Record<string, string[]>} */
-const FLAGS = { ask: ['question', 'recommendation', 'changes', 'changes-file', 'by'], choose: ['question', 'options', 'options-file', 'by', 'document'], status: ['note', 'headline'], link: ['label'], unlink: [], share: ['pr', 'step', 'repo'], unshare: ['pr', 'repo'], wait: [], withdraw: [], show: [] };
+const FLAGS = { ask: ['question', 'recommendation', 'changes', 'changes-file', 'by'], choose: ['question', 'options', 'options-file', 'by', 'document'], status: ['note', 'headline'], link: ['label'], unlink: [], share: ['pr', 'step', 'repo'], unshare: ['pr', 'repo', 'source'], wait: [], withdraw: [], show: [] };
 for (let i = 0; i < args.length; i++) {
   if (args[i].startsWith('--')) {
     const k = args[i].slice(2);
@@ -176,7 +176,8 @@ if (command !== 'ask' && command !== 'choose' && command !== 'status' && command
 if (command !== 'status' && command !== 'link' && command !== 'unlink' && command !== 'share' && command !== 'unshare' && command !== 'wait' && command !== 'withdraw' && rest.length) fail(`${command} takes no words outside its flags: ${rest.join(' ')}\n${USAGE}`);
 if (command === 'wait' && rest.length !== 1) fail(`wait needs one question or choice id.\n${USAGE}`);
 if (command === 'withdraw' && rest.length !== 1) fail(`withdraw needs one question or choice id.\n${USAGE}`);
-if ((command === 'share' || command === 'unshare') && rest.length !== 1) fail(`${command} needs one file: the document on the branch.\n${USAGE}`);
+if (command === 'unshare' && flags.source !== undefined && rest.length) fail(`unshare takes a file or --source, not both.\n${USAGE}`);
+if ((command === 'share' || (command === 'unshare' && flags.source === undefined)) && rest.length !== 1) fail(`${command} needs one file: the document on the branch${command === 'unshare' ? ' (or --source <its path in the repository>)' : ''}.\n${USAGE}`);
 if ((command === 'share' || command === 'unshare') && !/^[1-9][0-9]{0,9}$/.test(flags.pr || '')) fail(`${command} needs --pr <number>: the pull request whose merge or close removes the copy.\n${USAGE}`);
 
 const name = findProject(process.cwd(), env, { worktrees: true });
@@ -267,11 +268,12 @@ if (command === 'ask') {
   const said = /** @type {{ label?: string }} */ (r.data).label || rest[1];
   console.log(`${command === 'link' ? 'Linked' : 'Unlinked'} ${rest[0]}: ${said}`);
 } else if (command === 'share' || command === 'unshare') {
-  const file = path.resolve(rest[0]);
-  const top = gitTop(path.dirname(file));
-  if (!top) fail(`${rest[0]} is not in a git repository: a shared copy is a file on a pull request's branch.`);
-  // the copy is known by the file's path in its repository, the same from any worktree of it
-  const source = path.relative(top, file).split(path.sep).join('/');
+  const file = flags.source === undefined ? path.resolve(rest[0]) : '';
+  const top = flags.source === undefined ? gitTop(path.dirname(file)) : '';
+  if (top === null) fail(`${rest[0]} is not in a git repository: a shared copy is a file on a pull request's branch.`);
+  // the copy is known by the file's path in its repository, the same from any worktree of it; --source names it so
+  // when its checkout is gone (the hub checks the path)
+  const source = flags.source !== undefined ? flags.source : path.relative(/** @type {string} */ (top), file).split(path.sep).join('/');
   const ext = path.posix.extname(source);
   if (ext !== '.md' && ext !== '.html') fail('A shared copy is a .md or .html file.');
   /** @type {import('./types.js').ShareBody} */

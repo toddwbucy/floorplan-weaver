@@ -355,3 +355,18 @@ test('server: unshare removes a copy of a repository no longer in the project, b
     assert.equal((await hub.post(API + '/shared', { source: 'docs/a.md', number: 3, remove: true })).status, 200);
   }, { projects: [{ name: 'shop', root, settings: { repos: ['acme/old'] } }] });
 });
+
+test('propose unshare --source names a copy by its path in the repository, with no checkout of it needed', async (t) => {
+  const { root, wt } = withWorktree(t);
+  await withHub(async (hub) => {
+    assert.equal(propose(hub, wt, 'share', 'docs/specs/x-design.md', '--pr', '7').status, 0);
+    fs.rmSync(wt, { recursive: true, force: true });
+    const r = propose(hub, root, 'unshare', '--source', 'docs/specs/x-design.md', '--pr', '7');
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /Took away the shared copy of docs\/specs\/x-design\.md/);
+    assert.equal((await docsOf(hub)).filter((d) => d.source === 'shared').length, 0);
+    const both = propose(hub, root, 'unshare', 'docs/specs/x-design.md', '--source', 'docs/specs/x-design.md', '--pr', '7');
+    assert.equal(both.status, 1);
+    assert.match(both.stderr, /a file or --source/);
+  }, { projects: [{ name: 'shop', root, settings: { repos: ['acme/shop'] } }] });
+});
