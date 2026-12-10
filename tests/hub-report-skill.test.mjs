@@ -375,3 +375,16 @@ test('many comments are read in one pass: 40000 of them take well under five sec
   assert.equal(r.signal, null);
   assert.ok(Date.now() - started < 5000, `${Date.now() - started} ms`);
 });
+
+test('a local.md that is a relative link still reaches its rules after the folder is moved aside', (t) => {
+  const c = config(t);
+  fs.mkdirSync(c.skill, { recursive: true });
+  fs.writeFileSync(path.join(c.skill, 'SKILL.md'), 'my own skill\n');
+  fs.writeFileSync(path.join(c.skill, 'rules.md'), 'my rules\n');
+  try { fs.symlinkSync('rules.md', path.join(c.skill, 'local.md')); } catch { t.skip('links cannot be made here'); return; }
+  const r = c.run('install');
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(fs.lstatSync(path.join(c.skill, 'local.md')).isSymbolicLink());
+  assert.equal(read(path.join(c.skill, 'local.md')), 'my rules\n');
+  assert.equal(read(path.join(c.before, 'rules.md')), 'my rules\n');
+});

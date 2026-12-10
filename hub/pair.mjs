@@ -163,7 +163,11 @@ function install() {
 function remove() {
   const file = settingsFile();
   const { settings, raw, problem } = readClaudeSettings(file);
-  if (!settings) { console.log(removeSkill(configDir()).words); return fail(problem || `${file} cannot be read.`); }
+  if (!settings) {
+    const skill = removeSkill(configDir());
+    (skill.ok ? console.log : console.error)(skill.words);
+    return fail(problem || `${file} cannot be read.`);
+  }
   if (raw === null) {
     const skill = removeSkill(configDir());
     if (!skill.ok) { console.log('Nothing to remove: there is no settings file.'); return fail(skill.words); }
