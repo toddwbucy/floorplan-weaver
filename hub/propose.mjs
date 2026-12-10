@@ -209,16 +209,20 @@ const bareSteps = (changes) => {
       else if (value && c.id && typeof value.goal === 'string' && value.goal && plain(c)) added.set(c.id, value.touches);
       else hubs.add(c.id);
     } else if (c.op === 'update' && added.has(c.id)) {
-      const sound = value && plain(c) && value.headline === undefined && value.history === undefined
-        && (value.goal === undefined || (typeof value.goal === 'string' && value.goal));
+      // no value at all is an empty patch, as the plan reads it
+      const empty = c.value === undefined || c.value === null;
+      const sound = plain(c) && (empty || (value && value.headline === undefined && value.history === undefined
+        && (value.goal === undefined || (typeof value.goal === 'string' && value.goal))));
       if (!sound) hubs.add(c.id);
-      else if (Object.hasOwn(value, 'touches')) added.set(c.id, value.touches);
+      else if (value && Object.hasOwn(value, 'touches')) added.set(c.id, value.touches);
     } else if (c.op === 'remove') added.delete(c.id);
   }
-  for (const id of hubs) added.delete(id);
-  // touches that are not a list of words are the hub's to refuse; blank entries are no touches
-  return [...added].filter(([, t]) => t === undefined
-    || (Array.isArray(t) && t.every((x) => typeof x === 'string') && !t.some((x) => x.trim()))).map(([id]) => id);
+  // touches that are not a list of words are the hub's to refuse too
+  for (const [id, t] of added) if (t !== undefined && !(Array.isArray(t) && t.every((x) => typeof x === 'string'))) hubs.add(id);
+  // a list the plan cannot read in this way gets the hub's words first, for every step in it; the touches are checked
+  // on the next try. Blank entries are no touches.
+  if (hubs.size) return [];
+  return [...added].filter(([, t]) => t === undefined || !(/** @type {string[]} */ (t)).some((x) => x.trim())).map(([id]) => id);
 };
 const TOUCHES_HINT = 'Each new step names what it touches, so the map can show where its work is: give it "touches", a list of the files or folders it changes (from the project root) or endpoints such as "GET /api/orders", for example "touches":["hub/server.mjs"]. A step that really touches no file (a decision, a hand check) can go with --no-touches "<why>".';
 const noTouches = flags['no-touches'];

@@ -264,3 +264,25 @@ test('an update or a second add the plan would refuse gets the hub\'s words, not
     assert.equal((await approvals(hub)).length, 0);
   }, { projects: projects() });
 });
+
+test('an update with no value is an empty patch: the step is still checked', async () => {
+  await withHub(async (hub) => {
+    seed(hub);
+    for (const update of [{ op: 'update', kind: 'step', id: 's2', value: null }, { op: 'update', kind: 'step', id: 's2' }]) {
+      const r = propose(hub, 'ask', '--question', 'Q', '--recommendation', 'R', '--changes', JSON.stringify([bare('s2'), update]));
+      assert.notEqual(r.status, 0, JSON.stringify(update));
+      assert.match(r.stderr, /s2 names no touches/);
+    }
+    assert.equal((await approvals(hub)).length, 0);
+  }, { projects: projects() });
+});
+
+test('a list with a step change the plan cannot read gets the hub\'s words, even beside a bare step', async () => {
+  await withHub(async (hub) => {
+    seed(hub);
+    const r = propose(hub, 'ask', '--question', 'Q', '--recommendation', 'R', '--changes', JSON.stringify([bare('s2'), { op: 'add', kind: 'step', id: 's3', value: { goal: 'g1', title: 'T', touches: [7] } }]));
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /"touches" must be a list/);
+    assert.doesNotMatch(r.stderr, /names no touches/);
+  }, { projects: projects() });
+});
