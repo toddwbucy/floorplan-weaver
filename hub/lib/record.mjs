@@ -101,7 +101,8 @@ const isQuestion = (q) => !!q && typeof q === 'object' && !Array.isArray(q)
   && typeof (/** @type {Record<string, unknown>} */ (q)).question === 'string'
   && Array.isArray((/** @type {Record<string, unknown>} */ (q)).changes)
   && optionalWords((/** @type {Record<string, unknown>} */ (q)).recommendation)
-  && optionalWords((/** @type {Record<string, unknown>} */ (q)).by);
+  && optionalWords((/** @type {Record<string, unknown>} */ (q)).by)
+  && optionalWords((/** @type {Record<string, unknown>} */ (q)).noTouches);
 
 /**
  * questions.json as read: the questions the hub can show, every entry as written (a write keeps the ones it cannot
@@ -151,6 +152,13 @@ const isChoice = (c) => {
 };
 /** @param {Files} f */
 const readChoiceFile = (f) => readListFile(f.choices, isChoice, { file: 'choices.json', one: 'choice', needs: 'an id, the question in words and its options' });
+/**
+ * What is wrong with a reason a step names no touches (t46): one line of at most 200 characters, or none.
+ * @param {unknown} why
+ * @returns {string | null}
+ */
+const touchesReasonProblem = (why) => (why === undefined || why === null || (typeof why === 'string' && why.trim() && !/[\r\n]/.test(why) && why.length <= 200)
+  ? null : 'The reason a step names no touches (noTouches) is one line of at most 200 characters');
 /** The most changes one question may carry. */
 export const MAX_CHANGES = 200;
 /** @param {Files} f */
@@ -323,11 +331,11 @@ function settingsFor(f) {
  * approved or declined. Its changes must apply to the plan as it is. The body comes from a request, so each field
  * is checked: a question kept is always a Question.
  * @param {string} name
- * @param {Partial<QuestionBody> | { question?: unknown, recommendation?: unknown, changes?: unknown, by?: unknown }} [body]
+ * @param {Partial<QuestionBody> | { question?: unknown, recommendation?: unknown, changes?: unknown, by?: unknown, noTouches?: unknown }} [body]
  * @param {Env} [env]
  * @returns {Promise<AskResult>}
  */
-export function askQuestion(name, { question, recommendation, changes, by } = {}, env = process.env) {
+export function askQuestion(name, { question, recommendation, changes, by, noTouches } = {}, env = process.env) {
   return queued(name, () => {
     const f = files(name, env);
     const { settings, problem } = settingsFor(f);
@@ -335,6 +343,8 @@ export function askQuestion(name, { question, recommendation, changes, by } = {}
     if (typeof question !== 'string' || !question.trim()) return { ok: false, problems: ['The question has no words'] };
     if (recommendation !== undefined && recommendation !== null && typeof recommendation !== 'string') return { ok: false, problems: ['The recommendation must be words'] };
     if (by !== undefined && by !== null && typeof by !== 'string') return { ok: false, problems: ['Who proposed it (by) must be a name'] };
+    const noTouchesProblem = touchesReasonProblem(noTouches);
+    if (noTouchesProblem) return { ok: false, problems: [noTouchesProblem] };
     if (changes !== undefined && changes !== null && !Array.isArray(changes)) return { ok: false, problems: ['The changes must be a list'] };
     /** @type {Change[]} */
     const list0 = Array.isArray(changes) ? changes : [];
@@ -352,7 +362,7 @@ export function askQuestion(name, { question, recommendation, changes, by } = {}
     // never the id of a question a ruling answered: a ruling names its question, and an approved id is not approved again
     const id = uniqueId('q', new Set([...read.questions.map((q) => q.id), ...plan.rulings.map((r) => r && r.questionId).filter((x) => typeof x === 'string')]));
     /** @type {Question} */
-    const q = { id, asked: new Date().toISOString(), by: by || 'Claude Code', question, ...(typeof recommendation === 'string' ? { recommendation } : {}), changes: list0 };
+    const q = { id, asked: new Date().toISOString(), by: by || 'Claude Code', question, ...(typeof recommendation === 'string' ? { recommendation } : {}), changes: list0, ...(typeof noTouches === 'string' ? { noTouches } : {}) };
     writeJsonAtomic(f.questions, [...read.entries, q]);
     return { ok: true, id };
   });
@@ -505,17 +515,19 @@ const isText = (v) => typeof v === 'string';
  * options, kept in choices.json until the page picks one or none. Each option's changes must apply to the plan as it
  * is and leave a valid plan, as a question's must. The body comes from a request, so each field is checked.
  * @param {string} name
- * @param {Partial<ChoiceBody> | { question?: unknown, options?: unknown, by?: unknown }} [body]
+ * @param {Partial<ChoiceBody> | { question?: unknown, options?: unknown, by?: unknown, noTouches?: unknown }} [body]
  * @param {Env} [env]
  * @returns {Promise<AskResult>}
  */
-export function choose(name, { question, options, by } = {}, env = process.env) {
+export function choose(name, { question, options, by, noTouches } = {}, env = process.env) {
   return queued(name, () => {
     const f = files(name, env);
     const { settings, problem } = settingsFor(f);
     if (problem) return { ok: false, problems: [problem] };
     if (typeof question !== 'string' || !question.trim()) return { ok: false, problems: ['The question has no words'] };
     if (by !== undefined && by !== null && typeof by !== 'string') return { ok: false, problems: ['Who proposed it (by) must be a name'] };
+    const noTouchesProblem = touchesReasonProblem(noTouches);
+    if (noTouchesProblem) return { ok: false, problems: [noTouchesProblem] };
     if (!Array.isArray(options) || options.length < MIN_OPTIONS || options.length > MAX_OPTIONS) {
       return { ok: false, problems: [`A choice has two to four options; this one has ${Array.isArray(options) ? options.length : 'none'}. For a single go-ahead, ask a question instead.`] };
     }
@@ -553,7 +565,7 @@ export function choose(name, { question, options, by } = {}, env = process.env) 
     if (read.notList) return { ok: false, problems: read.problems };
     const id = uniqueId('c', new Set([...read.items.map((c) => c.id), ...plan.rulings.map((r) => r && r.questionId).filter(isText)]));
     /** @type {Choice} */
-    const c = { id, asked: who.at, by: by || 'Claude Code', question, options: kept };
+    const c = { id, asked: who.at, by: by || 'Claude Code', question, options: kept, ...(typeof noTouches === 'string' ? { noTouches } : {}) };
     writeJsonAtomic(f.choices, [...read.entries, c]);
     return { ok: true, id };
   });
@@ -842,7 +854,7 @@ export function pick(name, { id, option, note } = {}, env = process.env, docs) {
       else {
         approval = uniqueId('q', new Set([...read.questions.map((q) => q.id), ...plan.rulings.map((r) => r && r.questionId).filter(isText)]));
         /** @type {Question} */
-        const q = { id: approval, asked: at, by: choice.by || 'Claude Code', question: words, recommendation: o.tradeoff, changes: o.changes, fromChoice: choice.id };
+        const q = { id: approval, asked: at, by: choice.by || 'Claude Code', question: words, recommendation: o.tradeoff, changes: o.changes, fromChoice: choice.id, ...(typeof choice.noTouches === 'string' ? { noTouches: choice.noTouches } : {}) };
         writeJsonAtomic(f.questions, [...read.entries, q]);
       }
     }

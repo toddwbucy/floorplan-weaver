@@ -45,7 +45,7 @@ test('ask says how to wait for the ruling', async () => {
 
 test('wait ends when the page approves, with the owner\'s words and what changed', async () => {
   await withHub(async (hub) => {
-    const { id } = ask(hub, [...GOAL, { op: 'add', kind: 'step', id: 's1', value: { goal: 'g1', title: 'Do it' } }]);
+    const { id } = ask(hub, [...GOAL, { op: 'add', kind: 'step', id: 's1', value: { goal: 'g1', title: 'Do it', touches: ['shop-api/server.js'] } }]);
     const w = waitFor(hub, id);
     await pause(400);
     assert.equal(w.child.exitCode, null, 'still waiting while the question is open');
@@ -135,7 +135,7 @@ test('the next typed message carries rulings made since the session last heard, 
     await pause(20);
     await start(hub);
     assert.deepEqual((await collect(hub, 'hello')).heard, [], 'the briefing already had what came before');
-    const a = ask(hub, [{ op: 'add', kind: 'step', id: 's9', value: { goal: 'g1', title: 'Next' } }], 'Add a step?');
+    const a = ask(hub, [{ op: 'add', kind: 'step', id: 's9', value: { goal: 'g1', title: 'Next', touches: ['shop-api/server.js'] } }], 'Add a step?');
     const d = ask(hub, [], 'Something to decline?');
     await hub.post(`${API}/approve`, { id: a.id, note: 'Go' }, { page: true });
     await hub.post(`${API}/decline`, { id: d.id }, { page: true });
@@ -156,7 +156,7 @@ test('a ruling or decline wait already printed is not told again; the others sti
     await start(hub);
     const early = ask(hub, GOAL, 'Ruled before, not waited on?');
     await hub.post(`${API}/approve`, { id: early.id }, { page: true });
-    const a = ask(hub, [{ op: 'add', kind: 'step', id: 's8', value: { goal: 'g1', title: 'Waited' } }], 'Waited on?');
+    const a = ask(hub, [{ op: 'add', kind: 'step', id: 's8', value: { goal: 'g1', title: 'Waited', touches: ['shop-api/server.js'] } }], 'Waited on?');
     const d = ask(hub, [], 'Declined while waited on?');
     const wa = waitFor(hub, a.id);
     const wd = waitFor(hub, d.id);
@@ -249,7 +249,7 @@ test('a withdrawal stops when the record cannot be read, and the question stays 
   await withHub(async (hub) => {
     const first = ask(hub, GOAL, 'A plan first?');
     await hub.post(`${API}/approve`, { id: first.id }, { page: true });
-    const a = ask(hub, [{ op: 'add', kind: 'step', id: 's5', value: { goal: 'g1', title: 'Later' } }], 'Withdrawn while the record is unreadable?');
+    const a = ask(hub, [{ op: 'add', kind: 'step', id: 's5', value: { goal: 'g1', title: 'Later', touches: ['shop-api/server.js'] } }], 'Withdrawn while the record is unreadable?');
     const written = path.join(hub.stateDir, 'projects', 'shop', '.written');
     fs.rmSync(written, { force: true, recursive: true });
     fs.mkdirSync(written);

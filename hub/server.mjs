@@ -743,11 +743,11 @@ const notify = (name) => { const s = streams.get(name); if (s) changed(s, name);
 // Each record function checks every field of the body it is given; the casts below say which body each one takes.
 /** @type {Record<string, { page: boolean, limit?: number, run: (name: string, b: Body, settings: Settings) => Promise<WriteResult> | WriteResult }>} */
 const WRITES = {
-  questions: { page: false, run: (name, b) => askQuestion(name, { question: b.question, recommendation: b.recommendation, changes: b.changes, by: b.by }, env) },
+  questions: { page: false, run: (name, b) => askQuestion(name, { question: b.question, recommendation: b.recommendation, changes: b.changes, by: b.by, noTouches: b.noTouches }, env) },
   // a decision between options: the page picks one (or none), and a picked option with changes becomes an approval
   // a document's decision blocks are offered as choices ({ document }), each its own
   choices: { page: false, run: (name, b, settings) => (b.document === undefined
-    ? choose(name, { question: b.question, options: b.options, by: b.by }, env)
+    ? choose(name, { question: b.question, options: b.options, by: b.by, noTouches: b.noTouches }, env)
     : offerFrom(name, b, settings)) },
   'choices/pick': { page: true, run: (name, b, settings) => pick(name, { id: b.id, option: b.option, note: b.note }, env, docReader(name, settings)) },
   'choices/none': { page: true, run: (name, b, settings) => noneOfThese(name, { id: b.id, note: b.note }, env, docReader(name, settings)) },

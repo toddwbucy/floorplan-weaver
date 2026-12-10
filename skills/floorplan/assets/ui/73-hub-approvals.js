@@ -221,6 +221,12 @@
 
     const what = [a.recommendation ? String(a.recommendation) : '', ...progressWords(payload, a)].filter(Boolean).join(' ');
     if (what) card.appendChild(make('p', 'hub-what', what));
+    // a step it adds that names no files, folders or endpoints: the map cannot show where its work is (t46)
+    const bare = list(a.changes).filter((c) => c && c.op === 'add' && c.kind === 'step' && !(c.value && Array.isArray(c.value.touches) && c.value.touches.length)).map((c) => String(c.id));
+    if (bare.length) {
+      const why = typeof a.noTouches === 'string' && a.noTouches.trim() ? a.noTouches : '';
+      card.appendChild(make('p', 'hub-mk hub-hold', `Names no files${bare.length > 1 || list(a.changes).length > 1 ? ` (${bare.join(', ')})` : ''}${why ? `: ${why}` : ', so the map cannot show where its work is'}`));
+    }
 
     const dl = make('dl');
     const changes = make('dd');

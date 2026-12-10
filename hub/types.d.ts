@@ -177,6 +177,8 @@ export interface Question {
   changes: Change[];
   /** The choice whose picked option this question carries (2026-12-08). */
   fromChoice?: string;
+  /** Why a step it adds names no files, folders or endpoints in touches, as the proposer said (t46). */
+  noTouches?: string;
 }
 
 /** One option of a choice: a short name, its trade-off in words, and the plan changes it would make. */
@@ -189,6 +191,8 @@ export interface Choice {
   by: string;
   question: string;
   options: ChoiceOption[];
+  /** Why a step an option adds names no touches, as the proposer said (t46); a picked option's approval carries it. */
+  noTouches?: string;
   /** For a choice offered from a document's decision block (2026-12-08): where it came from, as offered. */
   source?: ChoiceSource;
   /** The goals or steps it is about, from the block's about: (a document's choice). */
@@ -590,7 +594,7 @@ export interface StreamEvents { plan: PlanEvent; problem: ProblemEvent }
 // ---------- API request and response bodies (POST /hub/api/projects/<name>/<action>) ----------
 
 /** questions: a proposal, from propose.mjs (with the hub's token). */
-export interface QuestionBody { question: string; recommendation?: string; changes?: Change[]; by?: string }
+export interface QuestionBody { question: string; recommendation?: string; changes?: Change[]; by?: string; /** Why a step it adds names no touches (t46). */ noTouches?: string }
 /** status: a step's status for today. */
 export interface StatusBody { step: ItemId; status: Status; note?: string; /** One line, at most 120 characters, shown before the note. */ headline?: string }
 /** POST links: a link added to a step (or relabelled, for an address it has), or with remove, taken off. */
@@ -602,7 +606,7 @@ export interface ApproveBody { id: string; note?: string }
 /** decline (page only). */
 export interface DeclineBody { id: string }
 /** choices: a decision between two to four options. */
-export interface ChoiceBody { question: string; options: ChoiceOption[]; by?: string }
+export interface ChoiceBody { question: string; options: ChoiceOption[]; by?: string; /** Why a step an option adds names no touches (t46). */ noTouches?: string }
 /** choices/pick (page only): the index of the option picked. choices/none (page only) takes { id }. */
 export interface PickBody { id: string; option: number; note?: string }
 /** undo (page only): with ruling, only when that ruling is the newest one that can be undone. */
