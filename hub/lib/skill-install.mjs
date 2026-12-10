@@ -4,8 +4,8 @@
 // install wrote. Install records the sha256 of each file it writes in .hub-installed.json beside them: a file is the
 // hub's while it matches that record, or (to status, install and remove, which know the repository's skill) while its
 // text is exactly what install would write, which a stop between writing a file and recording it leaves. Any other file, one the owner wrote or edited (even with the installed-by
-// line still in it), is never overwritten or deleted: a folder holding one is moved whole to hub-report.before-hub,
-// once, and the owner's local.md is brought back beside the new skill. local.md is never written or removed.
+// line still in it), is never overwritten or deleted: a folder holding one is moved whole to hub-report.before-hub
+// beside the skills folder (inside it, Claude Code would load it as a second skill), once, and the owner's local.md is brought back beside the new skill. local.md is never written or removed.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -102,13 +102,42 @@ function asHub(dir, name, srcDir) {
 }
 
 /**
- * The skill folder for a Claude config folder, and the folder an owner's own skill is moved to.
+ * The skill folder for a Claude config folder; the folder an owner's own skill is moved to, outside the skills folder
+ * (Claude Code loads every folder in skills/ that holds a SKILL.md, so a moved skill there is a second skill); and
+ * where installs before this one moved it, inside the skills folder.
  * @param {string} configDir
- * @returns {{ dir: string, before: string }}
+ * @returns {{ dir: string, before: string, stray: string }}
  */
 export function skillPlaces(configDir) {
   const dir = path.join(configDir, 'skills', SKILL_NAME);
-  return { dir, before: `${dir}.before-hub` };
+  return { dir, before: path.join(configDir, `${SKILL_NAME}.before-hub`), stray: `${dir}.before-hub` };
+}
+
+/**
+ * A moved folder an earlier install left inside the skills folder, which Claude Code loads as a second skill, or null.
+ * @param {string} configDir
+ * @returns {string | null}
+ */
+export function strayBackup(configDir) {
+  const { stray } = skillPlaces(configDir);
+  return lstat(stray)?.isDirectory() ? stray : null;
+}
+
+/** @param {string} p the path with its links followed, as the system reads them, or the path itself */
+const realOf = (p) => { try { return fs.realpathSync.native(p); } catch { return p; } };
+
+/**
+ * Where the owner's local.md link reaches, asked of the system before their folder is moved: the file, or null when
+ * it reaches none, and the folder's own real place. Null when local.md is not a link.
+ * @param {string} dir
+ * @returns {{ real: string | null, dirReal: string } | null}
+ */
+function linkTarget(dir) {
+  const f = path.join(dir, LOCAL);
+  if (!lstat(f)?.isSymbolicLink()) return null;
+  let real = null;
+  try { if (fs.statSync(f).isFile()) real = fs.realpathSync.native(f); } catch { real = null; }
+  return { real, dirReal: realOf(dir) };
 }
 
 /**
@@ -178,34 +207,49 @@ const why = (e) => (e instanceof Error ? e.message : String(e));
 
 /**
  * Brings the owner's local.md from .before-hub into the skill folder. A link moves as the link itself, never through
- * it. A relative one is made again from its new place: the way to .before-hub, then the link's own text, never
- * tidied, so a step through a linked folder ("alias/../x") still goes where it went. If it cannot be made again, the
- * link is moved as it is, and the words say where its rules are.
+ * it. A relative one is made again so it reaches the same file: one into the moved folder now leads into
+ * .before-hub, and one to a file outside keeps its own text, since it goes back to the same place. Where it reached
+ * was asked of the system before the move (pre); without that (an install that stopped partway), the way to
+ * .before-hub is put before the link's own text, never tidied. If it cannot be made again, the link is moved as it
+ * is, and the words say where its rules are.
  * @param {string} dir
  * @param {string} before
  * @param {string[]} said
  * @param {string[]} warnings where a link's words go too, so a run that then fails still says them
+ * @param {{ real: string | null, dirReal: string } | null} [pre] where the link reached before the move
  */
-function bringLocalBack(dir, before, said, warnings) {
+function bringLocalBack(dir, before, said, warnings, pre = null) {
   const from = path.join(before, LOCAL), to = path.join(dir, LOCAL);
   const local = lstat(from);
   if (!local || !(local.isFile() || local.isSymbolicLink())) return;
   const linkText = local.isSymbolicLink() ? fs.readlinkSync(from) : null;
   if (linkText !== null && !path.isAbsolute(linkText)) {
-    let relinked = false;
-    try { fs.symlinkSync(path.relative(dir, before) + path.sep + linkText, to); relinked = true; } catch { /* moved as it is, below */ }
-    if (relinked) { fs.unlinkSync(from); said.push(`Your ${LOCAL} stays beside the skill, in ${dir}.`); return; }
     // the system's own realpath: Node's own one (before Node 24 or so) tidies a link's text, losing "alias/.."
     /** @param {string} f */
     const fileAt = (f) => { try { return fs.statSync(f).isFile() ? fs.realpathSync.native(f) : null; } catch { return null; } };
-    const was = fileAt(from);
+    let text = path.relative(dir, before) + path.sep + linkText;
+    /** @type {string | null} the file the link reached, in its place now */
+    let was = null;
+    if (pre && pre.real) {
+      const rel = path.relative(pre.dirReal, pre.real);
+      const inside = rel !== '' && !path.isAbsolute(rel) && rel.split(path.sep)[0] !== '..';
+      was = inside ? path.join(realOf(before), rel) : pre.real;
+      text = inside ? path.relative(realOf(dir), was) : linkText;
+    } else if (pre) {
+      text = linkText;
+    } else {
+      was = fileAt(from);
+    }
+    let relinked = false;
+    try { fs.symlinkSync(text, to); relinked = true; } catch { /* moved as it is, below */ }
+    if (relinked) { fs.unlinkSync(from); said.push(`Your ${LOCAL} stays beside the skill, in ${dir}.`); return; }
     fs.renameSync(from, to);
     // the system says which file the link reached before the move and which it reaches now (a step through a linked
     // folder, or a name such as "..rules.md", is read as the system reads it), and only the same file "still reaches"
     const tell = (/** @type {string} */ w) => { said.push(w); warnings.push(w); };
     if (was && fileAt(to) === was) { tell(`Your ${LOCAL} link was moved into ${dir} as it is, and still reaches ${was}.`); return; }
     tell(`Your ${LOCAL} link was moved into ${dir} as it is, and could not be made again from there, so it no longer reaches your rules`
-      + (was ? `, which are in ${was}` : `; it reached no file before either (${before}${path.sep}${linkText})`)
+      + (was ? `, which are in ${was}` : `; it reached no file before the move either (${linkText})`)
       + `. Delete the link at ${to} and put a file there holding your rules: replace the link, never write through it.`);
     return;
   }
@@ -222,7 +266,7 @@ function bringLocalBack(dir, before, said, warnings) {
  * @returns {SkillResult}
  */
 export function installSkill(configDir, srcDir) {
-  const { dir, before } = skillPlaces(configDir);
+  const { dir, before, stray } = skillPlaces(configDir);
   // set once the owner's folder is moved aside, so a failure after that says where their files went
   let movedAside = false;
   /** @type {string[]} what this run has to tell, kept when it fails partway */
@@ -230,18 +274,29 @@ export function installSkill(configDir, srcDir) {
   /** @type {string[]} the warnings among them, said again if the run then fails */
   const warnings = [];
   try {
+    // a moved folder an earlier install left inside the skills folder goes out of it, where Claude Code does not load it
+    if (strayBackup(configDir)) {
+      if (lstat(before)) {
+        const w = `${stray} is inside the skills folder, so Claude Code loads it as a second skill. ${before} is there too, so it was not moved: keep what you need from it in ${before}, then move it out of the skills folder.`;
+        said.push(w); warnings.push(w);
+      } else {
+        fs.renameSync(stray, before);
+        said.push(`Your earlier hub-report folder was moved out of the skills folder to ${before}: inside it, Claude Code loaded it as a second skill.`);
+      }
+    }
     const state = skillState(configDir, srcDir);
     if (state === 'link') return { ok: false, words: `${dir} is a link. Nothing was written: the hub-report skill was not installed. Make it a folder, or move it away, and run this again.` };
     if (state === 'notdir') return { ok: false, words: `${dir} is there and is not a folder. Nothing was written: move it away and run this again.` };
-    if (state === 'current') return { ok: true, words: `hub-report skill: already current in ${dir}.` };
+    if (state === 'current') return { ok: true, words: [`hub-report skill: already current in ${dir}.`, ...said].join('\n') };
     if (state === 'own' || state === 'edited') {
       if (lstat(before)) return { ok: false, words: `${dir} holds ${state === 'edited' ? 'a file the hub installed that you edited' : 'a hub-report skill the hub did not install'}, and ${before} is there already from an earlier install. Nothing was changed: move one of them away and run this again.` };
+      const pre = linkTarget(dir);
       fs.renameSync(dir, before);
       movedAside = true;
       const moved = state === 'edited' ? 'The hub-report folder, with the files you edited,' : 'Your own hub-report folder';
       said.push(`${moved} was moved to ${before}, so nothing of yours was overwritten. Put the rules of yours to keep in ${path.join(dir, LOCAL)}: the skill reads them, and install never touches that file.`);
       fs.mkdirSync(dir, { recursive: true });
-      bringLocalBack(dir, before, said, warnings);
+      bringLocalBack(dir, before, said, warnings, pre);
     }
     fs.mkdirSync(dir, { recursive: true });
     // an install that stopped after the move may have left local.md in .before-hub: this one finishes the move

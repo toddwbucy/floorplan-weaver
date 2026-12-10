@@ -18,7 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findProject, readHubFile, callHub, toldNote } from './lib/client.mjs';
 import { writeJsonAtomic } from './lib/state.mjs';
-import { installSkill, removeSkill, skillState, skillPlaces } from './lib/skill-install.mjs';
+import { installSkill, removeSkill, skillState, skillPlaces, strayBackup } from './lib/skill-install.mjs';
 /** @typedef {import('./types.js').HookGroup} HookGroup */
 /** @typedef {import('./types.js').HookEntry} HookEntry */
 /** @typedef {import('./types.js').ClaudeSettings} ClaudeSettings */
@@ -242,6 +242,9 @@ async function status() {
   let skillLine;
   try { skillLine = skillWords(skillState(configDir(), SKILL_SRC)); } catch (e) { skillLine = `cannot be read (${e instanceof Error ? e.message : String(e)})`; }
   out.push(`hub-report skill: ${skillLine}`);
+  let stray = null;
+  try { stray = strayBackup(configDir()); } catch { stray = null; }
+  if (stray) out.push(`  ${stray} is inside the skills folder, so Claude Code loads it as a second skill: run install to move it to ${skillPlaces(configDir()).before}.`);
   const hub = readHubFile(env);
   const answer = hub ? await callHub(hub, 'GET', '/hub/api/projects', undefined, { timeout: HUB_WAIT }) : null;
   out.push(`Hub: ${answer && answer.ok ? `running at ${hub && hub.url}` : 'not running'}`);
