@@ -93,6 +93,9 @@
     .hub-lrow:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
     .hub-lrow .hub-lt { flex: 1; min-width: 0; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .hub-lrow .hub-lm { flex: none; font-family: var(--mono); font-size: 14px; color: var(--text-2); }
+    /* a copy's line (PR, step, a long path) gives way to its title and ends in an ellipsis; many copies scroll */
+    .hub-proposed .hub-lrow .hub-lm { flex: 0 1 auto; min-width: 0; max-width: 60%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hub-proposed .hub-lrows { max-height: 40vh; overflow-y: auto; }
     .hub-ditem { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--r-ctl); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
     .hub-ditem:hover { background: var(--raise); }
     .hub-ditem.hub-sel { background: var(--raise-2); }

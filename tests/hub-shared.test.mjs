@@ -59,6 +59,14 @@ test('settleShares removes copies whose pull request reads merged or closed, and
   assert.equal(fs.readdirSync(dir).filter((f) => f.endsWith('.md')).length, 3);
 });
 
+test('settleShares matches a repository by any capitals, and goes only by reads that succeeded', (t) => {
+  const dir = tmp(t);
+  putShare(dir, { ...SPEC, repo: 'Acme/Shop', number: 1 });
+  putShare(dir, { ...SPEC, number: 2 });
+  assert.equal(settleShares(dir, { 'acme/shop': { status: 'error', message: 'x', items: [pr(2, 'merged')] } }).length, 0, 'a failed read keeps its old items, which say nothing new');
+  assert.equal(settleShares(dir, { 'acme/shop': { status: 'ok', items: [pr(1, 'merged'), pr(2, 'merged')] } }).length, 2);
+});
+
 test('a missing or damaged index lists nothing, and a copy whose file is gone is dropped from the list', (t) => {
   const dir = tmp(t);
   assert.deepEqual(readShares(dir), []);
@@ -156,23 +164,24 @@ test('server: a share is refused with words for a bad source, size, number, step
   await withHub(async (hub) => {
     const words = async (body) => { const r = await hub.post(API + '/shared', body); return [r.status, JSON.stringify(await r.json())]; };
     const ok = { source: 'docs/a.md', number: 3, text: '# A\n' };
-    for (const [body, want] of [
-      [{ ...ok, source: 'docs/a.txt' }, /\.md or \.html/],
-      [{ ...ok, source: '../a.md' }, /path/],
-      [{ ...ok, source: '/abs/a.md' }, /path/],
-      [{ ...ok, number: 0 }, /pull request/],
-      [{ ...ok, number: '3' }, /pull request/],
-      [{ ...ok, text: 'x'.repeat(5 * 1024 * 1024 + 1) }, /5 MiB/],
-      [{ ...ok, text: undefined }, /text/],
-      [{ ...ok, step: 5 }, /step/],
-      [{ ...ok }, /more than one repository|--repo/],
-      [{ ...ok, repo: 'acme/elsewhere' }, /not one of/],
+    for (const [body, want, wantStatus] of [
+      [{ ...ok, source: 'docs/a.txt' }, /\.md or \.html/, 400],
+      [{ ...ok, source: '../a.md' }, /path/, 400],
+      [{ ...ok, source: '/abs/a.md' }, /path/, 400],
+      [{ ...ok, number: 0 }, /pull request/, 400],
+      [{ ...ok, number: '3' }, /pull request/, 400],
+      [{ ...ok, text: 'x'.repeat(5 * 1024 * 1024 + 1) }, /5 MiB/, 400],
+      [{ ...ok, text: undefined }, /text/, 400],
+      [{ ...ok, step: 5 }, /step/, 400],
+      [{ ...ok }, /more than one repository|--repo/, 409],
+      [{ ...ok, repo: 'acme/elsewhere' }, /not one of/, 409],
     ]) {
       const [status, said] = await words(body);
-      assert.ok(status === 400 || status === 409, `${JSON.stringify(body).slice(0, 80)} -> ${status}`);
+      assert.equal(status, wantStatus, `${JSON.stringify(body).slice(0, 80)} -> ${status}`);
       assert.match(said, want, said);
     }
     assert.equal((await words({ ...ok, repo: 'acme/two' }))[0], 200);
+    assert.equal((await words({ ...ok, repo: 'ACME/Two', source: 'docs/b.md' }))[0], 200, 'a repository by any capitals');
   }, { projects: [{ name: 'shop', root, settings: { repos: ['acme/shop', 'acme/two'] } }] });
 });
 
@@ -198,7 +207,20 @@ test('server: a copy goes once its pull request reads merged or closed; open, un
     hub.programs.setPrs({ 'acme/shop': [ghPr(7, { state: 'MERGED', mergedAt: at, closedAt: at }), ghPr(8, { state: 'CLOSED', closedAt: at }), ghPr(9)] });
     await hub.post(API + '/refresh', {}, { page: true });
     assert.deepEqual(await left(), [9, 10]);
-    assert.equal(fs.readdirSync(path.join(projectDir('shop', hub.env), 'shared')).filter((f) => f.endsWith('.md')).length, 2, 'the files went too');
+    // a copy shared for a pull request the hub holds as merged is refused, not removed without a word later
+    const late = await hub.post(API + '/shared', { source: 'docs/s7.md', number: 7, text: '# S7\n' });
+    assert.equal(late.status, 409);
+    assert.match(JSON.stringify(await late.json()), /already merged/);
+    // 8 reopened and shared again; a read that fails then keeps the old 'closed' read, which must not remove it
+    hub.programs.setPrs({ 'acme/shop': [ghPr(8), ghPr(9)] });
+    await hub.post(API + '/refresh', {}, { page: true });
+    assert.equal((await hub.post(API + '/shared', { source: 'docs/s8.md', number: 8, text: '# S8\n' })).status, 200);
+    hub.programs.setPrs({ 'acme/shop': [ghPr(8, { state: 'CLOSED', closedAt: at }), ghPr(9)] });
+    hub.programs.setGhMode('fail');
+    await hub.post(API + '/refresh', {}, { page: true });
+    assert.deepEqual(await left(), [8, 9, 10], 'a failed read removes nothing, whatever it held before');
+    hub.programs.setGhMode('ok');
+    assert.equal(fs.readdirSync(path.join(projectDir('shop', hub.env), 'shared')).filter((f) => f.endsWith('.md')).length, 3, 'the files went too');
   }, { projects: [{ name: 'shop', root, settings: { repos: ['acme/shop'] } }] });
 });
 
@@ -273,4 +295,14 @@ test('the briefing tells a session to share a document on its branch, in one sho
   assert.match(line, /Proposed/);
   assert.match(line, /merged or closed/);
   assert.ok(line.length < 300, 'short: the plan needs the room');
+});
+
+test('server: a shared copy is for reading: its decision blocks are not offered as choices', async (t) => {
+  const root = shopRoot(t);
+  await withHub(async (hub) => {
+    const r = await hub.post(API + '/shared', { source: 'docs/d.md', number: 3, text: '# D\n\n```decision\nid: d1\nquestion: Which?\noptions:\n- a: one\n- b: two\n```\n' });
+    const { id } = await r.json();
+    const offer = await hub.post(API + '/choices', { document: id });
+    assert.notEqual(offer.status, 200, 'not offered from a copy');
+  }, { projects: [{ name: 'shop', root, settings: { repos: ['acme/shop'] } }] });
 });

@@ -408,7 +408,8 @@ const docReader = (name, settings) => {
 };
 
 /**
- * The document id a session names: an id as the Document column has it (r:<file>, d:<path>, s:<file>), docs/<path> for one
+ * The document id a session names: an id as the Document column has it (r:<file>, d:<path>; a shared copy is for reading,
+ * so s:<file> is not one), docs/<path> for one
  * of the project's own documents, a report's file name, or a report's full path inside the reports folder.
  * @param {DocPlaces} where
  * @param {unknown} given
@@ -416,7 +417,7 @@ const docReader = (name, settings) => {
  */
 const docIdFor = (where, given) => {
   if (typeof given !== 'string' || !given) return given;
-  if (given.startsWith('r:') || given.startsWith('d:') || given.startsWith('s:')) return given;
+  if (given.startsWith('r:') || given.startsWith('d:')) return given;
   if (given.startsWith('docs/')) return 'd:' + given.slice(5);
   if (path.isAbsolute(given)) return path.dirname(given) === where.reportsDir ? 'r:' + path.basename(given) : given;
   return 'r:' + given;
@@ -675,7 +676,8 @@ const noProject = (name) => `There is no project named "${name}".`;
 
 // ---------- writes ----------
 const MAX_BODY = 1024 * 1024;
-// a shared copy's body: its text (at most SERVE_CAP bytes) as JSON, where an escaped character can take two bytes
+// a shared copy's body: its text (at most SERVE_CAP bytes) as JSON, room for quotes, backslashes and line ends escaped
+// (a text mostly of control characters, six bytes each when escaped, can go past it and is refused with 413)
 const SHARE_BODY = 2 * SERVE_CAP + 64 * 1024;
 
 /**
@@ -704,11 +706,17 @@ function shareWrite(name, b, settings) {
   if (!names.length) return refused('This project has no repository, so nothing would ever remove a shared copy: add its repository in the project\'s settings first.');
   let repo = names[0];
   if (typeof b.repo === 'string') {
-    if (!names.includes(b.repo)) return refused(`${b.repo} is not one of the project's repositories (${names.join(', ')}).`);
-    repo = b.repo;
+    const given = b.repo.toLowerCase();
+    const named = names.find((n) => n.toLowerCase() === given);
+    if (!named) return refused(`${b.repo} is not one of the project's repositories (${names.join(', ')}).`);
+    repo = named;
   } else if (names.length > 1) return refused(`The project has more than one repository: say which with --repo (one of ${names.join(', ')}).`);
   const dir = path.join(projectDir(name, env), 'shared');
   const number = /** @type {number} */ (b.number);
+  // a pull request already read merged or closed would have its copy removed at the next read, without a word
+  const held = prsOf(name)[repo];
+  const settled = held && held.status === 'ok' ? held.items.find((p) => p.number === number && (p.state === 'merged' || p.state === 'closed')) : null;
+  if (settled && b.remove !== true) return refused(`Pull request ${number} is already ${settled.state}, so its copy would be removed at once: share a document of an open pull request.`);
   if (b.remove === true) {
     if (!dropShare(dir, { source, repo, number })) return refused(`There is no shared copy of ${source} for pull request ${number}.`);
     notify(name);

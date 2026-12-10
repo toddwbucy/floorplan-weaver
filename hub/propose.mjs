@@ -179,7 +179,7 @@ if (command === 'withdraw' && rest.length !== 1) fail(`withdraw needs one questi
 if ((command === 'share' || command === 'unshare') && rest.length !== 1) fail(`${command} needs one file: the document on the branch.\n${USAGE}`);
 if ((command === 'share' || command === 'unshare') && !/^[1-9][0-9]{0,9}$/.test(flags.pr || '')) fail(`${command} needs --pr <number>: the pull request whose merge or close removes the copy.\n${USAGE}`);
 
-const name = findProject(process.cwd(), env);
+const name = findProject(process.cwd(), env, { worktrees: true });
 if (!name) fail(`No project found: ${process.cwd()} is not inside any project the hub knows. Run this from inside a project's folder.`);
 // wait asks for the hub's address on every round, so it can start while the hub is down or restarting
 const hub = command === 'wait' ? /** @type {ServerFile} */ (/** @type {unknown} */ (null)) : hubFile();

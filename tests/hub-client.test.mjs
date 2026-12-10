@@ -21,16 +21,24 @@ test('findProject finds the project of a git worktree outside its folder, by the
   const wt = path.join(away, 'wt');
   fs.mkdirSync(path.join(wt, 'docs', 'specs'), { recursive: true });
   fs.writeFileSync(path.join(wt, '.git'), `gitdir: ${path.join(root, '.git', 'worktrees', 'wt')}\n`);
-  assert.equal(findProject(path.join(wt, 'docs', 'specs'), env), 'shop', 'from deep inside the worktree');
+  assert.equal(findProject(path.join(wt, 'docs', 'specs'), env, { worktrees: true }), 'shop', 'from deep inside the worktree');
+  // the pairing hooks ask without worktrees: a session started in a worktree outside the folder is not the project's
+  assert.equal(findProject(path.join(wt, 'docs', 'specs'), env), null, 'not for the hooks');
+  // a relative gitdir (git's worktree.useRelativePaths), read from the .git file's own real folder
+  const rel = path.join(away, 'rel');
+  fs.mkdirSync(rel);
+  fs.mkdirSync(path.join(root, '.git', 'worktrees', 'rel'), { recursive: true });
+  fs.writeFileSync(path.join(rel, '.git'), `gitdir: ${path.relative(rel, path.join(root, '.git', 'worktrees', 'rel'))}\n`);
+  assert.equal(findProject(rel, env, { worktrees: true }), 'shop', 'a relative gitdir');
   // a worktree of some other repository, and a .git file that names no worktree, find nothing
   const other = path.join(away, 'other');
   fs.mkdirSync(other);
   fs.writeFileSync(path.join(other, '.git'), `gitdir: ${path.join(away, 'elsewhere', '.git', 'worktrees', 'x')}\n`);
-  assert.equal(findProject(other, env), null);
+  assert.equal(findProject(other, env, { worktrees: true }), null);
   const odd = path.join(away, 'odd');
   fs.mkdirSync(odd);
   fs.writeFileSync(path.join(odd, '.git'), `gitdir: ${root}\n`);
-  assert.equal(findProject(odd, env), null, 'only a gitdir under <root>/.git/worktrees/ counts');
+  assert.equal(findProject(odd, env, { worktrees: true }), null, 'only a gitdir under <root>/.git/worktrees/ counts');
 });
 
 test('findProject resolves links and picks the deepest root', (t) => {

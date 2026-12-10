@@ -80,15 +80,17 @@ export function dropShare(dir, which) {
 /**
  * settleShares(dir, prs) -> the files removed: every copy whose pull request the hub now reads merged or closed.
  * A copy whose pull request is not in what was read (a read that failed, a repository no longer the project's,
- * one outside the read window) stays.
+ * one outside the read window) stays. Repositories match by any capitals, as GitHub's names do.
  * @param {string} dir
  * @param {PrsHeld} prs
  * @returns {string[]}
  */
 export function settleShares(dir, prs) {
+  // only reads that succeeded: a failed one keeps the items of an earlier read, which may be out of date
+  const ok = Object.keys(prs).filter((r) => prs[r] && prs[r].status === 'ok');
   const settled = readShares(dir).filter((s) => {
-    const read = Object.hasOwn(prs, s.repo) ? prs[s.repo] : null;
-    const p = read ? read.items.find((x) => x.number === s.number) : null;
+    const repo = ok.find((r) => r.toLowerCase() === s.repo.toLowerCase());
+    const p = repo ? prs[repo].items.find((x) => x.number === s.number) : null;
     return !!p && (p.state === 'merged' || p.state === 'closed');
   });
   return settled.length ? removeFiles(dir, settled.map((s) => s.file)) : [];

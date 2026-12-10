@@ -19,12 +19,18 @@ const real = (p) => { try { return fs.realpathSync(p); } catch { return path.res
 
 /**
  * The project whose root is `dir` or holds it, the deepest root if several do; links are followed on both sides.
+ * With worktrees (propose.mjs only), a git worktree of a project outside its folder counts too. The pairing hooks
+ * leave it out: a session started in such a worktree (an executor's) must not take the owner's pairing.
  * @param {string} dir
  * @param {NodeJS.ProcessEnv} [env]
+ * @param {{ worktrees?: boolean }} [opts]
  * @returns {string | null}
  */
-export function findProject(dir, env = process.env) {
-  return projectAt(real(dir), env) || (() => { const top = worktreeRoot(dir); return top ? projectAt(real(top), env) : null; })();
+export function findProject(dir, env = process.env, { worktrees = false } = {}) {
+  const here = projectAt(real(dir), env);
+  if (here || !worktrees) return here;
+  const top = worktreeRoot(real(dir));
+  return top ? projectAt(real(top), env) : null;
 }
 
 /**

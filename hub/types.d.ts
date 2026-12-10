@@ -433,7 +433,6 @@ export interface Payload {
 
 // ---------- documents: the project's reports and its own Markdown docs ----------
 
-/** Where a document comes from: the project's reports (<project state>/reports/) or its own docs/ folder. */
 /** A shared copy as hub/lib/shared.mjs lists it in <project state>/shared/shared.json. */
 export interface Share {
   /** The copy's file name in the shared folder: the source's base name, 8 hex of a hash, its extension. */
@@ -458,6 +457,7 @@ export interface ShareBody {
   text?: string;
   remove?: boolean;
 }
+/** Where a document comes from: the project's reports (<project state>/reports/), its own docs/ folder, or a shared copy (<project state>/shared/). */
 export type DocSource = 'report' | 'docs' | 'shared';
 /** Where a project's documents are (hub/server.mjs docPlaces): its reports folder, its root, its shared copies' folder. */
 export interface DocPlaces { reportsDir: string; root: string | null; sharedDir: string }
