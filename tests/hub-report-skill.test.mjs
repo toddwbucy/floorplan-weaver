@@ -10,7 +10,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { REPO, cleanup } from './helpers.mjs';
-import { installSkill } from '../hub/lib/skill-install.mjs';
+import { installSkill, rendered } from '../hub/lib/skill-install.mjs';
 
 const SKILL = path.join(REPO, 'hub', 'skills', 'hub-report');
 const CHECK = path.join(SKILL, 'check-report.mjs');
@@ -433,4 +433,48 @@ test('when install fails after moving your folder aside, it says where your fold
   assert.equal(read(path.join(c.skill, 'local.md')), 'my rules\n');
   assert.equal(read(path.join(c.before, 'SKILL.md')), 'my own skill\n');
   assert.notEqual(read(path.join(c.skill, 'SKILL.md')), 'my own skill\n');
+});
+
+const SKILL_SOURCE = path.join(REPO, 'hub', 'skills', 'hub-report');
+
+test("a file of the hub's written just before a stop, but not yet recorded, is still the hub's: the rerun finishes", (t) => {
+  const c = config(t);
+  // the state a stop between a file and its record leaves: the owner's folder moved aside, local.md back, the
+  // hub's SKILL.md written and no record
+  fs.mkdirSync(c.before, { recursive: true });
+  fs.writeFileSync(path.join(c.before, 'SKILL.md'), 'my own skill\n');
+  fs.mkdirSync(c.skill, { recursive: true });
+  fs.writeFileSync(path.join(c.skill, 'local.md'), 'my rules\n');
+  fs.writeFileSync(path.join(c.skill, 'SKILL.md'), rendered('SKILL.md', read(path.join(SKILL_SOURCE, 'SKILL.md'))));
+  const r = c.run('install');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(c.run('status').stdout, /current/);
+  assert.equal(read(path.join(c.skill, 'local.md')), 'my rules\n');
+  assert.equal(read(path.join(c.before, 'SKILL.md')), 'my own skill\n');
+});
+
+test('a local.md left in the moved folder by a stopped install is brought back by the next one', (t) => {
+  const c = config(t);
+  fs.mkdirSync(c.before, { recursive: true });
+  fs.writeFileSync(path.join(c.before, 'SKILL.md'), 'my own skill\n');
+  fs.writeFileSync(path.join(c.before, 'local.md'), 'my rules\n');
+  const r = c.run('install');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(read(path.join(c.skill, 'local.md')), 'my rules\n');
+  assert.match(r.stdout, /local\.md/);
+});
+
+test("a relative local.md link that cannot be made again says where the rules really are", (t) => {
+  const c = config(t);
+  fs.mkdirSync(c.skill, { recursive: true });
+  fs.writeFileSync(path.join(c.skill, 'SKILL.md'), 'my own skill\n');
+  fs.writeFileSync(path.join(c.skill, 'rules.md'), 'my rules\n');
+  try { fs.symlinkSync('rules.md', path.join(c.skill, 'local.md')); } catch { t.skip('links cannot be made here'); return; }
+  const real = fs.symlinkSync;
+  fs.symlinkSync = () => { throw Object.assign(new Error('EPERM: not allowed'), { code: 'EPERM' }); };
+  let r;
+  try { r = installSkill(c.dir, SKILL_SOURCE); } finally { fs.symlinkSync = real; }
+  assert.equal(r.ok, true, r.words);
+  assert.ok(r.words.includes(path.join(c.before, 'rules.md')), r.words);
+  assert.match(r.words, /no longer reaches/);
 });

@@ -101,16 +101,24 @@ export function skillPlaces(configDir) {
  * The skill's files that are there and are not the hub's as it wrote them, each with whether it carries the
  * installed-by line (an installed file the owner edited).
  * @param {string} dir
+ * @param {string} [srcDir] the repository's skill, when known: a file matching it is the hub's
  * @returns {Array<{ name: string, edited: boolean }>}
  */
-function ownFiles(dir) {
+function ownFiles(dir, srcDir) {
   const rec = record(dir);
+  // a file whose text is the hub's as it would write it is the hub's, recorded or not (a stop between writing a file
+  // and recording it leaves one unrecorded): nothing of the owner's is in it
+  /** @param {string} name @param {string} file */
+  const asHub = (name, file) => {
+    if (!srcDir) return false;
+    try { return fs.readFileSync(file, 'utf8') === rendered(name, fs.readFileSync(path.join(srcDir, name), 'utf8')); } catch { return false; }
+  };
   /** @type {Array<{ name: string, edited: boolean }>} */
   const out = [];
   for (const name of SKILL_FILES) {
     const file = path.join(dir, name);
     const st = lstat(file);
-    if (!st || untouched(dir, name, rec)) continue;
+    if (!st || untouched(dir, name, rec) || (st.isFile() && asHub(name, file))) continue;
     let edited = false;
     if (st.isFile() && rec[name]) { try { edited = fs.readFileSync(file, 'utf8').includes(MARK); } catch { edited = false; } }
     out.push({ name, edited });
@@ -133,7 +141,7 @@ export function skillState(configDir, srcDir) {
   if (!st) return 'missing';
   if (st.isSymbolicLink()) return 'link';
   if (!st.isDirectory()) return 'notdir';
-  const own = ownFiles(dir);
+  const own = ownFiles(dir, srcDir);
   if (own.length) return own.some((f) => f.edited) ? 'edited' : 'own';
   const present = SKILL_FILES.filter((name) => lstat(path.join(dir, name)));
   if (!present.length) return 'missing';
@@ -155,6 +163,36 @@ function writeFresh(file, text) {
 
 /** @param {unknown} e */
 const why = (e) => (e instanceof Error ? e.message : String(e));
+
+/**
+ * Brings the owner's local.md from .before-hub into the skill folder. A link moves as the link itself, never through
+ * it. A relative one is made again from its new place: the way to .before-hub, then the link's own text, never
+ * tidied, so a step through a linked folder ("alias/../x") still goes where it went. If it cannot be made again, the
+ * link is moved as it is, and the words say where its rules are.
+ * @param {string} dir
+ * @param {string} before
+ * @param {string[]} said
+ */
+function bringLocalBack(dir, before, said) {
+  const from = path.join(before, LOCAL), to = path.join(dir, LOCAL);
+  const local = lstat(from);
+  if (!local || !(local.isFile() || local.isSymbolicLink())) return;
+  const linkText = local.isSymbolicLink() ? fs.readlinkSync(from) : null;
+  if (linkText !== null && !path.isAbsolute(linkText)) {
+    let relinked = false;
+    try { fs.symlinkSync(path.relative(dir, before) + path.sep + linkText, to); relinked = true; } catch { /* moved as it is, below */ }
+    if (relinked) { fs.unlinkSync(from); said.push(`Your ${LOCAL} stays beside the skill, in ${dir}.`); return; }
+    fs.renameSync(from, to);
+    const target = path.resolve(before, linkText);
+    const inside = !path.relative(before, target).startsWith('..') && !path.isAbsolute(path.relative(before, target));
+    said.push(inside
+      ? `Your ${LOCAL} link was moved into ${dir} as it is, and could not be made again from there, so it no longer reaches your rules: they are in ${target}. Copy them into ${to}.`
+      : `Your ${LOCAL} link was moved into ${dir} as it is, and still reaches ${target}.`);
+    return;
+  }
+  fs.renameSync(from, to);
+  said.push(`Your ${LOCAL} stays beside the skill, in ${dir}.`);
+}
 
 /**
  * install: the repository's skill into the config folder. A folder holding a file of the owner's is moved to
@@ -181,24 +219,11 @@ export function installSkill(configDir, srcDir) {
       const moved = state === 'edited' ? 'The hub-report folder, with the files you edited,' : 'Your own hub-report folder';
       said.push(`${moved} was moved to ${before}, so nothing of yours was overwritten. Put the rules of yours to keep in ${path.join(dir, LOCAL)}: the skill reads them, and install never touches that file.`);
       fs.mkdirSync(dir, { recursive: true });
-      const local = lstat(path.join(before, LOCAL));
-      // a link moves as the link itself, never through it. A relative one is made again from its new place: the way
-      // to .before-hub, then the link's own text, never tidied, so a step through a linked folder ("alias/../x")
-      // still goes where it went
-      const linkText = local && local.isSymbolicLink() ? fs.readlinkSync(path.join(before, LOCAL)) : null;
-      let relinked = false;
-      if (linkText !== null && !path.isAbsolute(linkText)) {
-        try { fs.symlinkSync(path.relative(dir, before) + path.sep + linkText, path.join(dir, LOCAL)); relinked = true; } catch { /* moved as it is, below */ }
-      }
-      if (relinked) {
-        fs.unlinkSync(path.join(before, LOCAL));
-        said.push(`Your ${LOCAL} stays beside the skill, in ${dir}.`);
-      } else if (linkText !== null && !path.isAbsolute(linkText)) {
-        fs.renameSync(path.join(before, LOCAL), path.join(dir, LOCAL));
-        said.push(`Your ${LOCAL} link was moved as it is into ${dir}, and the link could not be made again from there: check that it still reaches your rules.`);
-      } else if (local && (local.isFile() || local.isSymbolicLink())) { fs.renameSync(path.join(before, LOCAL), path.join(dir, LOCAL)); said.push(`Your ${LOCAL} stays beside the skill, in ${dir}.`); }
+      bringLocalBack(dir, before, said);
     }
     fs.mkdirSync(dir, { recursive: true });
+    // an install that stopped after the move may have left local.md in .before-hub: this one finishes the move
+    if (!movedAside && lstat(before) && lstat(path.join(before, LOCAL)) && !lstat(path.join(dir, LOCAL))) bringLocalBack(dir, before, said);
     const rec = record(dir);
     let had = false;
     for (const name of SKILL_FILES) {
@@ -207,21 +232,25 @@ export function installSkill(configDir, srcDir) {
       if (lstat(file)) { had = true; if (fs.readFileSync(file, 'utf8') === want && rec[name] === sha(want)) continue; }
       writeFresh(file, want);
       rec[name] = sha(want);
-      // recorded after each file, so a stop partway leaves no file of the hub's unrecorded
+      // recorded after each file, so a stop partway leaves at most one file of the hub's unrecorded, which ownFiles
+      // still knows by its text
       writeFresh(path.join(dir, MANIFEST), JSON.stringify({ files: rec }, null, 2) + '\n');
     }
-    // after an install that stopped partway, the owner's moved folder is still there: say so again
-    if (!movedAside && lstat(before)) said.push(`Your earlier hub-report folder is still in ${before}.`);
+    // a skill folder made new beside the owner's moved one (an install that stopped partway, finished now): say
+    // where their folder is again
+    if (!movedAside && state === 'missing' && lstat(before)) said.push(`Your earlier hub-report folder is still in ${before}.`);
     said.unshift(`hub-report skill: ${had ? 'updated' : 'installed'} in ${dir}.`);
     return { ok: true, words: said.join('\n') };
   } catch (e) {
     if (!movedAside) return { ok: false, words: `The hub-report skill could not be installed in ${dir}: ${why(e)}. Files of yours there were not touched.` };
-    const local = lstat(path.join(dir, LOCAL)) ? path.join(dir, LOCAL) : lstat(path.join(before, LOCAL)) ? path.join(before, LOCAL) : null;
+    let local = null;
+    try { local = lstat(path.join(dir, LOCAL)) ? path.join(dir, LOCAL) : lstat(path.join(before, LOCAL)) ? path.join(before, LOCAL) : null; } catch { local = null; }
     return {
       ok: false,
       words: `The hub-report skill could not be installed in ${dir}: ${why(e)}. Your folder had already been moved to ${before}, where your files are`
         + (local ? `; your ${LOCAL} is at ${local}.` : '.')
-        + ` Leave both where they are, fix the cause and run this again: it carries on in ${dir} and does not touch them.`,
+        + ` Leave ${local ? 'them' : 'it'} where ${local ? 'they are' : 'it is'}, fix the cause and run this again: it carries on in ${dir}`
+        + (local === path.join(before, LOCAL) ? `, and brings your ${LOCAL} back beside the skill.` : '.'),
     };
   }
 }
