@@ -245,10 +245,19 @@ async function status() {
   let stray = null;
   try { stray = strayBackup(configDir()); } catch { stray = null; }
   if (stray) {
+    // the same checks install makes before it moves a stray: something at the backup's place (a link counts, followed
+    // or not), or a folder of the owner's in the skill's place, and install moves nothing
     const { before } = skillPlaces(configDir());
-    out.push(fs.existsSync(before)
-      ? `  ${stray} is inside the skills folder, so Claude Code loads it as a second skill, and ${before} is there too: keep what you need from it in ${before}, then move it out of the skills folder.`
-      : `  ${stray} is inside the skills folder, so Claude Code loads it as a second skill: run install to move it to ${before}.`);
+    let taken = true;
+    try { fs.lstatSync(before); } catch (e) { taken = !(e && typeof e === 'object' && 'code' in e && e.code === 'ENOENT'); }
+    let owners = false;
+    try { owners = ['own', 'edited'].includes(skillState(configDir(), SKILL_SRC)); } catch { owners = false; }
+    const second = `  ${stray} is inside the skills folder, so Claude Code loads it as a second skill`;
+    out.push(taken
+      ? `${second}, and ${before} is there too: keep what you need from it in ${before}, then move it out of the skills folder.`
+      : owners
+        ? `${second}, and the skill's own folder holds files of yours, so install will not move it: move it to ${before} yourself, then run install.`
+        : `${second}: run install to move it to ${before}.`);
   }
   const hub = readHubFile(env);
   const answer = hub ? await callHub(hub, 'GET', '/hub/api/projects', undefined, { timeout: HUB_WAIT }) : null;

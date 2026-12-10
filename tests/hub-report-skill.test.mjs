@@ -713,3 +713,24 @@ test("status with a moved folder in both places does not promise that install mo
   assert.equal(r.status, 0, r.stderr);
   assert.doesNotMatch(r.stdout, /is still in/);
 });
+
+test("status never promises install moves a stray when install would refuse: an owner's folder in the skill's place, or a link at the backup's place", (t) => {
+  const c = config(t);
+  fs.mkdirSync(c.skill, { recursive: true });
+  fs.writeFileSync(path.join(c.skill, 'SKILL.md'), 'my own skill\n');
+  fs.mkdirSync(c.oldBefore, { recursive: true });
+  fs.writeFileSync(path.join(c.oldBefore, 'SKILL.md'), 'older\n');
+  let out = c.run('status').stdout;
+  assert.match(out, /second skill/);
+  assert.doesNotMatch(out, /run install to move it/);
+  assert.ok(out.includes(c.before), out);
+  fs.rmSync(c.skill, { recursive: true });
+  assert.equal(c.run('install').status, 0);
+  fs.rmSync(c.before, { recursive: true });
+  fs.mkdirSync(c.oldBefore, { recursive: true });
+  fs.writeFileSync(path.join(c.oldBefore, 'SKILL.md'), 'older\n');
+  try { fs.symlinkSync(path.join(c.dir, 'nowhere'), c.before); } catch { t.skip('links cannot be made here'); return; }
+  out = c.run('status').stdout;
+  assert.match(out, /second skill/);
+  assert.doesNotMatch(out, /run install to move it/);
+});
