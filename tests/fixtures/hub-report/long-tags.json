@@ -1,0 +1,21 @@
+{
+ "errors": [],
+ "warnings": [
+  {
+   "rule": "chart-inline",
+   "msg": "line 7: <img> found. A chart must be inline SVG"
+  }
+ ],
+ "info": {
+  "words": 33,
+  "prose_sentences": 8,
+  "long_sentences": 0,
+  "charts": 0,
+  "svgs": 0,
+  "headings": [
+   "Finding",
+   "Evidence",
+   "Open questions"
+  ]
+ }
+}

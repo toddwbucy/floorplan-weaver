@@ -1,0 +1,53 @@
+{
+ "errors": [
+  {
+   "rule": "ascii",
+   "msg": "line 4: an entity renders a non-ASCII character (LATIN SMALL LETTER E WITH ACUTE, GREEK SMALL LETTER MU)"
+  },
+  {
+   "rule": "repeat",
+   "msg": "line 4: repeated adjacent token \"caf\u00e9 caf\u00e9\""
+  },
+  {
+   "rule": "ascii",
+   "msg": "line 6: an entity renders a non-ASCII character (GREEK SMALL LETTER ALPHA, BLACK STAR, CHECK MARK)"
+  },
+  {
+   "rule": "ascii",
+   "msg": "line 8: an entity renders a non-ASCII character (NO-BREAK SPACE, COPYRIGHT SIGN)"
+  },
+  {
+   "rule": "ascii",
+   "msg": "line 9: an entity renders a non-ASCII character (EURO SIGN, REPLACEMENT CHARACTER)"
+  },
+  {
+   "rule": "repeat",
+   "msg": "line 9: repeated adjacent token \"and and\""
+  },
+  {
+   "rule": "ascii",
+   "msg": "line 10: an entity renders a non-ASCII character (NOT SIGN)"
+  },
+  {
+   "rule": "semicolon",
+   "msg": "line 10: semicolon in \"Prefix: \u00acit; and &x and &unknownname; stay.\""
+  },
+  {
+   "rule": "ascii",
+   "msg": "line 11: an entity renders a non-ASCII character (LATIN SMALL LETTER E WITH ACUTE)"
+  }
+ ],
+ "warnings": [],
+ "info": {
+  "words": 63,
+  "prose_sentences": 10,
+  "long_sentences": 0,
+  "charts": 0,
+  "svgs": 0,
+  "headings": [
+   "Finding",
+   "Evidence",
+   "Open questions"
+  ]
+ }
+}

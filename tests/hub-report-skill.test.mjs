@@ -1,6 +1,6 @@
 // The hub-report skill the repository ships (hub/skills/hub-report/): its rules name what the hub needs and no
 // personal detail, its checker (check-report.mjs) finds each rule it checks, and pair.mjs install, status and remove
-// put it in Claude Code's skills folder without ever overwriting a folder of the owner's or his local.md.
+// put it in Claude Code's skills folder without ever overwriting a folder of the owner's or the owner's local.md.
 // Every install here has its own CLAUDE_CONFIG_DIR: nothing here reads or writes ~/.claude.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import { REPO, cleanup } from './helpers.mjs';
 
 const SKILL = path.join(REPO, 'hub', 'skills', 'hub-report');
@@ -15,6 +16,8 @@ const CHECK = path.join(SKILL, 'check-report.mjs');
 const PAIR = path.join(REPO, 'hub', 'pair.mjs');
 const FILES = ['SKILL.md', 'example-report.html', 'check-report.mjs'];
 const read = (f) => fs.readFileSync(f, 'utf8');
+// the first 16 hex digits of the sha256 of each word that would name the owner, his machine or his reading needs
+const PERSONAL = new Set(['c3a64c0f80cdec10', 'e21d4f0c19fafa62', 'adcb5bdd6b394bf6', 'fb0f00141e6ce1ae', '4b8823ed9e5c2392']);
 
 function tmp(t, prefix) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -42,9 +45,10 @@ test("SKILL.md names the reports folder, the three meta tags, sharing with propo
 test('the skill holds no personal detail: no reader by name, no citation format, no machine or real measurements', () => {
   for (const f of FILES) {
     const s = read(path.join(SKILL, f));
-    for (const word of [/dyslexi/i, /\bBucy\b/i, /\bTodd\b/i, /olympus/i, /self-citation/i, /\(\w+, 20\d\d\)/, /\bUPS\b/, /report hub is archived/i]) {
-      assert.doesNotMatch(s, word, `${f} holds ${word}`);
-    }
+    for (const word of [/self-citation/i, /\(\w+, 20\d\d\)/, /\bUPS\b/, /report hub is archived/i]) assert.doesNotMatch(s, word, `${f} holds ${word}`);
+    // the personal words themselves are checked by their sha256, so this test does not publish them
+    const found = [...new Set(s.toLowerCase().match(/[a-z]+/g) || [])].filter((w) => PERSONAL.has(crypto.createHash('sha256').update(w).digest('hex').slice(0, 16)));
+    assert.deepEqual(found, [], `${f} holds a personal word`);
   }
 });
 
@@ -114,6 +118,20 @@ test('the checker finds each rule it checks, as an error or a warning', (t) => {
   assert.equal(res.errors.filter((e) => e.rule === 'semicolon').length, 1);
 });
 
+// Golden verdicts: tests/fixtures/hub-report/<page>.json is what the Python checker this one was ported from printed for
+// <page>.html (with --json, the file name left out). The pages cover entities, tags that never close or run past 64 KB,
+// prose with a < in it, raw parts (<style/>, a script holding "</scripts>"), repeated attributes, comments and CDATA.
+const GOLDEN = path.join(REPO, 'tests', 'fixtures', 'hub-report');
+for (const page of fs.readdirSync(GOLDEN).filter((f) => f.endsWith('.html')).sort()) {
+  test(`the checker gives the Python checker's verdict on ${page}, word for word, in under 10 seconds`, () => {
+    const r = spawnSync(process.execPath, [CHECK, path.join(GOLDEN, page), '--json'], { encoding: 'utf8', timeout: 10000 });
+    assert.equal(r.signal, null, `the checker did not finish on ${page}`);
+    const res = JSON.parse(r.stdout);
+    delete res.file;
+    assert.deepEqual(res, JSON.parse(read(path.join(GOLDEN, page.replace(/\.html$/, '.json')))));
+  });
+}
+
 test('the checker exits 2 on a file it cannot read, and on a bad --draft-words', (t) => {
   assert.equal(checkJson(path.join(tmp(t, 'hub-report-check-'), 'none.html')).status, 2);
   assert.equal(checkJson(path.join(SKILL, 'example-report.html'), ['--draft-words', 'x']).status, 2);
@@ -133,11 +151,12 @@ test('non-ASCII bytes in the file are an error naming the line', (t) => {
 
 function config(t) {
   const dir = tmp(t, 'hub-report-config-');
-  const env = { ...process.env, CLAUDE_CONFIG_DIR: dir };
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: dir, FLOORPLAN_HUB_STATE: tmp(t, 'hub-report-state-') };
   const run = (...args) => spawnSync(process.execPath, [PAIR, ...args], { env, cwd: os.tmpdir(), encoding: 'utf8', timeout: 20000 });
   return { dir, skill: path.join(dir, 'skills', 'hub-report'), before: path.join(dir, 'skills', 'hub-report.before-hub'), run };
 }
 const MARK = /Installed by the floorplan-weaver hub/;
+const MANIFEST = '.hub-installed.json';
 /** A file as install writes it, with its installed-by line taken out: the repository's file. */
 const unmarked = (s) => s.split('\n').filter((l) => !MARK.test(l)).join('\n');
 
@@ -146,7 +165,9 @@ test('a fresh install writes the three files, each marked as the hub\'s, and oth
   const r = c.run('install');
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /hub-report skill: installed/);
-  assert.deepEqual(fs.readdirSync(c.skill).sort(), [...FILES].sort());
+  assert.deepEqual(fs.readdirSync(c.skill).sort(), [...FILES, MANIFEST].sort());
+  const recorded = JSON.parse(read(path.join(c.skill, MANIFEST))).files;
+  for (const f of FILES) assert.equal(recorded[f], crypto.createHash('sha256').update(fs.readFileSync(path.join(c.skill, f))).digest('hex'), f);
   for (const f of FILES) {
     const s = read(path.join(c.skill, f));
     assert.equal(s.split('\n').filter((l) => MARK.test(l)).length, 1, f);
@@ -182,7 +203,7 @@ test('a folder of the owner\'s is moved to hub-report.before-hub once, whole, an
   assert.match(r.stdout, /hub-report\.before-hub/);
   assert.equal(read(path.join(c.before, 'SKILL.md')), 'my own skill\n');
   assert.equal(read(path.join(c.before, 'scripts', 'mine.py')), 'print(1)\n');
-  assert.deepEqual(fs.readdirSync(c.skill).sort(), [...FILES].sort());
+  assert.deepEqual(fs.readdirSync(c.skill).sort(), [...FILES, MANIFEST].sort());
   // a second folder of the owner's, with the first move still there: refused, both left as they are
   fs.writeFileSync(path.join(c.skill, 'SKILL.md'), 'edited by hand\n');
   const again = c.run('install');
@@ -196,9 +217,12 @@ test('local.md survives install, a reinstall over an old version, and remove', (
   const c = config(t);
   c.run('install');
   fs.writeFileSync(path.join(c.skill, 'local.md'), 'my rules\n');
-  // an older version of a file the hub installed: still the hub's, so install updates it
+  // an older version of a file the hub installed (its hash in the record): still the hub's, so install updates it
   const file = path.join(c.skill, 'SKILL.md');
   fs.writeFileSync(file, read(file).replace('Short beats complete.', 'An older line.'));
+  const record = JSON.parse(read(path.join(c.skill, MANIFEST)));
+  record.files['SKILL.md'] = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  fs.writeFileSync(path.join(c.skill, MANIFEST), JSON.stringify(record));
   assert.match(c.run('status').stdout, /hub-report skill: out of date/);
   const r = c.run('install');
   assert.equal(r.status, 0, r.stderr);
@@ -209,6 +233,58 @@ test('local.md survives install, a reinstall over an old version, and remove', (
   assert.equal(rm.status, 0, rm.stderr);
   assert.deepEqual(fs.readdirSync(c.skill), ['local.md']);
   assert.match(rm.stdout, /local\.md stays/);
+});
+
+test('an installed file the owner edited, marker line and all, is never overwritten or deleted', (t) => {
+  const c = config(t);
+  c.run('install');
+  fs.writeFileSync(path.join(c.skill, 'local.md'), 'my rules\n');
+  const file = path.join(c.skill, 'SKILL.md');
+  const edited = read(file) + '\n- A rule of my own.\n';
+  fs.writeFileSync(file, edited);
+  assert.match(c.run('status').stdout, /hub-report skill: you edited a file the hub installed/);
+  // remove leaves the edited file, and says so
+  const rm = c.run('remove');
+  assert.equal(rm.status, 0, rm.stderr);
+  assert.equal(read(file), edited);
+  assert.match(rm.stdout, /SKILL\.md, which you edited, stays/);
+  // install moves the folder aside, edit and all, and brings local.md back
+  const r = c.run('install');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(read(path.join(c.before, 'SKILL.md')), edited);
+  assert.equal(read(path.join(c.skill, 'local.md')), 'my rules\n');
+  assert.equal(fs.existsSync(path.join(c.before, 'local.md')), false);
+  assert.match(read(file), /Short beats complete\./);
+});
+
+test('a folder of the owner\'s with a local.md in it is moved aside, and local.md comes back beside the new skill', (t) => {
+  const c = config(t);
+  fs.mkdirSync(c.skill, { recursive: true });
+  fs.writeFileSync(path.join(c.skill, 'SKILL.md'), 'my own skill\n');
+  fs.writeFileSync(path.join(c.skill, 'local.md'), 'my rules\n');
+  const r = c.run('install');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(read(path.join(c.skill, 'local.md')), 'my rules\n');
+  assert.equal(read(path.join(c.before, 'SKILL.md')), 'my own skill\n');
+  assert.match(r.stdout, /local\.md stays beside the skill/);
+});
+
+test('a file that copies the marker line is the owner\'s: only the record of what install wrote counts', (t) => {
+  const c = config(t);
+  fs.mkdirSync(c.skill, { recursive: true });
+  fs.writeFileSync(path.join(c.skill, 'SKILL.md'), '<!-- Installed by the floorplan-weaver hub, copied by hand -->\nmine\n');
+  assert.match(c.run('status').stdout, /your own folder is there/);
+  assert.match(c.run('remove').stdout, /hub-report skill: not installed/);
+  assert.equal(read(path.join(c.skill, 'SKILL.md')), '<!-- Installed by the floorplan-weaver hub, copied by hand -->\nmine\n');
+});
+
+test('install says why when it cannot write the skill, and changes nothing else in the folder', (t) => {
+  const c = config(t);
+  fs.writeFileSync(path.join(c.dir, 'skills'), 'a file where the folder goes\n');
+  const r = c.run('install');
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /hub-report skill could not be installed/);
+  assert.doesNotMatch(r.stderr, /at .*skill-install\.mjs/);
 });
 
 test('status says missing, installed, out of date, or the owner\'s own', (t) => {

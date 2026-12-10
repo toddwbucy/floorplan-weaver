@@ -876,6 +876,6 @@ export interface ReportCheck {
 // ---------- the hub-report skill in Claude Code's skills folder (hub/lib/skill-install.mjs) ----------
 
 /** How the installed hub-report skill stands against the repository's. */
-export type SkillState = 'missing' | 'current' | 'outdated' | 'own' | 'link' | 'notdir';
+export type SkillState = 'missing' | 'current' | 'outdated' | 'edited' | 'own' | 'link' | 'notdir';
 /** What install or remove did, in words for the terminal; ok false means nothing was changed. */
 export interface SkillResult { ok: boolean; words: string }

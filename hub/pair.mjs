@@ -163,7 +163,7 @@ function install() {
 function remove() {
   const file = settingsFile();
   const { settings, raw, problem } = readClaudeSettings(file);
-  if (!settings) return fail(problem || `${file} cannot be read.`);
+  if (!settings) { console.log(removeSkill(configDir()).words); return fail(problem || `${file} cannot be read.`); }
   if (raw === null) { console.log(`Nothing to remove: there is no settings file.\n${removeSkill(configDir()).words}`); return; }
   const s = settings;
   let changed = false;
@@ -213,7 +213,8 @@ function skillWords(state) {
     missing: 'not installed (install puts it in ' + dir + ')',
     current: 'installed and current in ' + dir,
     outdated: 'out of date in ' + dir + ' (run install to update it)',
-    own: `your own folder is there, in ${dir} (install moves it to ${before} once)`,
+    edited: `you edited a file the hub installed, in ${dir} (remove leaves your edits; install moves the folder to ${before} once, keeping local.md in place)`,
+    own: `your own folder is there, in ${dir} (install moves it to ${before} once, keeping local.md in place)`,
     link: `${dir} is a link, so install leaves it alone`,
     notdir: `${dir} is not a folder, so install leaves it alone`,
   }[state];
