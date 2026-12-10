@@ -8,7 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { REPO, importFile, cleanup } from './helpers.mjs';
 
-const { readShares, putShare, dropShare, settleShares } = await importFile(path.join(REPO, 'hub', 'lib', 'shared.mjs'));
+const { readShares, putShare, dropShare, settleShares, indexReads } = await importFile(path.join(REPO, 'hub', 'lib', 'shared.mjs'));
 
 const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-shared-')); t.after(() => cleanup(d)); return path.join(d, 'shared'); };
 const SPEC = { source: 'docs/specs/2026-12-09-thing-design.md', repo: 'acme/shop', number: 7, step: 't4', kind: 'md', text: '# Thing\n\nThe design.\n' };
@@ -79,6 +79,32 @@ test('a missing or damaged index lists nothing, and a copy whose file is gone is
   assert.deepEqual(readShares(dir), [], 'an entry naming a file outside the folder is not a copy');
 });
 
+test('a copy keeps its identity when its repository is spelled with other capitals', (t) => {
+  const dir = tmp(t);
+  const a = putShare(dir, { ...SPEC, repo: 'Acme/Shop' });
+  const b = putShare(dir, { ...SPEC, repo: 'acme/shop', text: '# Thing\n\nAgain.\n' });
+  assert.equal(b.file, a.file, 'the same file, replaced');
+  assert.equal(readShares(dir).length, 1);
+  assert.equal(dropShare(dir, { source: SPEC.source, repo: 'ACME/SHOP', number: 7 }), true);
+  assert.equal(readShares(dir).length, 0);
+});
+
+test('a copy whose file cannot be removed stays listed, to try again, and says so', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && 'needs a folder the user cannot write' }, (t) => {
+  /** @type {string | null} */
+  let locked = null;
+  // registered before tmp()'s cleanup, so a failure leaves the folder writable for it
+  t.after(() => { if (locked) { try { fs.chmodSync(locked, 0o700); } catch {} } });
+  const dir = tmp(t);
+  putShare(dir, SPEC);
+  fs.chmodSync(dir, 0o500);
+  locked = dir;
+  assert.throws(() => dropShare(dir, { source: SPEC.source, repo: 'acme/shop', number: 7 }), /could not be removed/);
+  assert.equal(settleShares(dir, { 'acme/shop': { status: 'ok', items: [pr(7, 'merged')] } }).length, 0);
+  fs.chmodSync(dir, 0o700);
+  assert.equal(readShares(dir).length, 1, 'still listed');
+  assert.equal(settleShares(dir, { 'acme/shop': { status: 'ok', items: [pr(7, 'merged')] } }).length, 1, 'removed on the next try');
+});
+
 const { resolveDocument, indexDocuments, metaOf } = await importFile(path.join(REPO, 'hub', 'lib', 'documents.mjs'));
 
 test('documents: a copy is s:<file>, resolved only when the index lists it, and listed with what it is a copy of', (t) => {
@@ -100,6 +126,11 @@ test('documents: a copy is s:<file>, resolved only when the index lists it, and 
   fs.writeFileSync(path.join(dir, 'stray-0123abcd.md'), '# Stray\n');
   for (const id of ['s:stray-0123abcd.md', 's:../reports/x.md', 's:' + 'shared.json', 's:', 's:sub/' + s.file]) assert.equal(resolveDocument(where, id), null, id);
   assert.equal(indexDocuments(where).length, 1);
+  // listing reads the index once, however many copies there are
+  for (let n = 1; n <= 20; n++) putShare(dir, { ...SPEC, number: 100 + n });
+  const before = indexReads();
+  assert.equal(indexDocuments(where).length, 21);
+  assert.ok(indexReads() - before <= 2, `index read ${indexReads() - before} times`);
   // without a shared folder there are no copies
   assert.equal(resolveDocument({ reportsDir, root: null }, 's:' + s.file), null);
 });
@@ -166,6 +197,8 @@ test('server: a share is refused with words for a bad source, size, number, step
     const ok = { source: 'docs/a.md', number: 3, text: '# A\n' };
     for (const [body, want, wantStatus] of [
       [{ ...ok, source: 'docs/a.txt' }, /\.md or \.html/, 400],
+      [{ ...ok, source: 'docs/.md' }, /\.md or \.html/, 400],
+      [{ ...ok, source: 'docs/.html' }, /\.md or \.html/, 400],
       [{ ...ok, source: '../a.md' }, /path/, 400],
       [{ ...ok, source: '/abs/a.md' }, /path/, 400],
       [{ ...ok, number: 0 }, /pull request/, 400],
@@ -305,4 +338,20 @@ test('server: a shared copy is for reading: its decision blocks are not offered 
     const offer = await hub.post(API + '/choices', { document: id });
     assert.notEqual(offer.status, 200, 'not offered from a copy');
   }, { projects: [{ name: 'shop', root, settings: { repos: ['acme/shop'] } }] });
+});
+
+test('server: unshare removes a copy of a repository no longer in the project, by what was shared', async (t) => {
+  const root = shopRoot(t);
+  await withHub(async (hub) => {
+    assert.equal((await hub.post(API + '/shared', { source: 'docs/a.md', number: 3, text: '# A\n' })).status, 200);
+    const file = path.join(projectDir('shop', hub.env), 'hub.json');
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), repos: ['acme/new'] }));
+    assert.equal((await hub.post(API + '/shared', { source: 'docs/a.md', number: 3, repo: 'acme/old', remove: true })).status, 200);
+    assert.equal((await docsOf(hub)).filter((d) => d.source === 'shared').length, 0);
+    // without --repo, the one copy of that file and pull request is found too
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), repos: ['acme/old'] }));
+    assert.equal((await hub.post(API + '/shared', { source: 'docs/a.md', number: 3, text: '# A\n' })).status, 200);
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), repos: [] }));
+    assert.equal((await hub.post(API + '/shared', { source: 'docs/a.md', number: 3, remove: true })).status, 200);
+  }, { projects: [{ name: 'shop', root, settings: { repos: ['acme/old'] } }] });
 });

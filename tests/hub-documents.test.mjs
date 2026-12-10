@@ -866,6 +866,7 @@ test('shared copies show under Proposed at the top, naming the pull request, ste
   const row = all(group).find((x) => x.tagName === 'BUTTON');
   assert.match(textOf(row), /X design/);
   assert.match(textOf(row), /PR 7 · t4 · docs\/specs\/x-design\.md/);
+  assert.match(textOf(row), /docs\/specs\/x-design\.md · shared \S/, 'when it was shared');
   assert.ok(!all(col).filter((x) => x.dataset && x.dataset.latest).some((x) => x.dataset.latest === COPY.id), 'a copy is not a latest report');
   const item = all(col).find((x) => x.dataset && x.dataset.doc === COPY.id);
   assert.match(textOf(item), /Proposed/, 'marked in the list');

@@ -29,7 +29,7 @@ import { fetchPrs, repoNames, stopGh, DEFAULT_LIMIT, MAX_LIMIT } from './lib/git
 import { configureMaps, forward, hasMap, graphFile, stopAll, stopAllNow, FRAME_POLICY } from './lib/maps.mjs';
 import { newProject, listFolders } from './lib/projects.mjs';
 import { indexDocuments, resolveDocument, openMarkdown, readDocument, metaOf, SERVE_CAP } from './lib/documents.mjs';
-import { putShare, dropShare, settleShares } from './lib/shared.mjs';
+import { putShare, dropShare, settleShares, readShares } from './lib/shared.mjs';
 import * as pairing from './lib/pairing.mjs';
 import { briefing } from './lib/briefing.mjs';
 import { toldLines } from './lib/client.mjs';
@@ -696,12 +696,26 @@ function shareWrite(name, b, settings) {
   const source = b.source;
   if (typeof source !== 'string' || !source || source.length > 1024 || /[\u0000-\u001f\\]/.test(source) || source.startsWith('/') || /^[A-Za-z]:/.test(source)
     || source.split('/').some((x) => !x || x === '.' || x === '..')) return bad('The source must be the file\'s path in its repository, such as docs/specs/2026-12-09-thing-design.md.');
-  if (!/\.(md|html)$/.test(source)) return bad('A shared copy is a .md or .html file.');
+  // by the name's own extension: docs/.md has none
+  const ext = path.posix.extname(source);
+  if (ext !== '.md' && ext !== '.html') return bad('A shared copy is a .md or .html file.');
   if (!Number.isInteger(b.number) || /** @type {number} */ (b.number) < 1) return bad('Give the pull request\'s number: the copy goes when that pull request is merged or closed.');
   if (b.step !== undefined && (typeof b.step !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(b.step))) return bad('The step must be a step id, such as t4.');
   if (b.repo !== undefined && typeof b.repo !== 'string') return bad('The repository must be owner/name.');
   if (b.remove !== true && typeof b.text !== 'string') return bad('Send the document\'s text.');
   if (typeof b.text === 'string' && Buffer.byteLength(b.text, 'utf8') > SERVE_CAP) return bad('A shared copy may be at most 5 MiB.');
+  const dir = path.join(projectDir(name, env), 'shared');
+  const number = /** @type {number} */ (b.number);
+  if (b.remove === true) {
+    // found by what was shared, so a copy of a repository no longer the project's can still be taken away
+    const given = typeof b.repo === 'string' ? b.repo.toLowerCase() : null;
+    const found = readShares(dir).filter((x) => x.source === source && x.number === number && (given === null || x.repo.toLowerCase() === given));
+    if (!found.length) return refused(`There is no shared copy of ${source} for pull request ${number}.`);
+    if (found.length > 1) return refused(`${source} is shared for pull request ${number} of more than one repository: say which with --repo (one of ${found.map((x) => x.repo).join(', ')}).`);
+    dropShare(dir, found[0]);
+    notify(name);
+    return { ok: true };
+  }
   const names = repoNames(settings);
   if (!names.length) return refused('This project has no repository, so nothing would ever remove a shared copy: add its repository in the project\'s settings first.');
   let repo = names[0];
@@ -711,17 +725,10 @@ function shareWrite(name, b, settings) {
     if (!named) return refused(`${b.repo} is not one of the project's repositories (${names.join(', ')}).`);
     repo = named;
   } else if (names.length > 1) return refused(`The project has more than one repository: say which with --repo (one of ${names.join(', ')}).`);
-  const dir = path.join(projectDir(name, env), 'shared');
-  const number = /** @type {number} */ (b.number);
   // a pull request already read merged or closed would have its copy removed at the next read, without a word
   const held = prsOf(name)[repo];
   const settled = held && held.status === 'ok' ? held.items.find((p) => p.number === number && (p.state === 'merged' || p.state === 'closed')) : null;
-  if (settled && b.remove !== true) return refused(`Pull request ${number} is already ${settled.state}, so its copy would be removed at once: share a document of an open pull request.`);
-  if (b.remove === true) {
-    if (!dropShare(dir, { source, repo, number })) return refused(`There is no shared copy of ${source} for pull request ${number}.`);
-    notify(name);
-    return { ok: true };
-  }
+  if (settled) return refused(`Pull request ${number} is already ${settled.state}, so its copy would be removed at once: share a document of an open pull request.`);
   const share = putShare(dir, { source, repo, number, step: typeof b.step === 'string' ? b.step : null, text: /** @type {string} */ (b.text) });
   notify(name);
   return { ok: true, share, id: 's:' + share.file };

@@ -56,12 +56,9 @@ export function resolveDocument({ reportsDir, root, sharedDir = null }, id) {
   if (typeof id !== 'string' || id.length > 1024 || id.includes('\0')) return null;
   const rest = id.slice(2);
   if (id.startsWith('s:')) {
-    // a shared copy: only one the index lists, a regular file in the shared folder itself
+    // a shared copy: only one the index lists
     if (!sharedDir || !SHARE_NAME.test(rest) || !readShares(sharedDir).some((x) => x.file === rest)) return null;
-    const dir = realOrNull(sharedDir);
-    const file = realOrNull(path.join(sharedDir, rest));
-    if (!dir || !file || path.dirname(file) !== dir || !isFile(file)) return null;
-    return { file, kind: rest.endsWith('.html') ? 'html' : 'md', source: 'shared', name: rest };
+    return sharedAt(sharedDir, rest);
   }
   if (id.startsWith('r:')) {
     if (!reportsDir || !REPORT_NAME.test(rest)) return null;
@@ -81,6 +78,19 @@ export function resolveDocument({ reportsDir, root, sharedDir = null }, id) {
   }
   return null;
 }
+/**
+ * A listed shared copy as a document: a regular file in the shared folder itself, after following links; else null.
+ * @param {string} sharedDir
+ * @param {string} name
+ * @returns {{ file: string, kind: 'md' | 'html', source: 'shared', name: string } | null}
+ */
+function sharedAt(sharedDir, name) {
+  const dir = realOrNull(sharedDir);
+  const file = realOrNull(path.join(sharedDir, name));
+  if (!dir || !file || path.dirname(file) !== dir || !isFile(file)) return null;
+  return { file, kind: name.endsWith('.html') ? 'html' : 'md', source: 'shared', name };
+}
+
 /**
  * The real path of <root>/docs/, or null when there is none or it lies outside the project's own real path.
  * @param {string} root
@@ -480,7 +490,8 @@ export function indexDocuments({ reportsDir, root, sharedDir = null }) {
     for (const sh of readShares(sharedDir)) {
       if (docs.length >= MAX_DOCS) break;
       const id = 's:' + sh.file;
-      const found = resolveDocument({ reportsDir, root, sharedDir }, id);
+      // the index is read once here: each copy it lists is checked as a file, not looked up again
+      const found = SHARE_NAME.test(sh.file) ? sharedAt(sharedDir, sh.file) : null;
       const doc = found ? docFor(id, found) : null;
       if (doc) docs.push({ ...doc, share: { source: sh.source, repo: sh.repo, number: sh.number, step: sh.step, at: sh.at } });
     }

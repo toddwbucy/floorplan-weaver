@@ -32,6 +32,7 @@ export function shareFileName({ source, repo, number }) {
  * @returns {Share[]}
  */
 export function readShares(dir) {
+  reads.n += 1;
   /** @type {unknown} */
   let raw;
   try { raw = JSON.parse(fs.readFileSync(path.join(dir, INDEX), 'utf8')); } catch { return []; }
@@ -42,6 +43,18 @@ export function readShares(dir) {
     && isFile(path.join(dir, s.file)))
     .map((s) => ({ file: s.file, source: s.source, repo: s.repo, number: s.number, step: typeof s.step === 'string' ? s.step : null, at: typeof s.at === 'string' ? s.at : '', sha256: typeof s.sha256 === 'string' ? s.sha256 : '' }));
 }
+
+const reads = { n: 0 };
+/** indexReads() -> how many times an index has been read (for tests). @returns {number} */
+export const indexReads = () => reads.n;
+
+/**
+ * The listed copy of one source for one pull request, its repository matched by any capitals; undefined if none.
+ * @param {Share[]} all
+ * @param {{ source: string, repo: string, number: number }} which
+ * @returns {Share | undefined}
+ */
+const entryOf = (all, { source, repo, number }) => all.find((s) => s.source === source && s.number === number && s.repo.toLowerCase() === repo.toLowerCase());
 
 /** @param {string} file */
 const isFile = (file) => { try { return fs.lstatSync(file).isFile(); } catch { return false; } };
@@ -55,7 +68,9 @@ const isFile = (file) => { try { return fs.lstatSync(file).isFile(); } catch { r
  */
 export function putShare(dir, { source, repo, number, step = null, text }) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const file = shareFileName({ source, repo, number });
+  // a copy already listed keeps its file, however its repository is spelled now
+  const listed = entryOf(readShares(dir), { source, repo, number });
+  const file = listed ? listed.file : shareFileName({ source, repo, number });
   const tmp = path.join(dir, `.${file}.tmp-${process.pid}`);
   try {
     fs.writeFileSync(tmp, text, { mode: 0o600 });
@@ -68,13 +83,19 @@ export function putShare(dir, { source, repo, number, step = null, text }) {
 }
 
 /**
- * dropShare(dir, which) -> whether a copy was there to take away (its file and its index entry).
+ * dropShare(dir, which) -> whether a copy was there to take away (its file and its index entry). Throws when its
+ * file cannot be removed: the copy stays listed, to try again.
  * @param {string} dir
  * @param {{ source: string, repo: string, number: number }} which
  * @returns {boolean}
  */
 export function dropShare(dir, which) {
-  return removeFiles(dir, [shareFileName(which)]).length > 0;
+  const all = readShares(dir);
+  const listed = entryOf(all, which);
+  if (!listed) return false;
+  const { failed } = removeFiles(dir, all, [listed.file]);
+  if (failed.length) throw new Error(`The shared copy of ${listed.source} could not be removed: ${failed[0]}`);
+  return true;
 }
 
 /**
@@ -88,25 +109,32 @@ export function dropShare(dir, which) {
 export function settleShares(dir, prs) {
   // only reads that succeeded: a failed one keeps the items of an earlier read, which may be out of date
   const ok = Object.keys(prs).filter((r) => prs[r] && prs[r].status === 'ok');
-  const settled = readShares(dir).filter((s) => {
+  const all = readShares(dir);
+  const settled = all.filter((s) => {
     const repo = ok.find((r) => r.toLowerCase() === s.repo.toLowerCase());
     const p = repo ? prs[repo].items.find((x) => x.number === s.number) : null;
     return !!p && (p.state === 'merged' || p.state === 'closed');
   });
-  return settled.length ? removeFiles(dir, settled.map((s) => s.file)) : [];
+  // a file that cannot be removed now stays listed, and the next read tries again
+  return settled.length ? removeFiles(dir, all, settled.map((s) => s.file)).gone : [];
 }
 
 /**
- * Removes the named copies' files and their index entries; returns the ones that were listed.
+ * Removes the named copies' files, then the index entries of those removed: a file that cannot be removed keeps its
+ * entry, so it is tried again. { gone: files removed, failed: why each other one could not be }.
  * @param {string} dir
+ * @param {Share[]} all the index as read
  * @param {string[]} files
- * @returns {string[]}
+ * @returns {{ gone: string[], failed: string[] }}
  */
-function removeFiles(dir, files) {
-  const all = readShares(dir);
-  const gone = all.filter((s) => files.includes(s.file));
-  if (!gone.length) return [];
-  writeJsonAtomic(path.join(dir, INDEX), all.filter((s) => !files.includes(s.file)));
-  for (const s of gone) { try { fs.rmSync(path.join(dir, s.file), { force: true }); } catch {} }
-  return gone.map((s) => s.file);
+function removeFiles(dir, all, files) {
+  /** @type {string[]} */
+  const gone = [];
+  /** @type {string[]} */
+  const failed = [];
+  for (const s of all.filter((x) => files.includes(x.file))) {
+    try { fs.rmSync(path.join(dir, s.file), { force: true }); gone.push(s.file); } catch (e) { failed.push(e instanceof Error ? e.message : String(e)); }
+  }
+  if (gone.length) writeJsonAtomic(path.join(dir, INDEX), all.filter((s) => !gone.includes(s.file)));
+  return { gone, failed };
 }

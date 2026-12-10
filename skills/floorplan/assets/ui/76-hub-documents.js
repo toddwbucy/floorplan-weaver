@@ -203,7 +203,9 @@
   /** @param {DocMeta} d @returns {string} */
   const shareLine = (d) => {
     const sh = d.share;
-    return sh ? [`PR ${sh.number}`, ...(sh.step ? [sh.step] : []), sh.source].join(' · ') : '';
+    if (!sh) return '';
+    const when = typeof sh.at === 'string' && sh.at ? (L.dateWords ? L.dateWords(sh.at, tz()) : sh.at.slice(0, 10)) : '';
+    return [`PR ${sh.number}`, ...(sh.step ? [sh.step] : []), sh.source, ...(when ? [`shared ${when}`] : [])].join(' · ');
   };
   /** The pull request's page on GitHub, for a repository named owner/name; null otherwise. @param {DocMeta} d */
   const shareUrl = (d) => {

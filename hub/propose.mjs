@@ -272,7 +272,8 @@ if (command === 'ask') {
   if (!top) fail(`${rest[0]} is not in a git repository: a shared copy is a file on a pull request's branch.`);
   // the copy is known by the file's path in its repository, the same from any worktree of it
   const source = path.relative(top, file).split(path.sep).join('/');
-  if (!/\.(md|html)$/.test(source)) fail('A shared copy is a .md or .html file.');
+  const ext = path.posix.extname(source);
+  if (ext !== '.md' && ext !== '.html') fail('A shared copy is a .md or .html file.');
   /** @type {import('./types.js').ShareBody} */
   const body = { source, number: Number(flags.pr) };
   if (flags.repo !== undefined) body.repo = flags.repo;
