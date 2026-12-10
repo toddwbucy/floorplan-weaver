@@ -10,6 +10,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { REPO, cleanup } from './helpers.mjs';
+import { installSkill } from '../hub/lib/skill-install.mjs';
 
 const SKILL = path.join(REPO, 'hub', 'skills', 'hub-report');
 const CHECK = path.join(SKILL, 'check-report.mjs');
@@ -398,8 +399,29 @@ test("a relative local.md link through a linked folder (alias/../rules.md) keeps
     fs.symlinkSync(path.join('elsewhere', 'inner'), path.join(c.skill, 'alias'), 'dir');
     fs.symlinkSync(`alias${path.sep}..${path.sep}rules.md`, path.join(c.skill, 'local.md')); // not path.join: it would tidy the text
   } catch { t.skip('links cannot be made here'); return; }
-  assert.equal(read(path.join(c.skill, 'local.md')), 'my rules\n');
+  let first = null;
+  try { first = read(path.join(c.skill, 'local.md')); } catch { /* checked below */ }
+  // some systems (Windows) follow ".." in a link by its text, so this link never reached the rules to begin with
+  if (first !== 'my rules\n') { t.skip('this system reads ".." in a link by its text'); return; }
   const r = c.run('install');
   assert.equal(r.status, 0, r.stderr);
   assert.equal(read(path.join(c.skill, 'local.md')), 'my rules\n');
+});
+
+test('when install fails after moving your folder aside, it says where your folder and local.md are', (t) => {
+  const c = config(t);
+  fs.mkdirSync(c.skill, { recursive: true });
+  fs.writeFileSync(path.join(c.skill, 'SKILL.md'), 'my own skill\n');
+  fs.writeFileSync(path.join(c.skill, 'local.md'), 'my rules\n');
+  // a source folder without the skill's files makes install fail after the move
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-report-nosrc-'));
+  t.after(() => cleanup(empty));
+  const r = installSkill(c.dir, empty);
+  assert.equal(r.ok, false);
+  assert.doesNotMatch(r.words, /were not touched/);
+  assert.ok(r.words.includes(c.before), r.words);
+  assert.match(r.words, /moved to/);
+  assert.equal(read(path.join(c.before, 'SKILL.md')), 'my own skill\n');
+  assert.equal(read(path.join(c.skill, 'local.md')), 'my rules\n');
+  assert.match(r.words, /local\.md/);
 });

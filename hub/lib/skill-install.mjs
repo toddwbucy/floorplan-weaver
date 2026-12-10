@@ -166,6 +166,8 @@ const why = (e) => (e instanceof Error ? e.message : String(e));
  */
 export function installSkill(configDir, srcDir) {
   const { dir, before } = skillPlaces(configDir);
+  // set once the owner's folder is moved aside, so a failure after that says where their files went
+  let movedAside = false;
   try {
     const state = skillState(configDir, srcDir);
     if (state === 'link') return { ok: false, words: `${dir} is a link. Nothing was written: the hub-report skill was not installed. Make it a folder, or move it away, and run this again.` };
@@ -175,6 +177,7 @@ export function installSkill(configDir, srcDir) {
     if (state === 'own' || state === 'edited') {
       if (lstat(before)) return { ok: false, words: `${dir} holds ${state === 'edited' ? 'a file the hub installed that you edited' : 'a hub-report skill the hub did not install'}, and ${before} is there already from an earlier install. Nothing was changed: move one of them away and run this again.` };
       fs.renameSync(dir, before);
+      movedAside = true;
       const moved = state === 'edited' ? 'The hub-report folder, with the files you edited,' : 'Your own hub-report folder';
       said.push(`${moved} was moved to ${before}, so nothing of yours was overwritten. Put the rules of yours to keep in ${path.join(dir, LOCAL)}: the skill reads them, and install never touches that file.`);
       fs.mkdirSync(dir, { recursive: true });
@@ -183,10 +186,16 @@ export function installSkill(configDir, srcDir) {
       // to .before-hub, then the link's own text, never tidied, so a step through a linked folder ("alias/../x")
       // still goes where it went
       const linkText = local && local.isSymbolicLink() ? fs.readlinkSync(path.join(before, LOCAL)) : null;
+      let relinked = false;
       if (linkText !== null && !path.isAbsolute(linkText)) {
-        fs.symlinkSync(path.relative(dir, before) + path.sep + linkText, path.join(dir, LOCAL));
+        try { fs.symlinkSync(path.relative(dir, before) + path.sep + linkText, path.join(dir, LOCAL)); relinked = true; } catch { /* moved as it is, below */ }
+      }
+      if (relinked) {
         fs.unlinkSync(path.join(before, LOCAL));
         said.push(`Your ${LOCAL} stays beside the skill, in ${dir}.`);
+      } else if (linkText !== null && !path.isAbsolute(linkText)) {
+        fs.renameSync(path.join(before, LOCAL), path.join(dir, LOCAL));
+        said.push(`Your ${LOCAL} link was moved as it is into ${dir}, and the link could not be made again from there: check that it still reaches your rules.`);
       } else if (local && (local.isFile() || local.isSymbolicLink())) { fs.renameSync(path.join(before, LOCAL), path.join(dir, LOCAL)); said.push(`Your ${LOCAL} stays beside the skill, in ${dir}.`); }
     }
     fs.mkdirSync(dir, { recursive: true });
@@ -204,7 +213,14 @@ export function installSkill(configDir, srcDir) {
     said.unshift(`hub-report skill: ${had ? 'updated' : 'installed'} in ${dir}.`);
     return { ok: true, words: said.join('\n') };
   } catch (e) {
-    return { ok: false, words: `The hub-report skill could not be installed in ${dir}: ${why(e)}. Files of yours there were not touched.` };
+    if (!movedAside) return { ok: false, words: `The hub-report skill could not be installed in ${dir}: ${why(e)}. Files of yours there were not touched.` };
+    const local = lstat(path.join(dir, LOCAL)) ? path.join(dir, LOCAL) : lstat(path.join(before, LOCAL)) ? path.join(before, LOCAL) : null;
+    return {
+      ok: false,
+      words: `The hub-report skill could not be installed in ${dir}: ${why(e)}. Your folder had already been moved to ${before}, where your files are`
+        + (local ? `; your ${LOCAL} is at ${local}.` : '.')
+        + ` To start again, move ${before} back to ${dir} and run this again.`,
+    };
   }
 }
 
