@@ -493,11 +493,13 @@ test("an install that finds every file current but one unrecorded records it, so
 });
 
 /** Installs over an own folder whose local.md links by `text`, with links that cannot be made again. */
-function relinkFails(t, c, text, files) {
+function relinkFails(t, c, text, files, mustReach = false) {
   fs.mkdirSync(c.skill, { recursive: true });
   fs.writeFileSync(path.join(c.skill, 'SKILL.md'), 'my own skill\n');
   for (const [f, body] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(c.skill, f)), { recursive: true }); fs.writeFileSync(path.join(c.skill, f), body); }
   try { fs.symlinkSync(text, path.join(c.skill, 'local.md')); } catch { return null; }
+  // some systems (Windows) read ".." in a link by its text, so a link through a linked folder never reached its rules
+  if (mustReach) { try { read(path.join(c.skill, 'local.md')); } catch { return null; } }
   const real = fs.symlinkSync;
   fs.symlinkSync = () => { throw Object.assign(new Error('EPERM: not allowed'), { code: 'EPERM' }); };
   try { return installSkill(c.dir, SKILL_SOURCE); } finally { fs.symlinkSync = real; }
@@ -516,7 +518,7 @@ test('a link that cannot be made again names its rules by its own text, never ti
   fs.mkdirSync(path.join(c.skill, 'elsewhere', 'inner'), { recursive: true });
   try { fs.symlinkSync(path.join('elsewhere', 'inner'), path.join(c.skill, 'alias'), 'dir'); } catch { t.skip('links cannot be made here'); return; }
   const text = `alias${path.sep}..${path.sep}rules.md`;
-  const r = relinkFails(t, c, text, { [path.join('elsewhere', 'rules.md')]: 'my rules\n' });
+  const r = relinkFails(t, c, text, { [path.join('elsewhere', 'rules.md')]: 'my rules\n' }, true);
   if (!r) { t.skip('links cannot be made here'); return; }
   assert.match(r.words, /no longer reaches/);
   // named by where the system found it: through the linked folder, not the tidied text
@@ -579,4 +581,6 @@ test('a failure after the link warning keeps the warning in its words', (t) => {
   try { r = installSkill(c.dir, empty); } finally { fs.symlinkSync = real; }
   assert.equal(r.ok, false);
   assert.match(r.words, /no longer reaches your rules/);
+  assert.equal(r.words.split('moved to ').length - 1, 1, r.words);
+  assert.doesNotMatch(r.words, /stays beside the skill/);
 });

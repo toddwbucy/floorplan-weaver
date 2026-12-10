@@ -2,7 +2,8 @@
 // The hub-report skill in Claude Code's skills folder: pair.mjs install copies the repository's skill
 // (hub/skills/hub-report/) to <Claude config>/skills/hub-report/, status compares the two, remove takes out what
 // install wrote. Install records the sha256 of each file it writes in .hub-installed.json beside them: a file is the
-// hub's only while it matches that record. Any other file, one the owner wrote or edited (even with the installed-by
+// hub's while it matches that record, or (to status, install and remove, which know the repository's skill) while its
+// text is exactly what install would write, which a stop between writing a file and recording it leaves. Any other file, one the owner wrote or edited (even with the installed-by
 // line still in it), is never overwritten or deleted: a folder holding one is moved whole to hub-report.before-hub,
 // once, and the owner's local.md is brought back beside the new skill. local.md is never written or removed.
 import crypto from 'node:crypto';
@@ -183,8 +184,9 @@ const why = (e) => (e instanceof Error ? e.message : String(e));
  * @param {string} dir
  * @param {string} before
  * @param {string[]} said
+ * @param {string[]} warnings where a link's words go too, so a run that then fails still says them
  */
-function bringLocalBack(dir, before, said) {
+function bringLocalBack(dir, before, said, warnings) {
   const from = path.join(before, LOCAL), to = path.join(dir, LOCAL);
   const local = lstat(from);
   if (!local || !(local.isFile() || local.isSymbolicLink())) return;
@@ -193,15 +195,16 @@ function bringLocalBack(dir, before, said) {
     let relinked = false;
     try { fs.symlinkSync(path.relative(dir, before) + path.sep + linkText, to); relinked = true; } catch { /* moved as it is, below */ }
     if (relinked) { fs.unlinkSync(from); said.push(`Your ${LOCAL} stays beside the skill, in ${dir}.`); return; }
-    /** @param {string} f */
     // the system's own realpath: Node's own one (before Node 24 or so) tidies a link's text, losing "alias/.."
-  const fileAt = (f) => { try { return fs.statSync(f).isFile() ? fs.realpathSync.native(f) : null; } catch { return null; } };
+    /** @param {string} f */
+    const fileAt = (f) => { try { return fs.statSync(f).isFile() ? fs.realpathSync.native(f) : null; } catch { return null; } };
     const was = fileAt(from);
     fs.renameSync(from, to);
     // the system says which file the link reached before the move and which it reaches now (a step through a linked
     // folder, or a name such as "..rules.md", is read as the system reads it), and only the same file "still reaches"
-    if (was && fileAt(to) === was) { said.push(`Your ${LOCAL} link was moved into ${dir} as it is, and still reaches ${was}.`); return; }
-    said.push(`Your ${LOCAL} link was moved into ${dir} as it is, and could not be made again from there, so it no longer reaches your rules`
+    const tell = (/** @type {string} */ w) => { said.push(w); warnings.push(w); };
+    if (was && fileAt(to) === was) { tell(`Your ${LOCAL} link was moved into ${dir} as it is, and still reaches ${was}.`); return; }
+    tell(`Your ${LOCAL} link was moved into ${dir} as it is, and could not be made again from there, so it no longer reaches your rules`
       + (was ? `, which are in ${was}` : `; it reached no file before either (${before}${path.sep}${linkText})`)
       + `. Delete the link at ${to} and put a file there holding your rules: replace the link, never write through it.`);
     return;
@@ -224,6 +227,8 @@ export function installSkill(configDir, srcDir) {
   let movedAside = false;
   /** @type {string[]} what this run has to tell, kept when it fails partway */
   const said = [];
+  /** @type {string[]} the warnings among them, said again if the run then fails */
+  const warnings = [];
   try {
     const state = skillState(configDir, srcDir);
     if (state === 'link') return { ok: false, words: `${dir} is a link. Nothing was written: the hub-report skill was not installed. Make it a folder, or move it away, and run this again.` };
@@ -236,11 +241,11 @@ export function installSkill(configDir, srcDir) {
       const moved = state === 'edited' ? 'The hub-report folder, with the files you edited,' : 'Your own hub-report folder';
       said.push(`${moved} was moved to ${before}, so nothing of yours was overwritten. Put the rules of yours to keep in ${path.join(dir, LOCAL)}: the skill reads them, and install never touches that file.`);
       fs.mkdirSync(dir, { recursive: true });
-      bringLocalBack(dir, before, said);
+      bringLocalBack(dir, before, said, warnings);
     }
     fs.mkdirSync(dir, { recursive: true });
     // an install that stopped after the move may have left local.md in .before-hub: this one finishes the move
-    if (!movedAside && lstat(before)?.isDirectory() && lstat(path.join(before, LOCAL)) && !lstat(path.join(dir, LOCAL))) bringLocalBack(dir, before, said);
+    if (!movedAside && lstat(before)?.isDirectory() && lstat(path.join(before, LOCAL)) && !lstat(path.join(dir, LOCAL))) bringLocalBack(dir, before, said, warnings);
     const rec = record(dir);
     let had = false;
     for (const name of SKILL_FILES) {
@@ -260,7 +265,7 @@ export function installSkill(configDir, srcDir) {
     return { ok: true, words: said.join('\n') };
   } catch (e) {
     // what the run had to tell before it stopped (a link that no longer reaches its rules) is said too
-    const told = said.filter((w) => !w.includes('so nothing of yours was overwritten')).map((w) => `\n${w}`).join('');
+    const told = warnings.map((w) => `\n${w}`).join('');
     if (!movedAside) return { ok: false, words: `The hub-report skill could not be installed in ${dir}: ${why(e)}. Files of yours there were not touched.${told}` };
     let local = null;
     try { local = lstat(path.join(dir, LOCAL)) ? path.join(dir, LOCAL) : lstat(path.join(before, LOCAL)) ? path.join(before, LOCAL) : null; } catch { local = null; }
