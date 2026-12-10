@@ -475,7 +475,7 @@ test("a relative local.md link that cannot be made again says where the rules re
   let r;
   try { r = installSkill(c.dir, SKILL_SOURCE); } finally { fs.symlinkSync = real; }
   assert.equal(r.ok, true, r.words);
-  assert.ok(r.words.includes(path.join(c.before, 'rules.md')), r.words);
+  assert.ok(r.words.includes(path.join(fs.realpathSync(c.before), 'rules.md')), r.words);
   assert.match(r.words, /no longer reaches/);
 });
 
@@ -508,7 +508,7 @@ test('a link that cannot be made again, to a file named "..rules.md" inside the 
   const r = relinkFails(t, c, '..rules.md', { '..rules.md': 'my rules\n' });
   if (!r) { t.skip('links cannot be made here'); return; }
   assert.match(r.words, /no longer reaches/);
-  assert.ok(r.words.includes(c.before + path.sep + '..rules.md'), r.words);
+  assert.ok(r.words.includes(path.join(fs.realpathSync(c.before), '..rules.md')), r.words);
 });
 
 test('a link that cannot be made again names its rules by its own text, never tidied (alias/../rules.md)', (t) => {
@@ -519,5 +519,38 @@ test('a link that cannot be made again names its rules by its own text, never ti
   const r = relinkFails(t, c, text, { [path.join('elsewhere', 'rules.md')]: 'my rules\n' });
   if (!r) { t.skip('links cannot be made here'); return; }
   assert.match(r.words, /no longer reaches/);
-  assert.ok(r.words.includes(c.before + path.sep + text), r.words);
+  // named by where the system found it: through the linked folder, not the tidied text
+  assert.ok(r.words.includes(path.join(fs.realpathSync(c.before), 'elsewhere', 'rules.md')), r.words);
+});
+
+test('a link that cannot be made again and still reaches the same file outside the folder says so', (t) => {
+  const c = config(t);
+  const shared = path.join(c.dir, 'shared');
+  fs.mkdirSync(shared, { recursive: true });
+  fs.writeFileSync(path.join(shared, 'rules.md'), 'my rules\n');
+  const r = relinkFails(t, c, path.join('..', '..', 'shared', 'rules.md'), {});
+  if (!r) { t.skip('links cannot be made here'); return; }
+  assert.match(r.words, /still reaches/);
+  assert.equal(read(path.join(c.skill, 'local.md')), 'my rules\n');
+});
+
+test("a link that cannot be made again and now lands on one of the hub's own files is never said to reach its rules, nor to be copied into", (t) => {
+  const c = config(t);
+  const r = relinkFails(t, c, 'SKILL.md', {});
+  if (!r) { t.skip('links cannot be made here'); return; }
+  assert.doesNotMatch(r.words, /still reaches/);
+  assert.doesNotMatch(r.words, /Copy them into/);
+  assert.match(r.words, /replace the link/);
+});
+
+test('a .before-hub that is a link is never reached through by a later install', (t) => {
+  const c = config(t);
+  const elsewhere = path.join(c.dir, 'elsewhere');
+  fs.mkdirSync(elsewhere, { recursive: true });
+  fs.writeFileSync(path.join(elsewhere, 'local.md'), 'not for the skill\n');
+  fs.mkdirSync(path.dirname(c.before), { recursive: true });
+  try { fs.symlinkSync(elsewhere, c.before, 'dir'); } catch { t.skip('links cannot be made here'); return; }
+  assert.equal(c.run('install').status, 0);
+  assert.equal(read(path.join(elsewhere, 'local.md')), 'not for the skill\n');
+  assert.ok(!fs.existsSync(path.join(c.skill, 'local.md')));
 });

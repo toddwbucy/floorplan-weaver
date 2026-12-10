@@ -187,14 +187,16 @@ function bringLocalBack(dir, before, said) {
     let relinked = false;
     try { fs.symlinkSync(path.relative(dir, before) + path.sep + linkText, to); relinked = true; } catch { /* moved as it is, below */ }
     if (relinked) { fs.unlinkSync(from); said.push(`Your ${LOCAL} stays beside the skill, in ${dir}.`); return; }
+    /** @param {string} f */
+    const fileAt = (f) => { try { return fs.statSync(f).isFile() ? fs.realpathSync(f) : null; } catch { return null; } };
+    const was = fileAt(from);
     fs.renameSync(from, to);
-    // whether it still reaches a file is asked of the system, and its old place is named by its own text, never
-    // tidied: a step through a linked folder, or a name such as "..rules.md", is read as the system reads it
-    let reaches = false;
-    try { reaches = fs.statSync(to).isFile(); } catch { reaches = false; }
-    said.push(reaches
-      ? `Your ${LOCAL} link was moved into ${dir} as it is, and still reaches its file.`
-      : `Your ${LOCAL} link was moved into ${dir} as it is, and could not be made again from there, so it no longer reaches your rules: from their old place they were at ${before}${path.sep}${linkText}. Copy them into ${to}.`);
+    // the system says which file the link reached before the move and which it reaches now (a step through a linked
+    // folder, or a name such as "..rules.md", is read as the system reads it), and only the same file "still reaches"
+    if (was && fileAt(to) === was) { said.push(`Your ${LOCAL} link was moved into ${dir} as it is, and still reaches ${was}.`); return; }
+    said.push(`Your ${LOCAL} link was moved into ${dir} as it is, and could not be made again from there, so it no longer reaches your rules`
+      + (was ? `, which are in ${was}` : `; it reached no file before either (${before}${path.sep}${linkText})`)
+      + `. Delete the link at ${to} and put a file there holding your rules: replace the link, never write through it.`);
     return;
   }
   fs.renameSync(from, to);
@@ -230,7 +232,7 @@ export function installSkill(configDir, srcDir) {
     }
     fs.mkdirSync(dir, { recursive: true });
     // an install that stopped after the move may have left local.md in .before-hub: this one finishes the move
-    if (!movedAside && lstat(before) && lstat(path.join(before, LOCAL)) && !lstat(path.join(dir, LOCAL))) bringLocalBack(dir, before, said);
+    if (!movedAside && lstat(before)?.isDirectory() && lstat(path.join(before, LOCAL)) && !lstat(path.join(dir, LOCAL))) bringLocalBack(dir, before, said);
     const rec = record(dir);
     let had = false;
     for (const name of SKILL_FILES) {
