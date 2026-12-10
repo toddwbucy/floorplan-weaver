@@ -8,19 +8,21 @@
 
   // [display name, plain explanation, aliases...]. Aliases are matched as whole words, ignoring case,
   // except those marked with a leading "=" (matched exactly, so "REST" doesn't fire on "the rest").
-  const TERMS = [
+  // A word that means something else in everyday English (model, token, bucket) is matched only in a phrase that is
+  // clearly technical ("data model", "bearer token"), so the map never explains the wrong meaning.
+  const BUILT_IN = [
     ['API', 'The way programs talk to each other: one asks for something (prices, an order) and the other answers.', 'API', 'APIs', 'API client'],
     ['Endpoint', 'One specific request the app can receive, like "mark this order shipped"; each has its own web address.', 'endpoint', 'endpoints'],
     ['Webhook', 'A message another service sends your app automatically when something happens there, like "a payment went through".', 'webhook', 'webhooks'],
     ['Server', 'A computer in the cloud that runs your app\'s behind-the-scenes work and answers requests from the screens.', 'server', 'servers', 'main server'],
     ['Frontend', 'The part of the app people see and click: the screens, buttons and forms in the browser.', 'frontend', 'front end', 'front-end'],
     ['Backend', 'The behind-the-scenes part of the app that stores the records, applies the rules and talks to other services.', 'backend', 'back end', 'back-end'],
-    ['Database', 'Where the app keeps its records (products, orders, customers) so nothing is lost when it restarts.', 'database', 'databases', 'DB'],
+    ['Database', 'Where the app keeps its records (products, orders, customers) so nothing is lost when it restarts.', 'database', 'databases', '=DB'],
     ['Record', 'One saved entry in the database, like a single order or customer; a table is the list of all records of one kind.', 'database record', 'database records', 'database table', 'database tables'],
-    ['Model', 'In code, a model describes how one kind of record (an order, a customer) is stored in the database.', 'model', 'models', 'ORM', 'ORM model', 'ORM models', 'data model'],
+    ['Model', 'In code, a model describes how one kind of record (an order, a customer) is stored in the database.', 'ORM', 'ORM model', 'ORM models', 'data model', 'data models', 'database model', 'database models'],
     ['Query', 'A question the app asks the database, like "all orders from today that haven\'t shipped".', 'query', 'queries'],
     ['Queue', 'A waiting line of tasks; work is dropped in and handled one by one in the background so nothing gets lost.', 'queue', 'queues', 'queued', 'outbox', 'message queue'],
-    ['Background job', 'A task that runs on its own behind the scenes, so people don\'t have to wait for it on screen.', 'background job', 'background jobs', 'background task', 'background tasks', 'worker', 'workers'],
+    ['Background job', 'A task that runs on its own behind the scenes, so people don\'t have to wait for it on screen.', 'background job', 'background jobs', 'background task', 'background tasks', 'background worker', 'background workers', 'worker process', 'worker processes'],
     ['Scheduled job', 'A task that runs automatically on a timetable, like every hour or every night.', 'cron', 'cron job', 'cron jobs', 'scheduled job', 'scheduled jobs', 'scheduler'],
     ['Environment variable', 'A setting stored outside the code, such as which database or account to use, so it can differ between test and live.', 'environment variable', 'environment variables', 'env var', 'env vars', '.env'],
     ['Secret', 'A password or key the app uses to sign in to another service; it must never be shared or put in the code.', 'secret', 'secrets', 'API key', 'API keys', 'credentials'],
@@ -28,9 +30,9 @@
     ['Migration', 'A one-time change to how records are stored, like adding a new field to every order.', 'migration', 'migrations'],
     ['Cache', 'A saved copy of something kept close by so it loads faster instead of being worked out again.', 'cache', 'cached', 'caching'],
     ['Sign-in', 'Checking who someone is (usually with a password) before letting them in.', 'auth', 'authentication', 'login', 'log in', 'sign-in', 'sign in'],
-    ['Permissions', 'The rules for who is allowed to do what, like only managers issuing refunds.', 'permissions', 'authorization', 'roles', 'RBAC'],
-    ['Session', 'How the app remembers you are signed in, so you don\'t have to type your password on every screen.', 'session', 'sessions'],
-    ['Token', 'A temporary digital pass the app hands out after sign-in and checks on every request.', 'token', 'tokens', 'bearer token', 'access token'],
+    ['Permissions', 'The rules for who is allowed to do what, like only managers issuing refunds.', 'permissions', 'authorization', 'user roles', 'admin roles', 'RBAC'],
+    ['Session', 'How the app remembers you are signed in, so you don\'t have to type your password on every screen.', 'sign-in session', 'sign-in sessions', 'login session', 'login sessions', 'user session', 'user sessions', 'session cookie', 'session cookies'],
+    ['Token', 'A temporary digital pass the app hands out after sign-in and checks on every request.', 'API token', 'API tokens', '=JWT', '=JWTs', 'bearer token', 'bearer tokens', 'access token', 'access tokens', 'auth token', 'auth tokens', 'refresh token', 'refresh tokens'],
     ['SDK', 'A ready-made kit of code a company provides so apps can talk to its service more easily.', 'SDK', 'SDKs'],
     ['Repository', 'The folder that holds all of a project\'s code and its full history of changes.', 'repository', 'repositories', 'repo', 'repos'],
     ['Component', 'A reusable building block of the screens, like a button, a table or a whole product editor.', 'component', 'components'],
@@ -41,7 +43,7 @@
     ['HTTP method', 'The kind of request: GET reads something, POST creates, PUT or PATCH changes, DELETE removes.', 'HTTP method', 'HTTP methods', '=GET', '=POST', '=PUT', '=PATCH', '=DELETE'],
     ['HTTP', 'The language browsers and servers use to talk over the web; HTTPS is the encrypted version.', 'HTTP', 'HTTPS'],
     ['CDN', 'A network of servers around the world that delivers images and files quickly from somewhere near the visitor.', 'CDN', 'CDNs'],
-    ['Storage bucket', 'Cloud file storage for things like product images, uploads and exports.', 'storage bucket', 'bucket', 'buckets', 'S3', 'GCS', 'Cloud Storage'],
+    ['Storage bucket', 'Cloud file storage for things like product images, uploads and exports.', 'storage bucket', 'storage buckets', 'S3 bucket', 'S3', 'GCS', 'Cloud Storage'],
     ['Pub/Sub', 'Google\'s message service: one part of the app posts an event and others pick it up to handle in the background.', 'Pub/Sub', 'PubSub'],
     ['MCP', 'A standard way to connect AI assistants (like Claude or ChatGPT) to an app so they can look things up in it.', 'MCP', 'MCP server', 'Model Context Protocol'],
     ['Next.js', 'A popular toolkit for building websites and web apps with React.', 'Next.js', 'NextJS'],
@@ -49,28 +51,69 @@
     ['Flask', 'A Python toolkit for building web servers.', 'Flask'],
     ['SQLAlchemy', 'A Python toolkit that lets the code read and save database records without writing raw database commands.', 'SQLAlchemy'],
     ['Postgres', 'A widely used database; RDS and Cloud SQL are Amazon\'s and Google\'s hosted versions of it.', 'Postgres', 'PostgreSQL', 'RDS', 'Cloud SQL'],
-    ['Docker', 'A way to package an app with everything it needs so it runs the same on any computer or cloud.', 'Docker', 'container', 'containers'],
+    ['Docker', 'A way to package an app with everything it needs so it runs the same on any computer or cloud.', 'Docker', 'Docker container', 'Docker containers'],
     ['Cloud Run', 'Google\'s service for running an app\'s servers and background jobs in the cloud without managing machines.', 'Cloud Run'],
     ['Middleware', 'A check every request passes through on its way in, such as "is this person signed in?".', 'middleware'],
-    ['Blueprint', 'In Flask, a group of related requests bundled together, like all the order requests.', 'blueprint', 'blueprints'],
+    ['Blueprint', 'In Flask, a group of related requests bundled together, like all the order requests.', 'Flask blueprint', 'Flask blueprints'],
     ['Tests', 'Automatic checks that the code still does what it should, run before changes go live.', 'test suite', 'unit test', 'unit tests', 'pytest', 'Vitest'],
     ['Script', 'A small program run by hand for a one-off job, like fixing or importing data.', 'script', 'scripts'],
     ['OAuth', 'The standard behind "Sign in with…" buttons: it lets one app use another on your behalf without sharing your password.', 'OAuth'],
   ];
+
+  // The map's own glossary (architecture.json "glossary", carried into the graph): a word maps to its explanation or to
+  // false. A word that names a built-in term (Model, Database) gives every word of that term the map's explanation and
+  // fires itself, or with false switches the whole term off. A word that is only one of a term's words ("background
+  // worker") leaves that term: it becomes a term of its own, or with false stops firing. Any other word is a new term.
+  // A word of a term marked "=" (REST) is matched by its case, so "rest" in a map is a word of its own.
+  const sameWord = (alias, key) => (alias.startsWith('=') ? alias.slice(1) === key : alias.toLowerCase() === key.toLowerCase());
+  let TERMS = BUILT_IN.map((t) => [...t]);
+  const own = SC.graph && SC.graph.glossary;
+  if (own && typeof own === 'object' && !Array.isArray(own)) {
+    const off = new Set();
+    for (const [word, value] of Object.entries(own)) {
+      const key = String(word).trim();
+      if (!key || key.startsWith('=') || !/[\p{L}\p{N}]/u.test(key)) continue;
+      if (!(value === false || (typeof value === 'string' && value.trim()))) continue;
+      const named = TERMS.findIndex(([name], i) => !off.has(i) && name.toLowerCase() === key.toLowerCase());
+      if (named >= 0) {
+        if (value === false) { off.add(named); continue; }
+        TERMS[named][1] = value;
+        if (!TERMS[named].slice(2).some((a) => sameWord(a, key))) TERMS[named].push(key);
+        continue;
+      }
+      for (const t of TERMS) { const keep = t.slice(2).filter((a) => !sameWord(a, key)); t.length = 2; t.push(...keep); }
+      if (value !== false) TERMS.push([key, value, key]);
+    }
+    TERMS = TERMS.filter((t, i) => !off.has(i) && t.length > 2);
+  }
 
   const exact = new Map(), loose = new Map(), alts = [];
   TERMS.forEach(([name, text, ...aliases], i) => {
     for (let a of aliases) {
       const strict = a.startsWith('=');
       if (strict) a = a.slice(1);
+      if (!a) continue;
       (strict ? exact : loose).set(strict ? a : a.toLowerCase(), i);
       alts.push(a);
     }
   });
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   alts.sort((a, b) => b.length - a.length);
-  const RE = new RegExp(`(?<![\\w./-])(?:${alts.map(esc).join('|')})(?![\\w/]|-\\w|\\.\\w)`, 'gi');
+  // whole words in any language: no letter, digit, _ . / or - just before, and no letter, digit, _ or / (or a - or .
+  // with one) just after. With no words at all (a map that switched every term off), nothing ever matches.
+  const W = '[\\p{L}\\p{N}_]';
+  const RE = alts.length ? new RegExp(`(?<![\\p{L}\\p{N}_./-])(?:${alts.map(esc).join('|')})(?!${W}|/|-${W}|\\.${W})`, 'giu') : /(?!)/g;
   const termOf = (m) => exact.has(m) ? exact.get(m) : loose.has(m.toLowerCase()) ? loose.get(m.toLowerCase()) : -1;
+
+  // What the page knows, for other add-ons and the tests: each term, and the first term in a text with the word it hit.
+  window.FloorplanGlossary = Object.freeze({
+    terms: TERMS.map(([name, text]) => ({ name, text })),
+    find(text) {
+      RE.lastIndex = 0;
+      for (let m; (m = RE.exec(String(text))); ) { if (!m[0]) { RE.lastIndex++; continue; } const i = termOf(m[0]); if (i >= 0) return { name: TERMS[i][0], text: TERMS[i][1], word: m[0], index: m.index }; }
+      return null;
+    },
+  });
 
   // Where to look, and what to leave alone.
   const TARGETS = '.pd, .rd, .callout';
@@ -98,6 +141,7 @@
       RE.lastIndex = 0;
       let m, hit = null;
       while ((m = RE.exec(node.nodeValue))) {
+        if (!m[0]) { RE.lastIndex++; continue; }
         const i = termOf(m[0]);
         if (i >= 0 && !used.has(i)) { hit = { m, i }; break; }
       }
