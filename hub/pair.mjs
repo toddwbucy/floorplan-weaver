@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // @ts-check
 // Pairs the owner's own Claude Code sessions with the hub. `install` adds two hooks and a status line to Claude
-// Code's user settings, `remove` takes out exactly those, `status` says what is there. The entries run this same
+// Code's user settings and copies the hub-report skill into its skills folder (lib/skill-install.mjs), `remove`
+// takes out exactly those, `status` says what is there. The entries run this same
 // file: `hook session-start` pairs a session and briefs it from the plan, `hook prompt` attaches what the page
 // armed to the next typed message, `statusline` says what is armed.
 //
@@ -17,6 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findProject, readHubFile, callHub, toldNote } from './lib/client.mjs';
 import { writeJsonAtomic } from './lib/state.mjs';
+import { installSkill, removeSkill, skillState, skillPlaces } from './lib/skill-install.mjs';
 /** @typedef {import('./types.js').HookGroup} HookGroup */
 /** @typedef {import('./types.js').HookEntry} HookEntry */
 /** @typedef {import('./types.js').ClaudeSettings} ClaudeSettings */
@@ -30,13 +32,16 @@ const HUB_WAIT = 2000; // the hooks give up on the hub after this; their entries
 const LINE_WAIT = 1000;
 const ENTRIES = /** @type {const} */ ([['SessionStart', 'hook session-start'], ['UserPromptSubmit', 'hook prompt']]);
 const USAGE = `Usage:
-  node ${SCRIPT} install    add the hub's hooks and status line to Claude Code's settings
-  node ${SCRIPT} remove     take them out again
+  node ${SCRIPT} install    add the hub's hooks and status line to Claude Code's settings, and its hub-report skill
+  node ${SCRIPT} remove     take them out again (your local.md beside the skill stays)
   node ${SCRIPT} status     say what is installed`;
 
 // ---------- Claude Code's settings file ----------
 /** @returns {string} */
-const settingsFile = () => path.join(env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'settings.json');
+const configDir = () => env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+/** @returns {string} */
+const settingsFile = () => path.join(configDir(), 'settings.json');
+const SKILL_SRC = path.join(clone, 'hub', 'skills', 'hub-report');
 
 /**
  * The settings as they are: {} when there is no file yet; null (with the reason) when it cannot be read as an object.
@@ -146,6 +151,9 @@ function install() {
     writeJsonAtomic(file, s);
     said.push(`Written to ${file}${keep ? ` (the file as it was before the hub is still in ${copy})` : raw !== null ? ` (the file as it was is in ${copy})` : ''}.`);
   }
+  const skill = installSkill(configDir(), SKILL_SRC);
+  if (!skill.ok) { console.log(said.join('\n')); return fail(skill.words); }
+  said.push(skill.words);
   const warn = pluginWarning(s);
   if (warn) said.push(warn);
   said.push('Start Claude Code in a project\'s folder and it pairs with the hub\'s page for that project.');
@@ -155,8 +163,17 @@ function install() {
 function remove() {
   const file = settingsFile();
   const { settings, raw, problem } = readClaudeSettings(file);
-  if (!settings) return fail(problem || `${file} cannot be read.`);
-  if (raw === null) { console.log('Nothing to remove: there is no settings file.'); return; }
+  if (!settings) {
+    const skill = removeSkill(configDir(), SKILL_SRC);
+    (skill.ok ? console.log : console.error)(skill.words);
+    return fail(problem || `${file} cannot be read.`);
+  }
+  if (raw === null) {
+    const skill = removeSkill(configDir(), SKILL_SRC);
+    if (!skill.ok) { console.log('Nothing to remove: there is no settings file.'); return fail(skill.words); }
+    console.log(`Nothing to remove: there is no settings file.\n${skill.words}`);
+    return;
+  }
   const s = settings;
   let changed = false;
   /** @type {Set<string>} */
@@ -188,9 +205,30 @@ function remove() {
   const note = (composed ? `\nYour own status line seems to run ${LINE} too; it was left as it is. If it does, take that part out of it yourself.` : '')
     + (ownHooks.size ? `\nA hook of your own on ${[...ownHooks].join(' and ')} names this clone's pair.mjs (one install did not write, or one with a matcher); it was left as it is. Edit it yourself if it runs the planner.` : '');
   if (s.statusLine && s.statusLine.command === LINE) { delete s.statusLine; changed = true; }
-  if (!changed) { console.log('Nothing to remove: the hub\'s hooks and status line are not in ' + file + '.' + note); return; }
-  writeJsonAtomic(file, s);
-  console.log(`The hub's hooks and status line are out of ${file}.${note}`);
+  const skill = removeSkill(configDir(), SKILL_SRC);
+  if (changed) writeJsonAtomic(file, s);
+  const said = changed ? `The hub's hooks and status line are out of ${file}.${note}` : 'Nothing to remove: the hub\'s hooks and status line are not in ' + file + '.' + note;
+  // the settings are cleaned up either way; a skill that could not be removed makes the command fail
+  if (!skill.ok) { console.log(said); return fail(skill.words); }
+  console.log(`${said}\n${skill.words}`);
+}
+
+/**
+ * The skill's state as status says it.
+ * @param {import('./types.js').SkillState} state
+ * @returns {string}
+ */
+function skillWords(state) {
+  const { dir, before } = skillPlaces(configDir());
+  return {
+    missing: 'not installed (install puts it in ' + dir + ')',
+    current: 'installed and current in ' + dir,
+    outdated: 'out of date in ' + dir + ' (run install to update it)',
+    edited: `you edited a file the hub installed, in ${dir} (remove leaves your edits; install moves the folder to ${before} once, keeping local.md in place)`,
+    own: `your own folder is there, in ${dir} (install moves it to ${before} once, keeping local.md in place)`,
+    link: `${dir} is a link, so install leaves it alone`,
+    notdir: `${dir} is not a folder, so install leaves it alone`,
+  }[state];
 }
 
 async function status() {
@@ -200,6 +238,10 @@ async function status() {
   const out = [`Settings: ${file}`];
   for (const [event, words] of ENTRIES) out.push(`${event} hook: ${hasHook(settings, event, words) ? 'installed' : 'not installed'}`);
   out.push(`Status line: ${settings.statusLine && settings.statusLine.command === LINE ? 'installed' : settings.statusLine && carriesLine(settings.statusLine.command) ? 'your own (it seems to run the planner\'s line)' : settings.statusLine ? 'your own (the planner\'s line is not in it unless you added it)' : 'not installed'}`);
+  /** @type {string} */
+  let skillLine;
+  try { skillLine = skillWords(skillState(configDir(), SKILL_SRC)); } catch (e) { skillLine = `cannot be read (${e instanceof Error ? e.message : String(e)})`; }
+  out.push(`hub-report skill: ${skillLine}`);
   const hub = readHubFile(env);
   const answer = hub ? await callHub(hub, 'GET', '/hub/api/projects', undefined, { timeout: HUB_WAIT }) : null;
   out.push(`Hub: ${answer && answer.ok ? `running at ${hub && hub.url}` : 'not running'}`);

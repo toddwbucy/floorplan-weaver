@@ -1,0 +1,29 @@
+{
+ "errors": [
+  {
+   "rule": "resource",
+   "msg": "line 10: <img> fetches from the network (https://cdn.example.com/a.png)"
+  },
+  {
+   "rule": "resource",
+   "msg": "a script on the page can fetch from the network"
+  },
+  {
+   "rule": "semicolon",
+   "msg": "line 11: semicolon in \"Visible; with a semicolon.\""
+  }
+ ],
+ "warnings": [],
+ "info": {
+  "words": 31,
+  "prose_sentences": 7,
+  "long_sentences": 0,
+  "charts": 0,
+  "svgs": 0,
+  "headings": [
+   "Finding",
+   "Evidence",
+   "Open questions"
+  ]
+ }
+}

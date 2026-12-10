@@ -860,3 +860,22 @@ declare global {
     FloorplanHub?: FloorplanHub;
   }
 }
+
+// ---------- the hub-report skill's checker (hub/skills/hub-report/check-report.mjs) ----------
+
+/** One broken rule (an error) or one thing for a person to look at (a warning). */
+export interface ReportNote { rule: string; msg: string }
+/** What check-report.mjs finds in one report; its JSON output with --json. */
+export interface ReportCheck {
+  file: string;
+  errors: ReportNote[];
+  warnings: ReportNote[];
+  info: { words: number; prose_sentences: number; long_sentences: number; charts: number; svgs: number; headings: string[] };
+}
+
+// ---------- the hub-report skill in Claude Code's skills folder (hub/lib/skill-install.mjs) ----------
+
+/** How the installed hub-report skill stands against the repository's. */
+export type SkillState = 'missing' | 'current' | 'outdated' | 'edited' | 'own' | 'link' | 'notdir';
+/** What install or remove did, in words for the terminal; ok false means it did not succeed, and it may have done part of its work. */
+export interface SkillResult { ok: boolean; words: string }

@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nightly import time against its 90 minute window</title>
+<meta name="hub:about" content="g1, s3">
+<meta name="hub:date" content="2026-01-15">
+<meta name="hub:summary" content="The nightly import finishes inside its 90 minute window up to 2 million rows. At the growth seen this year, it runs past the window in the summer of 2027.">
+<style>
+/* Hub colours, light and dark. Large, legible type: left-aligned, short lines,
+   wide spacing, no italics, no capitals for emphasis. */
+:root {
+  color-scheme: light dark;
+  --bg: #f7f6f2; --fg: #1d2126; --muted: #5a636d; --line: #dcd9d1;
+  --card: #ffffff; --accent: #9a4a1e; --series: #2a78d6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141619; --fg: #e5e6e3; --muted: #9aa1a8; --line: #30353b;
+    --card: #1b1e22; --accent: #e5a86a; --series: #3987e5;
+  }
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); color: var(--fg); }
+body { margin: 0; font: 18px/1.65 Verdana, "DejaVu Sans", system-ui, sans-serif;
+       letter-spacing: .01em; word-spacing: .08em; text-align: left; }
+main { max-width: 40rem; margin: 0 auto; padding: 1.5rem 1.25rem 4rem; }
+a { color: var(--accent); }
+h1 { font-size: 1.6rem; line-height: 1.3; margin: 0 0 .4rem; }
+.meta { color: var(--muted); font-size: .9rem; margin: 0 0 1rem; }
+h2 { font-size: 1.2rem; line-height: 1.3; margin: 2.4rem 0 .8rem; padding-top: .9rem;
+     border-top: 1px solid var(--line); }
+h3 { font-size: 1.05rem; line-height: 1.4; margin: 0 0 .6rem; }
+p { margin: 0 0 1rem; }
+.finding { font-size: 1.15rem; }
+ol { padding-left: 1.4rem; margin: 0; }
+li { margin: 0 0 1.1rem; }
+em, i { font-style: normal; font-weight: 700; }
+figure { margin: 1.4rem 0; padding: 1rem 1rem .8rem; background: var(--card);
+         border: 1px solid var(--line); border-radius: 10px; }
+.plot { overflow-x: auto; }
+svg { display: block; width: 100%; min-width: 34rem; height: auto;
+      font-family: inherit; letter-spacing: 0; word-spacing: 0; }
+figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+table { border-collapse: collapse; width: 100%; margin: 1.4rem 0; font-size: .95rem; }
+caption { text-align: left; font-weight: 700; padding-bottom: .5rem; }
+th, td { text-align: left; vertical-align: top; padding: .5rem .6rem;
+         border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 700; }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* chart marks: text and lines take the page's variables, so dark mode works */
+.ax { fill: var(--muted); font-size: 15px; }
+.lab { fill: var(--fg); font-size: 16px; }
+.grid { stroke: var(--line); stroke-width: 1; }
+.base { stroke: var(--muted); stroke-width: 1; }
+.ceil { stroke: var(--fg); stroke-width: 1.5; }
+.ser { fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.dot { fill: var(--series); stroke: var(--card); stroke-width: 2; }
+.hit { fill: transparent; }
+</style>
+</head>
+<body>
+<main>
+<h1>Nightly import time against its 90 minute window</h1>
+<p class="meta">The data session measured this on 2026-01-15. It uses a made-up subject and made-up numbers, to show the shape.</p>
+
+<h2>Finding</h2>
+<p class="finding">The nightly import finishes inside its 90 minute window up to 2 million rows. At the growth seen this year, it runs past the window in the summer of 2027.</p>
+
+<h2>Evidence</h2>
+<figure>
+<h3 id="chart-rows">Each million rows adds 35 minutes, so 2.2 million rows fill the window</h3>
+<div class="plot">
+<svg viewBox="0 0 680 372" role="img" aria-labelledby="chart-rows">
+<text class="ax" x="12" y="22">Import time (minutes)</text>
+<line class="grid" x1="70" x2="650" y1="245.0" y2="245.0"/>
+<line class="grid" x1="70" x2="650" y1="180.0" y2="180.0"/>
+<line class="grid" x1="70" x2="650" y1="115.0" y2="115.0"/>
+<text class="ax" x="60" y="315.0" text-anchor="end">0</text>
+<text class="ax" x="60" y="250.0" text-anchor="end">25</text>
+<text class="ax" x="60" y="185.0" text-anchor="end">50</text>
+<text class="ax" x="60" y="120.0" text-anchor="end">75</text>
+<text class="ax" x="60" y="55.0" text-anchor="end">100</text>
+<line class="base" x1="70" x2="650" y1="310" y2="310"/>
+<text class="ax" x="70.0" y="333" text-anchor="middle">0</text>
+<text class="ax" x="215.0" y="333" text-anchor="middle">0.5</text>
+<text class="ax" x="360.0" y="333" text-anchor="middle">1</text>
+<text class="ax" x="505.0" y="333" text-anchor="middle">1.5</text>
+<text class="ax" x="650.0" y="333" text-anchor="middle">2</text>
+<text class="ax" x="360" y="360" text-anchor="middle">Rows imported (millions)</text>
+<line class="ceil" x1="70" x2="650" y1="76.0" y2="76.0"/>
+<text class="lab" x="78" y="66.0">window ends, 90 min</text>
+<polyline class="ser" points="142.5,252.8 215.0,229.4 287.5,208.6 360.0,185.2 432.5,161.8 505.0,138.4 577.5,117.6 650.0,94.2"/>
+<g><title>0.25 million rows, 22 min</title><circle class="hit" cx="142.5" cy="252.8" r="12"/><circle class="dot" cx="142.5" cy="252.8" r="4.5"/></g>
+<g><title>0.5 million rows, 31 min</title><circle class="hit" cx="215.0" cy="229.4" r="12"/><circle class="dot" cx="215.0" cy="229.4" r="4.5"/></g>
+<g><title>0.75 million rows, 39 min</title><circle class="hit" cx="287.5" cy="208.6" r="12"/><circle class="dot" cx="287.5" cy="208.6" r="4.5"/></g>
+<g><title>1 million rows, 48 min</title><circle class="hit" cx="360.0" cy="185.2" r="12"/><circle class="dot" cx="360.0" cy="185.2" r="4.5"/></g>
+<g><title>1.25 million rows, 57 min</title><circle class="hit" cx="432.5" cy="161.8" r="12"/><circle class="dot" cx="432.5" cy="161.8" r="4.5"/></g>
+<g><title>1.5 million rows, 66 min</title><circle class="hit" cx="505.0" cy="138.4" r="12"/><circle class="dot" cx="505.0" cy="138.4" r="4.5"/></g>
+<g><title>1.75 million rows, 74 min</title><circle class="hit" cx="577.5" cy="117.6" r="12"/><circle class="dot" cx="577.5" cy="117.6" r="4.5"/></g>
+<g><title>2 million rows, 83 min</title><circle class="hit" cx="650.0" cy="94.2" r="12"/><circle class="dot" cx="650.0" cy="94.2" r="4.5"/></g>
+<text class="lab" x="389.0" y="155.2">measured time</text>
+</svg>
+</div>
+<figcaption>Run: test import on a copy of the store, 2026-01-15, 01:00 to 05:40 UTC. One run per row count.</figcaption>
+</figure>
+<p>The import window runs from 04:30 to 06:00, when the shop opens.</p>
+<p>The store grew from 1.2 to 1.6 million rows in the last twelve months.</p>
+<p>The time grows in a straight line with the row count. No step showed a jump.</p>
+<table>
+<caption>Import time at three row counts</caption>
+<thead><tr><th>Rows (millions)</th><th class="n">Time (min)</th><th>Inside the window</th></tr></thead>
+<tbody>
+<tr><td>1.0</td><td class="n">48</td><td>yes</td></tr>
+<tr><td>1.5</td><td class="n">66</td><td>yes</td></tr>
+<tr><td>2.0</td><td class="n">83</td><td>yes, 7 min spare</td></tr>
+</tbody>
+</table>
+<p>Raw timings: the import log for 2026-01-15, kept with the test store.</p>
+
+<h2>Open questions</h2>
+<ol>
+<li>Does the live store import as fast as the copy? Unmeasured. One timed run of the live import would settle it.</li>
+<li>Will the store keep growing at the same rate? A row count at the end of each month would settle it.</li>
+</ol>
+</main>
+</body>
+</html>

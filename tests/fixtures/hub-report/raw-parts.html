@@ -1,0 +1,16 @@
+<!doctype html>
+<html><head><title>Raw parts</title>
+<style/>
+</head><body>
+<h2>Finding</h2>
+<p class="finding">The page reads to the end. Nothing hides.</p>
+<h2>Evidence</h2>
+<script>const a = '</scripts>'; fetch('/x');</script>
+<p>After the script, prose goes on.</p>
+<img src="local.png" src="https://cdn.example.com/a.png">
+<!-- a comment ends here --!> <p>Visible; with a semicolon.</p>
+<![CDATA[ a > b; ]]>
+<p>Words after the data block.</p>
+<h2>Open questions</h2>
+<ol><li>Does it hold? Unmeasured.</li></ol>
+</body></html>
