@@ -192,14 +192,34 @@ const base = `/hub/api/projects/${encodeURIComponent(name)}`;
  * @param {unknown} changes
  * @returns {string[]}
  */
-const bareSteps = (changes) => (Array.isArray(changes) ? changes : [])
-  // only an add whose shape is otherwise sound: a change the plan cannot read gets the hub's words for that first
-  // (touches that are not a list are the hub's to refuse too); blank entries are no touches
-  .filter((c) => c && typeof c === 'object' && c.op === 'add' && c.kind === 'step' && typeof c.id === 'string' && c.id
-    && c.value && typeof c.value === 'object' && !Array.isArray(c.value) && Object.keys(c).every((k) => ['op', 'kind', 'id', 'value'].includes(k))
-    && typeof c.value.goal === 'string' && c.value.goal
-    && (c.value.touches === undefined || c.value.touches === null || (Array.isArray(c.value.touches) && !c.value.touches.some((/** @type {unknown} */ t) => typeof t === 'string' && t.trim()))))
-  .map((c) => String(c.id));
+const bareSteps = (changes) => {
+  const list = Array.isArray(changes) ? changes : [];
+  // each step the list adds, with the touches it ends with: a later update or remove in the same list counts
+  /** @type {Map<string, unknown>} */
+  const added = new Map();
+  // a step the plan would refuse a change to: the hub's words for that come first, so it is not judged here
+  const hubs = new Set();
+  /** @param {Record<string, unknown>} c */
+  const plain = (c) => Object.keys(c).every((k) => ['op', 'kind', 'id', 'value'].includes(k));
+  for (const c of list) {
+    if (!c || typeof c !== 'object' || c.kind !== 'step' || typeof c.id !== 'string') continue;
+    const value = c.value && typeof c.value === 'object' && !Array.isArray(c.value) ? c.value : null;
+    if (c.op === 'add') {
+      if (added.has(c.id)) hubs.add(c.id); // added twice: "already exists"
+      else if (value && c.id && typeof value.goal === 'string' && value.goal && plain(c)) added.set(c.id, value.touches);
+      else hubs.add(c.id);
+    } else if (c.op === 'update' && added.has(c.id)) {
+      const sound = value && plain(c) && value.headline === undefined && value.history === undefined
+        && (value.goal === undefined || (typeof value.goal === 'string' && value.goal));
+      if (!sound) hubs.add(c.id);
+      else if (Object.hasOwn(value, 'touches')) added.set(c.id, value.touches);
+    } else if (c.op === 'remove') added.delete(c.id);
+  }
+  for (const id of hubs) added.delete(id);
+  // touches that are not a list of words are the hub's to refuse; blank entries are no touches
+  return [...added].filter(([, t]) => t === undefined
+    || (Array.isArray(t) && t.every((x) => typeof x === 'string') && !t.some((x) => x.trim()))).map(([id]) => id);
+};
 const TOUCHES_HINT = 'Each new step names what it touches, so the map can show where its work is: give it "touches", a list of the files or folders it changes (from the project root) or endpoints such as "GET /api/orders", for example "touches":["hub/server.mjs"]. A step that really touches no file (a decision, a hand check) can go with --no-touches "<why>".';
 const noTouches = flags['no-touches'];
 if (noTouches !== undefined && (!noTouches.trim() || /[\r\n]/.test(noTouches) || noTouches.length > 200)) fail('--no-touches is the reason, one line of at most 200 characters.');
@@ -261,7 +281,8 @@ if (command === 'ask') {
   try { options = JSON.parse(raw); } catch { fail('The options are not valid JSON.'); }
   if (!Array.isArray(options)) fail('The options must be a JSON list of { "name", "tradeoff", "changes" }.');
   // only a choice the hub would take otherwise: two to four options, each named
-  const sound = options.length >= 2 && options.length <= 4 && options.every((o) => o && typeof o === 'object' && typeof o.name === 'string');
+  const sound = options.length >= 2 && options.length <= 4 && options.every((o) => o && typeof o === 'object'
+    && typeof o.name === 'string' && o.name.trim() && typeof o.tradeoff === 'string' && o.tradeoff.trim() && (o.changes === undefined || o.changes === null || Array.isArray(o.changes)));
   const bare = sound ? options.map((o) => ({ name: o.name, ids: bareSteps(o.changes) })).filter((o) => o.ids.length) : [];
   if (bare.length && noTouches === undefined) fail(`${bare.map((o) => `"${String(o.name)}" adds ${o.ids.join(', ')}`).join('; ')}, naming no touches. ${TOUCHES_HINT}`);
   /** @type {import('./types.js').ChoiceBody} */

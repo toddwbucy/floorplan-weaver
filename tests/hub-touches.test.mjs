@@ -183,3 +183,84 @@ test('the ruling keeps the reason a step named no files', async () => {
     assert.equal(plan.rulings.at(-1).noTouches, 'A hand check');
   }, { projects: projects() });
 });
+
+test('touches that are null or hold a non-name are the hub\'s to refuse; a choice option of the wrong shape too', async () => {
+  await withHub(async (hub) => {
+    seed(hub);
+    const ask = (changes) => propose(hub, 'ask', '--question', 'Q', '--recommendation', 'R', '--changes', JSON.stringify(changes));
+    for (const touches of [null, [null], [7]]) {
+      const r = ask([{ op: 'add', kind: 'step', id: 's2', value: { goal: 'g1', title: 'B', touches } }]);
+      assert.notEqual(r.status, 0);
+      assert.match(r.stderr, /"touches" must be a list/, JSON.stringify(touches));
+    }
+    const opts = [{ name: 'A', tradeoff: 7, changes: [bare('s2')] }, { name: 'B', tradeoff: 'b', changes: [touching('s3')] }];
+    const c = propose(hub, 'choose', '--question', 'Which?', '--options', JSON.stringify(opts));
+    assert.notEqual(c.status, 0);
+    assert.match(c.stderr, /trade-off/);
+    assert.doesNotMatch(c.stderr, /naming no touches/);
+  }, { projects: projects() });
+});
+
+test('a new step is judged by the touches it ends with, after every change in the list', async () => {
+  await withHub(async (hub) => {
+    seed(hub);
+    const ask = (changes) => propose(hub, 'ask', '--question', 'Q', '--recommendation', 'R', '--changes', JSON.stringify(changes));
+    const cleared = ask([touching('s2'), { op: 'update', kind: 'step', id: 's2', value: { touches: [] } }]);
+    assert.notEqual(cleared.status, 0);
+    assert.match(cleared.stderr, /s2 names no touches/);
+    const later = ask([bare('s3'), { op: 'update', kind: 'step', id: 's3', value: { touches: ['src/a.mjs'] } }]);
+    assert.equal(later.status, 0, later.stderr);
+  }, { projects: projects() });
+  // the card reads the plan the question makes
+  const env = { FLOORPLAN_HUB_STATE: fs.mkdtempSync(path.join(os.tmpdir(), 'hub-touches-')) };
+  const dir = projectDir('shop', env);
+  writeJsonAtomic(path.join(dir, 'hub.json'), defaultSettings('shop', root));
+  writeJsonAtomic(path.join(dir, 'plan.json'), PLAN);
+  assert.equal((await rec.askQuestion('shop', { question: 'Cleared?', recommendation: 'R', changes: [touching('s2'), { op: 'update', kind: 'step', id: 's2', value: { touches: [] } }] }, env)).ok, true);
+  assert.equal((await rec.askQuestion('shop', { question: 'Given later?', recommendation: 'R', changes: [bare('s3'), { op: 'update', kind: 'step', id: 's3', value: { touches: ['src/a.mjs'] } }] }, env)).ok, true);
+  const payload = await computeProject('shop', {}, env);
+  const win = loadUi(['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '73-hub-approvals.js', '74-hub-goals.js'], {
+    hub: { base: '/hub/', token: 'tok', project: 'shop', pageKey: 'pk', mapBase: '/p/shop/' },
+    floorplan: { addPanelSection: () => {}, markCards: () => {} },
+    fetch: () => ({ ok: true, status: 200, json: async () => payload }),
+  });
+  await new Promise((r) => setTimeout(r, 30));
+  const all = (el) => [el, ...(el.children || []).flatMap(all)];
+  const textOf = (el) => all(el).map((x) => x.textContent || '').join(' ');
+  const cards = all(win.FloorplanHub.lib.body('approvals') || win.FloorplanHub.slots.approvals).filter((e) => /\bhub-appr\b/.test(e.className || ''));
+  assert.match(textOf(cards.find((c) => textOf(c).includes('Cleared?'))), /Names no files/);
+  assert.doesNotMatch(textOf(cards.find((c) => textOf(c).includes('Given later?'))), /Names no files/);
+});
+
+test('a long reason with no spaces wraps on the card', () => {
+  const css = fs.readFileSync(path.join(REPO, 'skills', 'floorplan', 'assets', 'ui', '73-hub-approvals.js'), 'utf8');
+  assert.match(/\.hub-appr \.hub-notouch \{[^}]*\}/.exec(css)[0], /overflow-wrap: anywhere/);
+});
+
+test('an option with no changes list does not turn the check off for the others', async () => {
+  await withHub(async (hub) => {
+    seed(hub);
+    for (const nothing of [{ name: 'Nothing', tradeoff: 'b' }, { name: 'Nothing', tradeoff: 'b', changes: null }]) {
+      const r = propose(hub, 'choose', '--question', 'Which?', '--options', JSON.stringify([{ name: 'A', tradeoff: 'a', changes: [bare('s2')] }, nothing]));
+      assert.notEqual(r.status, 0, JSON.stringify(nothing));
+      assert.match(r.stderr, /"A" adds s2/);
+    }
+  }, { projects: projects() });
+});
+
+test('an update or a second add the plan would refuse gets the hub\'s words, not the touches refusal', async () => {
+  await withHub(async (hub) => {
+    seed(hub);
+    const ask = (changes) => propose(hub, 'ask', '--question', 'Q', '--recommendation', 'R', '--changes', JSON.stringify(changes));
+    const stray = ask([touching('s4'), { op: 'update', kind: 'step', id: 's4', goal: 'g1', value: { touches: [] } }]);
+    assert.notEqual(stray.status, 0);
+    assert.doesNotMatch(stray.stderr, /names no touches/);
+    const headline = ask([touching('s4'), { op: 'update', kind: 'step', id: 's4', value: { touches: [], headline: 'h' } }]);
+    assert.notEqual(headline.status, 0);
+    assert.doesNotMatch(headline.stderr, /names no touches/);
+    const twice = ask([touching('s3'), bare('s3')]);
+    assert.notEqual(twice.status, 0);
+    assert.match(twice.stderr, /already exists/);
+    assert.equal((await approvals(hub)).length, 0);
+  }, { projects: projects() });
+});
