@@ -188,6 +188,8 @@
   const planOrder = () => list(H.payload && H.payload.plan && H.payload.plan.goals).map((g) => String(g.id));
   /** the last order sent, until the plan shows it: a second move made before then works from it @type {string[] | null} */
   let pending = null;
+  /** when the hub set the order for this page's last answered write (its answer's at) @type {string | null} */
+  let savedAt = null;
   const currentOrder = () => pending || planOrder();
   // the hub's own kind of drag data: a text box a grip is dropped on types nothing in
   const DRAG_TYPE = 'application/x-hub-goal';
@@ -219,6 +221,7 @@
     queuedOrder = null;
     writing = true;
     H.write('order', { goals }).then((r) => {
+      if (r && r.ok !== false && 'at' in r && typeof r.at === 'string') savedAt = r.at;
       // writes go one at a time, so with nothing queued this answers the latest move; an older one changes nothing
       if (r && r.ok === false && !queuedOrder) {
         // refused: the next move works from the plan again, and no draw takes the focus
@@ -388,10 +391,14 @@
    * Only once its write is done: a plan drawn meanwhile may still show an older order that happens to match.
    */
   function letGo() {
-    if (writing) return;
-    const now = planOrder().join('\n');
-    if (pending && now === pending.join('\n')) pending = null;
-    if (refocus && now === refocus.want) refocus = null;
+    if (writing || (!pending && !refocus)) return;
+    // only a plan the hub made after this page's last write: every payload says when the order was last set. An older
+    // one (a redraw, a plan from before the write) may match the move by chance, or show an order the write replaced
+    const at = H.payload && typeof H.payload.orderAt === 'string' ? H.payload.orderAt : null;
+    if (!savedAt || !at || at < savedAt) return;
+    // it has the write, or a later order (another page's): either way the next move starts from the plan
+    pending = null;
+    refocus = null;
   }
 
   // ---------- Details: the selected goal or step ----------

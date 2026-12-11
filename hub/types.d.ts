@@ -449,6 +449,8 @@ export interface Progress { done: number; total: number }
 
 /** Everything a project's page shows: the record as read, and what the hub works out from it. */
 export interface Payload {
+  /** When the owner last set the goals' order (step t53), read before the plan; null when never. */
+  orderAt?: Moment | null;
   project: ProjectInfo;
   today: Day;
   plan: Plan;

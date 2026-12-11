@@ -606,7 +606,9 @@ test('setOrder rewrites the goals in the order given, with no ruling', async () 
   await withProject(async (env, name, dir) => {
     await threeGoals(env, name);
     const rulings = planOf(dir).rulings.length;
-    assert.deepEqual(await rec.setOrder(name, { goals: ['g3', 'g1', 'g2'] }, env), { ok: true });
+    const set = await rec.setOrder(name, { goals: ['g3', 'g1', 'g2'] }, env);
+    assert.equal(set.ok, true);
+    assert.equal(set.at, rec.orderSetAt(name, env), 'it says when the order was set');
     assert.deepEqual(goalIds(dir), ['g3', 'g1', 'g2']);
     assert.equal(planOf(dir).rulings.length, rulings);
     assert.equal((await rec.readRecord(name, env)).outside, null);

@@ -326,7 +326,7 @@ test('with nothing in focus, a card kept by a pick still sits beside the line th
 
 // ---------- the goals' order (step t53): drag a goal by its grip, or Alt+Arrow keys ----------
 const ORDER_PAYLOAD = PAYLOAD;
-async function orderPage({ answer = { ok: true }, answers = null } = {}) {
+async function orderPage({ answer = { ok: true, at: '2026-12-11T12:00:00.000Z' }, answers = null } = {}) {
   const sent = [];
   const stage = element('div');
   stage.getBoundingClientRect = () => ({ left: 0, top: 200, width: 2000, height: 800, right: 2000, bottom: 1000 });
@@ -544,9 +544,10 @@ test('a move and its reverse, both saved before their plans come back, keep the 
   grip('g4').dispatch('keydown', { key: 'ArrowUp', altKey: true });
   await tick(); await tick();
   assert.deepEqual(sent, [['g1', 'g2', 'g3', 'g5', 'g4'], O], 'both written; the page still shows the old order');
-  const drawn = (ids) => ({ ...ORDER_PAYLOAD, plan: { ...PLAN, goals: ids.map((id) => PLAN.goals.find((g) => g.id === id)) } });
+  // each plan says when the order was last set: the first write's plan is older than the answer this page last got
+  const drawn = (ids, orderAt = '2026-12-11T12:00:00.000Z') => ({ ...ORDER_PAYLOAD, orderAt, plan: { ...PLAN, goals: ids.map((id) => PLAN.goals.find((g) => g.id === id)) } });
   // the first write's plan comes back late, then the second's
-  win.__events[0].emit('plan', drawn(sent[0]));
+  win.__events[0].emit('plan', drawn(sent[0], '2026-12-11T11:59:59.000Z'));
   await tick();
   assert.equal(win.document.activeElement, grip('g4'), 'the focus follows the goal through the plan in between');
   win.__events[0].emit('plan', drawn(O));
@@ -567,15 +568,55 @@ test('a move and its reverse whose plans come back as one, unchanged, are let go
   await tick(); await tick();
   assert.equal(sent.length, 2);
   // the hub's debounce sends one plan for both writes: the order as it was, so nothing is redrawn
-  win.__events[0].emit('plan', ORDER_PAYLOAD);
+  win.__events[0].emit('plan', { ...ORDER_PAYLOAD, orderAt: '2026-12-11T12:00:00.000Z' });
   await tick();
   // the order then changes from outside (g5 first); the next move starts from it, not from the move let go of
   const outside = ['g5', 'g1', 'g2', 'g3', 'g4'];
   win.document.body.focus();
-  win.__events[0].emit('plan', { ...ORDER_PAYLOAD, plan: { ...PLAN, goals: outside.map((id) => PLAN.goals.find((g) => g.id === id)) } });
+  win.__events[0].emit('plan', { ...ORDER_PAYLOAD, orderAt: '2026-12-11T12:00:09.000Z', plan: { ...PLAN, goals: outside.map((id) => PLAN.goals.find((g) => g.id === id)) } });
   await tick();
   assert.notEqual(win.document.activeElement, grip('g4'), 'no grip takes the focus from the page');
   grip('g4').dispatch('keydown', { key: 'ArrowUp', altKey: true });
   await tick();
   assert.deepEqual(sent[2], ['g5', 'g4', 'g1', 'g2', 'g3'], 'moved within the outside order (g4 above g1, its neighbour in focus)');
+});
+
+const AT = '2026-12-11T12:00:00.000Z';
+const withOrder = (ids, orderAt) => ({ ...ORDER_PAYLOAD, orderAt, plan: { ...PLAN, goals: ids.map((id) => PLAN.goals.find((g) => g.id === id)) } });
+
+test('a redraw from the old plan never lets go of a move the hub has not shown yet (CodeRabbit, PR 36)', async () => {
+  const { win, H, sent, grip } = await orderPage({ answers: [{ ok: true, at: AT }, { ok: true, at: AT }] });
+  const O = PLAN.goals.map((g) => g.id);
+  grip('g4').focus();
+  grip('g4').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  grip('g4').dispatch('keydown', { key: 'ArrowUp', altKey: true });
+  await tick(); await tick();
+  assert.equal(sent.length, 2);
+  // a redraw of Goals from the plan the page has (Show steps, say): it matches the move by chance, and is older
+  H.emit('focus', 'all');
+  await tick();
+  // the first write's plan, then the second's
+  win.__events[0].emit('plan', withOrder(sent[0], '2026-12-11T11:59:59.000Z'));
+  await tick();
+  assert.equal(win.document.activeElement, grip('g4'), 'still held: the focus follows the goal');
+  win.__events[0].emit('plan', withOrder(O, AT));
+  await tick();
+  win.document.body.focus();
+  win.__events[0].emit('plan', { ...withOrder(O, AT), blockers: [] });
+  await tick();
+  assert.notEqual(win.document.activeElement, grip('g4'), 'let go once the hub showed it');
+});
+
+test('another page\'s order, shown after this page\'s write, is where the next move starts (CodeRabbit, PR 36)', async () => {
+  const { win, sent, grip } = await orderPage({ answers: [{ ok: true, at: AT }, { ok: true, at: '2026-12-11T12:00:05.000Z' }] });
+  grip('g4').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  await tick(); await tick();
+  assert.deepEqual(sent[0], ['g1', 'g2', 'g3', 'g5', 'g4']);
+  // another page put g5 first after this write: the hub's debounce sends only that
+  const B = ['g5', 'g1', 'g2', 'g3', 'g4'];
+  win.__events[0].emit('plan', withOrder(B, '2026-12-11T12:00:02.000Z'));
+  await tick();
+  grip('g1').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  await tick();
+  assert.equal(sent[1][0], 'g5', 'the other page\'s move stays');
 });

@@ -1066,9 +1066,12 @@ export function setOrder(name, { goals } = {}, env = process.env) {
     const whole = Array.isArray(goals) && ids.every((id) => typeof id === 'string' && have.includes(id)) && once.size === ids.length && ids.length === have.length;
     if (!whole) return { ok: false, problems: [`The order names every goal once: ${have.join(', ')}`] };
     const r = writeStatuses(f, plan, (p) => { p.goals = inOrder(p.goals, /** @type {string[]} */ (ids)); });
-    // when the owner last set it, so a running paired session is told on its next message
-    if (r.ok) writeJsonAtomic(path.join(f.dir, '.order.json'), { at: new Date().toISOString() });
-    return r;
+    if (!r.ok) return r;
+    // when the owner last set it: a running paired session is told on its next message, and the page knows which
+    // plans have this write (every payload says it, as orderAt)
+    const at = new Date().toISOString();
+    writeJsonAtomic(path.join(f.dir, '.order.json'), { at });
+    return { ...r, at };
   });
 }
 

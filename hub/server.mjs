@@ -494,9 +494,11 @@ async function checkOnce(name) {
  */
 const payloadFor = async (name) => {
   const settings = settingsOf(name);
+  // read before the plan: a reorder between the two reads makes it older than the plan, never newer (step t53)
+  const orderAt = orderSetAt(name, env);
   const computed = await computeProject(name, { map: mapFor(settings.root), prs: prsOf(name), documents: listDocuments(name, settings), docs: docReader(name, settings) }, env);
   // whether the map is there: the empty page reloads into the map page once it is
-  return { ...computed, map: hasMap(settings.root) };
+  return { ...computed, map: hasMap(settings.root), orderAt };
 };
 
 // ---------- documents: the project's reports (in its state folder) and its own docs (<root>/docs/**/*.md) ----------

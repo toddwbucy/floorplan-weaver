@@ -884,8 +884,14 @@ test('the page sets the goals\' order; a session cannot, and a wrong order is re
     const bad = await hub.post('/hub/api/projects/shop/order', { goals: ['g2'] }, { page: true });
     assert.equal(bad.status, 409, 'refused as the hub refuses any write');
     assert.match(JSON.stringify(await bad.json()), /every goal/);
+    const before = (await (await hub.get('/hub/api/projects/shop')).json()).orderAt;
+    assert.equal(before, null, 'never set yet');
     const r = await hub.post('/hub/api/projects/shop/order', { goals: ['g2', 'g1'] }, { page: true });
     assert.equal(r.status, 200);
     assert.deepEqual(ids(), ['g2', 'g1']);
+    // the answer says when the order was set, and every payload says when it last was: a page knows a plan has its write
+    const at = (await r.json()).at;
+    assert.match(at, /^\d{4}-\d{2}-\d{2}T/);
+    assert.equal((await (await hub.get('/hub/api/projects/shop')).json()).orderAt, at);
   }, { projects: [{ name: 'shop', root: fs.mkdtempSync(path.join(os.tmpdir(), 'hub-order-root-')), settings: {} }] });
 });
