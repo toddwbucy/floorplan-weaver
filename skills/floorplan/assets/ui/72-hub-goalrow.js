@@ -2,8 +2,8 @@
 // The plan's goals above the map, for a map page opened through the hub: a band of goal cards in the map column
 // (title, progress, "Blocked" when a step is held up), lines drawn over the map from each goal to the cards it
 // touches, and the map cards marked (blocked, lit by the selection, or what a reviewed approval changes). A focus
-// control at the start of the row (step t51) puts the open goals, the finished ones or all of them first and at full
-// strength; the rest step aside, dimmed, and never go.
+// control at the start of the row (step t51) picks the open goals, the finished ones or all of them; the row shows only
+// those (step t52), and a goal picked elsewhere that is not in focus while it is picked.
 // It also holds the plan helpers the Goals, Approvals and Details parts share (FloorplanHub.lib), mirroring
 // hub/lib/plan.mjs, which a plain page script cannot import. Every word from the payload goes in as text.
 (() => {
@@ -437,16 +437,12 @@
     .hub-goal.hub-sel { outline: 2px solid var(--ring); outline-offset: 2px; }
     .hub-goal.hub-blocked { border: 2px solid var(--blocked); }
     .hub-goal.hub-dim { opacity: .55; }
-    .hub-goal.hub-aside { width: 240px; opacity: .6; }
-    .hub-goal.hub-aside .hub-chips { display: none; }
-    .hub-goal.hub-aside.hub-sel, .hub-goal.hub-aside:hover, .hub-goal.hub-aside:focus-visible { opacity: 1; }
-    .hub-aside-gap { flex: none; width: 1px; margin: 8px 4px; background: var(--hair-2); }
     /* a goal row made taller (ui/71, step t52) with room for two lines of cards or more: the cards wrap and the row
-       scrolls down, the goals aside on lines of their own */
+       scrolls down */
     .hub-goalrow.hub-wrap .hub-goals-row { flex-wrap: wrap; align-content: flex-start; overflow-x: hidden; overflow-y: auto; }
     .hub-goalrow.hub-wrap .hub-goal { height: ${CARD_H}px; }
-    .hub-goalrow.hub-wrap .hub-aside-gap { flex-basis: 100%; width: auto; height: 1px; margin: 0 4px; }
     .hub-goalrow.hub-wrap .hub-fx-set { justify-content: flex-start; }
+    .hub-goals-row .hub-none { align-self: center; margin: 0 8px; }
     .hub-goalrow.hub-has-goals { display: flex; gap: 12px; align-items: stretch; }
     .hub-goalrow.hub-has-goals .hub-goals-row { flex: 1; min-width: 0; width: auto; }
     /* a row made taller but short of two lines keeps one line of cards at their height, centred */
@@ -500,7 +496,7 @@
   /** @type {Array<{ id: string, el: HTMLButtonElement, blocked: boolean, absent: HTMLSpanElement }>} */
   let cardEls = []; // [{ id, el, blocked, chips, absent }]
 
-  // ---------- the focus: which goals come first, at full strength ----------
+  // ---------- the focus: which goals the row shows, and which come first in Goals ----------
   /** @typedef {'open' | 'finished' | 'all'} Focus */
   /** @type {Focus[]} */
   const FOCI = ['open', 'finished', 'all'];
@@ -553,7 +549,7 @@
       b.type = 'button';
       b.setAttribute('data-focus', f);
       b.setAttribute('aria-pressed', String(focusNow() === f));
-      b.title = f === 'open' ? 'Put the goals still open first' : f === 'finished' ? 'Put the finished goals first' : 'Every goal at full strength, in the plan\'s order';
+      b.title = f === 'open' ? 'Show the goals still open' : f === 'finished' ? 'Show the finished goals' : 'Show every goal, in the plan\'s order';
       b.addEventListener('click', () => setFocus(f));
       return b;
     }));
@@ -575,6 +571,37 @@
     return out;
   };
 
+  /**
+   * draftGoals(plan, draft) -> the goals a proposal changes: a goal whose own entry differs, or one a changed step
+   * belongs to (before or after the change); a goal only the draft has counts too.
+   * @param {Partial<Plan>} plan
+   * @param {Partial<Plan> | null} draft
+   * @returns {Set<string>}
+   */
+  const draftGoals = (plan, draft) => {
+    /** @type {Set<string>} */
+    const out = new Set();
+    if (!draft) return out;
+    /** @param {any[] | null | undefined} xs @returns {Map<string, any>} */
+    const byId = (xs) => new Map(list(xs).filter((x) => !!x && typeof x.id === 'string').map((x) => [x.id, x]));
+    /** @param {Map<string, any>} a @param {Map<string, any>} b @param {(id: string, x: any, y: any) => void} fn */
+    const differ = (a, b, fn) => { for (const id of new Set([...a.keys(), ...b.keys()])) if (JSON.stringify(a.get(id)) !== JSON.stringify(b.get(id))) fn(id, a.get(id), b.get(id)); };
+    differ(byId(plan.goals), byId(draft.goals), (id) => out.add(id));
+    differ(byId(plan.steps), byId(draft.steps), (_id, x, y) => { for (const s of [x, y]) if (s && typeof s.goal === 'string') out.add(s.goal); });
+    return out;
+  };
+  /**
+   * The goals whose cards stay on the row whatever the focus: the picked ones, and while a proposal is reviewed on
+   * the map, the goals it changes.
+   * @param {Set<string>} picked
+   * @returns {Set<string>}
+   */
+  const keptGoals = (picked) => {
+    const p = H.payload;
+    const review = reviewed(p, H.selection);
+    return new Set([...picked, ...draftGoals((p && p.plan) || {}, review ? asPlan(review.draft) : null)]);
+  };
+
   function drawRow() {
     const p = H.payload;
     const draft = reviewed(p, H.selection);
@@ -588,11 +615,13 @@
     }
     const picked = pickedGoals();
     drawFocus(cards);
-    // the goals in focus first, in the plan's order, then the rest, aside
-    const ordered = [...cards.filter((c) => inFocus(c.id)), ...cards.filter((c) => !inFocus(c.id))];
-    cardEls = ordered.map((c) => {
+    // only the goals in focus, in the plan's order (step t52): the control's counts say what the other focus holds;
+    // a goal picked elsewhere, or changed by a proposal reviewed on the map, that is not in focus has its card at
+    // the end meanwhile, with its lines
+    const kept = keptGoals(picked);
+    const shown = [...cards.filter((c) => inFocus(c.id)), ...cards.filter((c) => !inFocus(c.id) && kept.has(c.id))];
+    cardEls = shown.map((c) => {
       const el = make('button', 'hub-goal');
-      el.classList.toggle('hub-aside', !inFocus(c.id));
       el.type = 'button';
       el.setAttribute('role', 'listitem');
       el.dataset.goal = c.id;
@@ -615,9 +644,10 @@
       });
       return { id: c.id, el, blocked: c.blocked, absent };
     });
-    const firstAside = cardEls.findIndex((c) => !inFocus(c.id));
     const kids = cardEls.map((c) => /** @type {HTMLElement} */ (c.el));
-    if (firstAside > 0) { const gap = make('span', 'hub-aside-gap'); gap.setAttribute('aria-hidden', 'true'); kids.splice(firstAside, 0, gap); }
+    // with nothing in focus the row says so, beside the control that switches back (and before any card a pick or a
+    // reviewed proposal keeps)
+    if (!cards.some((c) => inFocus(c.id))) kids.unshift(make('p', 'hub-empty hub-none', focusNow() === 'finished' ? 'No finished goals yet.' : 'No open goals.'));
     scroller.replaceChildren(...kids);
     if (scroller.parentNode !== row || fxSet.parentNode !== row) row.replaceChildren(fxSet, scroller);
     drawLines();
@@ -644,6 +674,7 @@
     /** @type {Partial<Plan>} */
     const plan = (review && asPlan(review)) || (p && p.plan) || {};
     const picked = pickedGoals();
+    const kept = keptGoals(picked);
     /** @type {SVGPathElement[]} */
     const paths = [];
     for (const c of cardEls) {
@@ -661,14 +692,14 @@
       }
       c.el.classList.toggle('hub-dim', targets.length === 0);
       c.absent.hidden = targets.length > 0;
-      // only the goals in focus draw their lines, and a picked one wherever it is
-      if (!box || !targets.length || (!inFocus(c.id) && !picked.has(c.id))) continue;
+      // only the goals in focus draw their lines, and a picked or reviewed one wherever it is
+      if (!box || !targets.length || (!inFocus(c.id) && !kept.has(c.id))) continue;
       const g = c.el.getBoundingClientRect();
       // in a wrapped row each line starts at its own card's bottom (one from an upper card crosses the cards under it,
-      // so it never seems to leave them); a card scrolled out of sight draws nothing, unless it is picked: then its
-      // lines start at the row's edge where the card went
+      // so it never seems to leave them); a card scrolled out of sight draws nothing, unless it is picked or a
+      // reviewed proposal changes it: then its lines start at the row's edge where the card went
       const out = wrap && band && g.height > 0 && (g.bottom <= band.top || g.top >= band.bottom);
-      if (out && !picked.has(c.id)) continue;
+      if (out && !kept.has(c.id)) continue;
       const from = wrap && band ? Math.min(Math.max(g.bottom, band.top), band.bottom) : g.bottom;
       const x0 = g.left + g.width / 2 - box.left, y0 = from - box.top;
       for (const r of targets) {
