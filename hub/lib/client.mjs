@@ -142,7 +142,7 @@ export function planSummary(p, opts = {}) {
   out.push(`Project: ${p.project.name} (${p.project.root})`);
   out.push('');
   const goalsAt = out.length;
-  out.push('Goals');
+  out.push("Goals, in the owner's order of priority (the first comes first)");
   if (!p.plan.goals.length) out.push('  none yet');
   for (const g of p.plan.goals) {
     const pr = p.progress[g.id] || { done: 0, total: 0 };

@@ -89,6 +89,7 @@ test('planSummary prints goals, steps and approvals as show does', () => {
   assert.ok(Array.isArray(lines));
   const text = lines.join('\n');
   assert.match(text, /^Project: shop \(\/tmp\/shop\)/);
+  assert.match(text, /\nGoals, in the owner's order of priority \(the first comes first\)\n/, 'the order is the priority (step t53)');
   assert.match(text, /g1: First \(0 of 1 steps done\)/);
   assert.match(text, /t1: Do it: In progress \(started\)/);
   assert.match(text, /q1: Should we stop\?\n {4}Recommendation: Keep going/);
