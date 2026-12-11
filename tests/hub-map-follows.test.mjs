@@ -268,6 +268,34 @@ test('with follow off, a selection does not move the map, and Review on map stil
   assert.deepEqual(plain(map.shown), [['f:z']]);
 });
 
+test('with follow off, Review on map moves the map to an item already picked elsewhere, instead of clearing it', async () => {
+  const { H, map } = await page({ questions: [{ question: 'Add z?', recommendation: 'R', changes: [{ op: 'add', kind: 'step', id: 's9', value: { goal: 'g1', title: 'Z', touches: ['src/z.mjs'] } }] }] });
+  H.lib.follow = false;
+  const review = all(H.lib.body('approvals') || H.slots.approvals).find((e) => e.tagName === 'BUTTON' && e.textContent === 'Review on map');
+  const id = H.payload.approvals[0].id;
+  H.select({ kind: 'approval', id, label: 'Add z?' }); // picked another way (the strip, a goal): the map stays
+  assert.deepEqual(plain(map.shown), []);
+  review.dispatch('click');
+  await tick();
+  assert.deepEqual(plain(map.shown), [['f:z']], 'the button moves the map');
+  assert.equal(H.selection && H.selection.id, id, 'and keeps the pick');
+  review.dispatch('click'); // now at the work: a second press clears, as before
+  await tick();
+  assert.equal(H.selection, null);
+});
+
+test('with follow off, a press for another item while the map is still moving moves the map to it', async () => {
+  const { H, map } = await page({ late: 'soon', questions: [{ question: 'Add z?', recommendation: 'R', changes: [{ op: 'add', kind: 'step', id: 's9', value: { goal: 'g1', title: 'Z', touches: ['src/z.mjs'] } }] }] });
+  H.lib.follow = false;
+  H.lib.pressShow({ kind: 'step', id: 's1', label: 'Deep' }); // moving there
+  const id = H.payload.approvals[0].id;
+  H.select({ kind: 'approval', id, label: 'Add z?' }); // picked on the strip meanwhile
+  H.lib.pressShow({ kind: 'approval', id, label: 'Add z?' });
+  assert.equal(H.selection && H.selection.id, id, 'not cleared');
+  assert.deepEqual(plain(map.shown.at(-1)), ['f:z']);
+  await tick();
+});
+
 test('a map page without showCards (an older viewer) keeps selections working', async () => {
   const env = { FLOORPLAN_HUB_STATE: fs.mkdtempSync(path.join(os.tmpdir(), 'hub-follows-')) };
   const dir = projectDir('shop', env);

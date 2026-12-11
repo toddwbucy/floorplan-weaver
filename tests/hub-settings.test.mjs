@@ -149,7 +149,7 @@ async function basePayload() {
 }
 
 /** The page with Settings, a Health button in the header before it, and the hub's answer to a save. */
-async function page({ preferences = { follow: 'every' }, pairing = { paired: SEEN, recent: [SEEN], items: [], armed: [] }, save = null } = {}) {
+async function page({ preferences = { follow: 'every' }, pairing = { paired: SEEN, recent: [SEEN], items: [], armed: [] }, save = null, hold = null } = {}) {
   const log = [];
   const p = { ...(await basePayload()), preferences, pairing };
   const hdr = element('div');
@@ -186,7 +186,9 @@ async function page({ preferences = { follow: 'every' }, pairing = { paired: SEE
         const body = JSON.parse(opts.body);
         log.push({ url, body, headers: opts.headers || {} });
         const answer = save || { status: 200, data: { ok: true, preferences: { ...preferences, ...body } } };
-        return { ok: answer.status < 400, status: answer.status, json: async () => answer.data, text: async () => JSON.stringify(answer.data) };
+        // hold: an array the test fills with a release function per save, to answer them in any order
+        const wait = hold && /\/preferences$/.test(url) ? new Promise((r) => hold.push(r)) : null;
+        return { ok: answer.status < 400, status: answer.status, json: async () => { if (wait) await wait; return answer.data; }, text: async () => JSON.stringify(answer.data) };
       }
       return { ok: true, status: 200, json: async () => p, text: async () => JSON.stringify(p) };
     },
@@ -256,7 +258,7 @@ test('the menu closes with Escape, with a click outside it, or with the button',
   win.document.dispatch('keydown', { key: 'Escape', stopImmediatePropagation() {} });
   assert.equal(menu().classList.contains('open'), false);
   await open();
-  win.document.dispatch('click', { target: element('div') });
+  win.document.dispatch('pointerdown', { target: element('div') });
   assert.equal(menu().classList.contains('open'), false);
   await open();
   settingsBtn.dispatch('click');
@@ -305,8 +307,109 @@ test('a saved choice keeps the keyboard on it', async () => {
   const { open, menu } = await page();
   const m = await open();
   const stays = radios(m)[1];
+  stays.focus(); // a click or an arrow key on a choice puts the keyboard on it
   stays.checked = true;
   stays.dispatch('change');
   await tick();
   assert.equal(radios(menu())[1].focused, true);
+});
+
+test('a press anywhere outside closes the menu, even on a map card that stops the click', async () => {
+  const { win, open, menu } = await page();
+  const m = await open();
+  win.document.dispatch('pointerdown', { target: radios(m)[1] });
+  assert.equal(menu().classList.contains('open'), true, 'a press inside keeps it open');
+  win.document.dispatch('pointerdown', { target: element('div') });
+  assert.equal(menu().classList.contains('open'), false);
+});
+
+test('while the menu is open, the viewer\'s keyboard shortcuts stay out of it', async () => {
+  const { win, open } = await page();
+  await open();
+  let stopped = false;
+  win.document.dispatch('keydown', { key: 'Enter', stopPropagation() { stopped = true; }, stopImmediatePropagation() {} });
+  assert.equal(stopped, true);
+});
+
+test('opening moves the keyboard to the marked choice; Escape gives it back to the button', async () => {
+  const { win, open, settingsBtn } = await page({ preferences: { follow: 'button' } });
+  assert.equal(settingsBtn.getAttribute('aria-expanded'), 'false');
+  const m = await open();
+  assert.equal(radios(m)[1].focused, true);
+  assert.equal(settingsBtn.getAttribute('aria-expanded'), 'true');
+  win.document.dispatch('keydown', { key: 'Escape', stopImmediatePropagation() {}, stopPropagation() {} });
+  assert.equal(settingsBtn.focused, true);
+  assert.equal(settingsBtn.getAttribute('aria-expanded'), 'false');
+});
+
+test('new page data while the menu is open keeps the keyboard where it was', async () => {
+  const { win, open, menu, payload } = await page();
+  const m = await open();
+  radios(m)[1].focus();
+  win.__events[0].emit('plan', { ...payload, preferences: { follow: 'every' } });
+  await tick();
+  assert.equal(radios(menu())[1].focused, true);
+});
+
+test('the newest choice wins over a late answer and over page data from before it', async () => {
+  const hold = [];
+  const { win, open, menu, H, payload } = await page({ hold });
+  const m = await open();
+  const pick = (i) => { const r = radios(menu())[i]; r.checked = true; r.dispatch('change'); };
+  pick(1); // stays
+  await tick();
+  // page data computed before the save lands says every: it does not undo the choice in flight
+  win.__events[0].emit('plan', { ...payload, preferences: { follow: 'every' } });
+  await tick();
+  assert.equal(H.lib.follow, false);
+  pick(0); // and back to goes, before the first answer
+  await tick();
+  hold[1](); await tick(); // the newer answer first
+  hold[0](); await tick(); // then the older one, late
+  assert.equal(H.lib.follow, true, 'the late answer does not put the older choice back');
+  assert.equal(radios(menu())[0].checked, true);
+  assert.ok(m);
+});
+
+test('focus moving outside closes the menu, and keys outside it are the page\'s again', async () => {
+  const { win, open, menu, settingsBtn } = await page();
+  await open();
+  const outside = element('button');
+  let stopped = false;
+  win.document.dispatch('keydown', { key: 'Enter', target: outside, stopPropagation() { stopped = true; }, stopImmediatePropagation() {} });
+  assert.equal(stopped, false, 'a key aimed outside the menu is left alone');
+  win.document.dispatch('focusin', { target: outside });
+  assert.equal(menu().classList.contains('open'), false);
+  assert.equal(settingsBtn.focused, undefined, 'closing that way does not pull the keyboard back');
+});
+
+test('a click on the page itself (another menu opening) closes Settings', async () => {
+  const { win, open, menu } = await page();
+  await open();
+  win.document.dispatch('click', { target: win.document.body });
+  assert.equal(menu().classList.contains('open'), false);
+});
+
+test('after Pair this one, the keyboard stays in the menu', async () => {
+  const other = { ...SEEN, id: 's-2', started: '2026-12-07T14:00:00.000Z', lastPrompt: null };
+  const { win, open, menu, payload } = await page({ pairing: { paired: SEEN, recent: [SEEN, other], items: [], armed: [] } });
+  const m = await open();
+  const pair = buttons(m, 'Pair this one')[0];
+  pair.focus();
+  pair.dispatch('click');
+  await tick();
+  // the hub pairs it: its button is gone with the next payload
+  win.__events[0].emit('plan', { ...payload, preferences: { follow: 'every' }, pairing: { paired: other, recent: [SEEN, other], items: [], armed: [] } });
+  await tick();
+  assert.equal(radios(menu())[0].focused, true);
+});
+
+test('the keyboard on Open in claude.ai stays there when new page data arrives', async () => {
+  const pairing = { paired: { ...SEEN, remoteId: 'session_01abc' }, recent: [SEEN], items: [], armed: [] };
+  const { win, open, menu, payload } = await page({ pairing });
+  const m = await open();
+  all(m).find((x) => x.tagName === 'A' && x.textContent === 'Open in claude.ai').focus();
+  win.__events[0].emit('plan', { ...payload, preferences: { follow: 'every' }, pairing });
+  await tick();
+  assert.equal(all(menu()).find((x) => x.tagName === 'A').focused, true);
 });

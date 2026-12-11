@@ -556,7 +556,6 @@ export interface StagedItem { ref: string; kind: StagedKind; id: string; label: 
 export interface PendingCollect { ticket: string; refs: string[]; at: Moment }
 /** staged.json: the tray, the refs armed for the next message, and a pending collect. */
 export interface StagedFile { items: StagedItem[]; armed: string[]; pending: PendingCollect | null }
-/** What the page is told about pairing (Payload.pairing). */
 // ---------- preferences: the hub's own, the same on every project (hub/lib/preferences.mjs) ----------
 
 /** The hub's preferences (step t49), kept in <state folder>/preferences.json. */
@@ -567,6 +566,7 @@ export interface Preferences {
 /** writePreferences: the preferences as saved, or what is wrong with the change. */
 export type PreferencesResult = WriteResult<{ preferences: Preferences }>;
 
+/** What the page is told about pairing (Payload.pairing). */
 export interface PairingView { paired: SessionSeen | null; recent: SessionSeen[]; items: StagedItem[]; armed: string[] }
 /** What pairing's collect gives the hub: the refs to attach, the ticket to confirm them with (null when none), and for the paired session's typed message the moment it last heard rulings up to (null otherwise) with the declines since. */
 export interface CollectResult { items: string[]; ticket: string | null; since: Moment | null; declined: DeclinedQuestion[] }

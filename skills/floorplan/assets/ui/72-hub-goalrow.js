@@ -616,6 +616,7 @@
   /** the move under way, if any, by its number */
   let move = 0;
   let moving = false;
+  let movingFor = ''; // the selection the move under way is for
   const keyOf = (/** @type {Selection | null} */ s) => (s ? `${s.kind}:${s.id}` : '');
   const canMove = () => typeof SC.showCards === 'function' && typeof SC.mapView === 'function';
   /** @param {MapView | null} a @param {MapView | null} b */
@@ -659,9 +660,9 @@
     // headed there: once you opened another board, where you are is what counts
     const now = SC.mapView();
     const was = backTo && (typeof now.to !== 'string' || now.to === backTo.container) ? backTo : now;
-    const n = ++move, key = keyOf(H.selection), wasMoving = moving;
+    const n = ++move, key = keyOf(H.selection), wasMoving = moving, wasFor = movingFor;
     let landed = false;
-    moving = true;
+    moving = true; movingFor = key;
     // the map finished the move: it is at the hub's fit now
     const land = () => {
       if (n !== move || landed) return;
@@ -678,7 +679,7 @@
       if (!H.selection) { before = null; placed = null; placedFor = ''; }
       labelButtons();
     };
-    if (!SC.showCards(ids, { after: land, dropped: drop })) { move = n - 1; moving = wasMoving; return false; }
+    if (!SC.showCards(ids, { after: land, dropped: drop })) { move = n - 1; moving = wasMoving; movingFor = wasFor; return false; }
     if (!before) before = was;
     backTo = null;
     // a map that says neither (it should always say one) is taken to have dropped it
@@ -693,7 +694,9 @@
    */
   H.lib.pressShow = (sel, { button = true } = {}) => {
     if (isSel(sel)) {
-      if (!(awayFromWork() && toWork())) H.select(null);
+      // a button for an item picked another way while the map stays (follow off) takes the map to it first
+      const notThere = button && !H.lib.follow && placedFor !== keyOf(sel) && !(moving && movingFor === keyOf(sel));
+      if (!((notThere || awayFromWork()) && toWork())) H.select(null);
     } else {
       H.select(sel);
       if (button && !H.lib.follow) toWork();
