@@ -40,7 +40,7 @@ const PAYLOAD = {
   preferences: { follow: 'every', focus: 'open', version: 1 },
 };
 
-async function page({ data = PAYLOAD } = {}) {
+async function page({ data = PAYLOAD, rowH = 116 } = {}) {
   const marks = [];
   // the map's area and the goal row have a size, so the lines are drawn
   const stage = element('div');
@@ -57,7 +57,7 @@ async function page({ data = PAYLOAD } = {}) {
   await tick();
   const H = win.FloorplanHub;
   const row = H.slots.goalRow;
-  row.getBoundingClientRect = () => ({ left: 0, top: 80, width: 2000, height: 116, right: 2000, bottom: 196 });
+  row.getBoundingClientRect = () => ({ left: 0, top: 80, width: 2000, height: rowH, right: 2000, bottom: 80 + rowH });
   win.__events[0].emit('plan', data);
   await tick();
   const cards = () => all(row).filter((x) => x.classList?.contains('hub-goal'));
@@ -219,4 +219,20 @@ test('a new payload counts the finished goals again: the set kept for one payloa
   await tick();
   assert.equal(lib.inFocus('g1'), false, 'g1 finished in the new payload');
   assert.deepEqual(control().map((b) => b.textContent), ['Open 2', 'Finished 3', 'All 5']);
+
+// ---------- a taller goal row shows more goals (step t52) ----------
+test('a goal row with room for one line of cards scrolls sideways; with room for two the cards wrap, open work first', async () => {
+  const one = await page();
+  assert.ok(!one.row.classList.contains('hub-wrap'), '116px: one line');
+  const two = await page({ rowH: 240 });
+  assert.ok(two.row.classList.contains('hub-wrap'), '240px: room for two lines');
+  // the divider becomes a line break, so the goals aside start a line of their own
+  assert.ok(all(two.row).some((x) => x.classList?.contains('hub-aside-gap')));
+  assert.equal(two.lines().length, 3, 'the open goals still draw their lines');
+});
+
+test('in a wrapped goal row every line starts at the row\'s bottom edge, under its card, so none crosses a card', async () => {
+  const { lines } = await page({ rowH: 240 });
+  // the lines are drawn from the row's top (80): its bottom edge is 240 below it
+  for (const l of lines()) assert.match(l.getAttribute('d'), /^M[\d.]+ 240\.0 /, l.getAttribute('d'));
 });

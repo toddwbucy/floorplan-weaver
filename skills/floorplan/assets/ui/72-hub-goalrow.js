@@ -424,6 +424,9 @@
   Object.assign(H.lib, { make, chip, progressLine, stageRect });
 
   // ---------- the goal row ----------
+  // a card's height in a wrapped row, and the row height from which the cards wrap: two lines of them, a gap and the
+  // row's padding
+  const CARD_H = 96, WRAP_AT = 2 * CARD_H + 16 + 4;
   const style = make('style');
   style.textContent = `
     .hub-goalrow.hub-has-goals { border: 0; padding: 0; }
@@ -438,6 +441,12 @@
     .hub-goal.hub-aside .hub-chips { display: none; }
     .hub-goal.hub-aside.hub-sel, .hub-goal.hub-aside:hover, .hub-goal.hub-aside:focus-visible { opacity: 1; }
     .hub-aside-gap { flex: none; width: 1px; margin: 8px 4px; background: var(--hair-2); }
+    /* a goal row made taller (ui/71, step t52) with room for two lines of cards or more: the cards wrap and the row
+       scrolls down, the goals aside on lines of their own */
+    .hub-goalrow.hub-wrap .hub-goals-row { flex-wrap: wrap; align-content: flex-start; overflow-x: hidden; overflow-y: auto; }
+    .hub-goalrow.hub-wrap .hub-goal { height: ${CARD_H}px; }
+    .hub-goalrow.hub-wrap .hub-aside-gap { flex-basis: 100%; width: auto; height: 1px; margin: 0 4px; }
+    .hub-goalrow.hub-wrap .hub-fx-set { justify-content: flex-start; }
     .hub-goalrow.hub-has-goals { display: flex; gap: 12px; align-items: stretch; }
     .hub-goalrow.hub-has-goals .hub-goals-row { flex: 1; min-width: 0; width: auto; }
     .hub-fx-set { flex: none; display: flex; flex-direction: column; justify-content: center; gap: 3px; }
@@ -618,6 +627,9 @@
     const p = H.payload;
     const stage = stageRect();
     const band = typeof row.getBoundingClientRect === 'function' ? row.getBoundingClientRect() : null;
+    // a row with room for two lines of cards wraps them; the class goes on before the cards are measured
+    const wrap = !!band && band.height >= WRAP_AT;
+    if (row.classList.contains('hub-wrap') !== wrap) row.classList.toggle('hub-wrap', wrap);
     const box = stage && band && stage.width > 0 && band.width > 0
       ? { left: stage.left, top: band.top, width: stage.width, height: Math.max(0, stage.bottom - band.top) } : null;
     if (box) {
@@ -650,7 +662,10 @@
       // only the goals in focus draw their lines, and a picked one wherever it is
       if (!box || !targets.length || (!inFocus(c.id) && !picked.has(c.id))) continue;
       const g = c.el.getBoundingClientRect();
-      const x0 = g.left + g.width / 2 - box.left, y0 = g.bottom - box.top;
+      // in a wrapped row a card scrolled out of sight draws nothing, and the lines start at the row's bottom edge, so
+      // a line from an upper card never crosses the cards under it
+      if (wrap && band && g.height > 0 && (g.bottom <= band.top || g.top >= band.bottom)) continue;
+      const x0 = g.left + g.width / 2 - box.left, y0 = (wrap && band ? band.bottom : g.bottom) - box.top;
       for (const r of targets) {
         const x1 = r.left + r.width / 2 - box.left, y1 = r.top - box.top;
         const bend = Math.max(40, Math.abs(y1 - y0) / 2);
