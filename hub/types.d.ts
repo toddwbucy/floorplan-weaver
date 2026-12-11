@@ -286,6 +286,16 @@ export interface PrView {
 }
 export type PrViewFetch = { ok: true; view: PrView } | { ok: false; message: string };
 /** What CodeRabbit last said; a clean summary's time is null (the rules time it by the read that first saw it). */
+/** What the hub saw of a pull request (step t21, kept in .seen.json): its draft state since when, and when it first saw CodeRabbit clean on a commit. */
+export interface SeenEntry { draft: boolean; at: Moment; clean?: { commit: string; at: Moment } }
+/** Keyed "owner/name#12", the repository in lower case. */
+export type Seen = Record<string, SeenEntry>;
+/** What noteSeen reads of a pull request: a list read's or a view. */
+export type SeenInput = Pick<PrView, 'repo' | 'number' | 'draft' | 'opened' | 'state'> & Partial<Pick<PrView, 'head' | 'summary'>>;
+/** What a pull request (or a step's, together) says: a status, its note and headline, and when the event that gave it happened. */
+export interface Signal { status: Status; note: string; headline: string; at: Moment; pr: PrLink }
+/** A status the press writes: on the event's day in the project's time zone, set by the pull request. */
+export interface Move extends Signal { step: ItemId; day: Day }
 export type Verdict = { kind: 'clean'; commit: string; at: Moment | null } | { kind: 'comments'; count: number | null; at: Moment } | { kind: 'none' };
 
 /** How the last read of a repository's pull requests went; 'reading' until the hub has read it once. */
