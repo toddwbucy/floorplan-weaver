@@ -27,7 +27,11 @@ let lastGiven = 0;
 const CHOICES = {
   // when you pick something: the map goes to its work, or stays until Review on map / Show on map
   follow: /** @type {const} */ (['every', 'button']),
+  // the focus a page opens on (step t51): the open goals first, the finished ones first, or all of them
+  focus: /** @type {const} */ (['open', 'finished', 'all']),
 };
+/** @param {readonly string[]} a */
+const either = (a) => (a.length > 2 ? `${a.slice(0, -1).join(', ')} or ${a[a.length - 1]}` : a.join(' or '));
 
 /**
  * @param {Env} [env]
@@ -63,7 +67,8 @@ const versionOf = (s) => (Number.isSafeInteger(s.version) && /** @type {number} 
 export function readPreferences(env = process.env) {
   const s = saved(env);
   const follow = CHOICES.follow.find((c) => c === s.follow) || CHOICES.follow[0];
-  return { follow, version: versionOf(s) };
+  const focus = CHOICES.focus.find((c) => c === s.focus) || CHOICES.focus[0];
+  return { follow, focus, version: versionOf(s) };
 }
 
 /**
@@ -82,7 +87,7 @@ export function writePreferences(change, env = process.env) {
   for (const k of keys) {
     if (!Object.prototype.hasOwnProperty.call(CHOICES, k)) { problems.push(`The hub has no preference called ${JSON.stringify(k).slice(0, 80)}.`); continue; }
     const allowed = /** @type {readonly string[]} */ (CHOICES[/** @type {keyof typeof CHOICES} */ (k)]);
-    if (!allowed.includes(/** @type {string} */ (c[k]))) problems.push(`${k} must be ${allowed.join(' or ')}.`);
+    if (!allowed.includes(/** @type {string} */ (c[k]))) problems.push(`${k} must be ${either(allowed)}.`);
   }
   if (problems.length) return { ok: false, status: 400, problems };
   const before = saved(env);

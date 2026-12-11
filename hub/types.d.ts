@@ -592,6 +592,8 @@ export interface StagedFile { items: StagedItem[]; armed: string[]; pending: Pen
 export interface Preferences {
   /** When you pick something: the map goes to its work (every), or stays until Review on map / Show on map (button). */
   follow: 'every' | 'button';
+  /** The focus a page opens on (step t51): the open goals first, the finished ones first, or all of them. */
+  focus: 'open' | 'finished' | 'all';
   /** The save's number, its time in ms and above every number before it (0 before the first): the newest save wins on every page. */
   version: number;
 }
@@ -747,6 +749,8 @@ export interface LayoutState {
   view?: 'map' | 'documents' | 'work';
   /** The timeline strip's height on a wide screen, when the owner changed it. */
   strip?: number;
+  /** The goal row's height on a wide screen, when the owner changed it (step t52). */
+  goalRow?: number;
 }
 export interface Box { left: number; top: number; width: number; height: number }
 export interface LayoutEvent extends Layout { stage: Box }
@@ -823,7 +827,12 @@ export interface HubLib {
   goalCards: (payload: Payload | null, draft?: Plan | DecisionApproval | null) => GoalCard[];
   stepChips: (step: Step, blockers: Blocker[], payload?: Payload | null) => string[];
   goalStatus: (payload: Payload | null, goalId: ItemId) => string;
-  cardMarks: (payload: Payload | null, approval?: DecisionApproval | null) => Record<string, string[]>;
+  cardMarks: (payload: Payload | null, approval?: DecisionApproval | null, keep?: (goalId: string) => boolean) => Record<string, string[]>;
+  /** The goals that have steps, every one done. */
+  finishedGoalIds: (payload: Payload | null) => Set<string>;
+  /** The goal row's focus on this page (step t51), and whether a goal is in it. */
+  focus?: () => 'open' | 'finished' | 'all';
+  inFocus?: (goalId: string) => boolean;
   cardIdOf: (payload: Payload | null, ref: string) => string | null;
   goalTouches: (plan: Partial<Plan> | null | undefined, goalId: ItemId) => string[];
   touchesOf: (plan: Partial<Plan> | null | undefined, kind: string, id: ItemId) => string[];
@@ -899,6 +908,8 @@ export interface HubPageEvents {
   layout: LayoutEvent;
   /** The empty page is about to reload into the map page: each part keeps what would be lost. */
   leaving: null;
+  /** The goal row's focus changed on this page (step t51). */
+  focus: 'open' | 'finished' | 'all';
 }
 
 /** window.FloorplanHub: the page's link to the hub (ui/70-hub.js), only on a map page the hub serves. */
