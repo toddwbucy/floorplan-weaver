@@ -627,3 +627,19 @@ test('the hook\'s note says the owner reordered the goals (step t53)', async () 
   assert.equal(toldNote(['The owner reordered the goals (the first comes first): g2 B, g1 A']), 'The planner told this session: the owner reordered the goals.');
   assert.equal(toldNote(['Approved q-1 at x: Q?', 'The owner reordered the goals (the first comes first): g2 B']), 'The planner told this session: the owner ruled on q-1, and reordered the goals.');
 });
+
+test('a reorder stamped ahead of the clock is told once, not with every message (CodeRabbit, PR 36)', async () => {
+  await withHub(async (hub) => {
+    const g = ask(hub, [...GOAL, { op: 'add', kind: 'goal', id: 'g2', value: { title: 'Second' } }], 'Two goals?');
+    await hub.post(`${API}/approve`, { id: g.id }, { page: true });
+    await pause(20);
+    await start(hub);
+    assert.deepEqual((await collect(hub, 'hello')).heard, []);
+    // the clock stepped back after the last reorder: its stamp is an hour ahead, and the next one goes after it
+    fs.writeFileSync(path.join(hub.stateDir, 'projects', 'shop', '.order.json'), JSON.stringify({ at: new Date(Date.now() + 3600000).toISOString() }));
+    assert.equal((await hub.post(`${API}/order`, { goals: ['g2', 'g1'] }, { page: true })).status, 200);
+    const c = await collect(hub, 'next');
+    assert.ok(c.heard.some((l) => l.startsWith('The owner reordered the goals')), JSON.stringify(c.heard));
+    assert.deepEqual((await collect(hub, 'again')).heard, [], 'told once, though its stamp is ahead of the clock');
+  }, { projects: projects() });
+});

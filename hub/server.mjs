@@ -954,14 +954,18 @@ const WRITES = {
   } },
   // the hook printed the rulings it was given: the session has heard up to there (never later than now)
   'pair/heard': { page: false, run: async (name, b) => {
-    /** a moment the hub gave, never later than now; null when not given @param {unknown} v */
-    const moment = (v) => {
+    /** a moment the hub gave, never later than cap (now); null when not given
+     * @param {unknown} v @param {number} [cap] */
+    const moment = (v, cap = Date.now()) => {
       if (typeof v !== 'string') return null;
       const t = Date.parse(v);
-      return Number.isNaN(t) || new Date(t).toISOString() !== v ? undefined : new Date(Math.min(t, Date.now())).toISOString();
+      return Number.isNaN(t) || new Date(t).toISOString() !== v ? undefined : new Date(Math.min(t, cap)).toISOString();
     };
     const upTo = moment(b.upTo);
-    const orderAt = moment(b.orderAt);
+    // a reorder's stamp always moves forward, so after the clock steps back it can be ahead of now: the stamp the hub
+    // issued is the cap, never later
+    const issued = orderSetAt(name, env);
+    const orderAt = moment(b.orderAt, Math.max(Date.now(), issued ? Date.parse(issued) : 0));
     if (upTo === undefined || orderAt === undefined || (!upTo && !orderAt)) return { ok: false, status: 400, problems: ['pair/heard needs the moment it was given (heardUpTo, or heardOrderAt).'] };
     const r = await pairing.markHeard(name, { id: String(b.sessionId ?? ''), upTo, orderAt }, env);
     if (r.ok) await skipWaitedIn(name);
@@ -1164,6 +1168,9 @@ async function rulingRoute(res, name, id) {
 async function toldSince(name, since, budget, orderSince = null) {
   const none = { lines: [], upTo: null, orderAt: null };
   if (!since) return none;
+  // the order's stamp is read before the plan: a reorder between the two reads makes it older than the goals listed,
+  // so the new order is told next time, never marked told with the old goals
+  const at = orderSetAt(name, env);
   /** @type {import('./types.js').RecordRead} */
   let rec;
   try { rec = await readRecord(name, env); } catch { return none; }
@@ -1176,7 +1183,6 @@ async function toldSince(name, since, budget, orderSince = null) {
   const more = t.more ? [`(${t.more} more ${t.more === 1 ? 'ruling comes' : 'rulings come'} with the owner's next message.)`] : [];
   // the owner set the goals' order since the session was last told it (step t53): one line with the order as it is
   // now, marked apart from the rulings (orderAt), so neither can move the other past what was not told
-  const at = orderSetAt(name, env);
   const told = !!(orderSince && at && at > orderSince);
   const reorder = told ? [`The owner reordered the goals (the first comes first): ${rec.plan.goals.map((g) => `${g.id} ${String(g.title || g.id).slice(0, 60)}`).join(', ')}`.slice(0, 800)] : [];
   return { lines: [...t.lines, ...more, ...reorder], upTo: t.upTo, orderAt: told ? at : null };
