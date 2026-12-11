@@ -3,7 +3,9 @@
 // goal: one that is blocked or has an approval open shows its steps, each with its status and "Blocked" when a
 // blocker names it; the rest are one line with their status and progress. Selecting a goal or a step shows in
 // Details its steps with today's status, its blockers, the approvals open on it and the rulings that shaped it,
-// each "Decided by <person>, <date>". Every word from the payload goes in as text.
+// each "Decided by <person>, <date>". The goal row's focus (step t51) orders the column too: the goals in focus
+// first, then the rest under a line such as "Finished, 6", one dimmed line each. Every word from the payload goes in
+// as text.
 (() => {
   /** @typedef {import('../../../../hub/types.js').Payload} Payload */
   /** @typedef {import('../../../../hub/types.js').Plan} Plan */
@@ -42,6 +44,9 @@
     .hub-step .hub-t span { font-family: var(--mono); font-size: 14px; color: var(--text-2); }
     .hub-step .hub-t span.hub-why { font-family: inherit; font-size: 15px; color: var(--text); }
     .hub-gcard.hub-one { padding: 10px 16px; }
+    .hub-gcard.hub-aside { opacity: .6; }
+    .hub-gcard.hub-aside.hub-sel, .hub-gcard.hub-aside:hover, .hub-gcard.hub-aside:focus-within { opacity: 1; }
+    .hub-aside-h { margin: 18px 0 10px; font-size: 15px; font-weight: 600; color: var(--text-2); }
     .hub-gcard .hub-gh .hub-num { font-family: var(--mono); font-size: 15px; white-space: nowrap; }
     .hub-gcard.hub-one .hub-gname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .hub-gcard .hub-waits { margin: 0; font-size: 15px; color: var(--text-2); }
@@ -155,22 +160,28 @@
     const p = H.payload;
     // the open choices' ids and what each is about: a step's Your pick chip follows them
     const choicesAbout = p && Array.isArray(p.choices) ? p.choices.map((c) => [c && c.id, c && c.about]) : [];
-    const key = JSON.stringify([p && p.plan && { goals: p.plan.goals, steps: p.plan.steps }, p && p.blockers, p && p.approvals && p.approvals.map((a) => [a.id, 'changes' in a ? a.changes : undefined]), H.selection, [...toggled], p && [...prSteps(p)], choicesAbout]);
+    const key = JSON.stringify([p && p.plan && { goals: p.plan.goals, steps: p.plan.steps }, p && p.blockers, p && p.approvals && p.approvals.map((a) => [a.id, 'changes' in a ? a.changes : undefined]), H.selection, [...toggled], p && [...prSteps(p)], choicesAbout, L.focus ? L.focus() : 'all']);
     if (!force && key === drawn) return;
     drawn = key;
     const cards = p ? L.goalCards(p) : [];
     if (!p || !cards.length) { body.replaceChildren(...(emptyLine ? [emptyLine] : [])); return; }
     const selStep = H.selection && H.selection.kind === 'step' ? L.itemOf(p.plan, 'step', H.selection.id) : null;
     const lit = prSteps(p);
-    body.replaceChildren(...cards.map((c) => {
+    // the goal row's focus: those in it first, then the rest, aside (ui/72 keeps it)
+    const inFocus = (/** @type {string} */ id) => !L.inFocus || L.inFocus(id);
+    const ordered = [...cards.filter((c) => inFocus(c.id)), ...cards.filter((c) => !inFocus(c.id))];
+    const firstAside = ordered.findIndex((c) => !inFocus(c.id));
+    const els = ordered.map((c) => {
+      const aside = !inFocus(c.id);
       const steps = L.stepsOf(p.plan, c.id);
       const waiting = L.approvalsFor(p, 'goal', c.id);
       const hasLit = steps.some((s) => lit.has(s.id));
       // a goal opens by itself when it needs you (blocked, a question on it, a step waiting on you), or when a
       // selected pull request lights one of its steps
       const needs = c.blocked || waiting.length > 0 || hasLit || steps.some((s) => L.statusOf(s).status === 'waiting on you');
-      const open = toggled.has(c.id) ? toggled.get(c.id) : needs;
-      const card = make('article', 'hub-gcard' + (c.blocked ? ' hub-blocked' : '') + (isSel('goal', c.id) || (selStep && selStep.goal === c.id) || hasLit ? ' hub-sel' : ''));
+      // a goal aside is one line until opened by hand, even one that needs you: the focus is elsewhere
+      const open = toggled.has(c.id) ? toggled.get(c.id) : needs && !aside;
+      const card = make('article', 'hub-gcard' + (aside ? ' hub-aside' : '') + (c.blocked ? ' hub-blocked' : '') + (isSel('goal', c.id) || (selStep && selStep.goal === c.id) || hasLit ? ' hub-sel' : ''));
       card.dataset.goal = c.id;
       const head = make('div', 'hub-gh');
       const name = button(c.title, 'hub-gname', () => pick('goal', c.id, c.title));
@@ -198,7 +209,12 @@
         card.appendChild(acts);
       }
       return card;
-    }));
+    });
+    if (firstAside >= 0) { // also when nothing is in focus (no finished goal yet): the heading says what follows
+      const focus = L.focus ? L.focus() : 'all';
+      els.splice(firstAside, 0, make('h3', 'hub-aside-h', `${focus === 'finished' ? 'Open' : 'Finished'}, ${ordered.length - firstAside}`));
+    }
+    body.replaceChildren(...els);
   }
 
   // ---------- Details: the selected goal or step ----------
@@ -318,6 +334,7 @@
   SC.addPanelSection('item', panelSection);
   const refresh = () => { if (typeof SC.refreshPanel === 'function') SC.refreshPanel(); };
 
+  H.on('focus', () => draw(true));
   H.on('payload', () => { draw(false); if (H.selection && (H.selection.kind === 'goal' || H.selection.kind === 'step')) refresh(); });
   let shown = false; // whether Details shows a goal or step now, so leaving one redraws the panel once
   H.on('select', (sel) => {

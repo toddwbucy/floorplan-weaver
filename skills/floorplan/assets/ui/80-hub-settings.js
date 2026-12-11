@@ -34,7 +34,7 @@
   msg.setAttribute('role', 'status');
 
   /** @type {Preferences} the preferences as last saved or sent by the hub */
-  let prefs = { follow: 'every', version: 0 };
+  let prefs = { follow: 'every', focus: 'open', version: 0 };
   /** @param {Preferences} p */
   const apply = (p) => { prefs = p; L.follow = p.follow !== 'button'; };
 
@@ -66,13 +66,16 @@
   let known = prefs;
   /** @param {Preferences} p */
   const learn = (p) => { if ((p.version || 0) > (known.version || 0)) known = p; }; // an answer to this page's save
-  /** @param {'every' | 'button'} want */
-  async function save(want) {
-    if (want === prefs.follow) return;
+  /**
+   * @param {'follow' | 'focus'} key
+   * @param {string} want
+   */
+  async function save(key, want) {
+    if (want === prefs[key]) return;
     const n = ++saving;
-    apply({ ...prefs, follow: want }); // in force at once; the hub's answer and its next payload confirm it
+    apply(/** @type {Preferences} */ ({ ...prefs, [key]: want })); // in force at once; the hub's answer and its next payload confirm it
     msg.textContent = '';
-    const r = await H.write('preferences', { follow: want });
+    const r = await H.write('preferences', { [key]: want });
     saved = Math.max(saved, n);
     if (r.ok) { const got = /** @type {{ preferences?: Preferences }} */ (r).preferences; if (got) learn(got); }
     else if (n === saving) msg.textContent = `Not saved: ${problemOf(r)}`;
@@ -80,28 +83,39 @@
     draw();
   }
 
-  function followSection() {
+  /**
+   * A choice of radios, saved as the preference key.
+   * @param {string} title
+   * @param {'follow' | 'focus'} key
+   * @param {[string, string][]} choices each value and its words
+   */
+  function choiceSection(title, key, choices) {
     const sec = make('div', 'hub-set-sec');
-    sec.appendChild(make('h3', '', 'When you pick something'));
-    /** @type {[ 'every' | 'button', string ][]} */
-    const choices = [
-      ['every', 'The map goes to its work'],
-      ['button', 'The map stays until you press Review on map or Show on map'],
-    ];
+    sec.appendChild(make('h3', '', title));
     for (const [value, words] of choices) {
       const label = make('label');
       const r = make('input');
       r.type = 'radio';
-      r.name = 'hub-set-follow';
+      r.name = 'hub-set-' + key;
       r.value = value;
-      r.checked = prefs.follow === value;
-      r.setAttribute('data-menu-key', 'follow:' + value);
-      r.addEventListener('change', () => { if (r.checked) save(value); });
+      r.checked = prefs[key] === value;
+      r.setAttribute('data-menu-key', key + ':' + value);
+      r.addEventListener('change', () => { if (r.checked) save(key, value); });
       label.append(r, make('span', '', words));
       sec.appendChild(label);
     }
     return sec;
   }
+  const followSection = () => choiceSection('When you pick something', 'follow', [
+    ['every', 'The map goes to its work'],
+    ['button', 'The map stays until you press Review on map or Show on map'],
+  ]);
+  // the goal row's focus a page opens on (step t51); the row's own control changes only that page
+  const focusSection = () => choiceSection('The page opens on', 'focus', [
+    ['open', 'Open goals first'],
+    ['finished', 'Finished goals first'],
+    ['all', 'All goals, in the plan\'s order'],
+  ]);
 
   function sessionSection() {
     const p = H.payload;
@@ -146,7 +160,7 @@
   const m = headerMenu({
     id: 'btn-settings', label: 'Settings', icon: 'config', after: 'btn-health', cls: 'hub-set',
     title: 'Settings for the hub, and which Claude Code session is paired',
-    draw: () => [followSection(), sessionSection(), msg],
+    draw: () => [followSection(), focusSection(), sessionSection(), msg],
     firstFocus: () => 'follow:' + prefs.follow,
     onOpen: () => { msg.textContent = ''; },
   });
@@ -156,7 +170,10 @@
   /** @param {Payload | null} p */
   const take = (p) => {
     const pr = p && p.preferences;
-    if (pr && (pr.follow === 'every' || pr.follow === 'button')) { known = pr; if (saved === saving) apply(known); }
+    if (pr && (pr.follow === 'every' || pr.follow === 'button')) {
+      known = { ...pr, focus: pr.focus === 'finished' || pr.focus === 'all' ? pr.focus : 'open' };
+      if (saved === saving) apply(known);
+    }
     if (m.isOpen()) draw();
   };
   H.on('payload', take);

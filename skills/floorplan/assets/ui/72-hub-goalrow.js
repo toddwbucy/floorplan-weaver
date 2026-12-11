@@ -1,7 +1,9 @@
 // @ts-check
 // The plan's goals above the map, for a map page opened through the hub: a band of goal cards in the map column
 // (title, progress, "Blocked" when a step is held up), lines drawn over the map from each goal to the cards it
-// touches, and the map cards marked (blocked, lit by the selection, or what a reviewed approval changes).
+// touches, and the map cards marked (blocked, lit by the selection, or what a reviewed approval changes). A focus
+// control at the start of the row (step t51) puts the open goals, the finished ones or all of them first and at full
+// strength; the rest step aside, dimmed, and never go.
 // It also holds the plan helpers the Goals, Approvals and Details parts share (FloorplanHub.lib), mirroring
 // hub/lib/plan.mjs, which a plain page script cannot import. Every word from the payload goes in as text.
 (() => {
@@ -224,11 +226,13 @@
    * cardMarks(payload, selectedApproval?) -> { cardId: ['hub-blocked', ...] }
    * hub-blocked: the cards a blocked goal or a blocked step touches. With an approval under review, also
    * hub-added, hub-changed and hub-removed for what its draft changes, and hub-conflict for its conflicts.
+   * With keep, only the blocked work of the goals keep says yes to is marked (the focus, ui/72's page part).
    * @param {Payload | null} payload
    * @param {DecisionApproval | null} [approval]
+   * @param {(goalId: string) => boolean} [keep]
    * @returns {Record<string, string[]>}
    */
-  function cardMarks(payload, approval) {
+  function cardMarks(payload, approval, keep) {
     /** @type {Partial<Plan>} */
     const plan = (payload && payload.plan) || {};
     /** @type {Record<string, string[]>} */
@@ -248,8 +252,9 @@
     const goals = blockedGoalIds(payload), steps = blockedStepIds(payload);
     // a goal blocked by hand marks what it and its steps touch, so one with no touches of its own still shows;
     // a goal held up by one stuck step marks only its own touches, never its healthy steps' cards
-    for (const g of list(plan.goals)) if (g && goals.has(g.id)) mark(g.block ? goalTouches(plan, g.id) : list(g.touches), 'hub-blocked');
-    for (const s of list(plan.steps)) if (s && steps.has(s.id)) mark(list(s.touches), 'hub-blocked');
+    const kept = (/** @type {string} */ id) => !keep || keep(id);
+    for (const g of list(plan.goals)) if (g && goals.has(g.id) && kept(g.id)) mark(g.block ? goalTouches(plan, g.id) : list(g.touches), 'hub-blocked');
+    for (const s of list(plan.steps)) if (s && steps.has(s.id) && kept(s.goal)) mark(list(s.touches), 'hub-blocked');
     if (approval && typeof approval === 'object') {
       const draft = asPlan(approval) || plan;
       /** @type {Partial<Diff>} */
@@ -357,13 +362,22 @@
   const stepsForPr = (payload, id) => { const st = prStack(payload, id); return st ? st.steps : []; };
   /** @type {HubLib['timeZoneOf']} */
   const timeZoneOf = (payload) => (payload && payload.project && payload.project.timeZone) || 'America/Chicago';
+  /**
+   * The goals that are finished: they have steps, and every one is done. A goal with no steps yet is open.
+   * @param {PlanIn} plan
+   * @returns {Set<string>}
+   */
+  function finishedGoalIds(plan) {
+    const pr = progressOf(plan);
+    return new Set(Object.keys(pr).filter((id) => pr[id].total > 0 && pr[id].done === pr[id].total));
+  }
   /** @type {HubLib['personOf']} */
   const personOf = (payload) => (payload && payload.project && typeof payload.project.person === 'string' && payload.project.person) || 'you';
 
   Object.assign(H.lib, {
     STATUS_WORDS, statusOf, statusWord, progressOf, goalCards, stepChips, goalStatus, cardMarks, cardIdOf, goalTouches, touchesOf,
     blockedGoalIds, blockedStepIds, dateWords, decidedBy, rulingsFor, approvalsFor, reviewed, itemOf, stepsOf, timeZoneOf, personOf,
-    prStack, stepsForPr,
+    prStack, stepsForPr, finishedGoalIds,
   });
 
   // ---------- small page helpers the hub's parts share ----------
@@ -409,14 +423,27 @@
   const style = make('style');
   style.textContent = `
     .hub-goalrow.hub-has-goals { border: 0; padding: 0; }
-    .hub-goals-row { display: flex; gap: 16px; align-items: stretch; width: 100%; height: 100%; overflow-x: auto; overflow-y: hidden; padding: 2px 4px; box-sizing: border-box; }
-    .hub-goal { flex: none; width: 340px; display: flex; flex-direction: column; justify-content: center; gap: 8px; padding: 12px 16px; box-sizing: border-box; text-align: left; background: var(--surface); color: var(--text); border: 1px solid var(--hair-2); border-radius: var(--r-panel); font: inherit; cursor: pointer; }
+    .hub-goals-row { display: flex; gap: 16px; align-items: stretch; width: 100%; height: 100%; overflow-x: auto; overflow-y: hidden; padding: 2px 4px; box-sizing: border-box; scrollbar-width: thin; }
+    .hub-goal { flex: none; width: 340px; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 10px 16px; overflow: hidden; box-sizing: border-box; text-align: left; background: var(--surface); color: var(--text); border: 1px solid var(--hair-2); border-radius: var(--r-panel); font: inherit; cursor: pointer; }
     .hub-goal:hover { background: var(--raise); }
     .hub-goal:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
     .hub-goal.hub-sel { outline: 2px solid var(--ring); outline-offset: 2px; }
     .hub-goal.hub-blocked { border: 2px solid var(--blocked); }
     .hub-goal.hub-dim { opacity: .55; }
+    .hub-goal.hub-aside { width: 240px; opacity: .6; }
+    .hub-goal.hub-aside .hub-chips { display: none; }
+    .hub-goal.hub-aside.hub-sel, .hub-goal.hub-aside:hover, .hub-goal.hub-aside:focus-visible { opacity: 1; }
+    .hub-aside-gap { flex: none; width: 1px; margin: 8px 4px; background: var(--hair-2); }
+    .hub-goalrow.hub-has-goals { display: flex; gap: 12px; align-items: stretch; }
+    .hub-goalrow.hub-has-goals .hub-goals-row { flex: 1; min-width: 0; width: auto; }
+    .hub-fx-set { flex: none; display: flex; flex-direction: column; justify-content: center; gap: 3px; }
+    .hub-fx { font-size: 15px; padding: 3px 12px; min-height: 28px; justify-content: flex-start; white-space: nowrap; }
+    .hub-fx[aria-pressed="true"] { background: var(--focus); border-color: var(--ring); font-weight: 600; }
+    .hub-fx:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
     .hub-goal .hub-gt { font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* a row too wide for the map scrolls, and its scrollbar takes height: the card's lines keep theirs (a title
+       squashed to nothing otherwise), and anything left over is cut at the card's bottom */
+    .hub-goal > * { flex: none; }
     .hub-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
     .hub-prog { display: flex; align-items: center; gap: 10px; font-size: 15px; color: var(--text); }
     .hub-prog .hub-tr { flex: 1; display: flex; height: 8px; border-radius: 999px; background: var(--hair-2); overflow: hidden; }
@@ -458,6 +485,58 @@
   /** @type {Array<{ id: string, el: HTMLButtonElement, blocked: boolean, absent: HTMLSpanElement }>} */
   let cardEls = []; // [{ id, el, blocked, chips, absent }]
 
+  // ---------- the focus: which goals come first, at full strength ----------
+  /** @typedef {'open' | 'finished' | 'all'} Focus */
+  /** @type {Focus[]} */
+  const FOCI = ['open', 'finished', 'all'];
+  const FOCUS_WORDS = { open: 'Open', finished: 'Finished', all: 'All' };
+  /** the focus Settings saved (the page opens on it), and the one chosen on this page, which then stays */
+  /** @type {Focus} */
+  let focusSaved = 'open';
+  /** @type {Focus | null} */
+  let focusMine = null;
+  /** @returns {Focus} */
+  const focusNow = () => focusMine || focusSaved;
+  /** @param {Payload | null} p */
+  const learnFocus = (p) => {
+    const f = p && p.preferences ? p.preferences.focus : undefined;
+    focusSaved = FOCI.find((x) => x === f) || 'open';
+  };
+  /** @param {string} goalId */
+  const inFocus = (goalId) => {
+    const f = focusNow();
+    if (f === 'all') return true;
+    const done = finishedGoalIds(H.payload && H.payload.plan).has(goalId);
+    return f === 'finished' ? done : !done;
+  };
+  /** @param {Focus} f */
+  const setFocus = (f) => {
+    focusMine = f;
+    drawRow(); markMap();
+    H.emit('focus', f);
+  };
+  Object.assign(H.lib, { focus: focusNow, inFocus });
+  const fxSet = make('div', 'hub-fx-set');
+  fxSet.setAttribute('role', 'group');
+  fxSet.setAttribute('aria-label', 'Focus');
+  /** @param {GoalCard[]} cards */
+  function drawFocus(cards) {
+    const done = finishedGoalIds(H.payload && H.payload.plan);
+    const n = { open: cards.filter((c) => !done.has(c.id)).length, finished: cards.filter((c) => done.has(c.id)).length, all: cards.length };
+    const was = /** @type {HTMLElement | null} */ (document.activeElement);
+    const keep = was && fxSet.contains(was) ? was.getAttribute('data-focus') : null;
+    fxSet.replaceChildren(...FOCI.map((f) => {
+      const b = make('button', 'btn soft hub-fx', `${FOCUS_WORDS[f]} ${n[f]}`);
+      b.type = 'button';
+      b.setAttribute('data-focus', f);
+      b.setAttribute('aria-pressed', String(focusNow() === f));
+      b.title = f === 'open' ? 'Put the goals still open first' : f === 'finished' ? 'Put the finished goals first' : 'Every goal at full strength, in the plan\'s order';
+      b.addEventListener('click', () => setFocus(f));
+      return b;
+    }));
+    if (keep) { const again = fxSet.children[FOCI.indexOf(/** @type {Focus} */ (keep))]; if (again) /** @type {HTMLElement} */ (again).focus(); }
+  }
+
   const selectedGoal = () => {
     const sel = H.selection, p = H.payload;
     if (!sel) return null;
@@ -478,8 +557,12 @@
       return;
     }
     const picked = selectedGoal();
-    cardEls = cards.map((c) => {
+    drawFocus(cards);
+    // the goals in focus first, in the plan's order, then the rest, aside
+    const ordered = [...cards.filter((c) => inFocus(c.id)), ...cards.filter((c) => !inFocus(c.id))];
+    cardEls = ordered.map((c) => {
       const el = make('button', 'hub-goal');
+      el.classList.toggle('hub-aside', !inFocus(c.id));
       el.type = 'button';
       el.setAttribute('role', 'listitem');
       el.dataset.goal = c.id;
@@ -502,8 +585,11 @@
       });
       return { id: c.id, el, blocked: c.blocked, absent };
     });
-    scroller.replaceChildren(...cardEls.map((c) => c.el));
-    if (scroller.parentNode !== row) row.replaceChildren(scroller);
+    const firstAside = cardEls.findIndex((c) => !inFocus(c.id));
+    const kids = cardEls.map((c) => /** @type {HTMLElement} */ (c.el));
+    if (firstAside > 0) { const gap = make('span', 'hub-aside-gap'); gap.setAttribute('aria-hidden', 'true'); kids.splice(firstAside, 0, gap); }
+    scroller.replaceChildren(...kids);
+    if (scroller.parentNode !== row || fxSet.parentNode !== row) row.replaceChildren(fxSet, scroller);
     drawLines();
   }
 
@@ -542,7 +628,8 @@
       }
       c.el.classList.toggle('hub-dim', targets.length === 0);
       c.absent.hidden = targets.length > 0;
-      if (!box || !targets.length) continue;
+      // only the goals in focus draw their lines, and a picked one wherever it is
+      if (!box || !targets.length || (!inFocus(c.id) && picked !== c.id)) continue;
       const g = c.el.getBoundingClientRect();
       const x0 = g.left + g.width / 2 - box.left, y0 = g.bottom - box.top;
       for (const r of targets) {
@@ -563,7 +650,7 @@
   function markMap() {
     const p = H.payload;
     if (!p || typeof SC.markCards !== 'function') return;
-    const marks = cardMarks(p, reviewed(p, H.selection));
+    const marks = cardMarks(p, reviewed(p, H.selection), inFocus);
     const sel = H.selection;
     if (sel && (sel.kind === 'goal' || sel.kind === 'step' || sel.kind === 'pr')) {
       for (const id of selectionCards(p, sel)) {
@@ -716,12 +803,12 @@
   let frame = null;
   const soon = () => { if (frame === null) frame = window.requestAnimationFrame(() => { frame = null; drawLines(); }); };
   // after every column has drawn its buttons for the payload
-  H.on('payload', () => { drawRow(); markMap(); setTimeout(labelButtons, 0); });
+  H.on('payload', (/** @type {Payload | null} */ p) => { learnFocus(p); drawRow(); markMap(); setTimeout(labelButtons, 0); });
   H.on('select', () => { drawRow(); markMap(); follow(); labelButtons(); });
   H.on('layout', soon);
   SC.on('render', () => { soon(); labelButtons(); });
   SC.on('transform', () => { soon(); labelButtons(); });
   window.addEventListener('resize', soon);
   scroller.addEventListener('scroll', soon);
-  if (H.payload) { drawRow(); markMap(); }
+  if (H.payload) { learnFocus(H.payload); drawRow(); markMap(); }
 })();
