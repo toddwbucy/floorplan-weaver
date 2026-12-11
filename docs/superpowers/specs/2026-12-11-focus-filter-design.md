@@ -15,12 +15,14 @@ plan file.
 
 - **A control at the start of the goal row: Open, Finished, All.** Each word carries its count, for example
   "Open 4", "Finished 6" and "All 10". The page opens on **Open**.
-  - A goal is **finished** when it has steps and every one is done. A goal with no steps yet is open.
+  - A goal is **finished** when it has steps, every one is done, and nothing still holds it: no blocker (a done
+    step can still have one, and a goal can be blocked by hand) and no approval waiting on it. A goal with no steps
+    yet is open.
 - **The work in focus comes first, at full strength. The rest steps aside, but never goes:**
   - **The goal row:** the goals in focus come first, as they are today. The others follow after a thin divider,
     narrower and dimmed: the title and the progress line only. Each can still be clicked, picked and staged.
   - **The lines:** only goals in focus draw lines to the map. A picked goal always draws its lines, wherever it is.
-  - **The map marks:** the marks of work in focus show. Only open work can be blocked, so on **Finished** the
+  - **The map marks:** the marks of work in focus show. A held-up goal is open work, so on **Finished** the
     blocked marks step aside. The selection is always lit, and so is what a reviewed approval changes.
   - **The Goals column:** the goals in focus are listed as today. The others follow under a line such as
     "Finished, 6", one line each, dimmed. Each can still be picked, and a picked one shows its steps in Details.
@@ -84,3 +86,9 @@ Not goals:
 - The control's exact look and the aside cards' width, within the design system.
 - Whether the row's choice also survives a reload in this browser. The design says it does not: Settings decides
   how the page opens.
+
+## Changed on 2026-12-11, after the review of the code
+
+- A goal whose steps are all done but which is still blocked, or has an approval waiting on it, is open work. The
+  design first said only open work can be blocked, which is not so.
+- Picking a pull request for a goal aside lights that goal and draws its lines, as picking the goal or a step does.
