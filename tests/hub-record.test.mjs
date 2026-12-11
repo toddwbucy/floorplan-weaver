@@ -566,3 +566,34 @@ test('what the hub saw survives a restart', async () => {
     assert.deepEqual(rec.readSeen(name, env), {});
   });
 });
+
+test('undo keeps who set a step\'s status, and does not count it as a change (review of PR 33)', async () => {
+  await withProject(async (env, name, dir) => {
+    await seed(env, name);
+    const q = await ask(env, name, [addGoal('g2')]);
+    await rec.approve(name, { id: q.id }, undefined, env);
+    await rec.setStatus(name, { step: 's1', status: 'in work', now: new Date('2026-12-05T15:30:00Z') }, env);
+    const r = await rec.undoLast(name, {}, env);
+    assert.equal(r.ok, true);
+    assert.deepEqual(planOf(dir).steps[0].set, { at: '2026-12-05T15:30:00.000Z', by: 'hand' });
+    assert.ok(!JSON.stringify(r.ruling.changes).includes('"set"'), JSON.stringify(r.ruling.changes));
+  });
+});
+
+test('the moves are worked out on the plan as it is when they are written, so a hand status logged meanwhile wins (review of PR 33)', async () => {
+  await withProject(async (env, name, dir) => {
+    await seed(env, name);
+    // while the press reads GitHub, a hand status is logged after the pull request's event
+    await rec.setStatus(name, { step: 's1', status: 'in work', note: 'VM test first', now: new Date('2026-12-10T20:00:00Z') }, env);
+    let given = null;
+    const r = await rec.applyMoves(name, (plan) => {
+      given = plan;
+      const s = plan.steps.find((x) => x.id === 's1');
+      return Date.parse(s.set.at) < Date.parse(move().at) ? [move()] : [];
+    }, env);
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.moved, []);
+    assert.equal(given.steps[0].set.by, 'hand');
+    assert.match(Object.values(planOf(dir).steps[0].history).at(-1), /^in work \(VM test first\)$/);
+  });
+});

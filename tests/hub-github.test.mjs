@@ -969,7 +969,7 @@ test('stopping the hub stops a gh still reading', { skip: POSIX_ONLY }, async ()
 });
 
 // ---------- one pull request, and CodeRabbit's verdict on it (step t21) ----------
-const VIEW_FIELDS = 'number,state,isDraft,createdAt,mergedAt,closedAt,headRefOid,reviews,comments';
+const VIEW_FIELDS = 'number,state,isDraft,createdAt,mergedAt,closedAt,headRefOid,reviews,comments,commits';
 const cr = (body, o = {}) => ({ author: { login: 'coderabbitai' }, state: 'COMMENTED', body, submittedAt: '2026-12-10T10:00:00Z', commit: { oid: 'a1' }, ...o });
 const summary = (commit, clean) => ({ author: { login: 'coderabbitai' }, body: `<!-- walkthrough -->${clean ? 'No actionable comments were generated in the recent review.' : 'Actionable comments posted: 2'}\n<!-- {"coveredCommitId":"${commit}"} -->`, createdAt: '2026-12-09T10:00:00Z' });
 const view = (o = {}) => ({ number: 12, state: 'OPEN', isDraft: false, createdAt: '2026-12-09T09:00:00Z', mergedAt: null, closedAt: null, headRefOid: 'a1', reviews: [], comments: [], ...o });
@@ -1020,4 +1020,11 @@ test('a pull request that cannot be read says why', async () => {
   assert.equal(r.ok, false);
   assert.match(r.message, /99/);
   assert.equal((await fetchPrView('not a repo', 1)).ok, false);
+});
+
+test('a pull request\'s view says when its latest commit was made (review of PR 33)', async () => {
+  const v = await viewOf(view({ headRefOid: 'a1', commits: [{ oid: 'z9', committedDate: '2026-12-08T10:00:00Z' }, { oid: 'a1', committedDate: '2026-12-09T11:00:00Z' }] }));
+  assert.equal(v.headAt, '2026-12-09T11:00:00Z');
+  assert.equal((await viewOf(view({ commits: [] }))).headAt, null);
+  assert.equal((await viewOf(view({ commits: [{ oid: 'a1', committedDate: 'nonsense' }] }))).headAt, null);
 });

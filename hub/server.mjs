@@ -405,7 +405,7 @@ async function checkPrs(name) {
     const item = listed.get(key);
     // one the read lists as merged or closed needs no more: its state and time are in the list
     if (item && item.state !== 'open') {
-      views.push({ repo: p.repo, number: p.number, state: item.state, draft: item.draft, opened: item.opened, closed: item.closed, merged: item.merged, head: '', reviews: [], summary: null });
+      views.push({ repo: p.repo, number: p.number, state: item.state, draft: item.draft, opened: item.opened, closed: item.closed, merged: item.merged, head: '', headAt: null, reviews: [], summary: null });
       return;
     }
     const got = await fetchPrView(p.repo, p.number).catch((e) => ({ ok: /** @type {const} */ (false), message: messageOf(e) }));
@@ -414,16 +414,11 @@ async function checkPrs(name) {
   unread.sort();
   const seen = noteSeen(readSeen(name, env), views, new Date().toISOString());
   writeSeen(name, seen, env);
-  const moves = planMoves({ plan, views, seen, timeZone: settings.timeZone || 'America/Chicago' });
-  /** @type {Array<{ step: string, status: string }>} */
-  let moved = [];
-  if (moves.length) {
-    const r = await applyMoves(name, moves, env);
-    if (!r.ok) return { ok: false, error: r.problems.join(' ') };
-    moved = r.moved.map((m) => ({ step: m.step, status: m.status }));
-    const st = streams.get(name);
-    if (st) changed(st, name);
-  }
+  // worked out on the plan as it is at the write, so a status logged while GitHub was being read is weighed too
+  const r = await applyMoves(name, (now) => planMoves({ plan: now, views, seen, timeZone: settings.timeZone || 'America/Chicago', unread }), env);
+  if (!r.ok) return { ok: false, error: r.problems.join(' ') };
+  const moved = r.moved.map((m) => ({ step: m.step, status: m.status }));
+  if (moved.length) { const st = streams.get(name); if (st) changed(st, name); }
   return { ok: true, moved, unread };
 }
 

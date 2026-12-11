@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { prSignal, stepSignal, noteSeen, planMoves } from '../hub/lib/mechanical.mjs';
 
 const TZ = 'America/Chicago';
-const view = (o = {}) => ({ repo: 'o/shop', number: 12, state: 'open', draft: false, opened: '2026-12-09T15:00:00Z', closed: null, merged: false, head: 'b2', reviews: [], summary: null, ...o });
+const view = (o = {}) => ({ repo: 'o/shop', number: 12, state: 'open', draft: false, opened: '2026-12-09T15:00:00Z', closed: null, merged: false, head: 'b2', headAt: null, reviews: [], summary: null, ...o });
 const review = (count, o = {}) => ({ at: '2026-12-10T16:00:00Z', commit: 'b2', state: 'COMMENTED', count, ...o });
 const seenDraftOff = (at) => ({ 'o/shop#12': { draft: false, at } });
 const step = (o = {}) => ({ id: 's1', goal: 'g1', title: 'Refunds', history: {}, prs: [{ repo: 'o/shop', number: 12 }], ...o });
@@ -36,14 +36,42 @@ test('ready to merge needs a clean verdict on the latest commit', () => {
   // clean on an older commit: still in review
   const older = prSignal(view({ head: 'c3', reviews: [review(0)] }), seenDraftOff('2026-12-10T12:00:00Z'));
   assert.equal(older.status, 'in review');
-  // a clean summary with no time is timed by the read that first saw it, never before CodeRabbit's last review of that commit
-  const seen = { 'o/shop#12': { draft: false, at: '2026-12-09T15:00:00Z', clean: { commit: 'b2', at: '2026-12-10T18:00:00Z' } } };
-  const bySummary = prSignal(view({ summary: { commit: 'b2', clean: true } }), seen);
+  // a clean summary carries no time: it is timed by the earliest it could be, the later of its commit and a press
+  // that saw that commit not yet clean (review of PR 33: a later read time would beat a hand status logged after it)
+  const seen = { 'o/shop#12': { draft: false, at: '2026-12-09T15:00:00Z', look: { commit: 'b2', at: '2026-12-10T18:00:00Z' } } };
+  const bySummary = prSignal(view({ summary: { commit: 'b2', clean: true }, headAt: '2026-12-10T08:00:00Z' }), seen);
   assert.deepEqual([bySummary.status, bySummary.at], ['waiting on you', '2026-12-10T18:00:00Z']);
-  const later = prSignal(view({ summary: { commit: 'b2', clean: true }, reviews: [review(null, { at: '2026-12-10T19:00:00Z' })] }), seen);
+  const later = prSignal(view({ summary: { commit: 'b2', clean: true }, headAt: '2026-12-10T08:00:00Z', reviews: [review(null, { at: '2026-12-10T19:00:00Z' })] }), seen);
   assert.equal(later.at, '2026-12-10T18:00:00Z', 'a review with no count is no verdict, and does not time one');
-  // a clean summary not yet seen by a read has no time: no signal of its own, the pull request stays out of draft
-  assert.equal(prSignal(view({ summary: { commit: 'b2', clean: true } }), {}).status, 'in review');
+  const byCommit = prSignal(view({ summary: { commit: 'b2', clean: true }, headAt: '2026-12-10T08:00:00Z' }), {});
+  assert.deepEqual([byCommit.status, byCommit.at], ['waiting on you', '2026-12-10T08:00:00Z'], 'never seen before: its commit\'s time');
+  const lookOld = { 'o/shop#12': { draft: false, at: '2026-12-09T15:00:00Z', look: { commit: 'a1', at: '2026-12-10T18:00:00Z' } } };
+  assert.equal(prSignal(view({ summary: { commit: 'b2', clean: true }, headAt: '2026-12-10T08:00:00Z' }), lookOld).at, '2026-12-10T08:00:00Z', 'a press on another commit does not count');
+  // with no commit time either, the earliest it could be is when the pull request left draft
+  assert.equal(prSignal(view({ summary: { commit: 'b2', clean: true } }), {}).at, '2026-12-09T15:00:00Z');
+});
+
+test('a clean summary first seen at a press never beats a hand status logged after its commit (review of PR 33)', () => {
+  const s = step({ history: { '2026-12-10': 'in work (VM test first)' }, set: { at: '2026-12-10T15:00:00Z', by: 'hand' } });
+  const v = view({ summary: { commit: 'b2', clean: true }, headAt: '2026-12-09T12:00:00Z' });
+  const seen = noteSeen({}, [v], '2026-12-11T09:00:00Z');
+  assert.deepEqual(planMoves({ plan: plan(s), views: [v], seen, timeZone: TZ }), []);
+});
+
+test('a push after "ready to merge" puts the step back in review, at the commit\'s time (review of PR 33)', () => {
+  const s = step({ history: { '2026-12-10': 'waiting on you (CodeRabbit found nothing on b2)' }, headline: 'PR #12 ready to merge', set: { at: '2026-12-10T16:00:00Z', by: 'pr', pr: { repo: 'o/shop', number: 12 } } });
+  const pushed = view({ head: 'c3', headAt: '2026-12-11T10:00:00Z', reviews: [review(0)] });
+  const moves = planMoves({ plan: plan(s), views: [pushed], seen: seenDraftOff('2026-12-09T15:00:00Z'), timeZone: TZ });
+  assert.deepEqual(moves.map((m) => [m.status, m.at]), [['in review', '2026-12-11T10:00:00Z']]);
+});
+
+test('a step with one pull request that could not be read is left alone, whatever its others say (review of PR 33)', () => {
+  const two = step({ prs: [{ repo: 'o/shop', number: 12 }, { repo: 'o/shop', number: 13 }] });
+  const merged = view({ state: 'merged', merged: true, closed: '2026-12-10T10:00:00Z' });
+  assert.deepEqual(planMoves({ plan: plan(two), views: [merged], seen: {}, timeZone: TZ, unread: ['O/Shop#13'] }), []);
+  // and one simply missing from what was read counts as unread
+  assert.deepEqual(planMoves({ plan: plan(two), views: [merged], seen: {}, timeZone: TZ }), []);
+  assert.equal(planMoves({ plan: plan(step()), views: [merged], seen: {}, timeZone: TZ }).length, 1);
 });
 
 test('a step with several pull requests takes in work first, then in review, waiting only when all are ready, done only when all merged', () => {
@@ -80,32 +108,33 @@ test('a step with no stamp counts as set by hand at 00:00 on its last day', () =
 
 test('a pull request never seen as a draft counts as opened out of draft', () => {
   const seen = noteSeen({}, [view()], '2026-12-11T10:00:00Z');
-  assert.deepEqual(seen['o/shop#12'], { draft: false, at: '2026-12-09T15:00:00Z' });
+  assert.deepEqual([seen['o/shop#12'].draft, seen['o/shop#12'].at], [false, '2026-12-09T15:00:00Z']);
   // a hand status after it opened stays
   const s = step({ history: { '2026-12-10': 'in work' }, set: { at: '2026-12-10T09:00:00Z', by: 'hand' } });
   assert.deepEqual(planMoves({ plan: plan(s), views: [view()], seen, timeZone: TZ }), []);
 });
 
-test('going back to draft moves the step back to in work at the read that saw it', () => {
+test('a change of draft state is timed by the read before the one that saw it, the earliest it could be', () => {
   let seen = noteSeen({}, [view({ draft: true })], '2026-12-09T16:00:00Z');
-  assert.deepEqual(seen['o/shop#12'], { draft: true, at: '2026-12-09T15:00:00Z' }, 'first seen as a draft: a draft since it opened');
+  assert.deepEqual([seen['o/shop#12'].draft, seen['o/shop#12'].at, seen['o/shop#12'].checked], [true, '2026-12-09T15:00:00Z', '2026-12-09T16:00:00Z'], 'first seen as a draft: a draft since it opened');
   seen = noteSeen(seen, [view()], '2026-12-10T08:00:00Z');
-  assert.deepEqual(seen['o/shop#12'], { draft: false, at: '2026-12-10T08:00:00Z' });
+  assert.deepEqual([seen['o/shop#12'].draft, seen['o/shop#12'].at], [false, '2026-12-09T16:00:00Z'], 'out of draft since the read before at the latest');
   const unchanged = noteSeen(seen, [view()], '2026-12-10T09:00:00Z');
-  assert.equal(unchanged['o/shop#12'].at, '2026-12-10T08:00:00Z', 'no change, no new time');
-  seen = noteSeen(seen, [view({ draft: true })], '2026-12-11T08:00:00Z');
-  const s = step({ history: { '2026-12-10': 'in review (PR #12 out of draft)' }, set: { at: '2026-12-10T08:00:00Z', by: 'pr', pr: { repo: 'o/shop', number: 12 } } });
+  assert.equal(unchanged['o/shop#12'].at, '2026-12-09T16:00:00Z', 'no change, no new time');
+  seen = noteSeen(unchanged, [view({ draft: true })], '2026-12-11T08:00:00Z');
+  const s = step({ history: { '2026-12-09': 'in review (PR #12 out of draft)' }, set: { at: '2026-12-09T16:00:00Z', by: 'pr', pr: { repo: 'o/shop', number: 12 } } });
   const moves = planMoves({ plan: plan(s), views: [view({ draft: true })], seen, timeZone: TZ });
-  assert.deepEqual([moves[0].status, moves[0].at], ['in work', '2026-12-11T08:00:00Z']);
+  assert.deepEqual([moves[0].status, moves[0].at], ['in work', '2026-12-10T09:00:00Z']);
   assert.equal(moves[0].note, 'PR #12 back to a draft');
 });
 
-test('a clean summary is first seen by a read; the seen file keeps it', () => {
-  const v = view({ summary: { commit: 'b2', clean: true } });
-  const seen = noteSeen({}, [v], '2026-12-11T10:00:00Z');
-  assert.deepEqual(seen['o/shop#12'].clean, { commit: 'b2', at: '2026-12-11T10:00:00Z' });
-  assert.deepEqual(noteSeen(seen, [v], '2026-12-11T11:00:00Z')['o/shop#12'].clean.at, '2026-12-11T10:00:00Z');
-  assert.equal(noteSeen(seen, [view({ head: 'c3', summary: { commit: 'c3', clean: true } })], '2026-12-11T12:00:00Z')['o/shop#12'].clean.commit, 'c3');
+test('a press that sees a commit not yet clean remembers it, so a clean summary later is timed after it', () => {
+  let seen = noteSeen({}, [view({ summary: { commit: 'a1', clean: true } })], '2026-12-11T10:00:00Z');
+  assert.deepEqual(seen['o/shop#12'].look, { commit: 'b2', at: '2026-12-11T10:00:00Z' }, 'clean on an older commit is not clean on b2');
+  seen = noteSeen(seen, [view({ summary: { commit: 'b2', clean: true } })], '2026-12-11T12:00:00Z');
+  assert.deepEqual(seen['o/shop#12'].look, { commit: 'b2', at: '2026-12-11T10:00:00Z' }, 'a clean read leaves the last look as it was');
+  // a list read (no head) looks at nothing
+  assert.equal(noteSeen({}, [{ repo: 'o/shop', number: 12, state: 'open', draft: false, opened: '2026-12-09T15:00:00Z' }], '2026-12-11T10:00:00Z')['o/shop#12'].look, undefined);
 });
 
 test('a merge seen late is written under the day it happened', () => {

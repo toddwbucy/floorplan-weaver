@@ -7,6 +7,7 @@ import { stepPrs, statusOf, today } from './plan.mjs';
 import { verdictOf } from './github.mjs';
 /** @typedef {import('../types.js').PrView} PrView */
 /** @typedef {import('../types.js').Seen} Seen */
+/** @typedef {import('../types.js').SeenEntry} SeenEntry */
 /** @typedef {import('../types.js').SeenInput} SeenInput */
 /** @typedef {import('../types.js').Signal} Signal */
 /** @typedef {import('../types.js').Move} Move */
@@ -24,10 +25,11 @@ const later = (a, b) => (!a ? b || null : !b ? a : Date.parse(a) >= Date.parse(b
 /** @typedef {import('../types.js').Moment} Moment */
 
 /**
- * noteSeen(seen, prs, now) -> a new Seen: what the hub saw of each open pull request's draft state, and when it
- * first saw CodeRabbit's summary clean on its latest commit. A change of draft state is timed by the read that saw
- * it; a pull request seen for the first time counts as in that state since it opened (the oldest it could be, so an
- * unknown time never beats a status set by hand).
+ * noteSeen(seen, prs, now) -> a new Seen: what the hub saw of each open pull request. Every time is the earliest the
+ * event could have been, so an unknown time never beats a status set by hand after it: a pull request seen for the
+ * first time is in its draft state since it opened; a change of draft state happened after the read before this
+ * one (checked); and a press that reads its latest commit not yet clean (look) bounds when CodeRabbit's clean
+ * summary of that commit came.
  * @param {Seen} seen
  * @param {SeenInput[]} prs
  * @param {Moment} now
@@ -40,10 +42,13 @@ export function noteSeen(seen, prs, now) {
     if (p.state !== 'open') continue;
     const key = seenKey(p);
     const had = out[key];
-    let next = !had ? { draft: p.draft, at: p.opened || now } : had.draft !== p.draft ? { ...had, draft: p.draft, at: now } : had;
+    /** @type {SeenEntry} */
+    const next = !had ? { draft: p.draft, at: p.opened || now } : had.draft !== p.draft ? { ...had, draft: p.draft, at: had.checked || had.at } : { ...had };
+    delete next.clean; // kept by builds before the review of PR 33; never read
+    next.checked = now;
     const s = p.summary;
-    if (s && s.clean && p.head && s.commit === p.head && !(next.clean && next.clean.commit === p.head)) next = { ...next, clean: { commit: p.head, at: now } };
-    if (next !== had) out[key] = next;
+    if (p.head && !(s && s.clean && s.commit === p.head)) next.look = { commit: p.head, at: now };
+    out[key] = next;
   }
   return out;
 }
@@ -69,11 +74,15 @@ export function prSignal(view, seen) {
   }
   const v = verdictOf(view);
   if (v.kind === 'comments') return say('in work', v.count === null ? `${n}: CodeRabbit asked for changes` : `${n}: CodeRabbit left ${v.count} comment${v.count === 1 ? '' : 's'}`, v.at);
+  // out of draft since then, at the earliest; a newer commit counts from when it was made
+  const out = later(had && !had.draft ? had.at : opened, view.headAt) || opened;
   if (v.kind === 'clean' && v.commit === view.head) {
-    const at = later(v.at, had && had.clean && had.clean.commit === view.head ? had.clean.at : null);
-    if (at) return say('waiting on you', `CodeRabbit found nothing on ${view.head.slice(0, 7)}`, at, `${n} ready to merge`);
+    // a clean summary has no time of its own: the earliest it could be is the later of its commit and a press that
+    // saw that commit not yet clean
+    const at = v.at || later(view.headAt, had && had.look && had.look.commit === view.head ? had.look.at : null) || out;
+    return say('waiting on you', `CodeRabbit found nothing on ${view.head.slice(0, 7)}`, at, `${n} ready to merge`);
   }
-  return say('in review', `${n} out of draft`, had && !had.draft ? had.at : opened);
+  return say('in review', `${n} out of draft`, out);
 }
 
 /** In the order a step takes them: work still to do first. */
@@ -113,18 +122,22 @@ function midnight(day, timeZone) {
 }
 
 /**
- * planMoves({ plan, views, seen, timeZone }) -> the steps the press moves: those with pull requests whose status
- * and note differ from what they say, and whose event is strictly later than what set the step's status last (a
- * step with no stamp counts as set by hand at 00:00 on the day of its last entry; one with no history, never set).
- * @param {{ plan: Partial<Plan>, views: PrView[], seen: Seen, timeZone: string }} input
+ * planMoves({ plan, views, seen, timeZone, unread }) -> the steps the press moves: those with pull requests whose
+ * status and note differ from what they say, and whose event is strictly later than what set the step's status last
+ * (a step with no stamp counts as set by hand at 00:00 on the day of its last entry; one with no history, never
+ * set). A step with a pull request that was not read (in unread, or simply missing from views) is left alone.
+ * @param {{ plan: Partial<Plan>, views: PrView[], seen: Seen, timeZone: string, unread?: string[] }} input
  * @returns {Move[]}
  */
-export function planMoves({ plan, views, seen, timeZone }) {
+export function planMoves({ plan, views, seen, timeZone, unread = [] }) {
   const byKey = new Map(views.map((v) => [seenKey(v), v]));
+  const notRead = new Set(unread.map((k) => k.toLowerCase()));
   /** @type {Move[]} */
   const out = [];
   for (const s of plan.steps || []) {
-    const mine = stepPrs(s).map((p) => byKey.get(seenKey(p))).filter(/** @returns {v is PrView} */ (v) => !!v);
+    const keys = stepPrs(s).map(seenKey);
+    if (keys.some((k) => notRead.has(k) || !byKey.has(k))) continue;
+    const mine = keys.map((k) => /** @type {PrView} */ (byKey.get(k)));
     const sig = stepSignal(mine.map((v) => prSignal(v, seen)));
     if (!sig) continue;
     const now = statusOf(s);

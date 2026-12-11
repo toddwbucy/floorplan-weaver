@@ -964,7 +964,7 @@ export function undoLast(name, opts = {}, env = process.env) {
       const out = { ...s, history: kept.history || {} };
       /** @type {Record<string, unknown>} */
       const now1 = kept;
-      for (const field of ['links', 'headline']) {
+      for (const field of ['links', 'headline', 'set']) {
         // a change can set links, never a headline (only a status does), so the step's latest headline always stays
         if (field === 'links' && setBy(s.id, field)) continue;
         if (now1[field] !== undefined) out[field] = now1[field]; else delete out[field];
@@ -1053,9 +1053,10 @@ function writeStatuses(f, plan, change) {
 /**
  * applyMoves(name, moves, env) -> { ok, moved } or the problems: the statuses Check the PRs works out, written in one
  * queued write with no ruling: each under its event's day, with its headline, set by its pull request. A move for a
- * step no longer in the plan is skipped.
+ * step no longer in the plan is skipped. moves may be a function of the plan as it is at the write, so newest wins
+ * is judged against a status logged while GitHub was being read.
  * @param {string} name
- * @param {Move[]} moves
+ * @param {Move[] | ((plan: Plan) => Move[])} moves
  * @param {Env} [env]
  * @returns {Promise<{ ok: true, moved: Move[] } | { ok: false, problems: string[] }>}
  */
@@ -1067,7 +1068,7 @@ export function applyMoves(name, moves, env = process.env) {
     const { plan, problems } = loadPlan(f);
     if (problems.length) return { ok: false, problems };
     const ids = new Set(plan.steps.map((x) => x.id));
-    const moved = moves.filter((m) => ids.has(m.step));
+    const moved = (typeof moves === 'function' ? moves(plan) : moves).filter((m) => ids.has(m.step));
     if (!moved.length) return { ok: true, moved };
     const r = writeStatuses(f, plan, (p) => {
       for (const m of moved) {

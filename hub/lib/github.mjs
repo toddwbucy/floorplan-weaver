@@ -233,7 +233,7 @@ export async function fetchPrs(repo, { since, limit = DEFAULT_LIMIT, timeout = T
 
 /** @typedef {{ pr: Pr, updated: string }} Seen a pull request as one read saw it, and when it was last updated ('' unknown) */
 // ---------- one pull request, and CodeRabbit's verdict on it (step t21) ----------
-const VIEW_FIELDS = 'number,state,isDraft,createdAt,mergedAt,closedAt,headRefOid,reviews,comments';
+const VIEW_FIELDS = 'number,state,isDraft,createdAt,mergedAt,closedAt,headRefOid,reviews,comments,commits';
 /** The reviewer whose verdict moves a step; GitHub names it with or without "[bot]". */
 export const REVIEWER = 'coderabbitai';
 /** @param {unknown} author */
@@ -289,7 +289,12 @@ export async function fetchPrView(repo, number, { timeout = TIMEOUT } = {}) {
     const covered = /"coveredCommitId"\s*:\s*"([^"\s]{1,64})"/.exec(body);
     if (covered) summary = { commit: covered[1], clean: /No actionable comments were generated/i.test(body) };
   }
-  return { ok: true, view: { repo: name, number: n, state: pr.state, draft: pr.draft, opened: pr.opened, closed: pr.closed, merged: pr.merged, head: str(x.headRefOid), reviews, summary } };
+  // when its latest commit was made: a lower bound for anything CodeRabbit said of it
+  const head = str(x.headRefOid);
+  const commits = Array.isArray(x.commits) ? x.commits : [];
+  const top = commits.find((c) => c && typeof c === 'object' && head && str(c.oid) === head);
+  const headAt = top ? when(top.committedDate) : null;
+  return { ok: true, view: { repo: name, number: n, state: pr.state, draft: pr.draft, opened: pr.opened, closed: pr.closed, merged: pr.merged, head, headAt, reviews, summary } };
 }
 
 /**
