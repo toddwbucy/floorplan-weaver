@@ -245,7 +245,7 @@ test('the payload: pull requests per repository with their stacks, and merge app
   const m12 = merges[0];
   assert.deepEqual(plain({ ...m12, stacked: undefined }), {
     kind: 'merge', id: 'acme/shop#12', repo: 'acme/shop', number: 12, title: `Refund list ${HOSTILE}`, url: 'https://github.com/acme/shop/pull/12',
-    checks: 'passing', review: 'approved', stackedOn: null, opened: '2026-11-28T15:00:00Z', steps: ['s1', 's2'],
+    checks: 'passing', review: 'approved', stackedOn: null, opened: '2026-11-28T15:00:00Z', steps: ['s1', 's2'], cr: null,
   });
   assert.deepEqual(plain(m12.stacked), [{ number: 13, title: 'Refund export', url: 'https://github.com/acme/shop/pull/13', checks: 'pending', review: 'waiting', draft: false, stackedOn: 12, steps: ['s2'] }]);
 

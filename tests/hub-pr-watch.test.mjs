@@ -1,0 +1,135 @@
+// Step t55: while a project's page is open, each pull request card in Approvals is read every minute (here, every
+// 300 ms) until merged or closed, and carries CodeRabbit's verdict.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { withHub, fakePrograms, POSIX_ONLY } from './hub-helpers.mjs';
+
+process.env.FLOORPLAN_HUB_WATCH_EVERY = '300';
+const temps = [];
+after(() => { for (const d of temps) fs.rmSync(d, { recursive: true, force: true }); });
+const tempDir = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-pr-watch-')); temps.push(d); return d; };
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const check = (conclusion) => ({ __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion });
+const listed = (n, o = {}) => ({
+  number: n, title: `PR ${n}`, url: `https://github.com/acme/shop/pull/${n}`, state: 'OPEN', isDraft: false,
+  createdAt: '2026-12-10T15:00:00Z', mergedAt: null, closedAt: null, headRefName: `b${n}`, baseRefName: 'main',
+  statusCheckRollup: [check('FAILURE')], reviewDecision: 'REVIEW_REQUIRED', updatedAt: '2026-12-11T15:00:00Z', ...o,
+});
+const viewed = (n, o = {}) => ({
+  number: n, state: 'OPEN', isDraft: false, createdAt: '2026-12-10T15:00:00Z', mergedAt: null, closedAt: null, headRefOid: 'c2',
+  statusCheckRollup: [check('SUCCESS')], reviewDecision: 'REVIEW_REQUIRED',
+  reviews: [
+    { author: { login: 'coderabbitai' }, state: 'COMMENTED', body: 'Actionable comments posted: 1', submittedAt: '2026-12-11T10:00:00Z', commit: { oid: 'c1' } },
+    { author: { login: 'coderabbitai' }, state: 'COMMENTED', body: 'Actionable comments posted: 3', submittedAt: '2026-12-11T11:00:00Z', commit: { oid: 'c2' } },
+  ],
+  comments: [], commits: [{ oid: 'c2', committedDate: '2026-12-11T10:30:00Z' }], ...o,
+});
+const line = (commit, body) => ({ login: 'coderabbitai[bot]', body, commit, inReplyTo: null, created: '2026-12-11T11:00:00Z' });
+
+/** Opens the project's event stream; plans() gives every plan payload seen so far. */
+function openPage(hub) {
+  const seen = [];
+  let buf = '';
+  const req = http.get(`${hub.url}/hub/api/projects/shop/events?token=${hub.token}`, (res) => {
+    res.setEncoding('utf8');
+    res.on('data', (d) => {
+      buf += d;
+      for (let i; (i = buf.indexOf('\n\n')) >= 0; buf = buf.slice(i + 2)) {
+        const data = /^data: (.*)$/m.exec(buf.slice(0, i))?.[1];
+        if (/^event: plan$/m.test(buf.slice(0, i)) && data) seen.push(JSON.parse(data));
+      }
+    });
+  });
+  req.on('error', () => {});
+  return { plans: () => seen, close: () => req.destroy() };
+}
+const cardOf = (payload, n) => payload.approvals.find((a) => a.kind === 'merge' && a.number === n);
+async function until(fn, what, ms = 6000) {
+  for (let t = 0; t < ms; t += 50) { const v = fn(); if (v) return v; await pause(50); }
+  assert.fail(`timed out: ${what}`);
+}
+const views = (calls, n) => calls.filter((c) => c[0] === 'pr' && c[1] === 'view' && c[2] === String(n)).length;
+
+test('an open page\'s pull request card is read every minute: its checks and CodeRabbit\'s verdict come to the page', { skip: POSIX_ONLY }, async () => {
+  const programs = fakePrograms();
+  programs.setPrs({ 'acme/shop': [listed(12)] });
+  programs.setViews({ 'acme/shop#12': viewed(12) });
+  programs.setComments({ 'acme/shop#12': [line('c2', '** Major** · x'), line('c2', '_🟠 Major_'), line('c2', '** Minor** · y'), line('c1', '** Critical** · z')] });
+  try {
+    await withHub(async (hub) => {
+      const page = openPage(hub);
+      try {
+        const got = await until(() => page.plans().map((p) => cardOf(p, 12)).find((c) => c && c.cr), 'a card with a verdict');
+        assert.equal(got.checks, 'passing', 'the checks from the minute read, not the list');
+        assert.deepEqual(got.cr, { round: 2, commit: 'c2', counts: { critical: 0, major: 2, minor: 1, trivial: 0, other: 0 }, clean: false, behind: false });
+        // merged on GitHub: the card goes, and it is not read again
+        programs.setViews({ 'acme/shop#12': viewed(12, { state: 'MERGED', mergedAt: '2026-12-11T16:00:00Z', closedAt: '2026-12-11T16:00:00Z' }) });
+        await until(() => { const last = page.plans().at(-1); return last && !cardOf(last, 12); }, 'the merged card gone');
+        await pause(400);
+        const after1 = views(programs.calls('gh'), 12);
+        await pause(1000);
+        assert.equal(views(programs.calls('gh'), 12), after1, 'not read again once merged');
+      } finally { page.close(); }
+    }, { programs, projects: [{ name: 'shop', root: tempDir(), settings: { repos: ['acme/shop'] } }] });
+  } finally { programs.cleanup(); }
+});
+
+test('with no page of the project open, no card is read', { skip: POSIX_ONLY }, async () => {
+  const programs = fakePrograms();
+  programs.setPrs({ 'acme/shop': [listed(12)] });
+  programs.setViews({ 'acme/shop#12': viewed(12) });
+  programs.setComments({ 'acme/shop#12': [] });
+  try {
+    await withHub(async (hub) => {
+      await hub.post('/hub/api/projects/shop/refresh', {}, { page: true });
+      await pause(1500);
+      const calls = programs.calls('gh');
+      assert.equal(views(calls, 12), 0, 'no gh pr view');
+      assert.equal(calls.filter((c) => c[0] === 'api').length, 0, 'no gh api');
+    }, { programs, projects: [{ name: 'shop', root: tempDir(), settings: { repos: ['acme/shop'] } }] });
+  } finally { programs.cleanup(); }
+});
+
+test('when the comments cannot be read, the card still gets the view\'s checks, and its verdict counts nothing', { skip: POSIX_ONLY }, async () => {
+  const programs = fakePrograms();
+  programs.setPrs({ 'acme/shop': [listed(12)] });
+  programs.setViews({ 'acme/shop#12': viewed(12) });
+  // no comments saved for #12: the fake gh answers Not Found
+  try {
+    await withHub(async (hub) => {
+      const page = openPage(hub);
+      try {
+        const got = await until(() => page.plans().map((p) => cardOf(p, 12)).find((c) => c && c.cr), 'a card with a verdict');
+        assert.equal(got.checks, 'passing');
+        assert.equal(got.cr.round, 2);
+        assert.equal(got.cr.counts, null, 'not "0 comments": they could not be read');
+      } finally { page.close(); }
+    }, { programs, projects: [{ name: 'shop', root: tempDir(), settings: { repos: ['acme/shop'] } }] });
+  } finally { programs.cleanup(); }
+});
+
+test('a list read after the minute read wins for the card\'s checks; CodeRabbit\'s verdict stays', { skip: POSIX_ONLY }, async () => {
+  const programs = fakePrograms();
+  programs.setPrs({ 'acme/shop': [listed(12)] });
+  programs.setViews({ 'acme/shop#12': viewed(12) });
+  programs.setComments({ 'acme/shop#12': [line('c2', '** Major** · x')] });
+  try {
+    await withHub(async (hub) => {
+      const page = openPage(hub);
+      try {
+        await until(() => page.plans().map((p) => cardOf(p, 12)).find((c) => c && c.cr && c.checks === 'passing'), 'the minute read');
+        // the minute read now fails (the view is gone); the list says pending
+        programs.setViews({});
+        programs.setPrs({ 'acme/shop': [listed(12, { statusCheckRollup: [check(null)] })] });
+        assert.equal((await hub.post('/hub/api/projects/shop/refresh', {}, { page: true })).status, 200);
+        const got = await until(() => { const c = cardOf(page.plans().at(-1) || { approvals: [] }, 12); return c && c.checks === 'pending' && c; }, 'the list read');
+        assert.equal(got.cr.counts.major, 1, 'the verdict stays');
+      } finally { page.close(); }
+    }, { programs, projects: [{ name: 'shop', root: tempDir(), settings: { repos: ['acme/shop'] } }] });
+  } finally { programs.cleanup(); }
+});

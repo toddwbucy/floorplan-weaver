@@ -26,7 +26,7 @@ import { decisionViews } from './lib/decisions.mjs';
 import { today as dateIn, stepPrs } from './lib/plan.mjs';
 import { loadMap } from './lib/maplookup.mjs';
 import { computeProject, pullRequests, prsByStep, stripRange, rangeProblem, addDays, STRIP_MAX_DAYS } from './lib/computed.mjs';
-import { fetchPrs, fetchPrView, repoNames, stopGh, DEFAULT_LIMIT, MAX_LIMIT } from './lib/github.mjs';
+import { fetchPrs, fetchPrView, fetchCrComments, crVerdict, repoNames, stopGh, DEFAULT_LIMIT, MAX_LIMIT } from './lib/github.mjs';
 import { configureMaps, forward, hasMap, graphFile, stopAll, stopAllNow, FRAME_POLICY } from './lib/maps.mjs';
 import { newProject, listFolders } from './lib/projects.mjs';
 import { indexDocuments, resolveDocument, openMarkdown, readDocument, metaOf, SERVE_CAP } from './lib/documents.mjs';
@@ -42,6 +42,8 @@ import { toldLines } from './lib/client.mjs';
 /** @typedef {import('./types.js').DocPlaces} DocPlaces */
 /** @typedef {import('./types.js').Payload} Payload */
 /** @typedef {import('./types.js').PrsHeld} PrsHeld */
+/** @typedef {import('./types.js').MergeApproval} MergeApproval */
+/** @typedef {import('./types.js').WatchedPr} WatchedPr */
 /** @typedef {import('./types.js').PrFetch} PrFetch */
 /** @typedef {import('./types.js').StreamEvents} StreamEvents */
 /** @typedef {import('./types.js').WriteResult} WriteResult */
@@ -96,6 +98,9 @@ if (!Number.isInteger(wantPort) || wantPort < 1 || wantPort > 65535) { console.e
 const DEBOUNCE = 300;
 const PR_DAYS = 14; // the strip's two weeks
 const PR_EVERY = 15 * 60 * 1000; // GitHub is read for every project this often, and when the page asks (kept, q-mxj9518j)
+// each pull request card of a project with an open page is read this often (step t55, q-mxj9518j); a test may set
+// FLOORPLAN_HUB_WATCH_EVERY (milliseconds, at least 200)
+const WATCH_EVERY = Math.max(200, Number(process.env.FLOORPLAN_HUB_WATCH_EVERY) || 60 * 1000);
 const PR_FRESH = 60 * 1000; // a page that connects within this long of the last read does not read again
 const PR_WISH = 60 * 60 * 1000; // pull requests are read back to the earliest day a page's strip asked for in this long
 
@@ -214,7 +219,70 @@ const pulls = new Map();
  * @param {string} name
  * @returns {PrsHeld}
  */
-const prsOf = (name) => { const e = pulls.get(name); return (e && e.repos) || {}; };
+const prsOf = (name) => {
+  const e = pulls.get(name);
+  const repos = (e && e.repos) || {};
+  const w = watched.get(name);
+  if (!w || !w.size) return repos;
+  // what the minute read saw of a card (step t55): its state, checks and review when that read began after the
+  // list read did; CodeRabbit's verdict always, since only the minute read gives it
+  const listBegan = e && e.began ? Date.parse(e.began) : 0;
+  /** @type {PrsHeld} */
+  const out = Object.create(null);
+  for (const [repo, got] of Object.entries(repos)) {
+    out[repo] = { ...got, items: got.items.map((p) => {
+      const x = w.get(seenKey(p));
+      if (!x) return p;
+      const newer = x.at > listBegan ? { state: x.state, draft: x.draft, closed: x.closed, merged: x.merged, checks: x.checks, review: x.review } : {};
+      return { ...p, ...newer, cr: x.cr };
+    }) };
+  }
+  return out;
+};
+/** @type {Map<string, Map<string, WatchedPr>>} what the minute read last saw of each card, by project and "repo#n" */
+const watched = new Map();
+/** @type {Map<string, Promise<void>>} */
+const watching = new Map();
+/**
+ * watchOnce(name): reads each pull request card in the project's Approvals once (step t55): its view and CodeRabbit's
+ * line comments. One read of a project at a time. The page gets a new payload when a card changed; a card read
+ * merged or closed leaves Approvals, so it is not read again.
+ * @param {string} name
+ * @returns {Promise<void>}
+ */
+function watchOnce(name) {
+  const running = watching.get(name);
+  if (running) return running;
+  const p = (async () => {
+    if (!projectExists(name)) { watched.delete(name); return; }
+    const cards = (await payloadFor(name)).approvals.filter(/** @returns {a is MergeApproval} */ (a) => a.kind === 'merge');
+    const w = watched.get(name) || new Map();
+    let moved = false;
+    await Promise.all(cards.map(async (c) => {
+      const at = Date.now();
+      /** @param {unknown} e */
+      const failed = (e) => ({ ok: /** @type {const} */ (false), message: messageOf(e) });
+      const [v, cm] = await Promise.all([fetchPrView(c.repo, c.number).catch(failed), fetchCrComments(c.repo, c.number).catch(failed)]);
+      // a card that could not be read stays as it was
+      if (!v.ok) return;
+      const view = v.view;
+      /** @type {WatchedPr} */
+      const next = { at, state: view.state, draft: view.draft, closed: view.closed, merged: view.merged, checks: view.checks, review: view.review, cr: crVerdict(view, cm.ok ? cm.comments : null) };
+      const key = seenKey(c);
+      const had = w.get(key);
+      if (!had || JSON.stringify({ ...had, at: 0 }) !== JSON.stringify({ ...next, at: 0 })) moved = true;
+      w.set(key, next);
+    }));
+    // a card no longer in Approvals is forgotten, unless the minute read saw it merged or closed (the list may not yet)
+    const shown = new Set(cards.map((c) => seenKey(c)));
+    for (const [key, x] of w) if (!shown.has(key) && x.state === 'open') w.delete(key);
+    watched.set(name, w);
+    if (moved) { const s = streams.get(name); if (s) changed(s, name); }
+  })().catch((e) => { console.error(`The pull request cards of ${name} could not be read: ${messageOf(e)}`); })
+    .finally(() => { watching.delete(name); });
+  watching.set(name, p);
+  return p;
+}
 /**
  * @param {string} name
  * @returns {PrEntry}
@@ -752,7 +820,9 @@ async function openStream(req, res, name) {
     armGraph(s, name);
     // the first page of a project reads its pull requests, unless they were read a moment ago
     const entry = pulls.get(name);
-    if (!entry || (!entry.running && Date.now() - entry.at > PR_FRESH)) refreshPrs(name).catch(() => {});
+    const read = !entry || (!entry.running && Date.now() - entry.at > PR_FRESH) ? refreshPrs(name) : entry.running || Promise.resolve();
+    // and its cards at once, after that read, then every minute while a page is open (step t55)
+    read.catch(() => {}).then(() => watchOnce(name));
   }
   s.clients.add(res);
   req.on('close', () => {
@@ -1390,6 +1460,7 @@ server.on('listening', () => {
   // page's Check the PRs asks (step t21)
   setTimeout(refreshAll, 0);
   setInterval(refreshAll, PR_EVERY).unref();
+  setInterval(() => { for (const [name, s] of streams) if (s.clients.size) watchOnce(name); }, WATCH_EVERY).unref();
   if (!has('no-open')) {
     /** @type {[string, string[]]} */
     const opener = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', u]] : process.platform === 'darwin' ? ['open', [u]] : ['xdg-open', [u]];
