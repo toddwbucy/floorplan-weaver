@@ -131,3 +131,11 @@ test('an undo of a ruling that removed and added a step back keeps the latest he
   assert.equal(planNow(dir).steps[0].headline, 'New line');
   assert.equal(planNow(dir).steps[0].title, 'Ship it');
 });
+
+test('a status logged by hand stamps the step set by hand at that moment (step t21)', async () => {
+  const dir = fresh();
+  assert.deepEqual(await rec.setStatus('shop', { step: 's1', status: 'in work', now: new Date('2026-12-07T20:32:05Z') }, env), { ok: true });
+  assert.deepEqual(planNow(dir).steps[0].set, { at: '2026-12-07T20:32:05.000Z', by: 'hand' });
+  await rec.setStatus('shop', { step: 's1', status: 'in review', now: new Date('2026-12-08T15:00:00Z') }, env);
+  assert.deepEqual(planNow(dir).steps[0].set, { at: '2026-12-08T15:00:00.000Z', by: 'hand' });
+});

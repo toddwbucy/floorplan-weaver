@@ -1019,7 +1019,12 @@ export function setStatus(name, { step, status, note, headline, now = new Date()
     const pending = pendingOutside(f, plan);
     // the headline belongs to this status: a status logged without one clears the last, so it never goes stale
     /** @param {StepItem} x */
-    const setHead = (x) => { x.history = { ...(x.history || {}), [date]: text }; if (head) x.headline = head; else delete x.headline; };
+    // and it says it was set by hand, and when: the button's pull-request events after it win, older ones never do
+    const setHead = (x) => {
+      x.history = { ...(x.history || {}), [date]: text };
+      if (head) x.headline = head; else delete x.headline;
+      x.set = { at: now.toISOString(), by: 'hand' };
+    };
     setHead(s);
     const bad = validatePlan(plan);
     if (bad.length) return { ok: false, problems: bad };
