@@ -102,7 +102,7 @@ test('a refused change says where the format is', async () => {
 
 test('the briefing gives the change shape and points to ask --help', () => {
   const b = briefing({ project: { name: 'shop', root: '/x' }, plan: base(), progress: { g1: { done: 0, total: 1 } }, approvals: [], blockers: [], choices: [], prs: [], strip: null }, REPO);
-  assert.match(b, /a step's goal goes inside "value": \[\{"op":"add","kind":"step","id":"s4","value":\{"goal":"g1","title":"…"\}\}\]/);
+  assert.match(b, /a step's goal goes inside "value": \[\{"op":"add","kind":"step","id":"s4","value":\{"goal":"g1","title":"…","touches":\["src\/file.mjs"\]\}\}\]/);
   assert.match(b, /ask --help shows an example of each kind/);
 });
 

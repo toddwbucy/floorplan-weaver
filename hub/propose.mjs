@@ -31,8 +31,8 @@ import { CHANGE_FORMAT } from './lib/plan.mjs';
 const clone = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const env = process.env;
 const USAGE = `Usage:
-  node ${clone}/hub/propose.mjs ask --question <text> --recommendation <text> [--changes <json> | --changes-file <file>] [--by <name>]
-  node ${clone}/hub/propose.mjs choose --question <text> [--options <json> | --options-file <file>] [--by <name>]   (2 to 4 options, each { "name", "tradeoff", "changes" })
+  node ${clone}/hub/propose.mjs ask --question <text> --recommendation <text> [--changes <json> | --changes-file <file>] [--no-touches <why>] [--by <name>]
+  node ${clone}/hub/propose.mjs choose --question <text> [--options <json> | --options-file <file>] [--no-touches <why>] [--by <name>]   (2 to 4 options, each { "name", "tradeoff", "changes" })
   node ${clone}/hub/propose.mjs choose --document <file> [--by <name>]   (each \`\`\`decision block in a report or docs/<path>, offered as a choice)
   node ${clone}/hub/propose.mjs status <step id> "<status>" [--headline <one line>] [--note <text>]   (waiting on you needs --note: what the owner is to do)
   node ${clone}/hub/propose.mjs link <step id> <address> [--label <text>]   (a pull request, report page or release on the step; no approval needed)
@@ -66,7 +66,7 @@ const flags = {};
 const rest = [];
 // the flags each command takes: any other is refused, so a mistyped one never drops what it carried
 /** @type {Record<string, string[]>} */
-const FLAGS = { ask: ['question', 'recommendation', 'changes', 'changes-file', 'by'], choose: ['question', 'options', 'options-file', 'by', 'document'], status: ['note', 'headline'], link: ['label'], unlink: [], share: ['pr', 'step', 'repo'], unshare: ['pr', 'repo', 'source'], wait: [], withdraw: [], show: [] };
+const FLAGS = { ask: ['question', 'recommendation', 'changes', 'changes-file', 'no-touches', 'by'], choose: ['question', 'options', 'options-file', 'no-touches', 'by', 'document'], status: ['note', 'headline'], link: ['label'], unlink: [], share: ['pr', 'step', 'repo'], unshare: ['pr', 'repo', 'source'], wait: [], withdraw: [], show: [] };
 for (let i = 0; i < args.length; i++) {
   if (args[i].startsWith('--')) {
     const k = args[i].slice(2);
@@ -186,6 +186,48 @@ if (!name) fail(`No project found: ${process.cwd()} is not inside any project th
 const hub = command === 'wait' ? /** @type {ServerFile} */ (/** @type {unknown} */ (null)) : hubFile();
 const base = `/hub/api/projects/${encodeURIComponent(name)}`;
 
+/**
+ * The steps a list of changes adds without naming what they touch: each new step names the files, folders or
+ * endpoints it changes, so the map can show where its work is (t46).
+ * @param {unknown} changes
+ * @returns {string[]}
+ */
+const bareSteps = (changes) => {
+  const list = Array.isArray(changes) ? changes : [];
+  // each step the list adds, with the touches it ends with: a later update or remove in the same list counts
+  /** @type {Map<string, unknown>} */
+  const added = new Map();
+  // a step the plan would refuse a change to: the hub's words for that come first, so it is not judged here
+  const hubs = new Set();
+  /** @param {Record<string, unknown>} c */
+  const plain = (c) => Object.keys(c).every((k) => ['op', 'kind', 'id', 'value'].includes(k));
+  for (const c of list) {
+    if (!c || typeof c !== 'object' || c.kind !== 'step' || typeof c.id !== 'string') continue;
+    const value = c.value && typeof c.value === 'object' && !Array.isArray(c.value) ? c.value : null;
+    if (c.op === 'add') {
+      if (added.has(c.id)) hubs.add(c.id); // added twice: "already exists"
+      else if (value && c.id && typeof value.goal === 'string' && value.goal && plain(c)) added.set(c.id, value.touches);
+      else hubs.add(c.id);
+    } else if (c.op === 'update' && added.has(c.id)) {
+      // no value at all is an empty patch, as the plan reads it
+      const empty = c.value === undefined || c.value === null;
+      const sound = plain(c) && (empty || (value && value.headline === undefined && value.history === undefined
+        && (value.goal === undefined || (typeof value.goal === 'string' && value.goal))));
+      if (!sound) hubs.add(c.id);
+      else if (value && Object.hasOwn(value, 'touches')) added.set(c.id, value.touches);
+    } else if (c.op === 'remove') added.delete(c.id);
+  }
+  // touches that are not a list of words are the hub's to refuse too
+  for (const [id, t] of added) if (t !== undefined && !(Array.isArray(t) && t.every((x) => typeof x === 'string'))) hubs.add(id);
+  // a list the plan cannot read in this way gets the hub's words first, for every step in it; the touches are checked
+  // on the next try. Blank entries are no touches.
+  if (hubs.size) return [];
+  return [...added].filter(([, t]) => t === undefined || !(/** @type {string[]} */ (t)).some((x) => x.trim())).map(([id]) => id);
+};
+const TOUCHES_HINT = 'Each new step names what it touches, so the map can show where its work is: give it "touches", a list of the files or folders it changes (from the project root) or endpoints such as "GET /api/orders", for example "touches":["hub/server.mjs"]. A step that really touches no file (a decision, a hand check) can go with --no-touches "<why>".';
+const noTouches = flags['no-touches'];
+if (noTouches !== undefined && (!noTouches.trim() || /[\r\n]/.test(noTouches) || noTouches.length > 200)) fail('--no-touches is the reason, one line of at most 200 characters.');
+
 if (command === 'ask') {
   if (!flags.question || !flags.recommendation) fail(`ask needs --question and --recommendation.\n${USAGE}`);
   if (flags.changes !== undefined && flags['changes-file'] !== undefined) fail('Give --changes or --changes-file, not both.');
@@ -197,8 +239,11 @@ if (command === 'ask') {
     try { changes = JSON.parse(raw); } catch { fail('The changes are not valid JSON.'); }
     if (!Array.isArray(changes)) fail('The changes must be a JSON list.');
   }
+  const bare = bareSteps(changes);
+  if (bare.length && noTouches === undefined) fail(`Step${bare.length > 1 ? 's' : ''} ${bare.join(', ')} name${bare.length > 1 ? '' : 's'} no touches. ${TOUCHES_HINT}`);
   /** @type {import('./types.js').QuestionBody} */
   const body = { question: flags.question, recommendation: flags.recommendation, changes: /** @type {Change[]} */ (changes) };
+  if (noTouches !== undefined) body.noTouches = noTouches;
   if (flags.by) body.by = flags.by;
   const r = await call(hub, 'POST', `${base}/questions`, body);
   if (!r.ok) fail(`${words(r.data, r.status)}${r.status === 400 || r.status === 409 ? `\n${FORMAT_HINT}` : ''}`);
@@ -207,7 +252,7 @@ if (command === 'ask') {
   const self = `'${path.join(clone, 'hub', 'propose.mjs').replace(/'/g, `'\\''`)}'`;
   console.log(`Proposed as ${id}. It now waits for approval on the hub page. To hear the ruling as soon as the owner makes it, run this in the background: node ${self} wait ${id}`);
 } else if (command === 'choose' && flags.document !== undefined) {
-  if (flags.question !== undefined || flags.options !== undefined || flags['options-file'] !== undefined) fail('Give --document alone, or --question with --options: not both.');
+  if (flags.question !== undefined || flags.options !== undefined || flags['options-file'] !== undefined || noTouches !== undefined) fail('Give --document alone, or --question with --options: not both. A document\'s decisions add no steps, so --no-touches is not needed.');
   /** @type {{ document: string, by?: string }} */
   const body = { document: flags.document };
   if (flags.by) body.by = flags.by;
@@ -239,8 +284,14 @@ if (command === 'ask') {
   let options = null;
   try { options = JSON.parse(raw); } catch { fail('The options are not valid JSON.'); }
   if (!Array.isArray(options)) fail('The options must be a JSON list of { "name", "tradeoff", "changes" }.');
+  // only a choice the hub would take otherwise: two to four options, each named
+  const sound = options.length >= 2 && options.length <= 4 && options.every((o) => o && typeof o === 'object'
+    && typeof o.name === 'string' && o.name.trim() && typeof o.tradeoff === 'string' && o.tradeoff.trim() && (o.changes === undefined || o.changes === null || Array.isArray(o.changes)));
+  const bare = sound ? options.map((o) => ({ name: o.name, ids: bareSteps(o.changes) })).filter((o) => o.ids.length) : [];
+  if (bare.length && noTouches === undefined) fail(`${bare.map((o) => `"${String(o.name)}" adds ${o.ids.join(', ')}`).join('; ')}, naming no touches. ${TOUCHES_HINT}`);
   /** @type {import('./types.js').ChoiceBody} */
   const body = { question: flags.question, options: /** @type {ChoiceOption[]} */ (options) };
+  if (noTouches !== undefined) body.noTouches = noTouches;
   if (flags.by) body.by = flags.by;
   const r = await call(hub, 'POST', `${base}/choices`, body);
   if (!r.ok) fail(`${words(r.data, r.status)}${r.status === 400 || r.status === 409 ? `\n${FORMAT_HINT}` : ''}`);

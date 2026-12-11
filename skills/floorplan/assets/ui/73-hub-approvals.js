@@ -36,6 +36,7 @@
     .hub-appr.hub-sel { outline: 2px solid var(--ring); outline-offset: 2px; }
     .hub-appr h3 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.35; }
     .hub-appr .hub-what { margin: 0; font-size: 16px; color: var(--text-2); line-height: 1.5; }
+    .hub-appr .hub-notouch { margin: 0; padding: 6px 12px; border-radius: 10px; background: var(--warn-bg); color: var(--warn-text); font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
     .hub-appr .hub-overlap { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--raise-2); box-shadow: inset 3px 0 0 var(--ring); color: var(--text); font-size: 16px; line-height: 1.5; }
     .hub-appr dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; font-size: 15px; align-items: start; }
     .hub-appr dt { color: var(--text-2); padding-top: 3px; }
@@ -221,6 +222,25 @@
 
     const what = [a.recommendation ? String(a.recommendation) : '', ...progressWords(payload, a)].filter(Boolean).join(' ');
     if (what) card.appendChild(make('p', 'hub-what', what));
+    // a step it adds that names no files, folders or endpoints: the map cannot show where its work is (t46)
+    // judged in the plan the question makes, so a later change in the same list counts
+    const draftSteps = a.draft && Array.isArray(a.draft.steps) ? a.draft.steps : null;
+    /** @type {string[]} */
+    const bare = [];
+    const seen = new Set();
+    for (const c of list(a.changes)) {
+      if (!c || c.op !== 'add' || c.kind !== 'step' || seen.has(c.id)) continue;
+      seen.add(c.id);
+      // the change itself when the draft lacks the step (it could not be drawn), unless the list removes it later
+      const removed = list(a.changes).some((r) => r && r.op === 'remove' && r.kind === 'step' && r.id === c.id);
+      const s = (draftSteps && draftSteps.find((x) => x && x.id === c.id)) || (removed ? null : c.value);
+      if (!s || (Array.isArray(s.touches) && s.touches.some((t) => typeof t === 'string' && t.trim()))) continue;
+      bare.push(typeof s.title === 'string' && s.title.trim() ? s.title : String(c.id));
+    }
+    if (bare.length) {
+      const why = typeof a.noTouches === 'string' && a.noTouches.trim() ? a.noTouches : '';
+      card.appendChild(make('p', 'hub-notouch', `Names no files${bare.length > 1 || list(a.changes).length > 1 ? ` (${bare.join(', ')})` : ''}${why ? `: ${why}` : ', so the map cannot show where its work is'}`));
+    }
 
     const dl = make('dl');
     const changes = make('dd');

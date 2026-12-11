@@ -64,7 +64,7 @@ test('--changes-file and --by are passed through', async () => {
 test('status logs a step; an unknown step fails and names it', async () => {
   await withHub(async (hub) => {
     assert.equal(propose(hub, root, 'ask', '--question', 'Q', '--recommendation', 'R', '--changes', JSON.stringify([
-      { op: 'add', kind: 'goal', id: 'g1', value: { title: 'First' } }, { op: 'add', kind: 'step', id: 's1', value: { goal: 'g1', title: 'Do it' } },
+      { op: 'add', kind: 'goal', id: 'g1', value: { title: 'First' } }, { op: 'add', kind: 'step', id: 's1', value: { goal: 'g1', title: 'Do it', touches: ['shop-api/server.js'] } },
     ])).status, 0);
     const id = (await (await hub.get('/hub/api/projects/shop')).json()).approvals[0].id;
     assert.equal((await hub.post('/hub/api/projects/shop/approve', { id }, { page: true })).status, 200);

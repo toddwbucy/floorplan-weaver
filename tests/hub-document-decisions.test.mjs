@@ -388,7 +388,7 @@ test('show lists a document choice under Waiting on you on the steps it is about
   await withHub(async (hub) => {
     const ask = propose(hub, 'ask', '--question', 'Add g1 and s27?', '--recommendation', 'Yes.', '--changes', JSON.stringify([
       { op: 'add', kind: 'goal', id: 'g1', value: { title: 'Goal one' } },
-      { op: 'add', kind: 'step', id: 's27', value: { goal: 'g1', title: 'Batching' } },
+      { op: 'add', kind: 'step', id: 's27', value: { goal: 'g1', title: 'Batching', touches: ['shop-api/server.js'] } },
     ]));
     const qid = /Proposed as (q-[a-z0-9-]+)/.exec(ask.stdout)[1];
     assert.equal((await hub.post(`${API}/approve`, { id: qid }, { page: true })).status, 200);

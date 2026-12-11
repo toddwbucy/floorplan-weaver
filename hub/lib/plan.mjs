@@ -268,13 +268,14 @@ export const CHANGE_FORMAT = `The changes are a JSON list. Each change is
 The id is the goal's or step's own id: letters, digits, dots, dashes and underscores, starting with a letter or digit.
 Everything about the goal or step goes inside "value", a step's goal too:
   a goal: "title", "summary", "touches" (map references), "block"
-  a step: "goal" (needed when it is added), "title", "waitsOn" (step ids), "touches", "repos", "prs" ([{"repo": "owner/name", "number": 12}]), "links" ([{"label": "…", "url": "https://…"}]), "block"
+  a step: "goal" (needed when it is added), "title", "waitsOn" (step ids), "touches" (the files or folders it changes, from the project root, or endpoints such as "GET /api/orders"), "repos", "prs" ([{"repo": "owner/name", "number": 12}]), "links" ([{"label": "…", "url": "https://…"}]), "block"
+Every new step names its touches, so the map can show where its work is: propose.mjs refuses one without them, unless --no-touches "<why>" says why (a decision, a hand check).
 A status is never changed here: log it with propose.mjs status. A link can be added without a question: propose.mjs link.
 
 Add a goal:
   [{"op":"add","kind":"goal","id":"g2","value":{"title":"Reports for the team"}}]
 Add a step to it:
-  [{"op":"add","kind":"step","id":"s4","value":{"goal":"g2","title":"Send the weekly report","waitsOn":["s1"]}}]
+  [{"op":"add","kind":"step","id":"s4","value":{"goal":"g2","title":"Send the weekly report","waitsOn":["s1"],"touches":["src/report.mjs","POST /api/reports"]}}]
 Update a step (rename it, move it, change what it waits on):
   [{"op":"update","kind":"step","id":"s4","value":{"title":"Send the weekly report by email"}}]
 Block a step (the hub records who decided and when):
