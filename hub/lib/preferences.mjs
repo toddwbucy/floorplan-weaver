@@ -14,6 +14,12 @@ import { stateDir, writeJsonAtomic } from './state.mjs';
 /** @typedef {import('../types.js').Preferences} Preferences */
 /** @typedef {import('../types.js').PreferencesResult} PreferencesResult */
 
+/** The ceiling of the save numbers: about 140,000 years of milliseconds, so only a number edited by hand reaches
+ * it. A number past it, up to the largest safe integer, counts as the ceiling; anything else that is not a safe
+ * whole number counts as 0. Saves from the ceiling carry it, so the numbers never go back and stay safe integers
+ * (ordinary saves, numbered by the time, rise far below it). At the ceiling two saves share a number, so a page
+ * may show its own choice over another page's later one until the next page data: only a hand edit gets there. */
+const MAX_VERSION = 2 ** 52;
 /** The last save number this hub gave out. */
 let lastGiven = 0;
 
@@ -48,7 +54,7 @@ function saved(env) {
  * @param {Record<string, unknown>} s
  * @returns {number}
  */
-const versionOf = (s) => (Number.isSafeInteger(s.version) && /** @type {number} */ (s.version) >= 0 ? /** @type {number} */ (s.version) : 0);
+const versionOf = (s) => (Number.isSafeInteger(s.version) && /** @type {number} */ (s.version) >= 0 ? Math.min(/** @type {number} */ (s.version), MAX_VERSION) : 0);
 
 /**
  * @param {Env} [env]
@@ -80,9 +86,7 @@ export function writePreferences(change, env = process.env) {
   }
   if (problems.length) return { ok: false, status: 400, problems };
   const before = saved(env);
-  // a term past the largest safe number (a number edited by hand) is left out, so the number falls back to the time once
-  const safe = (/** @type {number} */ n) => (Number.isSafeInteger(n) ? n : 0);
-  const version = Math.max(safe(versionOf(before) + 1), Date.now(), safe(lastGiven + 1));
+  const version = Math.min(Math.max(versionOf(before) + 1, Date.now(), lastGiven + 1), MAX_VERSION);
   writeJsonAtomic(preferencesFile(env), { ...before, ...c, version });
   lastGiven = version;
   return { ok: true, preferences: readPreferences(env) };

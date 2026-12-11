@@ -83,13 +83,18 @@ test('save numbers keep rising after preferences.json is deleted, and never go b
   assert.equal(prefs.writePreferences({ follow: 'button' }, e).preferences.version, ahead + 1);
 });
 
-test('a save number edited by hand to the largest safe number still gives safe numbers after it', () => {
-  const e = freshEnv();
-  fs.writeFileSync(prefs.preferencesFile(e), JSON.stringify({ follow: 'every', version: Number.MAX_SAFE_INTEGER - 1 }));
-  for (let i = 0; i < 3; i++) {
-    const v = prefs.writePreferences({ follow: i % 2 ? 'every' : 'button' }, e).preferences.version;
-    assert.ok(Number.isSafeInteger(v) && v > 0, `save ${i}: ${v}`);
-    assert.equal(prefs.readPreferences(e).version, v);
+test('a save number edited by hand to a huge value holds at the ceiling: the numbers never go back and stay safe', () => {
+  for (const edited of [2 ** 52 - 2, 2 ** 52, 2 ** 52 + 1, Number.MAX_SAFE_INTEGER - 1, Number.MAX_SAFE_INTEGER]) {
+    const e = freshEnv();
+    fs.writeFileSync(prefs.preferencesFile(e), JSON.stringify({ follow: 'every', version: edited }));
+    let last = -1;
+    for (let i = 0; i < 4; i++) {
+      const v = prefs.writePreferences({ follow: i % 2 ? 'every' : 'button' }, e).preferences.version;
+      assert.ok(Number.isSafeInteger(v) && v >= last && v <= 2 ** 52, `edited ${edited}, save ${i}: ${v} after ${last}`);
+      assert.ok(v >= Math.min(edited, 2 ** 52), 'never below the number the file held');
+      assert.equal(prefs.readPreferences(e).version, v);
+      last = v;
+    }
   }
 });
 
