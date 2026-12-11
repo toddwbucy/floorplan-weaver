@@ -558,3 +558,24 @@ test('a move and its reverse, both saved before their plans come back, keep the 
   await tick();
   assert.notEqual(win.document.activeElement, grip('g4'), 'the move is over: no grip takes the focus');
 });
+
+test('a move and its reverse whose plans come back as one, unchanged, are let go of (review of PR 36)', async () => {
+  const { win, sent, grip } = await orderPage();
+  grip('g4').focus();
+  grip('g4').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  grip('g4').dispatch('keydown', { key: 'ArrowUp', altKey: true });
+  await tick(); await tick();
+  assert.equal(sent.length, 2);
+  // the hub's debounce sends one plan for both writes: the order as it was, so nothing is redrawn
+  win.__events[0].emit('plan', ORDER_PAYLOAD);
+  await tick();
+  // the order then changes from outside (g5 first); the next move starts from it, not from the move let go of
+  const outside = ['g5', 'g1', 'g2', 'g3', 'g4'];
+  win.document.body.focus();
+  win.__events[0].emit('plan', { ...ORDER_PAYLOAD, plan: { ...PLAN, goals: outside.map((id) => PLAN.goals.find((g) => g.id === id)) } });
+  await tick();
+  assert.notEqual(win.document.activeElement, grip('g4'), 'no grip takes the focus from the page');
+  grip('g4').dispatch('keydown', { key: 'ArrowUp', altKey: true });
+  await tick();
+  assert.deepEqual(sent[2], ['g5', 'g4', 'g1', 'g2', 'g3'], 'moved within the outside order (g4 above g1, its neighbour in focus)');
+});

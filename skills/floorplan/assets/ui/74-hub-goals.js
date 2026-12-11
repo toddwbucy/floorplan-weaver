@@ -315,7 +315,7 @@
     // the open choices' ids and what each is about: a step's Your pick chip follows them
     const choicesAbout = p && Array.isArray(p.choices) ? p.choices.map((c) => [c && c.id, c && c.about]) : [];
     const key = JSON.stringify([p && p.plan && { goals: p.plan.goals, steps: p.plan.steps }, p && p.blockers, p && p.approvals && p.approvals.map((a) => [a.id, 'changes' in a ? a.changes : undefined]), H.selection, [...toggled], p && [...prSteps(p)], choicesAbout, L.focus ? L.focus() : 'all']);
-    if (!force && key === drawn) return;
+    if (!force && key === drawn) { letGo(); return; }
     drawn = key;
     const cards = p ? L.goalCards(p) : [];
     grips.clear();
@@ -373,17 +373,25 @@
     }
     body.replaceChildren(...els, orderNote);
     // the goal just moved keeps the focus on its grip, through the draws until the order sent is shown
-    // only once its write is done: a plan drawn meanwhile may still show an older order that happens to match
-    if (pending && !writing && planOrder().join('\n') === pending.join('\n')) pending = null;
     if (refocus) {
       // only while the focus is still on a grip, or was lost with the old column: never out of a box being typed in
       const was = /** @type {HTMLElement | null} */ (document.activeElement);
       const lost = !was || was === document.body || was.isConnected === false || (was.classList && was.classList.contains('hub-grip'));
       const g = grips.get(refocus.id);
       if (g && lost) g.focus();
-      // kept, like pending, until every write is done: an older order drawn meanwhile may match the one wanted
-      if (!writing && planOrder().join('\n') === refocus.want) refocus = null;
     }
+    letGo();
+  }
+  /**
+   * Lets go of the move once its writes are done and the plan shows it: the next move starts from the plan, and no draw
+   * moves the focus. Run on every plan, redrawn or not: a move and its reverse can come back as one unchanged plan.
+   * Only once its write is done: a plan drawn meanwhile may still show an older order that happens to match.
+   */
+  function letGo() {
+    if (writing) return;
+    const now = planOrder().join('\n');
+    if (pending && now === pending.join('\n')) pending = null;
+    if (refocus && now === refocus.want) refocus = null;
   }
 
   // ---------- Details: the selected goal or step ----------
