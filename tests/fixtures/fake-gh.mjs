@@ -9,7 +9,8 @@
 //               always passes)
 //               `pr view <n> -R <repo>` prints the object for "<repo>#<n>" from gh-views.json in that folder
 //               ({ "owner/name#12": { ...gh's JSON... } }), or, when it is not there, says GitHub could not
-//               resolve the pull request and exits 1
+//               resolve the pull request and exits 1; gh-view-delay.json ({ "owner/name#12": 1500 }) makes that
+//               answer wait so many milliseconds
 //   signed-out  says to run gh auth login, as gh does when no one is signed in, and exits 4
 //   fail        prints a GitHub error on two lines and exits 1
 //   sleep       writes its pid to gh-sleep.pid and waits 60 seconds
@@ -46,19 +47,23 @@ if (mode === 'sleep') {
       process.stderr.write(`GraphQL: Could not resolve to a PullRequest with the number of ${args[2]}. (repository.pullRequest)\n`);
       process.exit(1);
     }
-    process.stdout.write(JSON.stringify(views[key]) + '\n');
+    let delays = {};
+    try { delays = JSON.parse(read(path.join(dir, 'gh-view-delay.json'), '{}')); } catch { delays = {}; }
+    const answer = () => { process.stdout.write(JSON.stringify(views[key]) + '\n'); process.exit(0); };
+    if (Object.hasOwn(delays, key)) setTimeout(answer, Number(delays[key]));
+    else answer();
+  } else {
+    let data = {};
+    try { data = JSON.parse(read(process.env.FAKE_GH_DATA || path.join(dir, 'gh-prs.json'), '{}')); } catch { data = {}; }
+    const l = args.indexOf('--limit');
+    const limit = l < 0 ? 30 : Number(args[l + 1]);
+    let items = Object.hasOwn(data, repo) && Array.isArray(data[repo]) ? data[repo] : [];
+    const st = args.indexOf('--state');
+    if (st >= 0 && args[st + 1] === 'open') items = items.filter((x) => x && x.state === 'OPEN');
+    const se = args.indexOf('--search');
+    const day = se < 0 ? null : /^updated:>=(\d{4}-\d{2}-\d{2})$/.exec(args[se + 1] || '')?.[1];
+    if (day) items = items.filter((x) => !x || typeof x.updatedAt !== 'string' || x.updatedAt.slice(0, 10) >= day);
+    process.stdout.write(JSON.stringify(items.slice(0, limit)) + '\n');
     process.exit(0);
   }
-  let data = {};
-  try { data = JSON.parse(read(process.env.FAKE_GH_DATA || path.join(dir, 'gh-prs.json'), '{}')); } catch { data = {}; }
-  const l = args.indexOf('--limit');
-  const limit = l < 0 ? 30 : Number(args[l + 1]);
-  let items = Object.hasOwn(data, repo) && Array.isArray(data[repo]) ? data[repo] : [];
-  const st = args.indexOf('--state');
-  if (st >= 0 && args[st + 1] === 'open') items = items.filter((x) => x && x.state === 'OPEN');
-  const se = args.indexOf('--search');
-  const day = se < 0 ? null : /^updated:>=(\d{4}-\d{2}-\d{2})$/.exec(args[se + 1] || '')?.[1];
-  if (day) items = items.filter((x) => !x || typeof x.updatedAt !== 'string' || x.updatedAt.slice(0, 10) >= day);
-  process.stdout.write(JSON.stringify(items.slice(0, limit)) + '\n');
-  process.exit(0);
 }

@@ -208,5 +208,7 @@ After CodeRabbit's review of the pull request:
 - **A step's time is the newest event among the pull requests giving its status**, as before, with one exception:
   when the hub set the step from one pull request and that pull request has done something newer (it merged, say),
   that newer event is the time. A step set by hand is never moved by another pull request's event.
+- **A pull request read before the hub last noted it is left out of that press:** a refresh can land while a press
+  reads GitHub, and its newer view of a draft wins; that step waits for the next press.
 - **The 15-minute read stays** (owner, q-mxj9518j, with step t55): it keeps the strip and the pull request cards
   fresh; only the button moves steps.

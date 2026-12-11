@@ -785,6 +785,24 @@ test('the check action needs the page\'s key', { skip: POSIX_ONLY }, async () =>
   });
 });
 
+test('a pull request read before a refresh noted it newer is left out of that check (CodeRabbit, PR 33)', { skip: POSIX_ONLY }, async () => {
+  await withCheckHub([12, 13], async (hub, programs) => {
+    // the check reads #12 as a draft, then waits on #13; meanwhile a refresh lists #12 as ready
+    programs.setViews({ 'acme/shop#12': prView(12, { isDraft: true }), 'acme/shop#13': prView(13) });
+    programs.setViewDelays({ 'acme/shop#13': 3000 });
+    const seenOf = () => JSON.parse(fs.readFileSync(path.join(stateLib.projectDir('shop', hub.env), '.seen.json'), 'utf8'));
+    const press = hub.post('/hub/api/projects/shop/check', {}, { page: true });
+    // once the check has read #12, the refresh lands while it waits on #13
+    for (let i = 0; i < 100 && !programs.calls('gh').some((c) => c[1] === 'view' && c[2] === '12'); i++) await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal((await hub.post('/hub/api/projects/shop/refresh', {}, { page: true })).status, 200);
+    const got = await (await press).json();
+    assert.deepEqual(got, { ok: true, moved: [], unread: [] }, 'the older draft read does not move the step');
+    assert.equal(seenOf()['acme/shop#12'].draft, false, 'nor does it undo what the refresh noted');
+    assert.equal(Object.values(planOfHub(hub).steps[0].history).at(-1), 'not started');
+  });
+});
+
 test('two presses at once share one check: each pull request is read once, and both get the same answer (CodeRabbit, PR 33)', { skip: POSIX_ONLY }, async () => {
   await withCheckHub([12], async (hub, programs) => {
     programs.setViews({ 'acme/shop#12': prView(12, { reviews: [crReview('Actionable comments posted: 2', '2026-12-10T10:00:00Z')] }) });

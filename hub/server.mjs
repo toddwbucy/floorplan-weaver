@@ -425,6 +425,8 @@ async function checkOnce(name) {
   const views = [];
   /** @type {string[]} */
   const unread = [];
+  /** @type {Map<string, string>} when each pull request's own read began */
+  const readAt = new Map();
   await Promise.all([...wanted].map(async ([key, p]) => {
     const item = listed.get(key);
     // one the read lists as merged or closed needs no more: its state and time are in the list
@@ -432,14 +434,23 @@ async function checkOnce(name) {
       views.push({ repo: p.repo, number: p.number, state: item.state, draft: item.draft, opened: item.opened, closed: item.closed, merged: item.merged, head: '', headAt: null, reviews: [], summary: null });
       return;
     }
+    const began = new Date().toISOString();
     const got = await fetchPrView(p.repo, p.number).catch((e) => ({ ok: /** @type {const} */ (false), message: messageOf(e) }));
-    if (got.ok) views.push(got.view); else unread.push(`${p.repo}#${p.number}`);
+    if (got.ok) { views.push(got.view); readAt.set(key, began); } else unread.push(`${p.repo}#${p.number}`);
   }));
   unread.sort();
-  const seen = noteSeen(readSeen(name, env), views, new Date().toISOString());
+  const had = readSeen(name, env);
+  // a pull request read before the hub last noted it (a refresh landed while this check read GitHub) is older than
+  // what the hub knows: it is left out, and its step waits for the next press
+  const fresh = views.filter((v) => {
+    const began = readAt.get(seenKey(v));
+    const was = had[seenKey(v)];
+    return !(began && was && was.checked && Date.parse(was.checked) > Date.parse(began));
+  });
+  const seen = noteSeen(had, fresh, new Date().toISOString());
   writeSeen(name, seen, env);
   // worked out on the plan as it is at the write, so a status logged while GitHub was being read is weighed too
-  const r = await applyMoves(name, (now) => planMoves({ plan: now, views, seen, timeZone: settings.timeZone || 'America/Chicago', unread }), env);
+  const r = await applyMoves(name, (now) => planMoves({ plan: now, views: fresh, seen, timeZone: settings.timeZone || 'America/Chicago', unread }), env);
   if (!r.ok) return { ok: false, error: r.problems.join(' ') };
   const moved = r.moved.map((m) => ({ step: m.step, status: m.status }));
   if (moved.length) { const st = streams.get(name); if (st) changed(st, name); }

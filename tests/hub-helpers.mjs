@@ -136,6 +136,8 @@ export function fakePrograms() {
     setPrs: (byRepo) => fs.writeFileSync(path.join(dir, 'gh-prs.json'), JSON.stringify(byRepo)),
     // gh pr view's answers, keyed "owner/name#12" (tests/fixtures/fake-gh.mjs)
     setViews: (byKey) => fs.writeFileSync(path.join(dir, 'gh-views.json'), JSON.stringify(byKey)),
+    // how long gh pr view waits before answering, in milliseconds, keyed as setViews
+    setViewDelays: (byKey) => fs.writeFileSync(path.join(dir, 'gh-view-delay.json'), JSON.stringify(byKey)),
     setGhMode: (mode) => fs.writeFileSync(path.join(dir, 'gh-mode'), String(mode)),
     cleanup,
   };
