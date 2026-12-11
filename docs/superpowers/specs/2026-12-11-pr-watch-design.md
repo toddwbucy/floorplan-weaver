@@ -33,16 +33,16 @@ there to save.
 3. **The page asks for each card itself.** The page would need a new endpoint and a timer per card; the hub
    already holds the stream and the read.
 
-## Open: where the severities come from
+## Decided: where the severities come from
 
 The severities are only in CodeRabbit's line comments on the code. `gh pr view` does not return those. The hub may
-run only `gh pr list`, `gh pr view` and `gh auth status` (`runGh` in `hub/lib/github.mjs`), so the severities need
-the owner's ruling:
+run only `gh pr list`, `gh pr view` and `gh auth status` (`runGh` in `hub/lib/github.mjs`). The owner picked **A**
+(c-mxjgbgyo, 2026-12-11):
 
 - **A. Allow one more read:** `gh api repos/<owner>/<name>/pulls/<n>/comments --paginate`, GET only, the path
   checked to be exactly that shape. It gives the severity of every CodeRabbit comment. It is one more read per card
   per minute, and the list of what the hub may run grows by this one read.
-- **B. No new command:** the card shows the round and the count from CodeRabbit's review summary ("Actionable
+- B (not picked). **No new command:** the card shows the round and the count from CodeRabbit's review summary ("Actionable
   comments posted: 3"), with no severities; the link to the pull request gives the rest.
 
 ## Left to the builder
