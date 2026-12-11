@@ -2,8 +2,8 @@
 // The plan's goals above the map, for a map page opened through the hub: a band of goal cards in the map column
 // (title, progress, "Blocked" when a step is held up), lines drawn over the map from each goal to the cards it
 // touches, and the map cards marked (blocked, lit by the selection, or what a reviewed approval changes). A focus
-// control at the start of the row (step t51) puts the open goals, the finished ones or all of them first and at full
-// strength; the rest step aside, dimmed, and never go.
+// control at the start of the row (step t51) picks the open goals, the finished ones or all of them; the row shows only
+// those (step t52), and a goal picked elsewhere that is not in focus while it is picked.
 // It also holds the plan helpers the Goals, Approvals and Details parts share (FloorplanHub.lib), mirroring
 // hub/lib/plan.mjs, which a plain page script cannot import. Every word from the payload goes in as text.
 (() => {
@@ -437,16 +437,12 @@
     .hub-goal.hub-sel { outline: 2px solid var(--ring); outline-offset: 2px; }
     .hub-goal.hub-blocked { border: 2px solid var(--blocked); }
     .hub-goal.hub-dim { opacity: .55; }
-    .hub-goal.hub-aside { width: 240px; opacity: .6; }
-    .hub-goal.hub-aside .hub-chips { display: none; }
-    .hub-goal.hub-aside.hub-sel, .hub-goal.hub-aside:hover, .hub-goal.hub-aside:focus-visible { opacity: 1; }
-    .hub-aside-gap { flex: none; width: 1px; margin: 8px 4px; background: var(--hair-2); }
     /* a goal row made taller (ui/71, step t52) with room for two lines of cards or more: the cards wrap and the row
-       scrolls down, the goals aside on lines of their own */
+       scrolls down */
     .hub-goalrow.hub-wrap .hub-goals-row { flex-wrap: wrap; align-content: flex-start; overflow-x: hidden; overflow-y: auto; }
     .hub-goalrow.hub-wrap .hub-goal { height: ${CARD_H}px; }
-    .hub-goalrow.hub-wrap .hub-aside-gap { flex-basis: 100%; width: auto; height: 1px; margin: 0 4px; }
     .hub-goalrow.hub-wrap .hub-fx-set { justify-content: flex-start; }
+    .hub-goals-row .hub-none { align-self: center; margin: 0 8px; }
     .hub-goalrow.hub-has-goals { display: flex; gap: 12px; align-items: stretch; }
     .hub-goalrow.hub-has-goals .hub-goals-row { flex: 1; min-width: 0; width: auto; }
     /* a row made taller but short of two lines keeps one line of cards at their height, centred */
@@ -588,11 +584,11 @@
     }
     const picked = pickedGoals();
     drawFocus(cards);
-    // the goals in focus first, in the plan's order, then the rest, aside
-    const ordered = [...cards.filter((c) => inFocus(c.id)), ...cards.filter((c) => !inFocus(c.id))];
-    cardEls = ordered.map((c) => {
+    // only the goals in focus, in the plan's order (step t52): the control's counts say what the other focus holds;
+    // a goal picked elsewhere that is not in focus has its card at the end while it is picked, with its lines
+    const shown = [...cards.filter((c) => inFocus(c.id)), ...cards.filter((c) => !inFocus(c.id) && picked.has(c.id))];
+    cardEls = shown.map((c) => {
       const el = make('button', 'hub-goal');
-      el.classList.toggle('hub-aside', !inFocus(c.id));
       el.type = 'button';
       el.setAttribute('role', 'listitem');
       el.dataset.goal = c.id;
@@ -615,9 +611,9 @@
       });
       return { id: c.id, el, blocked: c.blocked, absent };
     });
-    const firstAside = cardEls.findIndex((c) => !inFocus(c.id));
     const kids = cardEls.map((c) => /** @type {HTMLElement} */ (c.el));
-    if (firstAside > 0) { const gap = make('span', 'hub-aside-gap'); gap.setAttribute('aria-hidden', 'true'); kids.splice(firstAside, 0, gap); }
+    // with nothing in focus the row says so, beside the control that switches back
+    if (!kids.length) kids.push(make('p', 'hub-empty hub-none', focusNow() === 'finished' ? 'No finished goals yet.' : 'No open goals.'));
     scroller.replaceChildren(...kids);
     if (scroller.parentNode !== row || fxSet.parentNode !== row) row.replaceChildren(fxSet, scroller);
     drawLines();

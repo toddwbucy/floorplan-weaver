@@ -79,11 +79,11 @@ test('the control counts each focus, and the page opens on Open', async () => {
   assert.equal(lib.inFocus('g2'), false);
 });
 
-test('on Open the open goals come first; the finished ones follow, aside, and draw no lines', async () => {
+test('on Open the goal row shows only the open goals; the finished ones leave it (t52)', async () => {
   const { order, aside, lines, row } = await page();
-  assert.deepEqual(order(), ['g1', 'g4', 'g5', 'g2', 'g3']);
-  assert.deepEqual(aside(), ['g2', 'g3']);
-  assert.ok(all(row).some((x) => x.classList?.contains('hub-aside-gap')), 'a divider before the goals aside');
+  assert.deepEqual(order(), ['g1', 'g4', 'g5']);
+  assert.deepEqual(aside(), []);
+  assert.ok(!all(row).some((x) => x.classList?.contains('hub-aside-gap')), 'no divider');
   assert.equal(lines().length, 3, 'one line from each open goal');
 });
 
@@ -92,14 +92,15 @@ test('on Finished the finished goals come first, and the blocked marks of open w
   assert.ok(Object.values(marks.at(-1)).some((c) => c.includes('hub-blocked')), 'on Open, blocked work is marked');
   press('Finished');
   await tick();
-  assert.deepEqual(order(), ['g2', 'g3', 'g1', 'g4', 'g5']);
-  assert.deepEqual(aside(), ['g1', 'g4', 'g5']);
+  assert.deepEqual(order(), ['g2', 'g3']);
+  assert.deepEqual(aside(), []);
   assert.deepEqual(control().map((b) => b.getAttribute('aria-pressed')), ['false', 'true', 'false']);
   assert.equal(lines().length, 2);
   assert.ok(!Object.values(marks.at(-1)).some((c) => c.includes('hub-blocked')), 'no blocked marks on Finished');
   H.select({ kind: 'goal', id: 'g5', label: 'Invoices' });
   await tick();
   assert.ok((marks.at(-1)['f:e'] || []).includes('hub-lit'), 'the picked goal is still lit');
+  assert.deepEqual(order(), ['g2', 'g3', 'g5'], 'and has its card at the end of the row while picked');
 });
 
 test('on All nothing is aside, every goal draws its lines, and the plan order holds', async () => {
@@ -111,15 +112,18 @@ test('on All nothing is aside, every goal draws its lines, and the plan order ho
   assert.equal(lines().length, 5);
 });
 
-test('a goal aside can be picked: it lights and draws its lines, and the focus stays', async () => {
-  const { H, cards, lines, lib } = await page();
-  cards().find((c) => c.dataset.goal === 'g2').dispatch('click');
+test('a goal out of focus, picked elsewhere, shows at the end of the row with its lines until the pick is cleared', async () => {
+  const { H, cards, lines, lib, order } = await page();
+  H.select({ kind: 'goal', id: 'g2', label: 'Notes' });
   await tick();
-  assert.equal(H.selection && H.selection.id, 'g2');
+  assert.deepEqual(order(), ['g1', 'g4', 'g5', 'g2']);
   const g2 = cards().find((c) => c.dataset.goal === 'g2');
   assert.ok(g2.classList.contains('hub-sel'));
   assert.equal(lines().length, 4, 'the three open goals and the picked one');
   assert.equal(lib.focus(), 'open');
+  H.select(null);
+  await tick();
+  assert.deepEqual(order(), ['g1', 'g4', 'g5'], 'gone again once the pick is cleared');
 });
 
 test('the Goals column lists the focus first, then the rest under a heading, one dimmed line each', async () => {
@@ -139,12 +143,12 @@ test('the Goals column lists the focus first, then the rest under a heading, one
   assert.doesNotMatch(textOf(H.slots.goals), /Open, 3|Finished, 2/);
 });
 
-test('nothing is hidden: on every focus every goal has a card in the row and one in the column', async () => {
+test('the row shows the goals in focus; the Goals column keeps every goal on every focus', async () => {
   const { press, order, column } = await page();
-  for (const word of ['Open', 'Finished', 'All']) {
+  for (const [word, row] of [['Open', ['g1', 'g4', 'g5']], ['Finished', ['g2', 'g3']], ['All', ['g1', 'g2', 'g3', 'g4', 'g5']]]) {
     press(word);
     await tick();
-    assert.deepEqual([...order()].sort(), ['g1', 'g2', 'g3', 'g4', 'g5'], `${word}: the row`);
+    assert.deepEqual(order(), row, `${word}: the row`);
     assert.deepEqual(column().map((c) => c.dataset.goal).sort(), ['g1', 'g2', 'g3', 'g4', 'g5'], `${word}: the column`);
   }
 });
@@ -170,9 +174,10 @@ test('with nothing in focus the row has no divider, and the column still says wh
   const { press, row, aside, H, control } = await page({ data: open });
   press('Finished');
   await tick();
-  assert.deepEqual(control().map((b) => b.textContent), ['Open 2', 'Finished 0', 'All 2']);
-  assert.deepEqual(aside(), ['g1', 'g4']);
-  assert.ok(!all(row).some((x) => x.classList?.contains('hub-aside-gap')));
+  assert.deepEqual(control().map((b) => b.textContent), ['Open 2', 'Finished 0', 'All 2'], 'the control stays, to switch back');
+  assert.deepEqual(aside(), []);
+  assert.deepEqual(all(row).filter((x) => x.classList?.contains('hub-goal')).length, 0);
+  assert.match(textOf(row), /No finished goals yet/);
   assert.match(textOf(H.slots.goals), /Open, 2/);
 });
 
@@ -227,8 +232,6 @@ test('a goal row with room for one line of cards scrolls sideways; with room for
   assert.ok(!one.row.classList.contains('hub-wrap'), '116px: one line');
   const two = await page({ rowH: 240 });
   assert.ok(two.row.classList.contains('hub-wrap'), '240px: room for two lines');
-  // the divider becomes a line break, so the goals aside start a line of their own
-  assert.ok(all(two.row).some((x) => x.classList?.contains('hub-aside-gap')));
   assert.equal(two.lines().length, 3, 'the open goals still draw their lines');
 });
 
