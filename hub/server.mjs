@@ -31,6 +31,7 @@ import { newProject, listFolders } from './lib/projects.mjs';
 import { indexDocuments, resolveDocument, openMarkdown, readDocument, metaOf, SERVE_CAP } from './lib/documents.mjs';
 import { putShare, dropShare, settleShares, readShares } from './lib/shared.mjs';
 import * as pairing from './lib/pairing.mjs';
+import { writePreferences } from './lib/preferences.mjs';
 import { briefing } from './lib/briefing.mjs';
 import { toldLines } from './lib/client.mjs';
 /** @typedef {import('node:http').IncomingMessage} IncomingMessage */
@@ -859,6 +860,12 @@ const WRITES = {
   'staged/send': { page: true, run: (name, b) => pairing.send(name, { refs: Array.isArray(b.refs) ? b.refs.map(String) : [] }, env) },
   'staged/cancel': { page: true, run: (name) => pairing.cancel(name, env) },
   'staged/clear': { page: true, run: (name) => pairing.clearSent(name, env) },
+  // the hub's own preferences, the same on every project: changed through any project's page, sent to every open one
+  preferences: { page: true, run: (_name, b) => {
+    const r = writePreferences(b, env);
+    if (r.ok) for (const [n, s] of streams) changed(s, n);
+    return r;
+  } },
 };
 
 /**

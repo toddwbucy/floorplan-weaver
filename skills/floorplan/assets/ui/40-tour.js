@@ -150,6 +150,9 @@
   if (ic) ic.innerHTML = '<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2.2 4.8-4.8 2.2 2.2-4.8z"/>'; // compass
   window.addEventListener('keydown', (ev) => {
     if (!active() || ev.isComposing || SC.typingIn(ev.target)) return;
+    // a key aimed at an open menu is the menu's, as is one with the keyboard on the page itself while a menu is open
+    const t = ev.target;
+    if ((t && t.closest && t.closest('.menu.open')) || ((!t || t === document.body) && document.querySelector('.menu.open'))) return;
     if (ev.key === 'Escape') { ev.stopPropagation(); ev.preventDefault(); end(); }
     else if (!SC.state.flow && ev.key === 'ArrowRight') { ev.stopPropagation(); ev.preventDefault(); next(); }
     else if (!SC.state.flow && ev.key === 'ArrowLeft') { ev.stopPropagation(); ev.preventDefault(); back(); }

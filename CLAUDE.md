@@ -14,7 +14,7 @@ Floorplan is a Claude Code and Codex plugin. It has one skill (`skills/floorplan
 
 - `hub/server.mjs` the server and its API; `hub/propose.mjs` the terminal commands (`ask`, `status`, `show`); `hub/pair.mjs` installs the hub's hooks and status line into Claude Code's settings and is what they run; `hub/front.html` the front page; `hub/types.d.ts` every shape.
 - `hub/lib/` holds the record (`record.mjs`, `plan.mjs`, `state.mjs`), the computed strip and blockers, GitHub reads, documents, the map servers, and the pairing and staging tray (`pairing.mjs`, with `briefing.mjs` and `client.mjs`). `hub/lib/programs.mjs` fixes the programs it may start.
-- The page's hub code is `skills/floorplan/assets/ui/7*-hub*.js`.
+- The page's hub code is `skills/floorplan/assets/ui/7*-hub*.js` and `8*-hub*.js`.
 - Commands: `npm test`; `node hub/server.mjs [--port 4370] [--no-open]`; `node hub/propose.mjs show|ask|status`; `node hub/pair.mjs install|remove|status`. `hub/floorplan-weaver-hub.service` is the systemd user unit.
 - Rules: listen on `127.0.0.1` only. Outside traffic is only Claude Code's own and read-only `gh`. The record lives outside every repository (`~/.local/state/floorplan-weaver/`), and rulings are never edited or removed. Only the page approves and arms staged items. Claude Code is optional: pairing is on once `pair.mjs install` has run. Programs start with an argument array, never a shell. The design system governs the look. The hub reads a project's map only from its `.floorplan_weaver/` folder; a project with no map there, or one only in an old `floorplan/`, gets the whole page with an empty map, which says how to build it. `docs/hub.md` is checked against the code by `tests/hub-docs.test.mjs`.
 

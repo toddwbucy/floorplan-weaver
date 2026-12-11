@@ -2,13 +2,12 @@
 // The staging tray, for a map page opened through the hub: what the owner staged for his own Claude Code
 // session (a terminal paired with this project through hub/pair.mjs), in the column on the right. Right-click a
 // goal, step, pull request, document or map card and choose Stage for Claude Code; tick what should go and press
-// Send. Those go with the next message he types in the paired session, and fall back unticked, marked sent. The
-// header says which session is paired, and lists the others seen in the project's folder to pair instead.
+// Send. Those go with the next message he types in the paired session, and fall back unticked, marked sent. Which
+// session is paired, and the others to pair instead, are in Settings (ui/80-hub-settings.js) since step t49.
 // Only the page stages, arms and picks (it holds the page key). Every word from the hub goes in as text.
 (() => {
   /** @typedef {import('../../../../hub/types.js').Payload} Payload */
   /** @typedef {import('../../../../hub/types.js').PairingView} PairingView */
-  /** @typedef {import('../../../../hub/types.js').SessionSeen} SessionSeen */
   /** @typedef {import('../../../../hub/types.js').StagedItem} StagedItem */
   /** @typedef {import('../../../../hub/types.js').StagedKind} StagedKind */
   /** @typedef {import('../../../../hub/types.js').StagedSelection} StagedSelection */
@@ -150,10 +149,6 @@
   const style = make('style');
   style.textContent = `
     .hub-pb.hub-tr { display: flex; flex-direction: column; gap: 14px; overflow: auto; }
-    .hub-tr-head { display: flex; flex-direction: column; gap: 6px; }
-    .hub-tr-who { margin: 0; font-size: 17px; line-height: 1.5; }
-    .hub-tr-who.hub-none { color: var(--text-2); }
-    .hub-tr-head a { align-self: flex-start; }
     .hub-tr-empty { margin: 0; font-size: 17px; color: var(--text-2); line-height: 1.5; }
     .hub-tr-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
     .hub-tr-item { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; background: var(--raise); border: 1px solid var(--hair); border-radius: var(--r-ctl); }
@@ -165,9 +160,6 @@
     .hub-tr-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
     .hub-tr-armed { margin: 0; font-size: 17px; font-weight: 600; }
     .hub-tr-msg { margin: 0; font-size: 15px; color: var(--err-text); }
-    .hub-tr-others { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--hair); }
-    .hub-tr-others h3 { margin: 0; font-size: 17px; font-weight: 600; }
-    .hub-tr-other { display: flex; gap: 12px; align-items: center; font-size: 15px; color: var(--text-2); }
     .hub-tr [hidden] { display: none; }
     .hub-tr .btn:focus-visible, .hub-tr input:focus-visible, .hub-tr a:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }`;
   document.head.appendChild(style);
@@ -200,8 +192,7 @@
     const clock = t.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone });
     return day(t) === day(new Date()) ? clock : `${t.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone })}, ${clock}`;
   };
-  /** @param {SessionSeen} s */
-  const lastWords = (s) => (s.lastPrompt ? `last message ${time(s.lastPrompt)}` : 'no message yet');
+  L.clockOf = time; // Settings (ui/80-hub-settings.js) says the sessions' times the same way
   /** @type {Record<StagedKind, string>} */
   const KIND_WORD = { goal: 'Goal', step: 'Step', card: 'Map card', pr: 'Pull request', passage: 'Passage', file: 'File' };
   /** @param {number} n */
@@ -231,23 +222,6 @@
     boxes = new Map();
     const armed = new Set(v.armed);
     const kids = [];
-
-    // who is paired
-    const head = make('div', 'hub-tr-head');
-    if (v.paired) {
-      head.appendChild(make('p', 'hub-tr-who', `Paired with the session started ${time(v.paired.started)}, ${lastWords(v.paired)}`));
-      if (v.paired.remoteId) {
-        const a = make('a', 'btn soft', 'Open in claude.ai');
-        a.setAttribute('href', 'https://claude.ai/code/' + encodeURIComponent(v.paired.remoteId));
-        a.setAttribute('target', '_blank');
-        a.setAttribute('rel', 'noopener noreferrer');
-        head.appendChild(a);
-      }
-    } else {
-      const root = (p && p.project && p.project.root) || 'the project\'s folder';
-      head.appendChild(make('p', 'hub-tr-who hub-none', `No session paired. Open Claude Code in ${root} to pair one.`));
-    }
-    kids.push(head);
 
     // the tray
     if (!v.items.length) kids.push(make('p', 'hub-tr-empty', 'Things you stage for Claude Code wait here. Right-click a goal, step, pull request, document or map card and choose Stage for Claude Code.'));
@@ -295,19 +269,6 @@
     if (acts.children.length) kids.push(acts);
     kids.push(msg);
 
-    // the other sessions seen in the project's folder lately
-    const paired = v.paired;
-    const others = v.recent.filter((s) => !paired || s.id !== paired.id);
-    if (others.length) {
-      const box = make('div', 'hub-tr-others');
-      box.appendChild(make('h3', '', 'Other sessions here'));
-      for (const s of others) {
-        const row = make('div', 'hub-tr-other');
-        row.append(make('span', '', `Started ${time(s.started)}, ${lastWords(s)}`), button('Pair this one', 'soft', () => { write('pair/pick', { sessionId: s.id }); }));
-        box.appendChild(row);
-      }
-      kids.push(box);
-    }
     col.replaceChildren(...kids);
   }
   say('');

@@ -16,7 +16,7 @@ const filesUnder = (dir, re) => fs.readdirSync(dir, { recursive: true, withFileT
   .filter((e) => e.isFile() && re.test(e.name))
   .map((e) => path.join(e.parentPath ?? e.path, e.name));
 const hubModules = filesUnder(HUB, /\.mjs$/);
-const hubUi = fs.readdirSync(path.join(SKILL, 'assets', 'ui')).filter((f) => /^7.*-hub.*\.js$/.test(f)).map((f) => path.join(SKILL, 'assets', 'ui', f));
+const hubUi = fs.readdirSync(path.join(SKILL, 'assets', 'ui')).filter((f) => /^[78].*-hub.*\.js$/.test(f)).map((f) => path.join(SKILL, 'assets', 'ui', f));
 const relName = (f) => path.relative(REPO, f).replace(/\\/g, '/');
 
 // The JSDoc block that ends on the line just before line i, or ''.
@@ -64,6 +64,7 @@ test('every hub file the compiler reads asks to be checked (// @ts-check), and t
   assert.ok(config.include.includes('**/*.mjs'), 'every .mjs under hub/');
   assert.ok(config.include.includes('types.d.ts'), 'the types file');
   assert.ok(config.include.includes('../skills/floorplan/assets/ui/7*-hub*.js'), "the page's hub add-ons");
+  assert.ok(config.include.includes('../skills/floorplan/assets/ui/8*-hub*.js'), "the page's later hub add-ons (Settings, from step t49)");
 });
 
 const SHAPES = [
