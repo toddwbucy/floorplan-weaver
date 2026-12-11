@@ -329,6 +329,8 @@ export interface PrFetch {
   /** On an answer that is ok: the limit asked for, and limited: true when GitHub gave that many. */
   limit?: number;
   limited?: boolean;
+  /** When the hub began the last read of this repository that succeeded: its items are from then (step t55). */
+  read?: string;
 }
 /** What the hub holds per repository: the last read, keeping the last good items when a read fails. */
 export type PrsHeld = Record<RepoName, PrFetch>;

@@ -155,3 +155,70 @@ test('a card turned back into a draft stays out of Approvals until a newer list 
     }, { programs, projects: [{ name: 'shop', root: tempDir(), settings: { repos: ['acme/shop'] } }] });
   } finally { programs.cleanup(); }
 });
+
+const shopProject = () => [{ name: 'shop', root: tempDir(), settings: { repos: ['acme/shop'] } }];
+
+test('a card the minute read saw closed stays out when a later list read fails and keeps its older items (CodeRabbit, PR 37)', { skip: POSIX_ONLY }, async () => {
+  const programs = fakePrograms();
+  programs.setPrs({ 'acme/shop': [listed(12)] });
+  programs.setViews({ 'acme/shop#12': viewed(12) });
+  programs.setComments({ 'acme/shop#12': [] });
+  try {
+    await withHub(async (hub) => {
+      const page = openPage(hub);
+      try {
+        await until(() => page.plans().map((p) => cardOf(p, 12)).find((c) => c && c.cr), 'the first minute read');
+        programs.setViews({ 'acme/shop#12': viewed(12, { state: 'CLOSED', closedAt: '2026-12-11T16:00:00Z' }) });
+        await until(() => { const last = page.plans().at(-1); return last && !cardOf(last, 12); }, 'the closed card gone');
+        // the list read fails: it keeps the items it had, which still say open
+        programs.setListFails(['acme/shop']);
+        programs.setViewDelays({ 'acme/shop#12': 1500 });
+        const from = page.plans().length;
+        const reads = views(programs.calls('gh'), 12);
+        assert.equal((await hub.post('/hub/api/projects/shop/refresh', {}, { page: true })).status, 200);
+        await pause(800);
+        assert.ok(page.plans().length > from, 'the refresh sent a plan');
+        assert.ok(page.plans().slice(from).every((p) => !cardOf(p, 12)), 'a failed list read is not newer than what the minute read saw');
+        assert.equal(views(programs.calls('gh'), 12), reads, 'and the card is not read again');
+      } finally { page.close(); }
+    }, { programs, projects: shopProject() });
+  } finally { programs.cleanup(); }
+});
+
+test('when a minute read is again the newest word on a card, the page hears it, though it saw the same (CodeRabbit, PR 37)', { skip: POSIX_ONLY }, async () => {
+  const programs = fakePrograms();
+  programs.setPrs({ 'acme/shop': [listed(12)] });
+  programs.setViews({ 'acme/shop#12': viewed(12) });
+  programs.setComments({ 'acme/shop#12': [] });
+  try {
+    await withHub(async (hub) => {
+      const page = openPage(hub);
+      try {
+        await until(() => page.plans().map((p) => cardOf(p, 12)).find((c) => c && c.cr && c.checks === 'passing'), 'the first minute read');
+        // a list read says failing and wins; the next minute read sees passing again, as before
+        programs.setViewDelays({ 'acme/shop#12': 400 });
+        assert.equal((await hub.post('/hub/api/projects/shop/refresh', {}, { page: true })).status, 200);
+        const failing = await until(() => { const i = page.plans().findLastIndex((p) => (cardOf(p, 12) || {}).checks === 'failing'); return i >= 0 ? i + 1 : 0; }, 'the list read');
+        await until(() => page.plans().slice(failing).some((p) => (cardOf(p, 12) || {}).checks === 'passing'), 'the minute read again');
+      } finally { page.close(); }
+    }, { programs, projects: shopProject() });
+  } finally { programs.cleanup(); }
+});
+
+test('a page closed while its first list read runs starts no card reads (CodeRabbit, PR 37)', { skip: POSIX_ONLY }, async () => {
+  const programs = fakePrograms();
+  programs.setPrs({ 'acme/shop': [listed(12)] });
+  programs.setViews({ 'acme/shop#12': viewed(12) });
+  programs.setComments({ 'acme/shop#12': [] });
+  programs.setListDelays({ 'acme/shop': 1000 });
+  try {
+    await withHub(async (hub) => {
+      const page = openPage(hub);
+      await until(() => programs.calls('gh').some((c) => c[0] === 'pr' && c[1] === 'list'), 'the list read started');
+      page.close();
+      await pause(2000);
+      assert.equal(views(programs.calls('gh'), 12), 0, 'no view read');
+      assert.equal(programs.calls('gh').filter((c) => c[0] === 'api').length, 0, 'no comments read');
+    }, { programs, projects: shopProject() });
+  } finally { programs.cleanup(); }
+});

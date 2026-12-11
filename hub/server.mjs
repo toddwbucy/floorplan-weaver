@@ -225,11 +225,11 @@ const prsOf = (name) => {
   const w = watched.get(name);
   if (!w || !w.size) return repos;
   // what the minute read saw of a card (step t55): its state, checks and review when that read began after the
-  // list read did; CodeRabbit's verdict always, since only the minute read gives it
-  const listBegan = e && e.began ? Date.parse(e.began) : 0;
+  // read its repository's list came from did; CodeRabbit's verdict always, since only the minute read gives it
   /** @type {PrsHeld} */
   const out = Object.create(null);
   for (const [repo, got] of Object.entries(repos)) {
+    const listBegan = got.read ? Date.parse(got.read) : 0;
     out[repo] = { ...got, items: got.items.map((p) => {
       const x = w.get(seenKey(p));
       if (!x) return p;
@@ -253,11 +253,17 @@ const watching = new Map();
 function watchOnce(name) {
   const running = watching.get(name);
   if (running) return running;
+  // only while a page of the project is open: the last one may close while the list read before the first watch runs
+  const open = () => { const s = streams.get(name); return !!s && s.clients.size > 0; };
   const p = (async () => {
     if (!projectExists(name)) { watched.delete(name); return; }
+    if (!open()) return;
     const cards = (await payloadFor(name)).approvals.filter(/** @returns {a is MergeApproval} */ (a) => a.kind === 'merge');
+    if (!open()) return;
+    // the page hears when what it would see changes: a card read differently, or a read that is again the newest word
+    // on a card (a list read in between had won) though it saw the same as last time
+    const before = JSON.stringify(prsOf(name));
     const w = watched.get(name) || new Map();
-    let moved = false;
     await Promise.all(cards.map(async (c) => {
       const at = Date.now();
       /** @param {unknown} e */
@@ -268,17 +274,14 @@ function watchOnce(name) {
       const view = v.view;
       /** @type {WatchedPr} */
       const next = { at, state: view.state, draft: view.draft, closed: view.closed, merged: view.merged, checks: view.checks, review: view.review, cr: crVerdict(view, cm.ok ? cm.comments : null) };
-      const key = seenKey(c);
-      const had = w.get(key);
-      if (!had || JSON.stringify({ ...had, at: 0 }) !== JSON.stringify({ ...next, at: 0 })) moved = true;
-      w.set(key, next);
+      w.set(seenKey(c), next);
     }));
     // a card no longer in Approvals is forgotten, unless the minute read is why: it saw it merged, closed or a draft,
     // which the list read may not say yet (forgotten, the older list would bring the card back)
     const shown = new Set(cards.map((c) => seenKey(c)));
     for (const [key, x] of w) if (!shown.has(key) && x.state === 'open' && !x.draft) w.delete(key);
     watched.set(name, w);
-    if (moved) { const s = streams.get(name); if (s) changed(s, name); }
+    if (JSON.stringify(prsOf(name)) !== before) { const s = streams.get(name); if (s) changed(s, name); }
   })().catch((e) => { console.error(`The pull request cards of ${name} could not be read: ${messageOf(e)}`); })
     .finally(() => { watching.delete(name); });
   watching.set(name, p);
@@ -357,7 +360,8 @@ function refreshPrs(name) {
     names.forEach((repo, i) => {
       const got = read[i];
       const last = entry.repos[repo];
-      next[repo] = got.status === 'ok' ? got : { ...got, items: last ? last.items : [] };
+      // a read that fails keeps the last good items, and when they were read: they are no newer than that
+      next[repo] = got.status === 'ok' ? { ...got, read: began } : { ...got, items: last ? last.items : [], read: last ? last.read : undefined };
     });
     entry.repos = next;
     entry.began = began;
