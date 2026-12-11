@@ -651,6 +651,8 @@ export interface StreamEvents { plan: PlanEvent; problem: ProblemEvent }
 export interface QuestionBody { question: string; recommendation?: string; changes?: Change[]; by?: string; /** Why a step it adds names no touches (t46). */ noTouches?: string }
 /** status: a step's status for today. */
 export interface StatusBody { step: ItemId; status: Status; note?: string; /** One line, at most 120 characters, shown before the note. */ headline?: string }
+/** POST order (page only, step t53): every goal's id once, in the owner's order, the first the priority. */
+export interface OrderBody { goals: ItemId[] }
 /** POST links: a link added to a step (or relabelled, for an address it has), or with remove, taken off. */
 export interface LinkBody { step: ItemId; url: string; label?: string; remove?: boolean }
 /** What links answers: ok with the link's label, or the problems. */

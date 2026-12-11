@@ -597,3 +597,62 @@ test('the moves are worked out on the plan as it is when they are written, so a 
     assert.match(Object.values(planOf(dir).steps[0].history).at(-1), /^in work \(VM test first\)$/);
   });
 });
+
+// ---------- the goals' order (step t53) ----------
+const goalIds = (dir) => planOf(dir).goals.map((g) => g.id);
+const threeGoals = async (env, name) => { const q = await ask(env, name, [addGoal('g1'), addGoal('g2'), addGoal('g3')]); await rec.approve(name, { id: q.id }, undefined, env); };
+
+test('setOrder rewrites the goals in the order given, with no ruling', async () => {
+  await withProject(async (env, name, dir) => {
+    await threeGoals(env, name);
+    const rulings = planOf(dir).rulings.length;
+    assert.deepEqual(await rec.setOrder(name, { goals: ['g3', 'g1', 'g2'] }, env), { ok: true });
+    assert.deepEqual(goalIds(dir), ['g3', 'g1', 'g2']);
+    assert.equal(planOf(dir).rulings.length, rulings);
+    assert.equal((await rec.readRecord(name, env)).outside, null);
+  });
+});
+
+test('setOrder refuses an order that is not every goal once, and leaves the plan as it was', async () => {
+  await withProject(async (env, name, dir) => {
+    await threeGoals(env, name);
+    for (const goals of [['g1', 'g1', 'g2'], ['g1', 'g2'], ['g1', 'g2', 'g3', 'g9'], ['g1', 'g2', 'zz'], 'g1,g2,g3', [1, 2, 3], undefined]) {
+      const r = await rec.setOrder(name, { goals }, env);
+      assert.equal(r.ok, false, JSON.stringify(goals));
+      assert.match(r.problems.join(' '), /every goal/);
+      assert.deepEqual(goalIds(dir), ['g1', 'g2', 'g3']);
+    }
+  });
+});
+
+test('setOrder keeps a hand edit waiting for a ruling flagged', async () => {
+  await withProject(async (env, name, dir) => {
+    await threeGoals(env, name);
+    hand(dir, (p) => p.goals.push({ id: 'g9', title: 'By hand' }));
+    assert.equal((await rec.setOrder(name, { goals: ['g9', 'g3', 'g2', 'g1'] }, env)).ok, true);
+    assert.deepEqual(goalIds(dir), ['g9', 'g3', 'g2', 'g1']);
+    const out = (await rec.readRecord(name, env)).outside;
+    assert.match(out.summary, /g9/);
+    assert.doesNotMatch(out.summary, /g[123]/, 'the reorder itself is not a hand edit');
+  });
+});
+
+test('a goal added after a reorder goes to the end, and Undo keeps the owner\'s order', async () => {
+  await withProject(async (env, name, dir) => {
+    await threeGoals(env, name);
+    await rec.setOrder(name, { goals: ['g3', 'g1', 'g2'] }, env);
+    const q = await ask(env, name, [addGoal('g4')]);
+    await rec.approve(name, { id: q.id }, undefined, env);
+    assert.deepEqual(goalIds(dir), ['g3', 'g1', 'g2', 'g4']);
+    await rec.setOrder(name, { goals: ['g4', 'g2', 'g3', 'g1'] }, env);
+    // undoing the ruling that added g4 takes g4 away and keeps the rest in the owner's order
+    assert.equal((await rec.undoLast(name, {}, env)).ok, true);
+    assert.deepEqual(goalIds(dir), ['g2', 'g3', 'g1']);
+    // a goal the undone ruling removed comes back at the end
+    const q2 = await ask(env, name, [{ op: 'remove', kind: 'goal', id: 'g3' }]);
+    await rec.approve(name, { id: q2.id }, undefined, env);
+    await rec.setOrder(name, { goals: ['g1', 'g2'] }, env);
+    assert.equal((await rec.undoLast(name, {}, env)).ok, true);
+    assert.deepEqual(goalIds(dir), ['g1', 'g2', 'g3']);
+  });
+});
