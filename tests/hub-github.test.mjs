@@ -1100,12 +1100,12 @@ test('CodeRabbit\'s verdict on a card: its round, and its latest round\'s commen
   const v = { ...base, head: 'c3', reviews: [rv('c1', 2, '2026-12-11T09:00:00Z'), rv('c2', 1, '2026-12-11T09:30:00Z'), rv('c3', 3, '2026-12-11T10:00:00Z'), rv('c3', null, '2026-12-11T10:30:00Z')] };
   const comments = [{ commit: 'c3', severity: 'major', at: 'x' }, { commit: 'c3', severity: 'major', at: 'x' }, { commit: 'c3', severity: 'minor', at: 'x' }, { commit: 'c2', severity: 'critical', at: 'x' }];
   const none = { critical: 0, major: 0, minor: 0, trivial: 0, other: 0 };
-  assert.deepEqual(plain(crVerdict(v, comments)), { round: 3, commit: 'c3', counts: { ...none, major: 2, minor: 1 }, clean: false, behind: false });
+  assert.deepEqual(plain(crVerdict(v, comments)), { round: 3, commit: 'c3', counts: { ...none, major: 2, minor: 1 }, clean: false, behind: false, reviewing: false });
   assert.equal(crVerdict({ ...v, head: 'c4' }, comments).behind, true, 'a newer commit it has not reviewed');
   const done = crVerdict({ ...v, head: 'c4', summary: { commit: 'c4', clean: true } }, comments);
-  assert.deepEqual(plain(done), { round: 4, commit: 'c4', counts: none, clean: true, behind: false });
+  assert.deepEqual(plain(done), { round: 4, commit: 'c4', counts: none, clean: true, behind: false, reviewing: false });
   assert.equal(crVerdict(v, null).counts, null, 'the comments could not be read');
-  assert.deepEqual(plain(crVerdict({ ...base, head: 'c1', reviews: [] }, [])), { round: 0, commit: '', counts: none, clean: false, behind: false });
+  assert.deepEqual(plain(crVerdict({ ...base, head: 'c1', reviews: [] }, [])), { round: 0, commit: '', counts: none, clean: false, behind: false, reviewing: false });
   assert.equal(crVerdict({ ...v, reviews: [rv('c3', 0, '2026-12-11T10:00:00Z')] }, []).clean, true, 'a review that counts none');
 });
 
@@ -1156,4 +1156,29 @@ test('the CodeRabbit line links only to GitHub, and shows a hostile commit as te
   assert.equal(all(r.cr).filter((x) => x.tagName === 'A').length, 0, 'no link to anywhere but GitHub');
   assert.match(r.words, /nothing found on <img sr/);
   assert.equal(all(r.cr).filter((x) => x.tagName === 'IMG').length, 0);
+});
+
+test('CodeRabbit\'s verdict counts what its review counted, and says when a round is still running (final review of t55)', async () => {
+  const rv = (commit, count, at) => ({ at, commit, state: 'COMMENTED', count });
+  const base = { repo: 'acme/shop', number: 12, state: 'open', draft: false, opened: null, closed: null, merged: false, headAt: null, checks: 'passing', review: 'none', summary: null };
+  const none = { critical: 0, major: 0, minor: 0, trivial: 0, other: 0 };
+  // the review counted 3; only 1 is a line comment (the others sit outside the diff, in the review's own text)
+  const v = { ...base, head: 'c2', reviews: [rv('c2', 3, '2026-12-11T10:00:00Z')] };
+  assert.deepEqual(plain(crVerdict(v, [{ commit: 'c2', severity: 'major', at: 'x' }]).counts), { ...none, major: 1, other: 2 });
+  assert.equal(crVerdict(v, [{ commit: 'c2', severity: 'major', at: 'x' }]).reviewing, false);
+  // a new push: the summary moves to it as the round starts, before the review and its comments land
+  const started = crVerdict({ ...v, head: 'c3', summary: { commit: 'c3', clean: false } }, []);
+  assert.equal(started.reviewing, true);
+  assert.equal(started.commit, 'c3');
+  assert.equal(started.clean, false);
+  assert.equal(started.behind, false);
+  // the round ends clean
+  const done = crVerdict({ ...v, head: 'c3', summary: { commit: 'c3', clean: true } }, []);
+  assert.equal(done.reviewing, false);
+  assert.equal(done.clean, true);
+});
+
+test('a card says when CodeRabbit is still reviewing the latest commit (final review of t55)', async () => {
+  const r = await crCard(crOf({ reviewing: true, commit: 'c694886aa11', counts: { ...NONE } }));
+  assert.match(r.words, /^CodeRabbit round 3: reviewing c694886 · details on GitHub$/);
 });

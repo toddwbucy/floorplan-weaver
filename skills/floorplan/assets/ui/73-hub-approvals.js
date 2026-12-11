@@ -343,7 +343,8 @@
     const cr = a && a.cr;
     if (!cr || !(Number(cr.round) > 0)) return null;
     let what = '';
-    if (cr.behind) what = ': not yet on the latest commit';
+    if (cr.reviewing) what = `: reviewing ${String(cr.commit || '').slice(0, 7)}`;
+    else if (cr.behind) what = ': not yet on the latest commit';
     else if (cr.clean) what = `: nothing found on ${String(cr.commit || '').slice(0, 7)}`;
     else if (cr.counts) {
       const counts = cr.counts;

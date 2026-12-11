@@ -273,9 +273,10 @@ function watchOnce(name) {
       if (!had || JSON.stringify({ ...had, at: 0 }) !== JSON.stringify({ ...next, at: 0 })) moved = true;
       w.set(key, next);
     }));
-    // a card no longer in Approvals is forgotten, unless the minute read saw it merged or closed (the list may not yet)
+    // a card no longer in Approvals is forgotten, unless the minute read is why: it saw it merged, closed or a draft,
+    // which the list read may not say yet (forgotten, the older list would bring the card back)
     const shown = new Set(cards.map((c) => seenKey(c)));
-    for (const [key, x] of w) if (!shown.has(key) && x.state === 'open') w.delete(key);
+    for (const [key, x] of w) if (!shown.has(key) && x.state === 'open' && !x.draft) w.delete(key);
     watched.set(name, w);
     if (moved) { const s = streams.get(name); if (s) changed(s, name); }
   })().catch((e) => { console.error(`The pull request cards of ${name} could not be read: ${messageOf(e)}`); })

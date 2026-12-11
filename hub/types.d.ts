@@ -297,7 +297,7 @@ export type CrSeverity = 'critical' | 'major' | 'minor' | 'trivial' | 'other';
 export interface CrComment { commit: string; severity: CrSeverity; at: Moment }
 export type CrCommentsFetch = { ok: true; comments: CrComment[] } | { ok: false; message: string };
 /** What a pull request card says of CodeRabbit (step t55): its round, its latest verdict's commit, that round's comments by severity (null: not read), clean, and whether a newer commit waits for it. */
-export interface CrVerdict { round: number; commit: string; counts: Record<CrSeverity, number> | null; clean: boolean; behind: boolean }
+export interface CrVerdict { round: number; commit: string; counts: Record<CrSeverity, number> | null; clean: boolean; behind: boolean; /** its summary is on a commit its review has not reached yet: the round is running */ reviewing: boolean }
 /** What the minute read of an open card last saw (step t55): when it began (ms), the pull request's state, checks and review, and CodeRabbit's verdict. */
 export interface WatchedPr { at: number; state: PrState; draft: boolean; closed: Moment | null; merged: boolean; checks: Checks; review: Review; cr: CrVerdict }
 export type PrViewFetch = { ok: true; view: PrView } | { ok: false; message: string };

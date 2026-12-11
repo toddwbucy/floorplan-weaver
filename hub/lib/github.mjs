@@ -365,8 +365,10 @@ export async function fetchCrComments(repo, number, { timeout = TIMEOUT } = {}) 
 
 /**
  * crVerdict(view, comments) -> what a pull request card says of CodeRabbit (step t55): its round (the commits it gave
- * a verdict on), the commit of its latest verdict, that round's line comments by severity (null when they could not
- * be read), whether it found nothing, and whether the pull request has a newer commit than it reviewed.
+ * a verdict on), the commit of its latest verdict, that round's comments by severity (null when they could not be
+ * read; those its review counted that are not on a line count as other), whether it found nothing, whether the pull
+ * request has a newer commit than it reviewed, and whether it is still reviewing (its summary is on a commit its
+ * review has not reached yet).
  * @param {PrView} view
  * @param {CrComment[] | null} comments
  * @returns {CrVerdict}
@@ -384,8 +386,15 @@ export function crVerdict(view, comments) {
   /** @type {Record<CrSeverity, number>} */
   const zero = { critical: 0, major: 0, minor: 0, trivial: 0, other: 0 };
   const counts = comments === null ? null : comments.filter((c) => commit && c.commit === commit).reduce((acc, c) => { acc[c.severity] += 1; return acc; }, zero);
+  // the review counts comments that are not on a line (outside the diff, in its own text): those count as other
+  if (counts && !bySummary && last && last.count !== null) {
+    const lines = Object.values(counts).reduce((a, b) => a + b, 0);
+    if (last.count > lines) counts.other += last.count - lines;
+  }
   const clean = !!commit && ((!!s && s.commit === commit && s.clean) || (!bySummary && !!last && last.count === 0));
-  return { round: commits.size, commit, counts, clean, behind: !!commit && !!view.head && view.head !== commit };
+  // the summary moves to a new commit as a round starts, before the review and its comments: still reviewing
+  const reviewing = bySummary && !clean;
+  return { round: commits.size, commit, counts, clean, behind: !!commit && !!view.head && view.head !== commit, reviewing };
 }
 
 /**

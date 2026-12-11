@@ -66,7 +66,7 @@ test('an open page\'s pull request card is read every minute: its checks and Cod
       try {
         const got = await until(() => page.plans().map((p) => cardOf(p, 12)).find((c) => c && c.cr), 'a card with a verdict');
         assert.equal(got.checks, 'passing', 'the checks from the minute read, not the list');
-        assert.deepEqual(got.cr, { round: 2, commit: 'c2', counts: { critical: 0, major: 2, minor: 1, trivial: 0, other: 0 }, clean: false, behind: false });
+        assert.deepEqual(got.cr, { round: 2, commit: 'c2', counts: { critical: 0, major: 2, minor: 1, trivial: 0, other: 0 }, clean: false, behind: false, reviewing: false });
         // merged on GitHub: the card goes, and it is not read again
         programs.setViews({ 'acme/shop#12': viewed(12, { state: 'MERGED', mergedAt: '2026-12-11T16:00:00Z', closedAt: '2026-12-11T16:00:00Z' }) });
         await until(() => { const last = page.plans().at(-1); return last && !cardOf(last, 12); }, 'the merged card gone');
@@ -129,6 +129,28 @@ test('a list read after the minute read wins for the card\'s checks; CodeRabbit\
         assert.equal((await hub.post('/hub/api/projects/shop/refresh', {}, { page: true })).status, 200);
         const got = await until(() => { const c = cardOf(page.plans().at(-1) || { approvals: [] }, 12); return c && c.checks === 'pending' && c; }, 'the list read');
         assert.equal(got.cr.counts.major, 1, 'the verdict stays');
+      } finally { page.close(); }
+    }, { programs, projects: [{ name: 'shop', root: tempDir(), settings: { repos: ['acme/shop'] } }] });
+  } finally { programs.cleanup(); }
+});
+
+test('a card turned back into a draft stays out of Approvals until a newer list read says otherwise (final review of t55)', { skip: POSIX_ONLY }, async () => {
+  const programs = fakePrograms();
+  programs.setPrs({ 'acme/shop': [listed(12)] });
+  programs.setViews({ 'acme/shop#12': viewed(12) });
+  programs.setComments({ 'acme/shop#12': [] });
+  try {
+    await withHub(async (hub) => {
+      const page = openPage(hub);
+      try {
+        await until(() => page.plans().map((p) => cardOf(p, 12)).find((c) => c && c.cr), 'the first minute read');
+        programs.setViews({ 'acme/shop#12': viewed(12, { isDraft: true }) });
+        await until(() => { const last = page.plans().at(-1); return last && !cardOf(last, 12); }, 'the draft card gone');
+        const reads = views(programs.calls('gh'), 12);
+        await pause(1300);
+        const payload = await (await hub.get('/hub/api/projects/shop')).json();
+        assert.equal(cardOf(payload, 12), undefined, 'still out: no flicker back from the older list read');
+        assert.equal(views(programs.calls('gh'), 12), reads, 'a card not shown is not read');
       } finally { page.close(); }
     }, { programs, projects: [{ name: 'shop', root: tempDir(), settings: { repos: ['acme/shop'] } }] });
   } finally { programs.cleanup(); }
