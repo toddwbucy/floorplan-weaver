@@ -496,7 +496,7 @@
   /** @type {Array<{ id: string, el: HTMLButtonElement, blocked: boolean, absent: HTMLSpanElement }>} */
   let cardEls = []; // [{ id, el, blocked, chips, absent }]
 
-  // ---------- the focus: which goals come first, at full strength ----------
+  // ---------- the focus: which goals the row shows, and which come first in Goals ----------
   /** @typedef {'open' | 'finished' | 'all'} Focus */
   /** @type {Focus[]} */
   const FOCI = ['open', 'finished', 'all'];
@@ -549,7 +549,7 @@
       b.type = 'button';
       b.setAttribute('data-focus', f);
       b.setAttribute('aria-pressed', String(focusNow() === f));
-      b.title = f === 'open' ? 'Put the goals still open first' : f === 'finished' ? 'Put the finished goals first' : 'Every goal at full strength, in the plan\'s order';
+      b.title = f === 'open' ? 'Show the goals still open' : f === 'finished' ? 'Show the finished goals' : 'Show every goal, in the plan\'s order';
       b.addEventListener('click', () => setFocus(f));
       return b;
     }));
@@ -571,6 +571,37 @@
     return out;
   };
 
+  /**
+   * draftGoals(plan, draft) -> the goals a proposal changes: a goal whose own entry differs, or one a changed step
+   * belongs to (before or after the change); a goal only the draft has counts too.
+   * @param {Partial<Plan>} plan
+   * @param {Partial<Plan> | null} draft
+   * @returns {Set<string>}
+   */
+  const draftGoals = (plan, draft) => {
+    /** @type {Set<string>} */
+    const out = new Set();
+    if (!draft) return out;
+    /** @param {any[] | null | undefined} xs @returns {Map<string, any>} */
+    const byId = (xs) => new Map(list(xs).filter((x) => !!x && typeof x.id === 'string').map((x) => [x.id, x]));
+    /** @param {Map<string, any>} a @param {Map<string, any>} b @param {(id: string, x: any, y: any) => void} fn */
+    const differ = (a, b, fn) => { for (const id of new Set([...a.keys(), ...b.keys()])) if (JSON.stringify(a.get(id)) !== JSON.stringify(b.get(id))) fn(id, a.get(id), b.get(id)); };
+    differ(byId(plan.goals), byId(draft.goals), (id) => out.add(id));
+    differ(byId(plan.steps), byId(draft.steps), (_id, x, y) => { for (const s of [x, y]) if (s && typeof s.goal === 'string') out.add(s.goal); });
+    return out;
+  };
+  /**
+   * The goals whose cards stay on the row whatever the focus: the picked ones, and while a proposal is reviewed on
+   * the map, the goals it changes.
+   * @param {Set<string>} picked
+   * @returns {Set<string>}
+   */
+  const keptGoals = (picked) => {
+    const p = H.payload;
+    const review = reviewed(p, H.selection);
+    return new Set([...picked, ...draftGoals((p && p.plan) || {}, review ? asPlan(review.draft) : null)]);
+  };
+
   function drawRow() {
     const p = H.payload;
     const draft = reviewed(p, H.selection);
@@ -585,8 +616,10 @@
     const picked = pickedGoals();
     drawFocus(cards);
     // only the goals in focus, in the plan's order (step t52): the control's counts say what the other focus holds;
-    // a goal picked elsewhere that is not in focus has its card at the end while it is picked, with its lines
-    const shown = [...cards.filter((c) => inFocus(c.id)), ...cards.filter((c) => !inFocus(c.id) && picked.has(c.id))];
+    // a goal picked elsewhere, or changed by a proposal reviewed on the map, that is not in focus has its card at
+    // the end meanwhile, with its lines
+    const kept = keptGoals(picked);
+    const shown = [...cards.filter((c) => inFocus(c.id)), ...cards.filter((c) => !inFocus(c.id) && kept.has(c.id))];
     cardEls = shown.map((c) => {
       const el = make('button', 'hub-goal');
       el.type = 'button';
@@ -640,6 +673,7 @@
     /** @type {Partial<Plan>} */
     const plan = (review && asPlan(review)) || (p && p.plan) || {};
     const picked = pickedGoals();
+    const kept = keptGoals(picked);
     /** @type {SVGPathElement[]} */
     const paths = [];
     for (const c of cardEls) {
@@ -657,8 +691,8 @@
       }
       c.el.classList.toggle('hub-dim', targets.length === 0);
       c.absent.hidden = targets.length > 0;
-      // only the goals in focus draw their lines, and a picked one wherever it is
-      if (!box || !targets.length || (!inFocus(c.id) && !picked.has(c.id))) continue;
+      // only the goals in focus draw their lines, and a picked or reviewed one wherever it is
+      if (!box || !targets.length || (!inFocus(c.id) && !kept.has(c.id))) continue;
       const g = c.el.getBoundingClientRect();
       // in a wrapped row each line starts at its own card's bottom (one from an upper card crosses the cards under it,
       // so it never seems to leave them); a card scrolled out of sight draws nothing, unless it is picked: then its

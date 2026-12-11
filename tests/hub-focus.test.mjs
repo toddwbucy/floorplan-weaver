@@ -269,3 +269,32 @@ test('a goal row taller than one line of cards but short of two keeps its cards 
   const src = fs.readFileSync(new URL('../skills/floorplan/assets/ui/72-hub-goalrow.js', import.meta.url), 'utf8');
   assert.match(src, /\.hub-goalrow\.hub-has-goals:not\(\.hub-wrap\) \.hub-goals-row \{ max-height: 120px; align-self: center; \}/);
 });
+
+// a proposal reviewed on the map keeps the cards of the goals it changes, in focus or not (review of PR 35)
+const withStep = (plan, step) => ({ ...plan, steps: [...plan.steps, step] });
+const withGoal = (plan, goal) => ({ ...plan, goals: [...plan.goals, goal] });
+
+test('on Open, a choice\'s option that adds a step to a finished goal keeps that goal\'s card while it is shown', async () => {
+  const draft = withStep(PLAN, { id: 's9', goal: 'g2', title: 'Tag a note' });
+  const data = { ...PAYLOAD, choices: [{ id: 'c-1', question: 'Which?', asked: '2026-12-10T10:00:00Z', by: 'Claude Code', options: [{ name: 'Tags', tradeoff: 'More work', changes: [{ op: 'add', kind: 'step', id: 's9', value: { goal: 'g2', title: 'Tag a note' } }], draft, diff: [], conflicts: [], problems: [] }] }] };
+  const { H, order, row, lines } = await page({ data });
+  H.select({ kind: 'option', id: 'c-1/0', label: 'Tags' });
+  await tick();
+  assert.deepEqual(order(), ['g1', 'g4', 'g5', 'g2']);
+  assert.match(textOf(row), /1\/1 -> 1\/2/);
+  assert.equal(lines().length, 4, 'and its lines');
+  H.select(null);
+  await tick();
+  assert.deepEqual(order(), ['g1', 'g4', 'g5']);
+});
+
+test('on Finished, an approval reviewed on the map shows the goals it changes and the goal it adds', async () => {
+  const draft = withStep(withGoal(PLAN, { id: 'g9', title: 'Labels' }), { id: 's9', goal: 'g1', title: 'Undo a refund' });
+  const data = { ...PAYLOAD, approvals: [{ kind: 'decision', id: 'q7', asked: '2026-12-10T10:00:00Z', by: 'Claude Code', question: 'Add?', recommendation: 'Yes', changes: [], draft, diff: [], conflicts: [], problems: [] }] };
+  const { H, order, press } = await page({ data });
+  press('Finished');
+  await tick();
+  H.select({ kind: 'approval', id: 'q7' });
+  await tick();
+  assert.deepEqual(order(), ['g2', 'g3', 'g1', 'g9']);
+});
