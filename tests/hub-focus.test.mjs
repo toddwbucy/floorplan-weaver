@@ -326,7 +326,7 @@ test('with nothing in focus, a card kept by a pick still sits beside the line th
 
 // ---------- the goals' order (step t53): drag a goal by its grip, or Alt+Arrow keys ----------
 const ORDER_PAYLOAD = PAYLOAD;
-async function orderPage() {
+async function orderPage({ answer = { ok: true } } = {}) {
   const sent = [];
   const stage = element('div');
   stage.getBoundingClientRect = () => ({ left: 0, top: 200, width: 2000, height: 800, right: 2000, bottom: 1000 });
@@ -335,7 +335,7 @@ async function orderPage() {
     elements: { stage },
     floorplan: { markCards: () => {}, cardRect: () => null },
     fetch: (url, opts) => {
-      if (/\/order$/.test(url)) { sent.push(JSON.parse(opts.body).goals); return { ok: true, status: 200, json: async () => ({ ok: true }) }; }
+      if (/\/order$/.test(url)) { sent.push(JSON.parse(opts.body).goals); return { ok: answer.ok !== false, status: answer.ok === false ? 409 : 200, json: async () => answer }; }
       return { ok: true, status: 200, json: async () => ORDER_PAYLOAD, text: async () => JSON.stringify(ORDER_PAYLOAD) };
     },
   });
@@ -421,4 +421,48 @@ test('dragging a goal\'s grip onto another goal of its group sends the order; on
   card('g1').dispatch('drop', { dataTransfer: dt, clientY: 20 });
   await tick();
   assert.equal(sent.length, 1);
+});
+
+test('two quick presses move the goal two places, before the new order comes back (review of t53)', async () => {
+  const { sent, grip, note } = await orderPage();
+  grip('g1').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  grip('g1').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  await tick();
+  assert.deepEqual(sent, [['g2', 'g3', 'g4', 'g1', 'g5'], ['g2', 'g3', 'g4', 'g5', 'g1']]);
+  assert.equal(note().textContent, 'Moved Refunds to place 3 of 5.');
+});
+
+test('a refused order says so in plain words, and later draws leave the focus where it is (review of t53)', async () => {
+  const { win, sent, grip, note } = await orderPage({ answer: { ok: false, problems: ['The order names every goal once: g1, g2'] } });
+  grip('g1').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  await tick();
+  assert.equal(sent.length, 1);
+  assert.equal(note().textContent, 'The order could not be saved: the goals changed while you moved this one. Try again.');
+  // the owner goes on to type somewhere else; a plan change redraws Goals
+  const box = element('textarea');
+  box.focus();
+  win.__events[0].emit('plan', { ...ORDER_PAYLOAD, plan: { ...PLAN, steps: PLAN.steps.map((x) => (x.id === 's1' ? { ...x, history: { '2026-12-01': 'in review' } } : x)) } });
+  await tick();
+  assert.equal(win.document.activeElement, box, 'the focus stays in the box');
+  // and the next move works from the plan's order again
+  grip('g1').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  await tick();
+  assert.deepEqual(sent[1], ['g2', 'g3', 'g4', 'g1', 'g5']);
+});
+
+test('a drag carries the hub\'s own kind of data, never plain text; a drop without it moves nothing (review of t53)', async () => {
+  const { sent, grip, card } = await orderPage();
+  const dt = { data: {}, types: [], setData(k, v) { this.data[k] = v; this.types.push(k); }, getData(k) { return this.data[k] || ''; }, effectAllowed: '', dropEffect: '' };
+  for (const id of ['g1', 'g4', 'g5']) card(id).getBoundingClientRect = () => ({ left: 0, top: 0, width: 700, height: 100, right: 700, bottom: 100 });
+  grip('g5').dispatch('dragstart', { dataTransfer: dt });
+  assert.deepEqual(Object.keys(dt.data), ['application/x-hub-goal'], 'a text box would type plain text in');
+  assert.equal(dt.data['application/x-hub-goal'], 'g5');
+  // something else dragged over a goal (a file, some text) while the hub still thinks a goal is dragged
+  const other = { data: { 'text/plain': 'hello' }, types: ['text/plain'], getData(k) { return this.data[k] || ''; }, dropEffect: '' };
+  let prevented = false;
+  card('g1').dispatch('dragover', { dataTransfer: other, clientY: 80, preventDefault() { prevented = true; } });
+  assert.ok(!prevented, 'not a goal: no drop');
+  card('g1').dispatch('drop', { dataTransfer: other, clientY: 80 });
+  await tick();
+  assert.deepEqual(sent, []);
 });

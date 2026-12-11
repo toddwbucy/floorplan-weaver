@@ -186,17 +186,27 @@
   const dropCards = new Set();
   const inFocusNow = (/** @type {string} */ id) => !L.inFocus || L.inFocus(id);
   const planOrder = () => list(H.payload && H.payload.plan && H.payload.plan.goals).map((g) => String(g.id));
+  /** the last order sent, until the plan shows it: a second move made before then works from it @type {string[] | null} */
+  let pending = null;
+  const currentOrder = () => pending || planOrder();
+  // the hub's own kind of drag data: a text box a grip is dropped on types nothing in
+  const DRAG_TYPE = 'application/x-hub-goal';
   /**
    * Sends the new order; says where the goal went, or why it could not be saved.
    * @param {string[]} next @param {string} id @param {string} title
    */
   function sendOrder(next, id, title) {
-    if (next.join('\n') === planOrder().join('\n')) return;
+    if (next.join('\n') === currentOrder().join('\n')) return;
     const shown = [...next.filter(inFocusNow), ...next.filter((x) => !inFocusNow(x))];
+    pending = next;
     refocus = { id, want: next.join('\n') };
     orderNote.textContent = `Moved ${title} to place ${shown.indexOf(id) + 1} of ${next.length}.`;
     H.write('order', { goals: next }).then((r) => {
-      if (r && r.ok === false) orderNote.textContent = `The order could not be saved: ${'error' in r && r.error ? r.error : 'problems' in r && Array.isArray(r.problems) ? r.problems.join(' ') : 'the hub refused it'}`;
+      if (!r || r.ok !== false) return;
+      // refused (the goals changed meanwhile, say): the next move works from the plan again, and no draw takes the focus
+      if (pending === next) pending = null;
+      refocus = null;
+      orderNote.textContent = 'The order could not be saved: the goals changed while you moved this one. Try again.';
     });
   }
   /**
@@ -204,7 +214,7 @@
    * @param {string} id @param {string} title @param {-1 | 1} by
    */
   function moveBy(id, title, by) {
-    const order = planOrder();
+    const order = currentOrder();
     const group = order.filter((x) => inFocusNow(x) === inFocusNow(id));
     const next = group[group.indexOf(id) + by];
     if (!next) return;
@@ -218,6 +228,9 @@
    */
   function dropPlace(e, card, id, aside) {
     if (!dragging || dragging.id === id || dragging.aside !== aside) return null;
+    // something else dragged (a file, some text) is never a goal, even while the hub thinks one is dragged
+    const types = /** @type {{ dataTransfer?: { types?: ArrayLike<string> } }} */ (e).dataTransfer?.types;
+    if (types && !Array.from(types).includes(DRAG_TYPE)) return null;
     const r = card.getBoundingClientRect();
     return (typeof e.clientY === 'number' ? e.clientY : 0) > r.top + r.height / 2 ? 'after' : 'before';
   }
@@ -241,7 +254,7 @@
     });
     g.addEventListener('dragstart', (/** @type {DragEvent} */ e) => {
       dragging = { id, aside };
-      if (e.dataTransfer) { e.dataTransfer.setData('text/plain', id); e.dataTransfer.effectAllowed = 'move'; }
+      if (e.dataTransfer) { e.dataTransfer.setData(DRAG_TYPE, id); e.dataTransfer.effectAllowed = 'move'; }
     });
     g.addEventListener('dragend', () => { dragging = null; for (const c of dropCards) clearDrop(c); });
     card.addEventListener('dragover', (/** @type {DragEvent} */ e) => {
@@ -261,7 +274,7 @@
       const moved = dragging.id;
       const movedTitle = String((list(H.payload && H.payload.plan && H.payload.plan.goals).find((x) => x.id === moved) || {}).title || moved);
       dragging = null;
-      sendOrder(L.moveGoal(planOrder(), moved, id, where), moved, movedTitle);
+      sendOrder(L.moveGoal(currentOrder(), moved, id, where), moved, movedTitle);
     });
     grips.set(id, g);
     dropCards.add(card);
@@ -336,9 +349,13 @@
     }
     body.replaceChildren(...els, orderNote);
     // the goal just moved keeps the focus on its grip, through the draws until the order sent is shown
+    if (pending && planOrder().join('\n') === pending.join('\n')) pending = null;
     if (refocus) {
+      // only while the focus is still on a grip, or was lost with the old column: never out of a box being typed in
+      const was = /** @type {HTMLElement | null} */ (document.activeElement);
+      const lost = !was || was === document.body || was.isConnected === false || (was.classList && was.classList.contains('hub-grip'));
       const g = grips.get(refocus.id);
-      if (g) g.focus();
+      if (g && lost) g.focus();
       if (planOrder().join('\n') === refocus.want) refocus = null;
     }
   }

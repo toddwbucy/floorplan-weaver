@@ -19,6 +19,8 @@ plan, cannot tell which open goal matters most.
   moves among the goals around it in the column; a move across the line between the two groups stays in its own
   group's place in the whole order.
 - **A new goal goes to the end.**
+- **A paired session already running hears a reorder** once, with the owner's next message, as it hears rulings
+  (added after the final review: the briefing alone reached only sessions that start after the reorder).
 
 ## Approaches
 

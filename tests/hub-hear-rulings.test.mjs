@@ -580,3 +580,23 @@ test('a bad entry left in questions.json does not keep the ruling read from sayi
     assert.equal((await hub.get(`${API}/ruling?question=${id}`)).status, 500, 'with the questions unreadable it may still be open');
   }, { projects: projects() });
 });
+
+test('a running session hears the owner\'s new goal order once, on its next message (step t53)', async () => {
+  await withHub(async (hub) => {
+    const g = ask(hub, [...GOAL, { op: 'add', kind: 'goal', id: 'g2', value: { title: 'Second' } }], 'Two goals?');
+    await hub.post(`${API}/approve`, { id: g.id }, { page: true });
+    await pause(20);
+    await start(hub);
+    assert.deepEqual((await collect(hub, 'hello')).heard, []);
+    assert.equal((await hub.post(`${API}/order`, { goals: ['g2', 'g1'] }, { page: true })).status, 200);
+    const c = await collect(hub, 'next');
+    assert.deepEqual(c.heard, ['The owner reordered the goals (the first comes first): g2 Second, g1 First']);
+    assert.deepEqual((await collect(hub, 'again')).heard, [], 'told once');
+    // a session that starts after the reorder has it in its briefing, and is not told again
+    const b = await (await hub.post(`${API}/pair/start`, { sessionId: 's-2', source: 'startup', pid: process.pid })).json();
+    assert.match(b.briefing, /g2: Second[\s\S]*g1: First/);
+    assert.doesNotMatch(b.briefing, /reordered/);
+    if (b.heardUpTo) await hub.post(`${API}/pair/heard`, { sessionId: 's-2', upTo: b.heardUpTo });
+    assert.deepEqual((await collect(hub, 'hi', 's-2')).heard, []);
+  }, { projects: projects() });
+});

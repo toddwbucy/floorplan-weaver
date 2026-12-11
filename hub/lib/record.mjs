@@ -1065,7 +1065,10 @@ export function setOrder(name, { goals } = {}, env = process.env) {
     const once = new Set(ids);
     const whole = Array.isArray(goals) && ids.every((id) => typeof id === 'string' && have.includes(id)) && once.size === ids.length && ids.length === have.length;
     if (!whole) return { ok: false, problems: [`The order names every goal once: ${have.join(', ')}`] };
-    return writeStatuses(f, plan, (p) => { p.goals = inOrder(p.goals, /** @type {string[]} */ (ids)); });
+    const r = writeStatuses(f, plan, (p) => { p.goals = inOrder(p.goals, /** @type {string[]} */ (ids)); });
+    // when the owner last set it, so a running paired session is told on its next message
+    if (r.ok) writeJsonAtomic(path.join(f.dir, '.order.json'), { at: new Date().toISOString() });
+    return r;
   });
 }
 
@@ -1134,6 +1137,18 @@ export function readSeen(name, env = process.env) {
     const v = readJson(path.join(files(name, env).dir, '.seen.json'));
     return v && typeof v === 'object' && !Array.isArray(v) ? /** @type {Seen} */ (v) : {};
   } catch { return {}; }
+}
+/**
+ * orderSetAt(name, env) -> when the owner last set the goals' order (step t53), or null when never (or unreadable).
+ * @param {string} name
+ * @param {Env} [env]
+ * @returns {string | null}
+ */
+export function orderSetAt(name, env = process.env) {
+  try {
+    const v = /** @type {{ at?: unknown } | null} */ (readJson(path.join(files(name, env).dir, '.order.json')));
+    return v && typeof v.at === 'string' && !Number.isNaN(Date.parse(v.at)) ? v.at : null;
+  } catch { return null; }
 }
 /**
  * writeSeen(name, seen, env): keeps what the hub saw, for the next read and after a restart.

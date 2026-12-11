@@ -20,7 +20,7 @@ import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/pa
 import { MAP_DIR, oldMapDir, oldMapLineFor } from '../skills/floorplan/scripts/lib/common.mjs';
 import { renderPage, emptyGraph, pageStamp } from '../skills/floorplan/scripts/lib/page.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
-import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setLink, setOrder, withdraw as withdrawQuestion, choose, pick, noneOfThese, withdrawChoice, offerDocument, applyMoves, readSeen, writeSeen } from './lib/record.mjs';
+import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setLink, setOrder, orderSetAt, withdraw as withdrawQuestion, choose, pick, noneOfThese, withdrawChoice, offerDocument, applyMoves, readSeen, writeSeen } from './lib/record.mjs';
 import { isNewer, noteSeen, planMoves, seenKey } from './lib/mechanical.mjs';
 import { decisionViews } from './lib/decisions.mjs';
 import { today as dateIn, stepPrs } from './lib/plan.mjs';
@@ -937,7 +937,8 @@ const WRITES = {
     const started = await pairing.sessionStarted(name, /** @type {PairStartBody} */ ({ id: b.sessionId, source: b.source, pid: b.pid, remoteId: b.remoteId }), env);
     if (!started.ok) return { ...started, status: 400 };
     // kept short: Claude Code shows a hook's context whole only up to 10,000 characters, and the briefing is up to 6,000
-    const told = await toldSince(name, started.since, 3000);
+    // the briefing gives the goals in the owner's order, so a reorder before it is not told again
+    const told = await toldSince(name, started.since, 3000, false);
     const heard = told.lines.length ? `\n\nSince the planner last told this session, the owner ruled:\n${told.lines.join('\n\n')}` : '';
     // heard moves once the hook says it printed this (pair/heard)
     return { ok: true, briefing: briefing(await payloadFor(name), CLONE, { reports: path.join(projectDir(name, env), 'reports') }) + heard, heardUpTo: told.upTo };
@@ -1149,9 +1150,10 @@ async function rulingRoute(res, name, id) {
  * @param {string} name
  * @param {string | null} since
  * @param {number} budget
+ * @param {boolean} [order] whether to say a reorder made since (false for the briefing, which gives the order itself)
  * @returns {Promise<{ lines: string[], upTo: string | null }>}
  */
-async function toldSince(name, since, budget) {
+async function toldSince(name, since, budget, order = true) {
   const none = { lines: [], upTo: null };
   if (!since) return none;
   /** @type {import('./types.js').RecordRead} */
@@ -1164,7 +1166,17 @@ async function toldSince(name, since, budget) {
   const rulings = rec.plan.rulings.filter((r) => !(r.questionId && waited.has(r.questionId)));
   const t = toldLines(rulings, pairing.declinedAfter(name, since, env).filter((d) => !waited.has(d.id)), since, budget - 80);
   const more = t.more ? [`(${t.more} more ${t.more === 1 ? 'ruling comes' : 'rulings come'} with the owner's next message.)`] : [];
-  return { lines: [...t.lines, ...more], upTo: t.upTo };
+  // the owner set the goals' order since (step t53): one line with the order as it is now. Heard moves past it only
+  // when every ruling before it was told too, so none is skipped
+  const at = orderSetAt(name, env);
+  /** @type {string[]} */
+  const reorder = [];
+  let upTo = t.upTo;
+  if (at && at > since) {
+    if (order) reorder.push(`The owner reordered the goals (the first comes first): ${rec.plan.goals.map((g) => `${g.id} ${String(g.title || g.id).slice(0, 60)}`).join(', ')}`.slice(0, 800));
+    if (!t.more && (!upTo || at > upTo)) upTo = at;
+  }
+  return { lines: [...t.lines, ...more, ...reorder], upTo };
 }
 
 /**
