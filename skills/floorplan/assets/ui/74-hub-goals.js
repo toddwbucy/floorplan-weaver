@@ -211,10 +211,9 @@
   function writeNext() {
     const goals = queuedOrder;
     if (!goals) {
+      // every move written. The hub answers a write before it sends that write's plan, so the plan the page has now
+      // is older than the last write: draw lets go of the move once a plan drawn from here on shows it
       writing = false;
-      // every move written: once the plan shows the last, it is the base again
-      if (pending && planOrder().join('\n') === pending.join('\n')) pending = null;
-      if (refocus && planOrder().join('\n') === refocus.want) refocus = null;
       return;
     }
     queuedOrder = null;

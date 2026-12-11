@@ -535,3 +535,26 @@ test('a redraw while a move is being written keeps the newest move as the base f
   await tick();
   assert.deepEqual(sent[2], X, 'moved from the order last asked for, not from the plan in between');
 });
+
+test('a move and its reverse, both saved before their plans come back, keep the focus through the plan in between (CodeRabbit, PR 36)', async () => {
+  const { win, sent, grip } = await orderPage();
+  const O = PLAN.goals.map((g) => g.id);
+  grip('g4').focus();
+  grip('g4').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  grip('g4').dispatch('keydown', { key: 'ArrowUp', altKey: true });
+  await tick(); await tick();
+  assert.deepEqual(sent, [['g1', 'g2', 'g3', 'g5', 'g4'], O], 'both written; the page still shows the old order');
+  const drawn = (ids) => ({ ...ORDER_PAYLOAD, plan: { ...PLAN, goals: ids.map((id) => PLAN.goals.find((g) => g.id === id)) } });
+  // the first write's plan comes back late, then the second's
+  win.__events[0].emit('plan', drawn(sent[0]));
+  await tick();
+  assert.equal(win.document.activeElement, grip('g4'), 'the focus follows the goal through the plan in between');
+  win.__events[0].emit('plan', drawn(O));
+  await tick();
+  assert.equal(win.document.activeElement, grip('g4'));
+  // done: an unrelated redraw with the focus gone to the page leaves it there
+  win.document.body.focus();
+  win.__events[0].emit('plan', { ...drawn(O), plan: { ...drawn(O).plan, steps: PLAN.steps.map((x) => (x.id === 's1' ? { ...x, history: { '2026-12-01': 'in review' } } : x)) } });
+  await tick();
+  assert.notEqual(win.document.activeElement, grip('g4'), 'the move is over: no grip takes the focus');
+});
