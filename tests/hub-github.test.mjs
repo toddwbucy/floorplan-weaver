@@ -1114,3 +1114,46 @@ test('a pull request\'s view carries its checks and GitHub\'s review decision (s
   assert.equal(v.checks, 'failing');
   assert.equal(v.review, 'approved');
 });
+
+// ---------- the card's Review line says CodeRabbit's round and severities (step t55) ----------
+async function crCard(cr, url) {
+  const data = await stripPayload();
+  data.approvals = data.approvals.map((a) => (a.id === 'acme/shop#12' ? { ...a, cr, ...(url !== undefined ? { url } : {}) } : a));
+  const { H } = await page(data);
+  const card = all(H.lib.body('approvals')).find((x) => x.dataset && x.dataset.approval === 'acme/shop#12');
+  const cr1 = byClass(card, 'hub-cr')[0] || null;
+  return { card, cr: cr1, words: cr1 ? textOf(cr1).replace(/\s+/g, ' ').trim() : '' };
+}
+const NONE = { critical: 0, major: 0, minor: 0, trivial: 0, other: 0 };
+const crOf = (o) => ({ round: 3, commit: 'c694886aa11', counts: { ...NONE }, clean: false, behind: false, ...o });
+
+test('a pull request card says CodeRabbit\'s round and its latest comments by severity, with a link to GitHub', async () => {
+  let r = await crCard(crOf({ counts: { ...NONE, major: 2, minor: 1, critical: 1 } }));
+  assert.match(r.words, /^CodeRabbit round 3: 1 Critical, 2 Major, 1 Minor · details on GitHub$/);
+  const link = all(r.cr).find((x) => x.tagName === 'A');
+  assert.equal(link.getAttribute('href'), 'https://github.com/acme/shop/pull/12');
+  assert.equal(link.getAttribute('target'), '_blank');
+  assert.ok(byClass(r.card, 'hub-mk').some((x) => x.textContent === 'approved'), 'GitHub\'s own review mark stays');
+  r = await crCard(crOf({ counts: { ...NONE, other: 1 } }));
+  assert.match(r.words, /^CodeRabbit round 3: 1 comment · details on GitHub$/);
+  r = await crCard(crOf({ counts: { ...NONE, other: 2, trivial: 1 } }));
+  assert.match(r.words, /^CodeRabbit round 3: 1 Trivial, 2 other · details on GitHub$/);
+  r = await crCard(crOf({ clean: true }));
+  assert.match(r.words, /^CodeRabbit round 3: nothing found on c694886 · details on GitHub$/);
+  r = await crCard(crOf({ behind: true, counts: { ...NONE, major: 2 } }));
+  assert.match(r.words, /^CodeRabbit round 3: not yet on the latest commit · details on GitHub$/);
+  r = await crCard(crOf({ counts: null }));
+  assert.match(r.words, /^CodeRabbit round 3 · details on GitHub$/);
+  r = await crCard(crOf({ round: 0, commit: '' }));
+  assert.equal(r.cr, null, 'no round yet: nothing said');
+  r = await crCard(null);
+  assert.equal(r.cr, null, 'not read yet: nothing said');
+});
+
+test('the CodeRabbit line links only to GitHub, and shows a hostile commit as text', async () => {
+  const r = await crCard(crOf({ clean: true, commit: `<img src=x onerror=alert(1)>${HOSTILE}` }), 'javascript:alert(1)');
+  assert.ok(r.cr);
+  assert.equal(all(r.cr).filter((x) => x.tagName === 'A').length, 0, 'no link to anywhere but GitHub');
+  assert.match(r.words, /nothing found on <img sr/);
+  assert.equal(all(r.cr).filter((x) => x.tagName === 'IMG').length, 0);
+});
