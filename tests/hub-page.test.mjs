@@ -625,7 +625,7 @@ test('an empty map has no Health check and no tour: no button, and no tour that 
   assert.deepEqual(timers, []);
 });
 
-// ---------- the staging tray (ui/77-hub-tray.js) ----------
+// ---------- the staging tray (ui/77-hub-tray.js), in the header's Staged menu since step t50 ----------
 const TRAY = ['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '77-hub-tray.js'];
 const { refOf: hubRefOf } = await hubLib('pairing.mjs');
 const SEEN = { id: 's-1', pid: 7, started: '2026-12-07T15:02:00.000Z', source: 'startup', lastPrompt: '2026-12-07T16:14:00.000Z', remoteId: null };
@@ -634,20 +634,36 @@ const ITEMS = [
   { ref: '[file shop-api/orders.js]', kind: 'file', id: 'shop-api/orders.js', label: 'orders.js', staged: '2026-12-07T15:01:00.000Z', sent: null, sentWith: null },
   { ref: '[pr o/r#4]', kind: 'pr', id: 'o/r#4', label: 'Four', staged: '2026-12-07T15:01:30.000Z', sent: '2026-12-07T16:14:00.000Z', sentWith: 'why is this stuck?' },
 ];
-/** The tray in a stub page, with `pairing` in its payload. Every POST is logged with its body and headers. */
-async function tray(pairing, floorplan = {}, opts = {}) {
+/**
+ * The tray in a stub page, with `pairing` in its payload, its Staged menu opened unless `closed`. col is the menu.
+ * Every POST is logged with its body and headers.
+ */
+async function tray(pairing, floorplan = {}, opts = {}, { closed = false } = {}) {
   const log = [];
   const p = { ...plain(payload), pairing };
+  let btn = null;
+  const hdr = element('div');
+  const addHeaderButton = ({ id, label, onClick }) => {
+    const b = element('button');
+    b.id = id; b.textContent = label; b.parentNode = hdr;
+    hdr.appendChild(b);
+    b.addEventListener('click', (ev) => onClick && onClick(ev, b));
+    if (id === 'btn-staged') btn = b;
+    return b;
+  };
   const win = loadUi(TRAY, {
-    hub: HUB, floorplan, ...opts,
+    hub: HUB, floorplan: { addHeaderButton, ...floorplan }, ...opts,
     fetch: (url, opts = {}) => {
       if (opts.method === 'POST') log.push({ url, body: JSON.parse(opts.body), headers: opts.headers || {} });
       const out = opts.method === 'POST' ? { ok: true, ref: '[x]' } : p;
       return { ok: true, status: 200, json: async () => out, text: async () => JSON.stringify(out) };
     },
+    ...(opts.fetch ? { fetch: opts.fetch } : {}),
   });
   await tick();
-  return { win, col: win.FloorplanHub.slots.tray, log };
+  const col = all(win.document.body).find((x) => x.classList?.contains('hub-stg'));
+  if (!closed) { btn.dispatch('click'); await tick(); }
+  return { win, col, btn, log };
 }
 const boxesOf = (col) => all(col).filter((x) => x.tagName === 'INPUT' && x.type === 'checkbox');
 
@@ -717,7 +733,7 @@ test('armed items show the line and Cancel', async () => {
 test('an empty tray says how to stage; pairing is in Settings now', async () => {
   const other = { ...SEEN, id: 's-2', started: '2026-12-07T14:00:00.000Z', lastPrompt: null };
   const none = await tray({ paired: null, recent: [SEEN, other], items: [], armed: [] });
-  assert.match(textOf(none.col), /Things you stage for Claude Code wait here\./);
+  assert.match(textOf(none.col), /Nothing is staged\. Right-click a goal, step, pull request, document or map card and choose Stage for Claude Code\./);
   assert.doesNotMatch(textOf(none.col), /No session paired|Other sessions here/);
   assert.equal(buttons(none.col, 'Pair this one').length, 0);
 });
@@ -769,59 +785,72 @@ test('a path that cannot be a reference gets no menu item, and staging it says w
   assert.deepEqual(log.filter((x) => /\/staged\/add$/.test(x.url)), []);
 });
 
-test('staging into a folded tray with room opens it, a refusal opens it so the reason is seen, and its rail counts what waits', async () => {
-  const key = 'floorplan-hub:layout:shop';
-  const folded = { storage: { [key]: JSON.stringify({ widths: {}, folded: { tray: true }, opened: [] }) } };
-  const rail = (win) => all(win.document.body).find((n) => n.classList?.contains('hub-rail') && n.dataset.col === 'tray');
-  const { win } = await tray({ paired: SEEN, recent: [SEEN], items: ITEMS, armed: [] }, {}, folded);
-  assert.equal(rail(win).hidden, false, 'the tray starts folded');
-  assert.match(rail(win).getAttribute('aria-label'), /2 staged/, 'its rail counts the two not sent yet');
-  assert.equal(await win.FloorplanHub.lib.stage({ kind: 'goal', id: 'g1', label: 'One' }), true);
-  assert.equal(JSON.parse(win.localStorage.getItem(key)).folded.tray, false, 'staging opened the tray');
-  assert.equal(rail(win).hidden, true);
-  // a refusal opens it too, so its reason shows
-  const again = await tray({ paired: SEEN, recent: [SEEN], items: [], armed: [] }, {}, folded);
-  assert.equal(await again.win.FloorplanHub.lib.stage({ kind: 'file', id: 'a]b', label: 'x' }), false);
-  assert.equal(JSON.parse(again.win.localStorage.getItem(key)).folded.tray, false);
-  assert.match(textOf(again.col), /unpaired square bracket/);
+test('the Staged button counts what is not sent yet; there is no Claude Code column', async () => {
+  const { win, btn, col } = await tray({ paired: SEEN, recent: [SEEN], items: ITEMS, armed: [] }, {}, {}, { closed: true });
+  assert.equal(btn.textContent, 'Staged (2)', 'two of the three are not sent');
+  assert.equal(btn.getAttribute('aria-haspopup'), 'dialog');
+  assert.equal(btn.getAttribute('aria-expanded'), 'false');
+  assert.equal(col.classList.contains('open'), false, 'the menu starts closed');
+  assert.equal(win.FloorplanHub.slots.tray, undefined);
+  assert.ok(!all(win.document.body).some((n) => n.dataset?.col === 'tray'), 'no pane or rail for it');
+  win.__events[0].emit('plan', { ...plain(payload), pairing: { paired: SEEN, recent: [SEEN], items: [ITEMS[2]], armed: [] } });
+  await tick();
+  assert.equal(btn.textContent, 'Staged', 'nothing waits: no count');
+  assert.equal(btn.getAttribute('aria-label'), 'Staged');
+  btn.dispatch('click');
+  await tick();
+  assert.equal(col.classList.contains('open'), true);
+  assert.equal(btn.getAttribute('aria-expanded'), 'true');
+  assert.match(textOf(col), /Four/);
+  btn.dispatch('click');
+  assert.equal(col.classList.contains('open'), false, 'the button closes it again');
 });
 
-test('staging opens a folded tray only where no other column folds or shrinks for it', async () => {
-  const key = 'floorplan-hub:layout:shop';
-  // the states a review found: Document then Details opened, nothing opened (a right-click in Approvals), a stale
-  // folded last entry, and the tray opened then folded again by hand
-  const states = [
-    { widths: {}, folded: { tray: true }, opened: ['document'] },
-    { widths: {}, folded: { tray: true }, opened: ['document', 'details'] },
-    { widths: {}, folded: { tray: true }, opened: [] },
-    { widths: {}, folded: { tray: true, document: true }, opened: ['goals', 'document'] },
-    { widths: {}, folded: { tray: true }, opened: ['document', 'tray'] },
-  ];
-  for (const width of [1920, 2200, 2560, 5120]) {
-    for (const st of states) {
-      const { win } = await tray({ paired: SEEN, recent: [SEEN], items: [], armed: [] }, {}, { width, storage: { [key]: JSON.stringify(st) } });
-      const lib = win.FloorplanHub.lib;
-      const shown = (state) => Object.fromEntries(lib.layoutColumns(width, state).columns.map((c) => [c.id, c.folded ? 0 : c.width]));
-      const before = shown(st);
-      assert.equal(await lib.stage({ kind: 'passage', id: 'docs/guide.md', label: 'A passage' }), true);
-      const raw = win.localStorage.getItem(key);
-      const after = shown(raw ? JSON.parse(raw) : st);
-      const what = `${width} ${JSON.stringify(st.opened)}`;
-      for (const id of Object.keys(before)) if (id !== 'tray' && id !== 'map') assert.ok(after[id] >= before[id], `${what}: ${id} kept its room (${before[id]} -> ${after[id]})`);
-      if (width === 5120) assert.ok(after.tray > 0, `${what}: with room, the tray opens`);
-    }
-  }
-  // on a narrow wide window with the other side columns folded there is room, so it opens
-  const none = { widths: {}, folded: { goals: true, approvals: true, details: true, document: true, tray: true }, opened: [] };
-  const narrow = await tray({ paired: SEEN, recent: [SEEN], items: [], armed: [] }, {}, { width: 2560, storage: { [key]: JSON.stringify(none) } });
-  assert.equal(await narrow.win.FloorplanHub.lib.stage({ kind: 'goal', id: 'g1', label: 'One' }), true);
-  assert.equal(JSON.parse(narrow.win.localStorage.getItem(key)).folded.tray, false, '2560 with the rest folded: the tray opens');
-  // a refusal is worth the room: the tray opens so its reason is seen
-  const busy = { widths: {}, folded: { tray: true }, opened: ['document'] };
-  const refused = await tray({ paired: SEEN, recent: [SEEN], items: [], armed: [] }, {}, { width: 1920, storage: { [key]: JSON.stringify(busy) } });
-  assert.equal(await refused.win.FloorplanHub.lib.stage({ kind: 'file', id: 'a]b', label: 'x' }), false);
-  assert.equal(JSON.parse(refused.win.localStorage.getItem(key)).folded.tray, false, 'a refusal opens the tray');
-  assert.match(textOf(refused.col), /unpaired square bracket/);
+test('staging raises the count and lights the button, and leaves the menu closed', async () => {
+  const { win, btn, col } = await tray({ paired: SEEN, recent: [SEEN], items: ITEMS, armed: [] }, {}, {}, { closed: true });
+  assert.equal(await win.FloorplanHub.lib.stage({ kind: 'goal', id: 'g1', label: 'One' }), true);
+  assert.equal(btn.classList.contains('hub-lit'), true, 'the button lights');
+  assert.equal(col.classList.contains('open'), false, 'the menu does not cover the map uninvited');
+  const g1 = { ref: '[goal g1 "One"]', kind: 'goal', id: 'g1', label: 'One', staged: '2026-12-07T17:00:00.000Z', sent: null, sentWith: null };
+  win.__events[0].emit('plan', { ...plain(payload), pairing: { paired: SEEN, recent: [SEEN], items: [...ITEMS, g1], armed: [] } });
+  await tick();
+  assert.equal(btn.textContent, 'Staged (3)');
+  await new Promise((r) => setTimeout(r, 1700));
+  assert.equal(btn.classList.contains('hub-lit'), false, 'only for a moment');
+});
+
+test('a refusal opens the Staged menu so its reason is seen', async () => {
+  const { win, col } = await tray({ paired: SEEN, recent: [SEEN], items: [], armed: [] }, {}, {}, { closed: true });
+  assert.equal(await win.FloorplanHub.lib.stage({ kind: 'file', id: 'a]b', label: 'x' }), false);
+  assert.equal(col.classList.contains('open'), true);
+  assert.match(textOf(col), /unpaired square bracket/);
+  // and a refusal from the hub too
+  const refusing = await tray({ paired: SEEN, recent: [SEEN], items: [], armed: [] }, {}, {
+    fetch: (url, o = {}) => {
+      const out = o.method === 'POST' ? { ok: false, problems: ['The tray is full.'] } : { ...plain(payload), pairing: { paired: SEEN, recent: [SEEN], items: [], armed: [] } };
+      return { ok: o.method !== 'POST', status: o.method === 'POST' ? 409 : 200, json: async () => out, text: async () => JSON.stringify(out) };
+    },
+  }, { closed: true });
+  assert.equal(await refusing.win.FloorplanHub.lib.stage({ kind: 'goal', id: 'g1', label: 'One' }), false);
+  assert.equal(refusing.col.classList.contains('open'), true);
+  assert.match(textOf(refusing.col), /The tray is full\./);
+});
+
+test('the Staged menu keeps the keyboard: it goes to the first box on open, and Escape brings it back to the button', async () => {
+  const { win, btn, col } = await tray({ paired: SEEN, recent: [SEEN], items: ITEMS, armed: [] }, {}, {}, { closed: true });
+  btn.dispatch('click');
+  await tick();
+  assert.equal(boxesOf(col)[0].focused, true, 'the first box has the keyboard');
+  // a payload while it is open keeps the keyboard where it was
+  boxesOf(col)[1].focus();
+  win.__events[0].emit('plan', { ...plain(payload), pairing: { paired: SEEN, recent: [SEEN], items: ITEMS, armed: [] } });
+  await tick();
+  assert.equal(boxesOf(col)[1].focused, true);
+  let stopped = false;
+  win.document.dispatch('keydown', { key: 'Escape', target: boxesOf(col)[1], stopImmediatePropagation() { stopped = true; } });
+  assert.equal(stopped, true, 'the viewer never sees it');
+  assert.equal(col.classList.contains('open'), false);
+  assert.equal(btn.focused, true);
 });
 
 test("refOf matches the hub's refOf", async () => {

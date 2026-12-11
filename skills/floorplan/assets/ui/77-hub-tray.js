@@ -1,8 +1,8 @@
 // @ts-check
 // The staging tray, for a map page opened through the hub: what the owner staged for his own Claude Code
-// session (a terminal paired with this project through hub/pair.mjs), in the column on the right. Right-click a
-// goal, step, pull request, document or map card and choose Stage for Claude Code; tick what should go and press
-// Send. Those go with the next message he types in the paired session, and fall back unticked, marked sent. Which
+// session (a terminal paired with this project through hub/pair.mjs), in the menu of the header's Staged (N)
+// button, right after Settings (step t50). Right-click a goal, step, pull request, document or map card and choose
+// Stage for Claude Code: the count goes up and the button lights; tick what should go and press Send. Those go with the next message he types in the paired session, and fall back unticked, marked sent. Which
 // session is paired, and the others to pair instead, are in Settings (ui/80-hub-settings.js) since step t49.
 // Only the page stages, arms and picks (it holds the page key). Every word from the hub goes in as text.
 (() => {
@@ -13,11 +13,12 @@
   /** @typedef {import('../../../../hub/types.js').StagedSelection} StagedSelection */
   /** @typedef {import('../../../../hub/types.js').CardInfo} CardInfo */
   /** @typedef {import('../../../../hub/types.js').MenuItem} MenuItem */
+  /** @typedef {import('../../../../hub/types.js').HeaderMenu} HeaderMenu */
   const hubIn = window.FloorplanHub;
   const scIn = window.Floorplan;
   const hubConfig = window.FLOORPLAN_HUB;
-  if (!hubIn || !scIn || !hubConfig || !hubIn.slots) return;
-  const H = hubIn, SC = scIn, HUB = hubConfig, slots = hubIn.slots;
+  if (!hubIn || !scIn || !hubConfig || !hubIn.lib) return;
+  const H = hubIn, SC = scIn;
   const L = H.lib;
 
   // ---------- a staged thing as the reference Claude Code reads (hub/lib/pairing.mjs refOf gives the same) ----------
@@ -72,6 +73,10 @@
 
   // ---------- staging, from anywhere on the page ----------
   const line = L.make ? L.make('p', 'hub-tr-msg') : null;
+  /** @type {HeaderMenu | null} the Staged menu, once it is made (below) */
+  let menu = null;
+  /** lights the Staged button for a moment, once it is made */
+  let light = () => {};
   /** @param {string} words */
   const say = (words) => { if (line) { line.textContent = words; line.hidden = !words; } };
   /**
@@ -79,15 +84,14 @@
    * @returns {Promise<boolean>}
    */
   async function stage(sel) {
-    // the tray can be folded to its rail: open it, so the owner sees the item land, but only where no other column
-    // gives up room for it (otherwise its rail counts what arrived). A refusal is worth the room: its reason is
-    // written in the tray, so the tray opens for it
-    const refuse = (/** @type {string} */ why) => { if (L.showColumn) L.showColumn('tray'); say(why); return false; };
-    if (L.showColumn) L.showColumn('tray', { ifRoom: true });
+    // the menu stays closed for a staged thing, so it never covers the map uninvited: the count goes up and the
+    // button lights. A refusal opens it, so its reason can be read
+    const refuse = (/** @type {string} */ why) => { say(why); if (menu && !menu.isOpen()) menu.open(); return false; };
     if (!refOf(sel)) return refuse(whyNot(sel));
     const r = await H.write('staged/add', { kind: sel.kind, id: sel.id, label: sel.label ?? sel.id });
     if (!r.ok) return refuse(problemOf(r));
     say('');
+    light();
     return true;
   }
   /**
@@ -139,16 +143,14 @@
     return null;
   }
 
-  // ---------- the column ----------
-  const pane = slots.tray;
-  const body = L.body ? L.body('tray') : null;
-  if (!pane || !body || !L.make || !line) return;
+  // ---------- the menu ----------
+  if (!L.make || !line) return;
   const make = L.make;
-  const col = body, msg = line; // known to be there, in the functions below too
+  const msg = line; // known to be there, in the functions below too
 
   const style = make('style');
   style.textContent = `
-    .hub-pb.hub-tr { display: flex; flex-direction: column; gap: 14px; overflow: auto; }
+    .hub-hm.hub-stg { gap: 14px; }
     .hub-tr-empty { margin: 0; font-size: 17px; color: var(--text-2); line-height: 1.5; }
     .hub-tr-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
     .hub-tr-item { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; background: var(--raise); border: 1px solid var(--hair); border-radius: var(--r-ctl); }
@@ -160,10 +162,11 @@
     .hub-tr-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
     .hub-tr-armed { margin: 0; font-size: 17px; font-weight: 600; }
     .hub-tr-msg { margin: 0; font-size: 15px; color: var(--err-text); }
-    .hub-tr [hidden] { display: none; }
-    .hub-tr .btn:focus-visible, .hub-tr input:focus-visible, .hub-tr a:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }`;
+    .hub-tr-msg:empty { display: none; }
+    .hub-stg [hidden] { display: none; }
+    #btn-staged { transition: box-shadow 0.2s ease; }
+    #btn-staged.hub-lit { box-shadow: 0 0 0 3px var(--ring); }`;
   document.head.appendChild(style);
-  col.classList.add('hub-tr');
 
   /**
    * @param {string} word
@@ -202,14 +205,13 @@
   const ticked = new Set();
   /** @type {Map<string, string | null>} each item's sent time as last drawn, to see a send made from another page */
   const sentSeen = new Map();
-  /** @type {Map<string, HTMLInputElement>} the boxes as last drawn, by ref, to keep the keyboard on a ticked one */
-  let boxes = new Map();
   /** @type {PairingView} */
   const NONE = { paired: null, recent: [], items: [], armed: [] };
+  /** @param {Payload | null} p @returns {PairingView} */
+  const viewOf = (p) => (p && p.pairing ? p.pairing : NONE);
 
-  /** @param {Payload | null} p */
-  function draw(p) {
-    const v = p && p.pairing ? p.pairing : NONE;
+  /** Keeps the ticks in step with the hub's tray, whether the menu is open or not. @param {PairingView} v */
+  function track(v) {
     const refs = new Set(v.items.map((i) => i.ref));
     for (const r of [...ticked]) if (!refs.has(r)) ticked.delete(r);
     // an item sent since the last draw (perhaps from another page) loses its tick, so Send cannot send it twice
@@ -219,12 +221,16 @@
       sentSeen.set(it.ref, it.sent);
     }
     for (const r of [...sentSeen.keys()]) if (!refs.has(r)) sentSeen.delete(r);
-    boxes = new Map();
+  }
+
+  /** The menu's contents. @returns {Node[]} */
+  function build() {
+    const v = viewOf(H.payload);
     const armed = new Set(v.armed);
     const kids = [];
 
     // the tray
-    if (!v.items.length) kids.push(make('p', 'hub-tr-empty', 'Things you stage for Claude Code wait here. Right-click a goal, step, pull request, document or map card and choose Stage for Claude Code.'));
+    if (!v.items.length) kids.push(make('p', 'hub-tr-empty', 'Nothing is staged. Right-click a goal, step, pull request, document or map card and choose Stage for Claude Code.'));
     else {
       const list = make('ul', 'hub-tr-list');
       for (const it of v.items) {
@@ -234,18 +240,19 @@
         box.checked = armed.size ? armed.has(it.ref) : ticked.has(it.ref);
         box.disabled = armed.size > 0;
         box.setAttribute('aria-label', `Send ${it.label || it.id}`);
+        box.setAttribute('data-menu-key', 'box:' + it.ref);
         box.addEventListener('change', () => {
           if (box.checked) ticked.add(it.ref); else ticked.delete(it.ref);
-          draw(H.payload);
-          const again = boxes.get(it.ref);
-          if (again) again.focus();
+          draw();
+          if (menu) menu.focusKey('box:' + it.ref); // the keyboard stays on this box (a click need not have put it there)
         });
-        boxes.set(it.ref, box);
         const t = make('span', 'hub-tr-t');
         t.appendChild(make('b', '', it.label || it.id));
         t.appendChild(make('span', '', `${KIND_WORD[it.kind] || it.kind} ${it.id}`));
         if (it.sent) t.appendChild(make('span', '', `sent ${time(it.sent)}` + (it.sentWith ? `, sent with “${it.sentWith}”` : '')));
-        li.append(box, t, button('Remove', 'soft', () => { write('staged/remove', { ref: it.ref }); }));
+        const rm = button('Remove', 'soft', () => { write('staged/remove', { ref: it.ref }); });
+        rm.setAttribute('data-menu-key', 'remove:' + it.ref);
+        li.append(box, t, rm);
         list.appendChild(li);
       }
       kids.push(list);
@@ -254,7 +261,7 @@
     const acts = make('div', 'hub-tr-acts');
     if (armed.size) {
       kids.push(make('p', 'hub-tr-armed', goWords(armed.size)));
-      acts.appendChild(button('Cancel', '', () => { write('staged/cancel', {}); }));
+      acts.appendChild(keyed('cancel', button('Cancel', '', () => { write('staged/cancel', {}); })));
     } else if (v.items.length) {
       const pickedRefs = v.items.map((i) => i.ref).filter((r) => ticked.has(r));
       const send = button(`Send ${pickedRefs.length} to Claude Code`, 'primary', async () => {
@@ -263,15 +270,48 @@
       });
       send.disabled = !pickedRefs.length;
       if (!v.paired) send.title = 'No session is paired yet: they would wait for one.';
-      acts.appendChild(send);
+      acts.appendChild(keyed('send', send));
     }
-    if (v.items.some((i) => i.sent)) acts.appendChild(button('Clear sent', 'soft', () => { write('staged/clear', {}); }));
+    if (v.items.some((i) => i.sent)) acts.appendChild(keyed('clear', button('Clear sent', 'soft', () => { write('staged/clear', {}); })));
     if (acts.children.length) kids.push(acts);
     kids.push(msg);
-
-    col.replaceChildren(...kids);
+    return kids;
   }
+  /** @param {string} key @param {HTMLElement} el */
+  function keyed(key, el) { el.setAttribute('data-menu-key', key); return el; }
+  /** The control the keyboard goes to on open: the first box that can be ticked, else Send, Cancel or Clear sent. */
+  function firstFocus() {
+    const v = viewOf(H.payload);
+    if (v.items.length && !v.armed.length) return 'box:' + v.items[0].ref;
+    return v.armed.length ? 'cancel' : v.items.some((i) => i.sent) ? 'clear' : '';
+  }
+
+  // a button right after Settings (ui/80 loads later; ui/71's headerMenu moves this one once Settings is added)
+  menu = L.headerMenu ? L.headerMenu({
+    id: 'btn-staged', label: 'Staged', icon: 'spark', after: 'btn-settings', cls: 'hub-stg', width: 480,
+    title: 'What you staged for Claude Code', draw: build, firstFocus,
+  }) : null;
+  if (!menu) return;
+  const staged = menu; // known to be there, in the functions below too
+  /** the words on the button: how many staged things are not sent yet */
+  let labelNow = '';
+  function count() {
+    const n = viewOf(H.payload).items.filter((i) => !i.sent).length;
+    const words = n ? `Staged (${n})` : 'Staged';
+    if (words !== labelNow) { labelNow = words; staged.setLabel(words); }
+  }
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let lit = null;
+  // the button lights for a moment when something lands, so a stage made with the menu closed is seen
+  light = () => {
+    staged.btn.classList.add('hub-lit');
+    if (lit) clearTimeout(lit);
+    lit = setTimeout(() => { staged.btn.classList.remove('hub-lit'); lit = null; }, 1600);
+  };
+  const draw = () => { count(); if (staged.isOpen()) staged.redraw(); };
   say('');
-  H.on('payload', draw);
-  if (H.payload) draw(H.payload);
+  /** @param {Payload | null} p */
+  const take = (p) => { track(viewOf(p)); draw(); };
+  H.on('payload', take);
+  if (H.payload) take(H.payload);
 })();

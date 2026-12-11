@@ -11,14 +11,12 @@
   /** @typedef {import('../../../../hub/types.js').SessionSeen} SessionSeen */
   const hubIn = window.FloorplanHub;
   const scIn = window.Floorplan;
-  if (!hubIn || !scIn || !window.FLOORPLAN_HUB || !hubIn.lib || !hubIn.lib.make || !scIn.addHeaderButton) return;
-  const H = hubIn, L = hubIn.lib, addHeaderButton = scIn.addHeaderButton;
+  if (!hubIn || !scIn || !window.FLOORPLAN_HUB || !hubIn.lib || !hubIn.lib.make || !hubIn.lib.headerMenu) return;
+  const H = hubIn, L = hubIn.lib, headerMenu = hubIn.lib.headerMenu;
   const make = L.make;
 
   const style = make('style');
   style.textContent = `
-    .hub-set { position: fixed; z-index: 40; width: 440px; max-height: min(80vh, 760px); overflow: auto; padding: 18px; display: none; flex-direction: column; gap: 18px; }
-    .hub-set.open { display: flex; }
     .hub-set h3 { margin: 0 0 8px; font-size: 17px; font-weight: 600; }
     .hub-set-sec { display: flex; flex-direction: column; gap: 6px; }
     .hub-set-sec + .hub-set-sec { padding-top: 14px; border-top: 1px solid var(--hair); }
@@ -29,14 +27,9 @@
     .hub-set-other { display: flex; gap: 12px; align-items: center; font-size: 15px; color: var(--text-2); }
     .hub-set-sec a { align-self: flex-start; }
     .hub-set-msg { color: var(--err-text); font-size: 15px; }
-    .hub-set-msg:empty { display: none; }
-    .hub-set .btn:focus-visible, .hub-set input:focus-visible, .hub-set a:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }`;
+    .hub-set-msg:empty { display: none; }`;
   document.head.appendChild(style);
 
-  const menu = make('div', 'hub-set menu glass');
-  menu.setAttribute('role', 'dialog');
-  menu.setAttribute('aria-label', 'Settings');
-  document.body.appendChild(menu);
   const msg = make('p', 'hub-set-msg');
   msg.setAttribute('role', 'status');
 
@@ -102,7 +95,7 @@
       r.name = 'hub-set-follow';
       r.value = value;
       r.checked = prefs.follow === value;
-      r.setAttribute('data-set-key', 'follow:' + value);
+      r.setAttribute('data-menu-key', 'follow:' + value);
       r.addEventListener('change', () => { if (r.checked) save(value); });
       label.append(r, make('span', '', words));
       sec.appendChild(label);
@@ -123,7 +116,7 @@
         a.setAttribute('href', 'https://claude.ai/code/' + encodeURIComponent(v.paired.remoteId));
         a.setAttribute('target', '_blank');
         a.setAttribute('rel', 'noopener noreferrer');
-        a.setAttribute('data-set-key', 'remote');
+        a.setAttribute('data-menu-key', 'remote');
         sec.appendChild(a);
       }
     } else {
@@ -140,7 +133,7 @@
           const r = await H.write('pair/pick', { sessionId: s.id });
           msg.textContent = r.ok ? '' : problemOf(r);
         });
-        pair.setAttribute('data-set-key', 'pair:' + s.id);
+        pair.setAttribute('data-menu-key', 'pair:' + s.id);
         row.append(make('span', '', `Started ${time(s.started)}, ${lastWords(s)}`), pair);
         sec.appendChild(row);
       }
@@ -148,91 +141,23 @@
     return sec;
   }
 
-  /** Draws the menu again, keeping the keyboard on the same control (a choice by its value, a session's button by its id). */
-  function draw() {
-    const was = /** @type {HTMLElement | null} */ (document.activeElement);
-    const key = was && menu.contains(was) ? was.getAttribute('data-set-key') : null;
-    menu.replaceChildren(followSection(), sessionSection(), msg);
-    if (!key || !isOpen()) return;
-    // a control that is gone (a session just paired has no Pair this one) leaves the keyboard on the marked choice
-    const again = findKey(menu, key) || findKey(menu, 'follow:' + prefs.follow);
-    if (again) again.focus();
-  }
-  /**
-   * @param {Element} el
-   * @param {string} key
-   * @returns {HTMLElement | null}
-   */
-  function findKey(el, key) {
-    if (el.getAttribute && el.getAttribute('data-set-key') === key) return /** @type {HTMLElement} */ (el);
-    for (const k of Array.from(el.children || [])) { const f = findKey(k, key); if (f) return f; }
-    return null;
-  }
-
-  /** @type {HTMLElement | null} */
-  let btn = null;
-  const isOpen = () => menu.classList.contains('open');
-  function place() {
-    if (!btn) return;
-    const r = btn.getBoundingClientRect();
-    const w = Math.min(440, window.innerWidth - 16);
-    menu.style.top = r.bottom + 8 + 'px';
-    menu.style.width = w + 'px';
-    menu.style.right = Math.min(Math.max(8, window.innerWidth - r.right), window.innerWidth - 8 - w) + 'px';
-  }
-  function open() {
-    if (typeof document.body.click === 'function') document.body.click(); // let the viewer close its own menus (Flows, filters)
-    msg.textContent = '';
-    draw();
-    place();
-    menu.classList.add('open');
-    if (btn) btn.setAttribute('aria-expanded', 'true');
-    const marked = findKey(menu, 'follow:' + prefs.follow);
-    if (marked) marked.focus(); // the menu is at the end of the page: the keyboard goes to it
-  }
-  /** @param {boolean} [backToButton] */
-  function close(backToButton = false) {
-    menu.classList.remove('open');
-    if (btn) { btn.setAttribute('aria-expanded', 'false'); if (backToButton) btn.focus(); }
-  }
-
-  btn = addHeaderButton({ id: 'btn-settings', label: 'Settings', icon: 'config', title: 'Settings for the hub, and which Claude Code session is paired', onClick: () => (isOpen() ? close() : open()) });
-  btn.setAttribute('aria-haspopup', 'dialog');
-  btn.setAttribute('aria-expanded', 'false');
-  // right after Health, whatever was added to the header between them
-  const health = document.getElementById('btn-health');
-  if (btn && health && health.parentNode && health.parentNode === btn.parentNode) health.parentNode.insertBefore(btn, health.nextSibling);
-
-  // a press anywhere else closes it, before the map card or button pressed can stop the click from spreading
-  document.addEventListener('pointerdown', (ev) => {
-    const t = /** @type {Node | null} */ (ev.target);
-    if (isOpen() && !menu.contains(t) && !(btn && btn.contains(t))) close();
-  }, true);
-  // keyboard focus going elsewhere closes it too, and so does a click on the page itself, which is how another
-  // menu (Screens) asks the open ones to close
-  document.addEventListener('focusin', (ev) => {
-    const t = /** @type {Node | null} */ (ev.target);
-    if (isOpen() && !menu.contains(t) && !(btn && btn.contains(t))) close();
-  }, true);
-  document.addEventListener('click', (ev) => { if (isOpen() && ev.target === document.body) close(); });
-  // while it is open, keys aimed at it are the menu's: Escape closes it and nothing else (the viewer keeps its
-  // selection and its level), and the viewer's shortcuts (Enter opens the selected card, F fits) stay out of it
-  document.addEventListener('keydown', (ev) => {
-    if (!isOpen()) return;
-    const t = /** @type {Node | null} */ (ev.target);
-    const ours = !t || t === document.body || menu.contains(t);
-    if (ev.key === 'Escape') {
-      ev.stopImmediatePropagation(); ev.preventDefault();
-      close(ours); // the keyboard goes back to the button only from the menu (or from nowhere)
-    } else if (ours) ev.stopPropagation();
-  }, true);
-  window.addEventListener('resize', () => { if (isOpen()) place(); });
+  // a button right after Health, whatever was added to the header between them (ui/71's headerMenu opens, closes
+  // and keys it); the keyboard goes to the marked choice on open, and there when the control it was on is gone
+  const m = headerMenu({
+    id: 'btn-settings', label: 'Settings', icon: 'config', after: 'btn-health', cls: 'hub-set',
+    title: 'Settings for the hub, and which Claude Code session is paired',
+    draw: () => [followSection(), sessionSection(), msg],
+    firstFocus: () => 'follow:' + prefs.follow,
+    onOpen: () => { msg.textContent = ''; },
+  });
+  if (!m) return;
+  const draw = () => m.redraw();
 
   /** @param {Payload | null} p */
   const take = (p) => {
     const pr = p && p.preferences;
     if (pr && (pr.follow === 'every' || pr.follow === 'button')) { known = pr; if (saved === saving) apply(known); }
-    if (isOpen()) draw();
+    if (m.isOpen()) draw();
   };
   H.on('payload', take);
   if (H.payload) take(H.payload);
