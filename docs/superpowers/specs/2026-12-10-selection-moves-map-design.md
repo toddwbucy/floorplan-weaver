@@ -23,7 +23,7 @@ Not goals:
 
 1. **The viewer finds the level and fits the cards** (picked). The viewer gets one new call, `showCards(ids)`. It
    finds the deepest board whose cards hold every id, opens that board and fits the cards. It also gets
-   `view()` and `restoreView(v)`, so the hub can put the map back. The hub decides when to call them. The viewer
+   `mapView()` and `restoreView(v)`, so the hub can put the map back. The hub decides when to call them. The viewer
    knows its own tree and layout, so the hub needs no new knowledge of either.
 2. **The hub finds the level, the viewer only fits.** The hub walks `parentOf` itself to find the level, then calls
    `go(level)` and a new `fitCards(ids)`. That needs the same new viewer call, plus a tree walk outside the viewer
@@ -50,7 +50,8 @@ The viewer gets a new call, `showCards(ids)`:
   apart, that is the board where their paths meet.
 - It opens that board as `go` does now. Then it fits the cards that stand for the ids on that board (a card itself,
   or the outer card that holds it), not the whole board.
-- It zooms in no further than a single card needs. A lone card is not blown up past the zoom `centerOn` uses.
+- It zooms in no closer than the cards' own size, so a lone card is not blown up. (Built as a cap of 1:1; the first draft named `centerOn`'s zoom, which depends on where the map already is.)
+- These moves are the hub's, not yours, so they add nothing to the browser's history: Back still follows your own way through the map.
 
 ### Putting the map back
 

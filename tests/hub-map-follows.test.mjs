@@ -34,9 +34,10 @@ function viewer(container = 'root') {
     parentOf: new Map(Object.entries(PARENTS)),
     state: { container, selected: null, t: { x: 5, y: 6, k: 0.5 }, layout: layoutOf(container) },
     gone: [],
+    pushed: [],
     freeArea: () => AREA,
     setT(t) { ctx.state.t = t; },
-    go(board, { select = null, after } = {}) { ctx.gone.push(board); ctx.state.container = board; ctx.state.selected = select; ctx.state.layout = layoutOf(board); if (after) after(); },
+    go(board, { select = null, after, push = true } = {}) { ctx.gone.push(board); ctx.pushed.push(push); ctx.state.container = board; ctx.state.selected = select; ctx.state.layout = layoutOf(board); if (after) after(); },
   };
   vm.createContext(ctx);
   for (const f of ['function boardFor(', 'function cardsHere(', 'function fitCards(', 'function showCards(', 'function mapView(', 'function restoreView(']) vm.runInContext(piece(f), ctx);
@@ -120,7 +121,7 @@ let root;
 before(() => { root = shopApp(); });
 after(() => { cleanup(root); });
 
-async function page({ questions = [] } = {}) {
+async function page({ questions = [], late = null } = {}) {
   const env = { FLOORPLAN_HUB_STATE: fs.mkdtempSync(path.join(os.tmpdir(), 'hub-follows-')) };
   const dir = projectDir('shop', env);
   writeJsonAtomic(path.join(dir, 'hub.json'), defaultSettings('shop', root));
@@ -139,8 +140,10 @@ async function page({ questions = [] } = {}) {
         const known = ids.filter((id) => PARENTS[id]);
         if (!known.length) return false;
         map.shown.push(ids);
-        map.view = { container: PARENTS[known[0]], t: { x: 10, y: 20, k: 2 } };
-        if (done) done();
+        const land = () => { map.view = { container: PARENTS[known[0]], t: { x: 10 + map.shown.length, y: 20, k: 2 } }; if (done) done(); };
+        // late 'soon': the move lands a moment later, as a board change renders; 'never': it is overtaken
+        if (late === 'soon') setTimeout(land, 10);
+        else if (late !== 'never') land();
         return true;
       },
       mapView: () => structuredClone(map.view),
@@ -250,4 +253,69 @@ test('a map page without showCards (an older viewer) keeps selections working', 
   win.FloorplanHub.select({ kind: 'step', id: 's1', label: 'Deep' });
   win.FloorplanHub.select(null);
   assert.equal(win.FloorplanHub.selection, null);
+});
+
+test('the viewer\'s own moves for the hub add no browser history', () => {
+  const v = viewer();
+  v.showCards(['f:x']);
+  v.restoreView({ container: 'root', t: { x: 0, y: 0, k: 1 } });
+  assert.deepEqual(plain(v.pushed), [false, false]);
+});
+
+test('clearing puts back an answer board (Health, Recent, Screens)', () => {
+  const v = viewer();
+  v.state.answer = { title: 'Screens', items: [] };
+  v.restoreView({ container: 'q:answer', t: { x: 1, y: 2, k: 1 } });
+  assert.equal(v.state.container, 'q:answer');
+  // with no answer kept, the top
+  const w = viewer();
+  w.restoreView({ container: 'q:answer', t: { x: 1, y: 2, k: 1 } });
+  assert.equal(w.state.container, 'root');
+});
+
+test('a lone card is fitted no closer than its own size', () => {
+  const v = viewer();
+  v.showCards(['f:w']);
+  assert.ok(v.state.t.k <= 1, String(v.state.t.k));
+});
+
+test('after a pick with no cards on the map, its button does not claim "Back to the work"', async () => {
+  const { H, map, pan } = await page({ questions: [{ question: 'Add new?', recommendation: 'R', changes: [{ op: 'add', kind: 'step', id: 's9', value: { goal: 'g1', title: 'New', touches: ['src/new.mjs'] } }] }] });
+  H.select({ kind: 'step', id: 's1', label: 'Deep' });
+  const review = () => all(H.lib.body('approvals') || H.slots.approvals).find((e) => e.tagName === 'BUTTON' && /^(Review on map|Back to the work)$/.test(e.textContent || ''));
+  review().dispatch('click');
+  await tick();
+  assert.equal(map.shown.length, 1, 'its cards are not on the map: nothing moved');
+  pan();
+  await tick();
+  assert.equal(review().textContent, 'Review on map');
+  review().dispatch('click');
+  await tick();
+  assert.equal(H.selection, null, 'the press clears');
+});
+
+test('a pick cleared before its move lands puts the map back', async () => {
+  const { H, map } = await page({ late: 'soon' });
+  H.select({ kind: 'step', id: 's1', label: 'Deep' });
+  H.select(null);
+  await tick();
+  assert.deepEqual(plain(map.view), { container: 'root', t: { x: 0, y: 0, k: 1 } });
+  assert.equal(H.lib.awayFromWork(), false);
+});
+
+test('a move the viewer never finishes does not jam the labels', async () => {
+  const { H, pan } = await page({ late: 'never' });
+  H.select({ kind: 'step', id: 's1', label: 'Deep' });
+  await new Promise((r) => setTimeout(r, 1100));
+  pan();
+  assert.equal(H.lib.awayFromWork(), true, 'after the wait, a pan counts as moving the map');
+});
+
+test('clicking a goal while one of its steps is picked clears, as before', async () => {
+  const { H, win } = await page();
+  H.select({ kind: 'step', id: 's1', label: 'Deep' });
+  const goal = all(H.slots.goalRow || win.document.body).find((e) => e.dataset && e.dataset.goal === 'g1') || all(win.document.body).find((e) => /\bhub-goal\b/.test(e.className || ''));
+  assert.ok(goal, 'the goal card');
+  goal.dispatch('click');
+  assert.equal(H.selection, null);
 });

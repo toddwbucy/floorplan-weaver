@@ -495,7 +495,11 @@
       chips.appendChild(absent);
       el.append(make('span', 'hub-gt', c.title), progressLine(c), chips);
       el.title = c.title;
-      el.addEventListener('click', () => H.lib.pressShow({ kind: 'goal', id: c.id, label: c.title }, { button: false }));
+      el.addEventListener('click', () => {
+        // a goal whose step is picked: the click clears, as it always has
+        if (picked === c.id && !(H.selection && H.selection.kind === 'goal')) H.select(null);
+        else H.lib.pressShow({ kind: 'goal', id: c.id, label: c.title }, { button: false });
+      });
       return { id: c.id, el, blocked: c.blocked, absent };
     });
     scroller.replaceChildren(...cardEls.map((c) => c.el));
@@ -607,30 +611,51 @@
   let before = null;
   /** @type {MapView | null} the view the hub left the map in */
   let placed = null;
+  /** the selection the map was last taken to, as kind:id */
+  let placedFor = '';
+  /** the move under way, if any: its number, and whether the pick was cleared before it landed */
+  let move = 0;
   let moving = false;
+  let clearedWhileMoving = false;
+  const keyOf = (/** @type {Selection | null} */ s) => (s ? `${s.kind}:${s.id}` : '');
   const canMove = () => typeof SC.showCards === 'function' && typeof SC.mapView === 'function';
   /** @param {MapView | null} a @param {MapView | null} b */
   const sameView = (a, b) => !!a && !!b && a.container === b.container
     && Math.abs(a.t.x - b.t.x) < 0.5 && Math.abs(a.t.y - b.t.y) < 0.5 && Math.abs(a.t.k - b.t.k) < 1e-3;
-  /** Whether you moved the map since the hub took it to the selection's work. */
-  const awayFromWork = () => !moving && !!placed && canMove() && !sameView(/** @type {MapView} */ (SC.mapView && SC.mapView()), placed);
+  /** Whether the map moved (you panned, zoomed, opened a level, or the window changed) since the hub placed it. */
+  const movedSince = () => !moving && !!placed && canMove() && !sameView(/** @type {MapView} */ (SC.mapView && SC.mapView()), placed);
+  /** Whether the map was moved away from the work of the item selected now. */
+  const awayFromWork = () => placedFor === keyOf(H.selection) && !!placedFor && movedSince();
   /** @type {Array<{ btn: HTMLButtonElement, sel: Selection, word: string }>} */
   let workButtons = [];
-  const isSel = (/** @type {Selection} */ s) => !!H.selection && H.selection.kind === s.kind && H.selection.id === s.id;
-  const labelButtons = () => {
-    workButtons = workButtons.filter((b) => b.btn.isConnected !== false).slice(-200);
-    const away = awayFromWork();
-    for (const b of workButtons) b.btn.textContent = isSel(b.sel) && away ? 'Back to the work' : b.word;
+  const isSel = (/** @type {Selection} */ s) => keyOf(H.selection) === keyOf(s);
+  /** @param {{ btn: HTMLButtonElement, sel: Selection, word: string }} b @param {boolean} away */
+  const label = (b, away) => { const want = isSel(b.sel) && away ? 'Back to the work' : b.word; if (b.btn.textContent !== want) b.btn.textContent = want; };
+  const prune = () => { workButtons = workButtons.filter((b) => b.btn.isConnected !== false).slice(-200); };
+  const labelButtons = () => { prune(); const away = awayFromWork(); for (const b of workButtons) label(b, away); };
+  /** Puts the map back where it was before the hub first moved it, and forgets the move. */
+  const putBack = () => {
+    if (before && SC.restoreView) SC.restoreView(before);
+    before = null; placed = null; placedFor = '';
   };
   /** Takes the map to the selection's cards; false when none is on the map. */
   function toWork() {
     const ids = selectionCards(H.payload, H.selection);
     if (!ids.length || !canMove() || !SC.showCards || !SC.mapView) return false;
     const was = SC.mapView();
-    moving = true;
-    const moved = SC.showCards(ids, { after: () => { moving = false; placed = SC.mapView ? SC.mapView() : null; labelButtons(); } });
-    if (!moved) { moving = false; return false; }
+    const n = ++move, key = keyOf(H.selection);
+    moving = true; clearedWhileMoving = false;
+    const land = () => {
+      if (n !== move || !moving) return;
+      moving = false;
+      if (clearedWhileMoving) { clearedWhileMoving = false; putBack(); labelButtons(); return; }
+      placed = SC.mapView ? SC.mapView() : null; placedFor = key;
+      labelButtons();
+    };
+    if (!SC.showCards(ids, { after: land })) { moving = false; return false; }
     if (!before) before = was;
+    // a move the map never finishes (another render overtook it) stops counting as under way
+    setTimeout(() => { if (n === move && moving) land(); }, 1000);
     return true;
   }
   H.lib.selectionCards = selectionCards;
@@ -641,19 +666,19 @@
    */
   H.lib.pressShow = (sel, { button = true } = {}) => {
     if (isSel(sel)) {
-      if (awayFromWork()) toWork();
-      else H.select(null);
+      if (!(awayFromWork() && toWork())) H.select(null);
     } else {
       H.select(sel);
       if (button && !H.lib.follow) toWork();
     }
   };
   /** Keeps a button's label in step: "Back to the work" while its item is selected and you moved the map. */
-  H.lib.workButton = (btn, sel, word) => { workButtons.push({ btn, sel, word }); btn.textContent = isSel(sel) && awayFromWork() ? 'Back to the work' : word; };
+  H.lib.workButton = (btn, sel, word) => { prune(); const b = { btn, sel, word }; workButtons.push(b); btn.textContent = word; label(b, awayFromWork()); };
   const follow = () => {
     if (!H.selection) {
-      if (before && placed && canMove() && SC.restoreView && !awayFromWork()) SC.restoreView(before);
-      before = null; placed = null;
+      if (moving) { clearedWhileMoving = true; return; }
+      if (before && placed && !movedSince()) putBack();
+      before = null; placed = null; placedFor = '';
     } else if (H.lib.follow) toWork();
   };
 
