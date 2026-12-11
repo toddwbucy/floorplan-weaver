@@ -1485,17 +1485,18 @@ function showCards(ids, { after, dropped } = {}) {
   go(board, { select: board === state.container ? state.selected : null, push: false, force: drawing, dropped, after: () => { if (n !== showing) { dropped?.(); return; } fitCards(list); if (after) after(); } });
   return true;
 }
-/** Where the map is: the board and the zoom, a copy to give back to restoreView. */
-function mapView() { return { container: state.container, t: { ...state.t } }; }
+/** Where the map is: the board on screen and its zoom, a copy to give back to restoreView (while another board is
+ * being drawn, the one still on screen, whose zoom state.t still is), and in to the board shown or being drawn. */
+function mapView() { return { container: state.layoutOf || state.container, to: state.container, t: { ...state.t } }; }
 /** Puts the map back on a board and zoom mapView gave (an answer board too, while it is kept); a board that is gone falls back to the top. */
-function restoreView(v, { after } = {}) {
+function restoreView(v, { after, dropped } = {}) {
   if (!v || typeof v !== 'object' || !v.t || typeof v.t !== 'object') return;
   const container = v.container === 'root' || parentOf.has(v.container) || (v.container === 'q:answer' && state.answer) ? v.container : 'root';
   const t = { x: Number(v.t.x) || 0, y: Number(v.t.y) || 0, k: Number(v.t.k) || 1 };
   // newer than any pick still drawing, so that pick does not fit over it; a board still drawing is drawn again
   const n = ++showing;
   const drawing = container === state.container && state.layoutOf !== container;
-  go(container, { select: container === state.container ? state.selected : null, push: false, force: drawing, after: () => { if (n !== showing) return; setT(t, true); if (after) after(); } });
+  go(container, { select: container === state.container ? state.selected : null, push: false, force: drawing, dropped, after: () => { if (n !== showing) { dropped?.(); return; } setT(t, true); if (after) after(); } });
 }
 
 // ======================= selection =======================

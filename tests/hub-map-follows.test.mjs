@@ -95,7 +95,7 @@ test('showCards leaves the map alone when no card is on it', () => {
 test('mapView and restoreView put the map back where it was', () => {
   const v = viewer('n:b');
   const was = v.mapView();
-  assert.deepEqual(plain(was), { container: 'n:b', t: { x: 5, y: 6, k: 0.5 } });
+  assert.deepEqual(plain(was), { container: 'n:b', to: 'n:b', t: { x: 5, y: 6, k: 0.5 } });
   was.t.k = 9; // a copy, not the viewer's own
   assert.equal(v.state.t.k, 0.5);
   v.showCards(['f:x']);
@@ -141,7 +141,8 @@ async function page({ questions = [], late = null, detached = false } = {}) {
   for (const q of questions) assert.equal((await rec.askQuestion('shop', q, env)).ok, true);
   const payload = await computeProject('shop', {}, env);
   payload.mapIds = MAP_IDS;
-  const map = { view: { container: 'root', t: { x: 0, y: 0, k: 1 } }, shown: [], restored: [] };
+  // seq: as in the viewer, only the newest request (a pick or a restore) applies when it lands
+  const map = { view: { container: 'root', t: { x: 0, y: 0, k: 1 } }, shown: [], restored: [], seq: 0 };
   const win = loadUi(['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '73-hub-approvals.js', '74-hub-goals.js'], {
     hub: { base: '/hub/', token: 'tok', project: 'shop', pageKey: 'pk', mapBase: '/p/shop/' },
     floorplan: {
@@ -152,7 +153,9 @@ async function page({ questions = [], late = null, detached = false } = {}) {
         const known = ids.filter((id) => PARENTS[id]);
         if (!known.length) return false;
         map.shown.push(ids);
-        const land = () => { map.view = { container: PARENTS[known[0]], t: { x: 10 + map.shown.length, y: 20, k: 2 } }; if (done) done(); };
+        const mine = ++map.seq;
+        const land = () => {
+          if (mine !== map.seq) { if (dropped) dropped(); return; } map.view = { container: PARENTS[known[0]], t: { x: 10 + map.shown.length, y: 20, k: 2 } }; if (done) done(); };
         // late 'soon': the move lands a moment later, as a board change renders; 'never': it is overtaken
         if (late === 'soon') setTimeout(land, 10);
         else if (late === 'slow') setTimeout(land, 1100);
@@ -162,7 +165,16 @@ async function page({ questions = [], late = null, detached = false } = {}) {
         return true;
       },
       mapView: () => structuredClone(map.view),
-      restoreView(v, { after: done } = {}) { map.restored.push(v); map.view = structuredClone(v); if (done) done(); },
+      restoreView(v, { after: done, dropped } = {}) {
+        map.restored.push(v);
+        const mine = ++map.seq;
+        const land = () => { if (mine !== map.seq) return; map.view = structuredClone(v); if (done) done(); };
+        // late 'slowBack': putting the map back takes a moment, as a board change renders
+        if (late === 'slowBack') setTimeout(land, 50);
+        // 'droppedBack': your own navigation overtook the restore, and the map says so
+        else if (late === 'droppedBack') setTimeout(() => { if (dropped) dropped(); }, 10);
+        else land();
+      },
     },
     fetch: () => ({ ok: true, status: 200, json: async () => payload }),
   });
@@ -427,4 +439,60 @@ test('a restore while a pick\'s board is still drawing wins over that pick', () 
   v.finish(0); // the pick's draw lands: it must not fit over the restore
   v.finish(1);
   assert.deepEqual(plain(v.state.t), { x: 9, y: 9, k: 0.3 });
+});
+
+test('mapView gives the view on screen, not a board still being drawn with the old zoom', () => {
+  const v = viewer();
+  v.deferred = true;
+  v.showCards(['f:x']); // n:a1 drawing, the root still on screen
+  assert.deepEqual(plain(v.mapView()), { container: 'root', to: 'n:a1', t: { x: 5, y: 6, k: 0.5 } });
+});
+
+test('a pick made while the map is still being put back keeps the view from before the first pick', async () => {
+  const { H, map } = await page({ late: 'slowBack' });
+  H.select({ kind: 'step', id: 's1', label: 'Deep' });
+  H.select(null); // putting back, not done yet
+  H.select({ kind: 'goal', id: 'g1', label: 'G' });
+  await new Promise((r) => setTimeout(r, 80));
+  H.select(null);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(map.restored.length, 2, 'the second clear puts the map back too');
+  assert.deepEqual(plain(map.restored.at(-1)), { container: 'root', t: { x: 0, y: 0, k: 1 } });
+});
+
+test('the viewer says when a restore is dropped for a newer request', () => {
+  const v = viewer();
+  v.deferred = true;
+  const said = [];
+  v.restoreView({ container: 'n:a1', t: { x: 1, y: 1, k: 1 } }, { after: () => said.push('back'), dropped: () => said.push('dropped') });
+  v.showCards(['f:x']);
+  v.finish(0);
+  assert.deepEqual(plain(said), ['dropped']);
+});
+
+test('mapView also names the board being drawn', () => {
+  const v = viewer();
+  v.deferred = true;
+  v.showCards(['f:x']);
+  assert.equal(v.mapView().to, 'n:a1');
+});
+
+test('a restore overtaken by your own navigation is forgotten: a later pick saves where you are', async () => {
+  const { H, map } = await page({ late: 'droppedBack' });
+  H.select({ kind: 'step', id: 's1', label: 'Deep' });
+  H.select(null); // putting back...
+  map.view = { container: 'n:b', t: { x: 3, y: 3, k: 1 } }; // ...but you went to another board
+  await tick();
+  H.select({ kind: 'goal', id: 'g1', label: 'G' });
+  H.select(null);
+  assert.deepEqual(plain(map.restored.at(-1)), { container: 'n:b', t: { x: 3, y: 3, k: 1 } });
+});
+
+test('your own navigation still drawing counts as moving the map: clearing does not undo it', async () => {
+  const { H, map } = await page();
+  H.select({ kind: 'step', id: 's1', label: 'Deep' });
+  // you pressed Up: the board on screen and its zoom are the same until the new one draws
+  map.view = { ...map.view, to: 'n:a' };
+  H.select(null);
+  assert.deepEqual(plain(map.restored), []);
 });

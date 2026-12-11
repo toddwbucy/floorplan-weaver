@@ -856,7 +856,7 @@ export interface FloorplanPage {
   /** Where the map is: its board and zoom, to give back to restoreView (t47). */
   mapView?: () => MapView;
   /** Puts the map back on a board and zoom mapView gave (t47). */
-  restoreView?: (view: MapView, opts?: { after?: () => void }) => void;
+  restoreView?: (view: MapView, opts?: { after?: () => void; /** Called instead of after when a newer render overtook the restore. */ dropped?: () => void }) => void;
   md(text: string): string;
   movePanel(el: HTMLElement): void;
   parentOf?: (id: string) => string | undefined;
@@ -871,7 +871,7 @@ export interface FloorplanPage {
   openMenu?: (ev: MouseEvent, items: Array<MenuItem | MenuTitle | '-' | null>) => void;
 }
 /** Where the map is: the board it shows and its pan and zoom (t47). */
-export interface MapView { container: string; t: { x: number; y: number; k: number } }
+export interface MapView { container: string; t: { x: number; y: number; k: number }; /** The board shown or being drawn, when the map says (mapView gives it; restoreView ignores it). */ to?: string }
 /** An item of the map's right-click menu. icon is one of the map's icon names. */
 export interface MenuItem { label: string; icon?: string; hint?: string; run: () => void }
 /** The menu's title line. */

@@ -622,7 +622,12 @@
   const sameView = (a, b) => !!a && !!b && a.container === b.container
     && Math.abs(a.t.x - b.t.x) < 0.5 && Math.abs(a.t.y - b.t.y) < 0.5 && Math.abs(a.t.k - b.t.k) < 1e-3;
   /** Whether the map moved (you panned, zoomed, opened a level, or the window changed) since the hub placed it. */
-  const movedSince = () => !moving && !!placed && canMove() && !sameView(/** @type {MapView} */ (SC.mapView && SC.mapView()), placed);
+  const movedSince = () => {
+    if (moving || !placed || !canMove() || !SC.mapView) return false;
+    const now = SC.mapView();
+    // a board you opened that is still being drawn counts too
+    return !sameView(now, placed) || (typeof now.to === 'string' && now.to !== placed.container);
+  };
   /** Whether the map was moved away from the work of the item selected now. */
   const awayFromWork = () => placedFor === keyOf(H.selection) && !!placedFor && movedSince();
   /** @type {Array<{ btn: HTMLButtonElement, sel: Selection, word: string }>} */
@@ -633,16 +638,25 @@
   // run after a column is drawn, never as a button registers: its card is not on the page yet then
   const prune = () => { workButtons = workButtons.filter((b) => b.btn.isConnected !== false).slice(-1000); };
   const labelButtons = () => { prune(); const away = awayFromWork(); for (const b of workButtons) label(b, away); };
+  /** @type {MapView | null} where the map is being put back to, until it gets there */
+  let backTo = null;
   /** Puts the map back where it was before the hub first moved it, and forgets the move. */
   const putBack = () => {
-    if (before && SC.restoreView) SC.restoreView(before);
+    if (before && SC.restoreView) {
+      const target = before;
+      backTo = target;
+      // landed or dropped (your own navigation overtook it), it is no longer where the map is going
+      const done = () => { if (backTo === target) backTo = null; };
+      SC.restoreView(target, { after: done, dropped: done });
+    }
     before = null; placed = null; placedFor = '';
   };
   /** Takes the map to the selection's cards; false when none is on the map. */
   function toWork() {
     const ids = selectionCards(H.payload, H.selection);
     if (!ids.length || !canMove() || !SC.showCards || !SC.mapView) return false;
-    const was = SC.mapView();
+    // a pick made while the map is still being put back keeps where it was going back to
+    const was = backTo || SC.mapView();
     const n = ++move, key = keyOf(H.selection), wasMoving = moving;
     let landed = false;
     moving = true;
@@ -664,6 +678,7 @@
     };
     if (!SC.showCards(ids, { after: land, dropped: drop })) { move = n - 1; moving = wasMoving; return false; }
     if (!before) before = was;
+    backTo = null;
     // a map that says neither (it should always say one) is taken to have dropped it
     setTimeout(drop, 10000);
     return true;
