@@ -228,6 +228,9 @@
   scroller.appendChild(grid);
   let busy = false, failed = '', scrolledFor = '';
   let report = ''; // what the last Check the PRs did, until the next
+  // its words go in a live region that stays on the page, so a screen reader announces each new report
+  const reportLine = make('span', 'hub-snote hub-check-report');
+  reportLine.setAttribute('role', 'status');
 
   // what the strip shows now: the choice, the hub's answer for a range not in the payload, and the control's state
   let choice = loadChoice();
@@ -325,7 +328,7 @@
     choose({ from, to });
   }
   applyButton.addEventListener('click', apply);
-  top.append(head, control, act);
+  top.append(head, control, act, reportLine);
 
   /** @type {Record<string, (repo: string, got: Partial<RepoPrs>) => string>} */
   const STATUS_WORDS = {
@@ -451,9 +454,10 @@
     b.addEventListener('click', check);
     /** @type {HTMLElement[]} */
     const actions = [b];
+    const words = busy ? '' : report;
+    if (reportLine.textContent !== words) reportLine.textContent = words;
     if (busy) actions.push(make('span', 'hub-snote', 'Reading from GitHub, which can take up to 30 seconds'));
-    else if (report) actions.push(make('span', 'hub-snote', report));
-    else if (data && data.reading) actions.push(make('span', 'hub-snote', `Reading pull requests from GitHub back to ${L.dateWords(r.from)}...`));
+    else if (!report && data && data.reading) actions.push(make('span', 'hub-snote', `Reading pull requests from GitHub back to ${L.dateWords(r.from)}...`));
     act.replaceChildren(...actions);
 
     /**

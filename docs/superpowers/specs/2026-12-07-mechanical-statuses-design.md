@@ -200,3 +200,13 @@ Two more rules follow from the anti-goals:
 
 The cost: a step logged by hand after a push may not move to Waiting on you when CodeRabbit comes back clean, unless
 a press saw that commit before the clean summary. It stays as logged, and the owner or the session logs it as today.
+
+After CodeRabbit's review of the pull request:
+
+- **A clean verdict counts from no earlier than when the pull request last left draft**, so a clean review from
+  before a draft cycle does not keep the step in work once the pull request is ready again.
+- **A step's time is the newest event among the pull requests giving its status**, as before, with one exception:
+  when the hub set the step from one pull request and that pull request has done something newer (it merged, say),
+  that newer event is the time. A step set by hand is never moved by another pull request's event.
+- **The 15-minute read stays** (owner, q-mxj9518j, with step t55): it keeps the strip and the pull request cards
+  fresh; only the button moves steps.

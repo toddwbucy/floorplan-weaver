@@ -95,6 +95,7 @@ const wantPort = Number(opt('port', 4370));
 if (!Number.isInteger(wantPort) || wantPort < 1 || wantPort > 65535) { console.error('The port must be a whole number from 1 to 65535.'); process.exit(1); }
 const DEBOUNCE = 300;
 const PR_DAYS = 14; // the strip's two weeks
+const PR_EVERY = 15 * 60 * 1000; // GitHub is read for every project this often, and when the page asks (kept, q-mxj9518j)
 const PR_FRESH = 60 * 1000; // a page that connects within this long of the last read does not read again
 const PR_WISH = 60 * 60 * 1000; // pull requests are read back to the earliest day a page's strip asked for in this long
 
@@ -358,6 +359,15 @@ async function stripRoute(res, name, url) {
   return json(res, 200, answer);
 }
 
+/** @returns {void} */
+function refreshAll() {
+  // a project removed since the last read is forgotten
+  for (const name of [...pulls.keys()]) if (!projectExists(name)) pulls.delete(name);
+  for (const name of listProjects(env)) {
+    if (projectExists(name)) refreshPrs(name).catch((e) => console.error(`Pull requests for ${name} could not be read: ${messageOf(e)}`));
+  }
+}
+
 /**
  * noteDrafts(name, held): what a read of the strip saw of each open pull request's draft state, kept in .seen.json
  * (step t21), so Check the PRs can time a change of draft state by the read that first saw it.
@@ -382,7 +392,21 @@ function noteDrafts(name, held) {
  * @param {string} name
  * @returns {Promise<{ ok: true, moved: Array<{ step: string, status: string }>, unread: string[] } | { ok: false, error: string }>}
  */
-async function checkPrs(name) {
+function checkPrs(name) {
+  // one check of a project at a time: a press while one runs gets that check's answer
+  const running = checking.get(name);
+  if (running) return running;
+  const p = checkOnce(name).finally(() => { checking.delete(name); });
+  checking.set(name, p);
+  return p;
+}
+/** @type {Map<string, ReturnType<typeof checkOnce>>} */
+const checking = new Map();
+/**
+ * @param {string} name
+ * @returns {Promise<{ ok: true, moved: Array<{ step: string, status: string }>, unread: string[] } | { ok: false, error: string }>}
+ */
+async function checkOnce(name) {
   const read = await refreshPrs(name);
   if (!read.ok) return { ok: false, error: read.error || 'The pull requests could not be read.' };
   const settings = settingsOf(name);
@@ -1321,7 +1345,10 @@ server.on('listening', () => {
   process.on('exit', () => { stopGh(); stopAllNow(); forget(); });
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, leave);
   console.log(`Hub: ${u}`);
-  // pull requests are read when a project's first page connects and when the page's Check the PRs asks (step t21)
+  // pull requests: read once now, without holding up the start, then every 15 minutes; steps move only when the
+  // page's Check the PRs asks (step t21)
+  setTimeout(refreshAll, 0);
+  setInterval(refreshAll, PR_EVERY).unref();
   if (!has('no-open')) {
     /** @type {[string, string[]]} */
     const opener = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', u]] : process.platform === 'darwin' ? ['open', [u]] : ['xdg-open', [u]];

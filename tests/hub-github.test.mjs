@@ -562,6 +562,26 @@ test('the strip\'s button reads Check the PRs, asks the hub with the page key, t
   assert.match(two.text, /2 steps moved: t3 to In review, t5 to Done/);
   assert.match((await press({ ok: true, moved: [{ step: 't3', status: 'in work' }], unread: [] })).text, /1 step moved: t3 to In progress/);
   assert.match((await press({ ok: true, moved: [], unread: [] })).text, /No steps moved/);
+  // the report is in a live region that stays on the page across redraws, so a screen reader announces it
+  const { H: H2 } = await page(data, { check: { ok: true, moved: [], unread: [] } });
+  const status = () => all(H2.slots.strip).filter((x) => x.getAttribute && x.getAttribute('role') === 'status' && x.classList.contains('hub-check-report'));
+  assert.equal(status().length, 1, 'there before any press');
+  const region = status()[0];
+  all(H2.slots.strip).find((x) => x.tagName === 'BUTTON' && x.textContent === 'Check the PRs').dispatch('click');
+  await tick();
+  assert.equal(status()[0], region, 'the same element');
+  assert.equal(region.textContent, 'No steps moved.');
+  // while a wider range is being read, its note does not stand beside a report
+  const { H: H3 } = await page(data, { check: { ok: true, moved: [], unread: [] }, strip: { reading: true } });
+  all(H3.slots.strip).find((x) => x.tagName === 'BUTTON' && x.textContent === '4 weeks').dispatch('click');
+  await tick();
+  assert.match(textOf(H3.slots.strip), /Reading pull requests from GitHub back to/, 'the wider range is being read');
+  all(H3.slots.strip).find((x) => x.tagName === 'BUTTON' && x.textContent === 'Check the PRs').dispatch('click');
+  await tick();
+  H3.select({ kind: 'goal', id: 'g1', label: 'x' });
+  await tick();
+  assert.match(textOf(H3.slots.strip), /No steps moved\./);
+  assert.doesNotMatch(textOf(H3.slots.strip), /Reading pull requests from GitHub back to/);
   const unread = await press({ ok: true, moved: [], unread: ['o/shop#13', 'o/shop#14'] });
   assert.match(unread.text, /No steps moved\. Could not read: o\/shop#13, o\/shop#14/);
   assert.match((await press({ ok: false, error: 'Run gh auth login to sign in to GitHub.' })).text, /Run gh auth login to sign in to GitHub\./);
@@ -812,15 +832,13 @@ test('an address that is not GitHub\'s gets no link', { skip: POSIX_ONLY }, asyn
 
 // ---------- the hub ----------
 
-test('the hub reads pull requests when the page asks (never at start-up, step t21), and keeps the last good ones when gh fails', { skip: POSIX_ONLY }, async () => {
+test('the hub reads pull requests when it starts and when the page asks, and keeps the last good ones when gh fails', { skip: POSIX_ONLY }, async () => {
   const programs = fakePrograms();
   programs.setPrs({ 'acme/shop': SHOP });
   const root = tempDir('hub-github-root-');
   try {
     await withHub(async (hub) => {
       const payload = async () => (await hub.get('/hub/api/projects/shop')).json();
-      // nothing is read until a page asks (step t21): its stream connecting, or its Check the PRs
-      assert.equal(programs.calls('gh').filter((c) => c.includes('list')).length, 0, 'no read at start-up');
       await hub.post('/hub/api/projects/shop/refresh', {}, { page: true });
       let p;
       for (let i = 0; i < 100; i++) { p = await payload(); if (p.prs['acme/shop'] && p.prs['acme/shop'].status === 'ok') break; await new Promise((r) => setTimeout(r, 50)); }
@@ -877,8 +895,6 @@ test('the strip route: a range\'s days, bars and rulings for the token, read onl
   try {
     await withHub(async (hub) => {
       const payload = async () => (await hub.get('/hub/api/projects/shop')).json();
-      // nothing is read until a page asks (step t21): its stream connecting, or its Check the PRs
-      assert.equal(programs.calls('gh').filter((c) => c.includes('list')).length, 0, 'no read at start-up');
       await hub.post('/hub/api/projects/shop/refresh', {}, { page: true });
       let p;
       for (let i = 0; i < 100; i++) { p = await payload(); if (p.prs['acme/shop'] && p.prs['acme/shop'].status === 'ok') break; await new Promise((r) => setTimeout(r, 50)); }
@@ -975,7 +991,7 @@ const summary = (commit, clean) => ({ author: { login: 'coderabbitai' }, body: `
 const view = (o = {}) => ({ number: 12, state: 'OPEN', isDraft: false, createdAt: '2026-12-09T09:00:00Z', mergedAt: null, closedAt: null, headRefOid: 'a1', reviews: [], comments: [], ...o });
 const viewOf = async (v) => { fakes.setViews({ 'acme/shop#12': v }); const r = await fetchPrView('acme/shop', 12); assert.ok(r.ok, JSON.stringify(r)); return r.view; };
 
-test('a pull request is read with one read-only gh pr view', async () => {
+test('a pull request is read with one read-only gh pr view', { skip: POSIX_ONLY }, async () => {
   const before = ghCalls().length;
   const v = await viewOf(view({ state: 'MERGED', mergedAt: '2026-12-10T12:00:00Z', closedAt: '2026-12-10T12:00:00Z', isDraft: false }));
   assert.deepEqual(ghCalls().slice(before), [['pr', 'view', '12', '-R', 'acme/shop', '--json', VIEW_FIELDS]]);
@@ -986,7 +1002,7 @@ test('a pull request is read with one read-only gh pr view', async () => {
   assert.equal((await viewOf(view({ isDraft: true }))).draft, true);
 });
 
-test('CodeRabbit\'s count is read from either summary form', async () => {
+test('CodeRabbit\'s count is read from either summary form', { skip: POSIX_ONLY }, async () => {
   for (const [body, n] of [['Actionable comments posted: 3', 3], ['**1 actionable comment inline** ·', 1], ['**2 actionable comments inline**', 2]]) {
     const v = await viewOf(view({ reviews: [cr(body)] }));
     assert.deepEqual(verdictOf(v), { kind: 'comments', count: n, at: '2026-12-10T10:00:00Z' }, body);
@@ -995,17 +1011,17 @@ test('CodeRabbit\'s count is read from either summary form', async () => {
   assert.deepEqual(verdictOf(await viewOf(view({ reviews: [cr('', { state: 'CHANGES_REQUESTED' })] }))), { kind: 'comments', count: null, at: '2026-12-10T10:00:00Z' });
 });
 
-test('a CodeRabbit review with no count is a thread reply, not a verdict', async () => {
+test('a CodeRabbit review with no count is a thread reply, not a verdict', { skip: POSIX_ONLY }, async () => {
   const v = await viewOf(view({ reviews: [cr('Actionable comments posted: 2'), cr('', { submittedAt: '2026-12-10T11:00:00Z', author: { login: 'coderabbitai[bot]' } })] }));
   assert.deepEqual(verdictOf(v), { kind: 'comments', count: 2, at: '2026-12-10T10:00:00Z' });
 });
 
-test('another bot\'s review is ignored', async () => {
+test('another bot\'s review is ignored', { skip: POSIX_ONLY }, async () => {
   const v = await viewOf(view({ reviews: [cr('Actionable comments posted: 5', { author: { login: 'someone-else[bot]' } })] }));
   assert.deepEqual(verdictOf(v), { kind: 'none' });
 });
 
-test('a clean summary on the latest commit wins over comments on an older one', async () => {
+test('a clean summary on the latest commit wins over comments on an older one', { skip: POSIX_ONLY }, async () => {
   const reviews = [cr('Actionable comments posted: 2', { commit: { oid: 'a1' } })];
   assert.deepEqual(verdictOf(await viewOf(view({ headRefOid: 'b2', reviews, comments: [summary('b2', true)] }))), { kind: 'clean', commit: 'b2', at: null });
   assert.deepEqual(verdictOf(await viewOf(view({ headRefOid: 'c3', reviews, comments: [summary('b2', true)] }))), { kind: 'comments', count: 2, at: '2026-12-10T10:00:00Z' });
@@ -1014,7 +1030,7 @@ test('a clean summary on the latest commit wins over comments on an older one', 
   assert.deepEqual(verdictOf(await viewOf(view({ headRefOid: 'b2', comments: [other] }))), { kind: 'none' });
 });
 
-test('a pull request that cannot be read says why', async () => {
+test('a pull request that cannot be read says why', { skip: POSIX_ONLY }, async () => {
   fakes.setViews({});
   const r = await fetchPrView('acme/shop', 99);
   assert.equal(r.ok, false);
@@ -1022,7 +1038,7 @@ test('a pull request that cannot be read says why', async () => {
   assert.equal((await fetchPrView('not a repo', 1)).ok, false);
 });
 
-test('a pull request\'s view says when its latest commit was made (review of PR 33)', async () => {
+test('a pull request\'s view says when its latest commit was made (review of PR 33)', { skip: POSIX_ONLY }, async () => {
   const v = await viewOf(view({ headRefOid: 'a1', commits: [{ oid: 'z9', committedDate: '2026-12-08T10:00:00Z' }, { oid: 'a1', committedDate: '2026-12-09T11:00:00Z' }] }));
   assert.equal(v.headAt, '2026-12-09T11:00:00Z');
   assert.equal((await viewOf(view({ commits: [] }))).headAt, null);

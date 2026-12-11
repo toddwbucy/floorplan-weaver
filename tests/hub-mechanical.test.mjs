@@ -156,3 +156,32 @@ test('a step already done is never re-noted by its merge: the note written by ha
   const merged = view({ state: 'merged', merged: true, closed: '2026-12-11T20:00:00Z' });
   assert.deepEqual(planMoves({ plan: plan(s), views: [merged], seen: {}, timeZone: TZ }), []);
 });
+
+test('a clean review from before a draft cycle counts from when the pull request left draft again (CodeRabbit, PR 33)', () => {
+  // clean at 16:00 on the 10th; back to a draft, which set the step in work at 08:00 on the 11th; ready again by 09:00
+  const s = step({ history: { '2026-12-11': 'in work (PR #12 back to a draft)' }, set: { at: '2026-12-11T08:00:00Z', by: 'pr', pr: { repo: 'o/shop', number: 12 } } });
+  const moves = planMoves({ plan: plan(s), views: [view({ reviews: [review(0)] })], seen: seenDraftOff('2026-12-11T09:00:00Z'), timeZone: TZ });
+  assert.deepEqual(moves.map((m) => [m.status, m.at]), [['waiting on you', '2026-12-11T09:00:00Z']]);
+});
+
+test('a merge that changes a step\'s status overall is timed by the merge, not the older event of the pull request left (CodeRabbit, PR 33)', () => {
+  const s = step({ prs: [{ repo: 'o/shop', number: 12 }, { repo: 'o/shop', number: 13 }], history: { '2026-12-11': 'in work (PR #12: CodeRabbit left 2 comments)' }, set: { at: '2026-12-11T12:00:00Z', by: 'pr', pr: { repo: 'o/shop', number: 12 } } });
+  const merged = view({ state: 'merged', merged: true, closed: '2026-12-11T13:00:00Z' });
+  const inReview = view({ number: 13, opened: '2026-12-11T11:00:00Z' });
+  const moves = planMoves({ plan: plan(s), views: [merged, inReview], seen: {}, timeZone: TZ });
+  assert.deepEqual(moves.map((m) => [m.status, m.at, m.note]), [['in review', '2026-12-11T13:00:00Z', 'PR #13 out of draft']]);
+  // a hand status after the merge still wins
+  const hand = { ...s, set: { at: '2026-12-11T14:00:00Z', by: 'hand' } };
+  assert.deepEqual(planMoves({ plan: plan(hand), views: [merged, inReview], seen: {}, timeZone: TZ }), []);
+});
+
+test('another pull request\'s newer event never times a move of a step set by hand (review of the CodeRabbit fixes)', () => {
+  const both = { prs: [{ repo: 'o/shop', number: 12 }, { repo: 'o/shop', number: 13 }], set: { at: '2026-12-11T11:00:00Z', by: 'hand' } };
+  const merged13 = view({ number: 13, state: 'merged', merged: true, closed: '2026-12-11T12:00:00Z' });
+  // #12 got comments at 10:00, the step was set in review by hand at 11:00, #13 merged at 12:00: it stays
+  const commented = view({ reviews: [review(2, { at: '2026-12-11T10:00:00Z' })] });
+  assert.deepEqual(planMoves({ plan: plan(step({ ...both, history: { '2026-12-11': 'in review' } })), views: [commented, merged13], seen: {}, timeZone: TZ }), []);
+  // #12 clean, the step set in work by hand at 11:00, #13 (already ready) merged at 12:00: it stays
+  const clean = view({ reviews: [review(0, { at: '2026-12-11T09:00:00Z' })] });
+  assert.deepEqual(planMoves({ plan: plan(step({ ...both, history: { '2026-12-11': 'in work' } })), views: [clean, merged13], seen: {}, timeZone: TZ }), []);
+});

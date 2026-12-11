@@ -79,7 +79,8 @@ export function prSignal(view, seen) {
   if (v.kind === 'clean' && v.commit === view.head) {
     // a clean summary has no time of its own: the earliest it could be is the later of its commit and a press that
     // saw that commit not yet clean
-    const at = v.at || later(view.headAt, had && had.look && had.look.commit === view.head ? had.look.at : null) || out;
+    // and never before it left draft last: a clean review from before a draft cycle counts from then
+    const at = later(v.at || later(view.headAt, had && had.look && had.look.commit === view.head ? had.look.at : null), out) || out;
     return say('waiting on you', `CodeRabbit found nothing on ${view.head.slice(0, 7)}`, at, `${n} ready to merge`);
   }
   return say('in review', `${n} out of draft`, out);
@@ -138,8 +139,15 @@ export function planMoves({ plan, views, seen, timeZone, unread = [] }) {
     const keys = stepPrs(s).map(seenKey);
     if (keys.some((k) => notRead.has(k) || !byKey.has(k))) continue;
     const mine = keys.map((k) => /** @type {PrView} */ (byKey.get(k)));
-    const sig = stepSignal(mine.map((v) => prSignal(v, seen)));
+    const signals = mine.map((v) => prSignal(v, seen));
+    let sig = stepSignal(signals);
     if (!sig) continue;
+    // a step the hub set from one pull request moves when that pull request does something newer, even when another
+    // now gives the step its status (it merged, say): that newer event is the move's time. A step set by hand is
+    // timed only by the pull requests giving its new status, so another's event never beats the hand status.
+    const by = s.set && s.set.by === 'pr' && s.set.pr ? seenKey(s.set.pr) : '';
+    const from = by ? signals.find((g) => g && seenKey(g.pr) === by) : null;
+    if (from && Date.parse(from.at) > Date.parse(sig.at)) sig = { ...sig, at: from.at };
     const now = statusOf(s);
     if (now.status === sig.status && now.note === sig.note) continue;
     // a step already done says all a merge would: its own note stays (a status logged before the hub stamped

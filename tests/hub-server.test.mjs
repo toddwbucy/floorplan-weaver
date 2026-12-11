@@ -768,13 +768,13 @@ test('GitHub signed out moves nothing and says why', { skip: POSIX_ONLY }, async
   });
 });
 
-test('the hub no longer reads GitHub on a timer or at start-up', { skip: POSIX_ONLY }, async () => {
+test('the hub still reads GitHub when it starts and every 15 minutes, beside Check the PRs (q-mxj9518j)', { skip: POSIX_ONLY }, async () => {
   const src = fs.readFileSync(path.join(REPO, 'hub', 'server.mjs'), 'utf8');
-  assert.doesNotMatch(src, /setInterval\(refreshAll/);
-  assert.doesNotMatch(src, /PR_EVERY/);
+  assert.match(src, /const PR_EVERY = 15 \* 60 \* 1000;/);
+  assert.match(src, /setInterval\(refreshAll, PR_EVERY\)\.unref\(\);/);
   await withCheckHub([12], async (hub, programs) => {
-    await new Promise((r) => setTimeout(r, 400));
-    assert.equal(programs.calls('gh').filter((c) => c.includes('list')).length, 0, 'no pr list before a page connects');
+    for (let i = 0; i < 100 && !programs.calls('gh').some((c) => c.includes('list')); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(programs.calls('gh').some((c) => c.includes('list')), 'read when the hub started');
   });
 });
 
@@ -782,5 +782,16 @@ test('the check action needs the page\'s key', { skip: POSIX_ONLY }, async () =>
   await withCheckHub([12], async (hub) => {
     assert.equal((await hub.post('/hub/api/projects/shop/check', {})).status, 403);
     assert.equal((await hub.post('/hub/api/projects/nobody/check', {}, { page: true })).status, 404);
+  });
+});
+
+test('two presses at once share one check: each pull request is read once, and both get the same answer (CodeRabbit, PR 33)', { skip: POSIX_ONLY }, async () => {
+  await withCheckHub([12], async (hub, programs) => {
+    programs.setViews({ 'acme/shop#12': prView(12, { reviews: [crReview('Actionable comments posted: 2', '2026-12-10T10:00:00Z')] }) });
+    const before = programs.calls('gh').filter((c) => c[1] === 'view').length;
+    const [a, b] = await Promise.all([1, 2].map(async () => (await hub.post('/hub/api/projects/shop/check', {}, { page: true })).json()));
+    assert.deepEqual(a, b);
+    assert.deepEqual(a.moved, [{ step: 's1', status: 'in work' }]);
+    assert.equal(programs.calls('gh').filter((c) => c[1] === 'view').length - before, 1);
   });
 });
