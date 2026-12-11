@@ -214,6 +214,7 @@
       writing = false;
       // every move written: once the plan shows the last, it is the base again
       if (pending && planOrder().join('\n') === pending.join('\n')) pending = null;
+      if (refocus && planOrder().join('\n') === refocus.want) refocus = null;
       return;
     }
     queuedOrder = null;
@@ -381,7 +382,8 @@
       const lost = !was || was === document.body || was.isConnected === false || (was.classList && was.classList.contains('hub-grip'));
       const g = grips.get(refocus.id);
       if (g && lost) g.focus();
-      if (planOrder().join('\n') === refocus.want) refocus = null;
+      // kept, like pending, until every write is done: an older order drawn meanwhile may match the one wanted
+      if (!writing && planOrder().join('\n') === refocus.want) refocus = null;
     }
   }
 

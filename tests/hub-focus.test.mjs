@@ -515,6 +515,7 @@ test('a redraw while a move is being written keeps the newest move as the base f
   const second = new Promise((r) => { settle2 = r; });
   const { win, sent, grip } = await orderPage({ answers: [first, second, { ok: true }] });
   const O = PLAN.goals.map((g) => g.id);
+  grip('g4').focus();
   grip('g4').dispatch('keydown', { key: 'ArrowDown', altKey: true });
   const X = sent[0];
   assert.deepEqual(X, ['g1', 'g2', 'g3', 'g5', 'g4']);
@@ -528,6 +529,7 @@ test('a redraw while a move is being written keeps the newest move as the base f
   // X's plan arrives while the move back is still being written
   win.__events[0].emit('plan', { ...ORDER_PAYLOAD, plan: { ...PLAN, goals: X.map((id) => PLAN.goals.find((g) => g.id === id)) } });
   await tick();
+  assert.equal(win.document.activeElement, grip('g4'), 'the focus follows the moved goal through each redraw');
   grip('g4').dispatch('keydown', { key: 'ArrowDown', altKey: true });
   settle2({ ok: true });
   await tick();
