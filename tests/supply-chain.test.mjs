@@ -149,10 +149,14 @@ test('it runs a fixed list of programs, and never through a shell', () => {
   const github = read(path.join(HUB, 'lib', 'github.mjs'));
   assert.match(github.split('\n')[ghCalls[0].line - 1], /spawn\(PROGRAMS\.gh, args, \{/, `gh gets the checked argument list. ${UPDATE}`);
   assert.match(github, /^const READ_ONLY = \[\['pr', 'list'\], \['pr', 'view'\], \['auth', 'status'\]\];$/m, `gh's commands: pr list, pr view, auth status. ${UPDATE}`);
-  assert.match(github, /if \(!Array\.isArray\(args\) \|\| !READ_ONLY\.some\(/, `gh's arguments are checked against the read-only commands before it starts. ${UPDATE}`);
+  assert.match(github, /if \(!Array\.isArray\(args\) \|\| args\.some\(\(x\) => typeof x !== 'string'\) \|\| !\(READ_ONLY\.some\(\(\[a, b\]\) => args\[0\] === a && args\[1\] === b\) \|\| isCommentsRead\(args\)\)\)/, `gh's arguments are checked against the read-only commands before it starts. ${UPDATE}`);
+  // the one gh api call (step t55, the owner's pick c-mxjgbgyo): a pull request's line comments, a GET with no fields
+  // and the hub's own filter, every argument fixed but the checked owner/name and number
+  assert.match(github, /if \(args\.length !== 5 \|\| args\[0\] !== 'api' \|\| args\[2\] !== '--paginate' \|\| args\[3\] !== '--jq' \|\| args\[4\] !== CR_COMMENTS_JQ\) return false;/, `gh api: only the line comments read. ${UPDATE}`);
+  assert.match(github, /const m = \/\^repos\\\/\(\[\^\/\]\+\\\/\[\^\/\]\+\)\\\/pulls\\\/\(\[1-9\]\\d\{0,9\}\)\\\/comments\$\/\.exec\(args\[1\]\);\n  return !!m && isRepoName\(m\[1\]\);/, `gh api: only repos/<owner>/<name>/pulls/<n>/comments. ${UPDATE}`);
   const ghRuns = [...github.matchAll(/\brunGh\(\s*\[([^\]]*)/g)].map((m) => m[1].split(',').slice(0, 2).map((x) => x.trim()).join(' '));
   assert.ok(ghRuns.length >= 1, 'found the gh commands');
-  for (const r of ghRuns) assert.ok(["'pr' 'list'", "'pr' 'view'", "'auth' 'status'"].includes(r), `gh ${r}: only pr list, pr view or auth status. ${UPDATE}`);
+  for (const r of ghRuns) assert.ok(["'pr' 'list'", "'pr' 'view'", "'auth' 'status'", "'api' `repos/${name}/pulls/${n}/comments`"].includes(r), `gh ${r}: only pr list, pr view, auth status or the line comments read. ${UPDATE}`);
   // the hub starts each map server with Node and the map's own server from this clone
   assert.match(read(path.join(HUB, 'lib', 'maps.mjs')), /spawn\(process\.execPath, \[SERVE, /);
   assert.match(read(path.join(SKILL, 'scripts', 'refresh.mjs')), /const node = process\.execPath;/);

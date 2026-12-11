@@ -23,7 +23,7 @@ try {
   mods = await Promise.all(['programs.mjs', 'github.mjs', 'computed.mjs', 'plan.mjs', 'state.mjs'].map(lib));
   assertFakePrograms(mods[0].PROGRAMS, fakes.dir);
 } catch (e) { fakes.cleanup(); throw e; }
-const [, { fetchPrs, stacks, runGh, repoNames, fetchPrView, verdictOf }, { computeProject, stripRange, stripDays, stripBars, rangeProblem }, { validatePlan }, { defaultSettings, writeJsonAtomic, projectDir }] = mods;
+const [, { fetchPrs, stacks, runGh, repoNames, fetchPrView, verdictOf, fetchCrComments, severityOf, crVerdict, CR_COMMENTS_JQ }, { computeProject, stripRange, stripDays, stripBars, rangeProblem }, { validatePlan }, { defaultSettings, writeJsonAtomic, projectDir }] = mods;
 
 const TODAY = '2026-12-04';
 const HOSTILE = '<img src=x onerror=alert(1)>';
@@ -985,7 +985,7 @@ test('stopping the hub stops a gh still reading', { skip: POSIX_ONLY }, async ()
 });
 
 // ---------- one pull request, and CodeRabbit's verdict on it (step t21) ----------
-const VIEW_FIELDS = 'number,state,isDraft,createdAt,mergedAt,closedAt,headRefOid,reviews,comments,commits';
+const VIEW_FIELDS = 'number,state,isDraft,createdAt,mergedAt,closedAt,headRefOid,reviews,comments,commits,statusCheckRollup,reviewDecision';
 const cr = (body, o = {}) => ({ author: { login: 'coderabbitai' }, state: 'COMMENTED', body, submittedAt: '2026-12-10T10:00:00Z', commit: { oid: 'a1' }, ...o });
 const summary = (commit, clean) => ({ author: { login: 'coderabbitai' }, body: `<!-- walkthrough -->${clean ? 'No actionable comments were generated in the recent review.' : 'Actionable comments posted: 2'}\n<!-- {"coveredCommitId":"${commit}"} -->`, createdAt: '2026-12-09T10:00:00Z' });
 const view = (o = {}) => ({ number: 12, state: 'OPEN', isDraft: false, createdAt: '2026-12-09T09:00:00Z', mergedAt: null, closedAt: null, headRefOid: 'a1', reviews: [], comments: [], ...o });
@@ -1043,4 +1043,74 @@ test('a pull request\'s view says when its latest commit was made (review of PR 
   assert.equal(v.headAt, '2026-12-09T11:00:00Z');
   assert.equal((await viewOf(view({ commits: [] }))).headAt, null);
   assert.equal((await viewOf(view({ commits: [{ oid: 'a1', committedDate: 'nonsense' }] }))).headAt, null);
+});
+
+// ---------- CodeRabbit's line comments and its verdict on a card (step t55) ----------
+const crLine = (n, body, o = {}) => ({ login: 'coderabbitai[bot]', body, commit: 'c3', inReplyTo: null, created: `2026-12-11T10:0${n}:00Z`, ...o });
+
+test('gh api is allowed for exactly one read: a pull request\'s line comments, with the hub\'s own filter', { skip: POSIX_ONLY }, async () => {
+  const path12 = 'repos/acme/shop/pulls/12/comments';
+  fakes.setComments({ 'acme/shop#12': [] });
+  const before = ghCalls().length;
+  for (const args of [
+    ['api', path12, '-X', 'POST'], ['api', path12, '--paginate', '--jq', '.'], ['api', path12, '--paginate', '--jq', CR_COMMENTS_JQ, '-X', 'POST'],
+    ['api', 'repos/acme/shop/issues/12/comments', '--paginate', '--jq', CR_COMMENTS_JQ], ['api', 'graphql', '--paginate', '--jq', CR_COMMENTS_JQ],
+    ['api', 'repos/acme/shop/pulls/12/comments/../../../../user', '--paginate', '--jq', CR_COMMENTS_JQ], ['api', path12],
+  ]) {
+    const out = await runGh(args, { timeout: 2000 });
+    assert.equal(out.ok, false, JSON.stringify(args));
+    assert.match(out.error, /only reads/);
+  }
+  assert.equal(ghCalls().length, before, 'gh was not started');
+  assert.equal((await runGh(['api', path12, '--paginate', '--jq', CR_COMMENTS_JQ], { timeout: 5000 })).ok, true);
+});
+
+test('a CodeRabbit comment\'s severity is read from its first lines', async () => {
+  assert.equal(severityOf('**<picture><img alt=""></picture> Major** · **Data Integrity & Integration** · **Quick win**\n\nbody'), 'major');
+  assert.equal(severityOf('_🛠️ Refactor suggestion_ | _🟠 Major_\n\nsomething'), 'major');
+  assert.equal(severityOf('_⚠️ Potential issue_ | _🔴 Critical_'), 'critical');
+  assert.equal(severityOf('** Minor** · **Functional Correctness**'), 'minor');
+  assert.equal(severityOf('_🧹 Nitpick_ | _🔵 Trivial_'), 'trivial');
+  assert.equal(severityOf('**Nitpick:** rename this'), 'trivial');
+  assert.equal(severityOf('Looks fine to me.'), 'other');
+  assert.equal(severityOf('The majority of callers pass a minority value.'), 'other', 'only the word itself');
+  assert.equal(severityOf(`${'x'.repeat(500)} Major`), 'other', 'only the first lines count');
+});
+
+test('CodeRabbit\'s line comments are read with one gh api call; replies and other people\'s comments are left out', { skip: POSIX_ONLY }, async () => {
+  fakes.setComments({ 'acme/shop#12': [
+    crLine(1, '** Major** · **Correctness**'), crLine(2, '** Minor** · **Docs**', { commit: 'c2' }),
+    crLine(3, 'Thanks, fixed.', { inReplyTo: 99 }), crLine(4, '** Major** · x', { login: 'someone' }),
+  ] });
+  const before = ghCalls().length;
+  const r = await fetchCrComments('acme/shop', 12);
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.deepEqual(ghCalls().slice(before), [['api', 'repos/acme/shop/pulls/12/comments', '--paginate', '--jq', CR_COMMENTS_JQ]]);
+  assert.deepEqual(plain(r.comments), [
+    { commit: 'c3', severity: 'major', at: '2026-12-11T10:01:00Z' },
+    { commit: 'c2', severity: 'minor', at: '2026-12-11T10:02:00Z' },
+  ]);
+  assert.equal((await fetchCrComments('acme/shop', 0)).ok, false);
+  assert.equal((await fetchCrComments('not a repo', 1)).ok, false);
+});
+
+test('CodeRabbit\'s verdict on a card: its round, and its latest round\'s comments by severity', async () => {
+  const rv = (commit, count, at) => ({ at, commit, state: 'COMMENTED', count });
+  const base = { repo: 'acme/shop', number: 12, state: 'open', draft: false, opened: null, closed: null, merged: false, headAt: null, checks: 'passing', review: 'none', summary: null };
+  const v = { ...base, head: 'c3', reviews: [rv('c1', 2, '2026-12-11T09:00:00Z'), rv('c2', 1, '2026-12-11T09:30:00Z'), rv('c3', 3, '2026-12-11T10:00:00Z'), rv('c3', null, '2026-12-11T10:30:00Z')] };
+  const comments = [{ commit: 'c3', severity: 'major', at: 'x' }, { commit: 'c3', severity: 'major', at: 'x' }, { commit: 'c3', severity: 'minor', at: 'x' }, { commit: 'c2', severity: 'critical', at: 'x' }];
+  const none = { critical: 0, major: 0, minor: 0, trivial: 0, other: 0 };
+  assert.deepEqual(plain(crVerdict(v, comments)), { round: 3, commit: 'c3', counts: { ...none, major: 2, minor: 1 }, clean: false, behind: false });
+  assert.equal(crVerdict({ ...v, head: 'c4' }, comments).behind, true, 'a newer commit it has not reviewed');
+  const done = crVerdict({ ...v, head: 'c4', summary: { commit: 'c4', clean: true } }, comments);
+  assert.deepEqual(plain(done), { round: 4, commit: 'c4', counts: none, clean: true, behind: false });
+  assert.equal(crVerdict(v, null).counts, null, 'the comments could not be read');
+  assert.deepEqual(plain(crVerdict({ ...base, head: 'c1', reviews: [] }, [])), { round: 0, commit: '', counts: none, clean: false, behind: false });
+  assert.equal(crVerdict({ ...v, reviews: [rv('c3', 0, '2026-12-11T10:00:00Z')] }, []).clean, true, 'a review that counts none');
+});
+
+test('a pull request\'s view carries its checks and GitHub\'s review decision (step t55)', { skip: POSIX_ONLY }, async () => {
+  const v = await viewOf(view({ statusCheckRollup: [{ __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'FAILURE' }], reviewDecision: 'APPROVED' }));
+  assert.equal(v.checks, 'failing');
+  assert.equal(v.review, 'approved');
 });

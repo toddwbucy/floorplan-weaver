@@ -285,7 +285,17 @@ export interface PrView {
   headAt: Moment | null;
   reviews: CrReview[];
   summary: CrSummary | null;
+  /** Its checks and GitHub's review decision, as in a list read (step t55). */
+  checks: Checks;
+  review: Review;
 }
+/** The severity a CodeRabbit line comment gives itself (step t55); 'other' when it names none. */
+export type CrSeverity = 'critical' | 'major' | 'minor' | 'trivial' | 'other';
+/** One CodeRabbit line comment that starts a thread: the commit it was made on, its severity, when. */
+export interface CrComment { commit: string; severity: CrSeverity; at: Moment }
+export type CrCommentsFetch = { ok: true; comments: CrComment[] } | { ok: false; message: string };
+/** What a pull request card says of CodeRabbit (step t55): its round, its latest verdict's commit, that round's comments by severity (null: not read), clean, and whether a newer commit waits for it. */
+export interface CrVerdict { round: number; commit: string; counts: Record<CrSeverity, number> | null; clean: boolean; behind: boolean }
 export type PrViewFetch = { ok: true; view: PrView } | { ok: false; message: string };
 /**
  * What the hub saw of a pull request (step t21, kept in .seen.json): its draft state since when at the earliest, the

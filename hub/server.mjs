@@ -446,7 +446,7 @@ async function checkOnce(name) {
     const item = listed.get(key);
     // one the read lists as merged or closed needs no more: its state and time are in the list
     if (item && item.state !== 'open') {
-      views.push({ repo: p.repo, number: p.number, state: item.state, draft: item.draft, opened: item.opened, closed: item.closed, merged: item.merged, head: '', headAt: null, reviews: [], summary: null });
+      views.push({ repo: p.repo, number: p.number, state: item.state, draft: item.draft, opened: item.opened, closed: item.closed, merged: item.merged, head: '', headAt: null, reviews: [], summary: null, checks: item.checks, review: item.review });
       if (listBegan) readAt.set(key, listBegan);
       return;
     }
