@@ -645,8 +645,9 @@
       return { id: c.id, el, blocked: c.blocked, absent };
     });
     const kids = cardEls.map((c) => /** @type {HTMLElement} */ (c.el));
-    // with nothing in focus the row says so, beside the control that switches back
-    if (!kids.length) kids.push(make('p', 'hub-empty hub-none', focusNow() === 'finished' ? 'No finished goals yet.' : 'No open goals.'));
+    // with nothing in focus the row says so, beside the control that switches back (and before any card a pick or a
+    // reviewed proposal keeps)
+    if (!cards.some((c) => inFocus(c.id))) kids.unshift(make('p', 'hub-empty hub-none', focusNow() === 'finished' ? 'No finished goals yet.' : 'No open goals.'));
     scroller.replaceChildren(...kids);
     if (scroller.parentNode !== row || fxSet.parentNode !== row) row.replaceChildren(fxSet, scroller);
     drawLines();
@@ -695,10 +696,10 @@
       if (!box || !targets.length || (!inFocus(c.id) && !kept.has(c.id))) continue;
       const g = c.el.getBoundingClientRect();
       // in a wrapped row each line starts at its own card's bottom (one from an upper card crosses the cards under it,
-      // so it never seems to leave them); a card scrolled out of sight draws nothing, unless it is picked: then its
-      // lines start at the row's edge where the card went
+      // so it never seems to leave them); a card scrolled out of sight draws nothing, unless it is picked or a
+      // reviewed proposal changes it: then its lines start at the row's edge where the card went
       const out = wrap && band && g.height > 0 && (g.bottom <= band.top || g.top >= band.bottom);
-      if (out && !picked.has(c.id)) continue;
+      if (out && !kept.has(c.id)) continue;
       const from = wrap && band ? Math.min(Math.max(g.bottom, band.top), band.bottom) : g.bottom;
       const x0 = g.left + g.width / 2 - box.left, y0 = from - box.top;
       for (const r of targets) {

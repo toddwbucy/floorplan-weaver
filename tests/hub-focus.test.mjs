@@ -298,3 +298,28 @@ test('on Finished, an approval reviewed on the map shows the goals it changes an
   await tick();
   assert.deepEqual(order(), ['g2', 'g3', 'g1', 'g9']);
 });
+
+test('in a wrapped row a goal a reviewed proposal changes keeps its lines when its card scrolls out of sight (CodeRabbit, PR 35)', async () => {
+  const draft = withStep(PLAN, { id: 's9', goal: 'g2', title: 'Tag a note' });
+  const data = { ...PAYLOAD, choices: [{ id: 'c-1', question: 'Which?', asked: '2026-12-10T10:00:00Z', by: 'Claude Code', options: [{ name: 'Tags', tradeoff: 'More work', changes: [], draft, diff: [], conflicts: [], problems: [] }] }] };
+  const { H, row, cards, lines, order } = await page({ data, rowH: 240 });
+  H.select({ kind: 'option', id: 'c-1/0', label: 'Tags' });
+  await tick();
+  assert.deepEqual(order(), ['g1', 'g4', 'g5', 'g2']);
+  // scrolled down: every card above the row's top
+  placeCards(cards, (id, i) => [-60 - 112 * Math.floor(i / 3), (i % 3) * 356]);
+  await redrawLines(row);
+  assert.equal(lines().length, 1, 'the reviewed goal keeps its line, from the row\'s edge');
+  assert.match(lines()[0].getAttribute('d'), /^M[\d.]+ 0\.0 /);
+});
+
+test('with nothing in focus, a card kept by a pick still sits beside the line that says so (CodeRabbit, PR 35)', async () => {
+  const open = { ...PAYLOAD, plan: { ...PLAN, goals: PLAN.goals.filter((g) => ['g1', 'g4'].includes(g.id)), steps: PLAN.steps.filter((x) => x.goal === 'g1') }, blockers: [] };
+  const { press, row, order, H } = await page({ data: open });
+  press('Finished');
+  await tick();
+  H.select({ kind: 'goal', id: 'g1', label: 'Refunds' });
+  await tick();
+  assert.deepEqual(order(), ['g1']);
+  assert.match(textOf(row), /No finished goals yet/);
+});
