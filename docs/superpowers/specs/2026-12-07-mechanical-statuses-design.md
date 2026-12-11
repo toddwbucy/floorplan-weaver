@@ -181,3 +181,22 @@ The design waited four days before going to approval. In that time:
 - **A status has a headline** (step of 2026-12-08). The button writes one with each status it sets.
 - **The hub's chat column became the paired session** (goal m3), so "the rest" of the statuses comes from the owner
   and the paired session through `propose.mjs status`.
+
+### Changed while building, on 2026-12-11
+
+The final review of the branch showed that two times in "The design" let an older event beat a newer hand status,
+which the anti-goals forbid:
+
+- **The summary comment has no edit time** that `gh` gives, and with the timer gone, "the read that first saw it"
+  is nearly always the press itself, so a clean summary would beat every status logged by hand since. A clean
+  summary is now timed by the earliest it could have been: the later of its commit (when it was made) and the last
+  press that saw that commit not yet clean.
+- **A change of draft state** is timed by the read before the one that saw it, for the same reason.
+
+Two more rules follow from the anti-goals:
+
+- **A step with any pull request that could not be read is left alone**, even when its others could be read.
+- **A new commit counts:** a push after "ready to merge" puts the step back in review, from the time of the commit.
+
+The cost: a step logged by hand after a push may not move to Waiting on you when CodeRabbit comes back clean, unless
+a press saw that commit before the clean summary. It stays as logged, and the owner or the session logs it as today.
