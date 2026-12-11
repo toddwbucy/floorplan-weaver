@@ -770,6 +770,16 @@ export interface HubLib {
   chip: (word: string) => HTMLSpanElement;
   progressLine: (card: GoalCard) => HTMLDivElement;
   stageRect: () => DOMRect | null;
+  /** false: a selection only lights its cards, and Review on map still moves the map (t47; t49's setting sets it). */
+  follow: boolean;
+  /** The selection's own cards on the map (t47). */
+  selectionCards: (payload: Payload | null, sel: Selection | null) => string[];
+  /** Whether you moved the map since the hub took it to the selection's work (t47). */
+  awayFromWork: () => boolean;
+  /** A Review on map / Show on map press, or a goal click with button false (t47). */
+  pressShow: (sel: Selection, opts?: { button?: boolean }) => void;
+  /** Keeps a button's label in step: "Back to the work" while its item is selected and the map was moved (t47). */
+  workButton: (btn: HTMLButtonElement, sel: Selection, word: string) => void;
   // ui/73-hub-approvals.js
   approvalBuilders?: { decision: (a: DecisionApproval, payload: Payload) => HTMLElement; merge: (a: MergeApproval, payload: Payload) => HTMLElement };
   /** The Choices column's card for an open choice, drawn by the Document column in place of a document's decision block (78-hub-choices.js). */
@@ -841,6 +851,12 @@ export interface FloorplanPage {
   cardRect?: (id: string) => DOMRect | null;
   info?: (id: string) => CardInfo | null;
   markCards?: (marks: Record<string, string[]>) => void;
+  /** Opens the deepest board holding every card in ids and fits them; false, and nothing moves, when none is on the map (t47). */
+  showCards?: (ids: string[], opts?: { after?: () => void; /** Called instead of after when a newer render overtook the move. */ dropped?: () => void }) => boolean;
+  /** Where the map is: its board and zoom, to give back to restoreView (t47). */
+  mapView?: () => MapView;
+  /** Puts the map back on a board and zoom mapView gave (t47). */
+  restoreView?: (view: MapView, opts?: { after?: () => void; /** Called instead of after when a newer render overtook the restore. */ dropped?: () => void }) => void;
   md(text: string): string;
   movePanel(el: HTMLElement): void;
   parentOf?: (id: string) => string | undefined;
@@ -854,6 +870,8 @@ export interface FloorplanPage {
   /** Opens the map's own right-click menu with these items. */
   openMenu?: (ev: MouseEvent, items: Array<MenuItem | MenuTitle | '-' | null>) => void;
 }
+/** Where the map is: the board it shows and its pan and zoom (t47). */
+export interface MapView { container: string; t: { x: number; y: number; k: number }; /** The board shown or being drawn, when the map says (mapView gives it; restoreView ignores it). */ to?: string }
 /** An item of the map's right-click menu. icon is one of the map's icon names. */
 export interface MenuItem { label: string; icon?: string; hint?: string; run: () => void }
 /** The menu's title line. */

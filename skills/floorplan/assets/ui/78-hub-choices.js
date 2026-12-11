@@ -154,7 +154,9 @@
       pick.disabled = st.busy || problems.length > 0;
       acts.appendChild(pick);
     }
-    const show = button('Show on map', 'soft', () => H.select(selected ? null : { kind: 'option', id, label: String(o.name || id) }));
+    const optionSel = { kind: /** @type {const} */ ('option'), id, label: String(o.name || id) };
+    const show = button('Show on map', 'soft', () => H.lib.pressShow(optionSel));
+    H.lib.workButton(show, optionSel, 'Show on map');
     show.dataset.focus = k(`show:${id}`);
     show.setAttribute('aria-pressed', String(selected));
     acts.appendChild(show);
