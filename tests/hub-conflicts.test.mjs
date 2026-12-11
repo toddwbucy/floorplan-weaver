@@ -196,11 +196,12 @@ test('a plan with no problems has no conflicts', () => {
   assert.deepEqual(kinds({ ratified: p, draft: p }), []);
 });
 
-test('blocker: waiting on you', () => {
-  const p = plan([step('a', { history: { '2026-12-02': 'waiting on you (needs a decision)' } }), step('b', { history: inWork })]);
-  const found = findBlockers({ plan: p, prs: {}, openQuestions: [], today: TODAY, stuckDays: 3 });
-  assert.deepEqual(found.map((b) => [b.step, b.kind, b.since]), [['a', 'waiting', '2026-12-02']]);
-  assert.match(found[0].reason, /needs a decision/);
+test('a step waiting on you is not blocked: it waits on the owner, nothing holds it up', () => {
+  const p = plan([step('a', { history: { '2026-12-02': 'waiting on you (PR 9 ready to merge)' } }), step('b', { history: inWork })]);
+  assert.deepEqual(findBlockers({ plan: p, prs: {}, openQuestions: [], today: TODAY, stuckDays: 3 }), []);
+  // a block set by hand still blocks it
+  const held = plan([step('a', { history: { '2026-12-02': 'waiting on you (PR 9)' }, block: { reason: 'held', by: 'Todd', at: '2026-12-02T12:00:00.000Z' } })]);
+  assert.deepEqual(findBlockers({ plan: held, prs: {}, openQuestions: [], today: TODAY, stuckDays: 3 }).map((b) => b.kind), ['hand']);
 });
 
 test('blocker: an open question names the step', () => {

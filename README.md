@@ -5,29 +5,63 @@
   <img src="docs/images/logo-light.png" alt="Floorplan logo" height="88">
 </picture>
 
-# Floorplan
+# Floorplan Weaver
 
-**See how your app actually fits together.**
+**Every project's map, plan, pull requests and documents on one local page, paired with your own Claude Code session.**
 
-Claude or Codex reads your codebase and draws an interactive map of it. Every part, file and web request gets a plain-English name, and every connection between them is shown.
+A fork of [Floorplan](https://github.com/haydenschmitty/floorplan) that adds the hub: one server on your own machine that shows each project's interactive map with its goals, approvals and recent work side by side, and pairs with the Claude Code session you run in that project's folder, so you can see the work and talk about it without losing the thread.
 
-[![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-D97757?style=flat-square)](https://code.claude.com/docs/en/overview)
-[![Codex plugin](https://img.shields.io/badge/Codex-plugin-111?style=flat-square)](docs/codex.md)
 [![Version](https://img.shields.io/badge/version-0.11.0-111?style=flat-square)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-111?style=flat-square)](LICENSE)
 [![Node 18+](https://img.shields.io/badge/node-%E2%89%A518-111?style=flat-square)](https://nodejs.org)
 [![Zero dependencies](https://img.shields.io/badge/dependencies-0-111?style=flat-square)](#how-it-works)
 
-<a href="https://trendshift.io/repositories/322616"><img src="https://trendshift.io/api/badge/trendshift/repositories/322616/daily?language=JavaScript" alt="Floorplan on Trendshift" width="250" height="55"></a>
-
-[Install](#install) · [Quick start](#quick-start) · [Compared](#floorplan-archify-or-understand-anything) · [Features](#features) · [See it in action](#see-it-in-action) · [How it works](#how-it-works) · [Docs](docs/README.md) · [FAQ](#faq)
+[The hub](#the-hub) | [Start it](#start-the-hub) | [What differs from Floorplan](#what-differs-from-floorplan) | [The map](#the-map) | [Hub guide](docs/hub.md) | [Docs](docs/README.md)
 
 </div>
 
+## The hub
 
-## This fork
+One page per project, with:
 
-This is a public fork of haydenschmitty/floorplan. It adds the hub, one local page for every project's map, plan, pull requests, documents and Claude Code chat. See [docs/hub.md](docs/hub.md). The rest of this page is the upstream project's, unchanged.
+- **The map** in the middle: the project's code as an interactive map, with its goals as a row of cards above it.
+- **Goals and steps**, each with its status (To do, In progress, In review, Waiting on you, Done). Statuses are logged as the work moves; a step waiting on you says what it waits on, and a held-up step shows "Blocked".
+- **Approvals**: what waits for you, with Approve, Review on map and Decline. Every ruling records who decided it and when, and is never edited or removed.
+- **The strip** under the map: pull requests as bars by day, and rulings and reports as dots, over 1, 2 or 4 weeks or a range you choose.
+- **Documents**: the project's reports and its own `docs/`, searchable, one open at a time.
+- **A tray for your Claude Code session**, optional: once you install the hub's hooks (`node hub/pair.mjs install`), the Claude Code you run in a project's folder is briefed from its plan, and what you stage on the page (a goal, step, pull request, map card, document or passage) and then send from the tray goes with the next message you type in that session.
+
+A front page lists every project and adds new ones.
+
+## Start the hub
+
+You need Node 18 or newer and nothing else. From a clone of this repository:
+
+```bash
+node hub/server.mjs        # serves http://127.0.0.1:4370/ and opens it
+```
+
+Port 4370 is the default. If another program holds it, the hub takes the next free port, up to 20 higher, and prints the address it chose.
+
+To run it every day as a systemd user service, see [the hub guide](docs/hub.md#every-day-as-a-user-service).
+
+**Your first project:** on the front page choose **New project** and pick a folder. The project's page opens straight away, with an empty map. Install the hub's hooks once (`node hub/pair.mjs install`), then open Claude Code in the project's folder and ask it to draw the map, or build it by hand with the commands the empty map shows. The page turns into the map by itself once the map is written.
+
+**What it does on your machine:** it listens on `127.0.0.1` only. It starts no Claude Code of its own: its only outside traffic is read-only `gh` calls for pull requests, and the Claude Code sessions you run yourself talk to Anthropic as they always do. Its record lives in `~/.local/state/floorplan-weaver/` by default (`$XDG_STATE_HOME/floorplan-weaver/` when that is set, or the folder `FLOORPLAN_HUB_STATE` names), outside every repository unless you point it into one. `node hub/pair.mjs install` adds two hooks and a status line to Claude Code's own `settings.json` and keeps the file as it was beside it, ending in `.before-hub`; `remove` takes them out. The hub itself writes in your project's repository only through the map's own small server, and only inside `.floorplan_weaver/` (for example when you mark a Health issue as not a problem). Claude Code, which you run yourself, can change files as its own permission settings allow, and a map build writes only `.floorplan_weaver/` and the clone's private `.git/info/exclude`, except that a Claude Code build also keeps the Floorplan section of `CLAUDE.local.md` current (when you asked for it, or it is already there), moves an old one out of `CLAUDE.md` or `.claude/CLAUDE.md` (removing that file if the old section was all it held and git does not track it), and lists `CLAUDE.local.md` in that exclude file. Programs start with an argument list, never a shell, except that on Windows the browser is opened with `cmd /c start`. More in [the hub guide](docs/hub.md).
+
+## What differs from Floorplan
+
+- **The hub**, above. It runs from a clone and is not part of the installed plugin.
+- **Maps go into `.floorplan_weaver/`** in place of `floorplan/`. The folder keeps itself out of git (unless git already tracks its `.gitignore`: then check the build's GIT line, as below). Floorplan never copies, moves or deletes an old `floorplan/` map: it says one may be there, and to keep its descriptions you copy its `architecture.json` and `descriptions/` (and `custom-flows.json`, if it has one) into `.floorplan_weaver/` yourself, without replacing any file already there, while `.floorplan_weaver/` holds neither an `architecture.json` nor a `graph.json` (after that, compare and copy by hand without replacing newer files, then build). The scan leaves such a folder off the map. See [What it adds to your project](#what-it-adds-to-your-project).
+- **To use this fork's skill outside the hub**, install the plugin from your clone instead of the upstream marketplace, as [Install](#install) shows. With the hub's hooks installed, Claude Code sessions in a hub project are told to use the clone's skill, so the hub does not need this.
+
+Everything below is Floorplan's own guide to the map, kept from upstream with the map folder updated.
+
+# The map
+
+**See how your app actually fits together.**
+
+Claude or Codex reads your codebase and draws an interactive map of it. Every part, file and web request gets a plain-English name, and every connection between them is shown.
 
 ## Why Floorplan?
 
@@ -159,29 +193,29 @@ You need [Node.js 18+](https://nodejs.org) and either Claude Code or Codex. Floo
 
 ### Claude Code
 
-In the desktop app's Code tab or the CLI:
+Install this fork's plugin from your clone, in any terminal:
 
 ```bash
-claude plugin marketplace add haydenschmitty/floorplan
+claude plugin marketplace remove floorplan   # only if you added upstream Floorplan's marketplace before
+claude plugin marketplace add /path/to/clone
 claude plugin install floorplan@floorplan
 ```
 
-Start a new session and it's ready. More in [Getting started](docs/getting-started.md).
+Both marketplaces are named `floorplan`, so upstream's is removed first. Start a new session and it's ready; the desktop app and the CLI share the same plugins. More in [Getting started](docs/getting-started.md).
+
+Upstream Floorplan (`claude plugin marketplace add haydenschmitty/floorplan`) is a different plugin: it writes its map into `floorplan/`, not `.floorplan_weaver/`, and has no hub.
 
 ### Codex
 
-Signed in with ChatGPT. No terminal needed:
-
-1. In the Codex app, open **Plugins** and choose **Add a marketplace**.
-2. For **Source**, enter `haydenschmitty/floorplan` and click **Add marketplace**.
-3. Find **Floorplan** and click **+** to install it.
-
-Or, from a terminal:
+Signed in with ChatGPT, install this fork from your clone with the [Codex CLI](https://developers.openai.com/codex/cli):
 
 ```bash
-codex plugin marketplace add haydenschmitty/floorplan
+codex plugin marketplace remove floorplan   # only if you added upstream Floorplan's marketplace before
+codex plugin marketplace add /path/to/clone
 codex plugin add floorplan@floorplan
 ```
+
+Codex copies the plugin into its cache, so after you update the clone, run `codex plugin add floorplan@floorplan` again. The app's **Plugins > Add a marketplace** with the source `haydenschmitty/floorplan` installs upstream Floorplan instead, which writes its map into `floorplan/`, not `.floorplan_weaver/`, and has no hub.
 
 Start a new chat and ask for a floorplan, or type `$floorplan`. More in [Floorplan in Codex](docs/codex.md).
 
@@ -283,7 +317,7 @@ A first map takes a few minutes for a small app and longer for a big one, becaus
 <details>
 <summary><b>Will it change or commit my files?</b></summary>
 
-It only writes its own `.floorplan_weaver/` folder (and, in Claude Code if you say yes, a section in `CLAUDE.local.md`), and neither is committed unless git already tracked it, which the build warns about. In a git repository it also lists them in your clone's private ignore list, `.git/info/exclude`, which is never committed (not in unattended runs, nor when that file is a link or can't be written). It never changes your code, your `.gitignore` or your `CLAUDE.md`.
+It only writes its own `.floorplan_weaver/` folder (and, in Claude Code if you say yes, a section in `CLAUDE.local.md`), and neither is committed unless git already tracked it, which the build warns about. In a git repository it also lists them in your clone's private ignore list, `.git/info/exclude`, which is never committed (not in unattended runs, nor when that file is a link or can't be written). If git tracks a `.gitignore` of your own in `.floorplan_weaver/` that does not ignore the map and that line can't be added, new map files can be committed: check the build's `GIT` line and add an ignore rule yourself. It never changes your code or your `.gitignore`. It changes your `CLAUDE.md` only to take out a Floorplan section an older version put there; that section moves to `CLAUDE.local.md` unless you turned it off there.
 </details>
 
 <details>

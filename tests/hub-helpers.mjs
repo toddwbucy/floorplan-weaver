@@ -17,16 +17,17 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
  * Starts `node hub/server.mjs` on a random port with a fresh state folder holding `projects`
  * ([{ name, root, settings }], settings merged over the defaults) and, when given, the hub's own `settings`
  * (settings.json), runs fn(hub), then stops everything.
- * The hub's alacritty, claude and gh are always stand-ins in a temp folder: `programs` (from fakePrograms())
+ * The hub's gh is always a stand-in in a temp folder: `programs` (from fakePrograms())
  * when given, else a fresh set made and removed here. A hub started here never runs the real ones.
  * Its CLAUDE_CONFIG_DIR is always a folder inside the temp state folder (hub.claudeDir), so it never reads ~/.claude.
  * hub: { url, token, pageKey, stateDir, claudeDir, env, programs, out(), get(path, { headers }), post(path, body, { page, headers }) }.
  * get and post send the hub token and return fetch's Response; post sends the hub's own Origin, and with
  * page: true also the page key (a string is sent as given).
  */
-export async function withHub(fn, { projects = [], settings = null, programs = null } = {}) {
+export async function withHub(fn, { projects = [], settings = null, programs = null, relativeState = false } = {}) {
   const { defaultSettings, writeJsonAtomic, projectDir } = await importFile(path.join(REPO, 'hub', 'lib', 'state.mjs'));
-  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-test-state-'));
+  // relativeState: under the temp folder's real path, so the hub's own working folder spells it the same way (macOS links it)
+  const stateDir = fs.mkdtempSync(path.join(relativeState ? fs.realpathSync.native(os.tmpdir()) : os.tmpdir(), 'hub-test-state-'));
   const fakes = programs || fakePrograms();
   assertFakePrograms(fakes.env, fakes.dir);
   const claudeDir = path.join(stateDir, 'claude-config');
@@ -37,8 +38,11 @@ export async function withHub(fn, { projects = [], settings = null, programs = n
   }
   if (settings) writeJsonAtomic(path.join(stateDir, 'settings.json'), settings);
   const port = 20000 + Math.floor(Math.random() * 20000);
+  // relativeState: the hub is started beside its state folder and told it by a relative name
+  const childEnv = relativeState ? { ...env, FLOORPLAN_HUB_STATE: path.basename(stateDir) } : env;
   const child = spawn(process.execPath, [HUB_SERVER, '--port', String(port), '--no-open'], {
-    env: { ...process.env, ...fakes.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, ...fakes.env, ...childEnv }, stdio: ['ignore', 'pipe', 'pipe'],
+    ...(relativeState ? { cwd: path.dirname(stateDir) } : {}),
   });
   let out = '';
   child.stdout.on('data', (d) => { out += d; });
@@ -104,18 +108,15 @@ export async function withHub(fn, { projects = [], settings = null, programs = n
  * A test's skip option when it runs one of the stand-ins: they are /bin/sh scripts, which Windows cannot start.
  * false (the test runs) everywhere else.
  */
-export const POSIX_ONLY = process.platform === 'win32' && 'the stand-ins for claude, gh and alacritty are /bin/sh scripts, which Windows cannot run';
+export const POSIX_ONLY = process.platform === 'win32' && 'the stand-in for gh is a /bin/sh script, which Windows cannot run';
 
 // each program's FLOORPLAN_ setting and the stand-in that plays it
-const FAKE = { alacritty: ['FLOORPLAN_ALACRITTY', 'fake-alacritty.mjs'], claude: ['FLOORPLAN_CLAUDE', 'fake-claude-chat.mjs'], gh: ['FLOORPLAN_GH', 'fake-gh.mjs'] };
+const FAKE = { gh: ['FLOORPLAN_GH', 'fake-gh.mjs'] };
 const shellQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
 /**
- * Makes a temp folder with an executable stand-in for alacritty, claude and gh (tests/fixtures/fake-alacritty.mjs,
- * fake-claude-chat.mjs and fake-gh.mjs run by Node), each recording what it was given there. Returns { dir, env (the FLOORPLAN_
- * settings that point the hub at them), calls(program) -> [argv], cwds() -> [claude's working directory per start],
- * stdin() -> [each line written to claude, as written], pids() -> [claude's process id per start], hold(on) (keeps the stand-in Alacritty's window open while on),
- * failWindow(on) (the stand-in Alacritty exits with 1 at once while on),
+ * Makes a temp folder with an executable stand-in for gh (tests/fixtures/fake-gh.mjs run by Node), recording what it
+ * was given there. Returns { dir, env (the FLOORPLAN_ setting that points the hub at it), calls(program) -> [argv],
  * setPrs({ "owner/name": [gh's JSON items] }), setGhMode('ok'|'signed-out'|'fail'|'sleep'), cleanup() }.
  */
 export function fakePrograms() {
@@ -132,18 +133,13 @@ export function fakePrograms() {
   return {
     dir, env,
     calls: (program) => lines(path.join(dir, `${program}.log`)),
-    cwds: () => lines(path.join(dir, 'claude-cwd.log')),
-    stdin: () => lines(path.join(dir, 'claude-stdin.log')),
-    pids: () => lines(path.join(dir, 'claude-pid.log')),
-    hold: (on) => { const f = path.join(dir, 'alacritty-hold'); if (on) fs.writeFileSync(f, ''); else fs.rmSync(f, { force: true }); },
-    failWindow: (on) => { const f = path.join(dir, 'alacritty-fail'); if (on) fs.writeFileSync(f, ''); else fs.rmSync(f, { force: true }); },
     setPrs: (byRepo) => fs.writeFileSync(path.join(dir, 'gh-prs.json'), JSON.stringify(byRepo)),
     setGhMode: (mode) => fs.writeFileSync(path.join(dir, 'gh-mode'), String(mode)),
     cleanup,
   };
 }
 
-/** Fails unless every one of alacritty, claude and gh (in an env of FLOORPLAN_ settings, or PROGRAMS) points into dir, a temp folder. */
+/** Fails unless gh (in an env of FLOORPLAN_ settings, or PROGRAMS) points into dir, a temp folder. */
 export function assertFakePrograms(given, dir) {
   const tmp = fs.realpathSync(os.tmpdir());
   const inside = (p, d) => { const r = path.relative(d, p); return !!r && r !== '..' && !r.startsWith('..' + path.sep) && !path.isAbsolute(r); };
@@ -162,6 +158,9 @@ const INVISIBLE_SRC = /^const INVISIBLE = (\/.*\/g);$/m.exec(VIEWER);
 if (!INVISIBLE_SRC) throw new Error('viewer.html has no INVISIBLE pattern for revealHidden');
 const INVISIBLE = new RegExp(INVISIBLE_SRC[1].slice(1, -2), 'g');
 const revealHidden = (s) => String(s ?? '').replace(INVISIBLE, (c) => `[U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}]`);
+
+/** The fake element focused last (document.activeElement); each loadUi starts with none. */
+let focusedNow = null;
 
 /** An element stub: enough for add-ons that build their own markup and listen for events. */
 export function element(tag) {
@@ -190,7 +189,10 @@ export function element(tag) {
     dispatch: (type, ev = {}) => { for (const f of listeners[type] || []) f({ type, target: el, preventDefault() {}, stopPropagation() {}, ...ev }); },
     querySelector: () => null, querySelectorAll: () => [],
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }),
-    focus: () => {}, closest: () => null, contains: () => false,
+    scrollIntoView: () => { el.scrolledTo = true; },
+    // the element focused last is document.activeElement; contains walks the children
+    focus: () => { if (focusedNow) focusedNow.focused = false; el.focused = true; focusedNow = el; }, closest: () => null,
+    contains: (node) => node === el || el.children.some((k) => k && typeof k.contains === 'function' && k.contains(node)),
     attrs, listeners,
   };
   return el;
@@ -203,21 +205,28 @@ export function element(tag) {
  * `storage` ({ key: string }) is what localStorage holds when the page opens; `width` is the window's (5120 unless given);
  * `elements` ({ id: element }) are what document.getElementById finds (nothing else is found); `session` (a Map) is
  * what sessionStorage keeps, so two pages given the same Map share it, as a page and its reload do.
+ * window.document.dispatch(type, ev) runs the page's own document listeners.
  * Returns window: window.__fetches records every fetch, window.__events every EventSource,
  * window.__reloads counts location.reload(), window.Floorplan.__listeners every on(event, fn).
  */
 export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetch: answer, storage = {}, width = 5120, height = 1440, elements = {}, session = new Map() } = {}) {
+  focusedNow = null;
   const store = new Map(Object.entries(storage).map(([k, v]) => ['ls:' + k, String(v)]));
   const fetches = [];
   const events = [];
   const listeners = {};
+  const docListeners = {};
   const head = element('head');
   const body = element('body');
   const document = {
     head, body, documentElement: element('html'),
+    get activeElement() { return focusedNow; },
     createElement: element, createElementNS: (_ns, tag) => element(tag), createTextNode: (text) => ({ textContent: String(text) }),
     getElementById: (id) => (Object.hasOwn(elements, id) ? elements[id] : null), querySelector: () => null, querySelectorAll: () => [],
-    addEventListener: () => {}, removeEventListener: () => {},
+    addEventListener: (type, fn) => { (docListeners[type] ||= []).push(fn); },
+    removeEventListener: (type, fn) => { docListeners[type] = (docListeners[type] || []).filter((f) => f !== fn); },
+    // a test's event on the page itself (a right-click, say): ev gives its target and anything else it carries
+    dispatch: (type, ev = {}) => { for (const f of docListeners[type] || []) f({ type, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...ev }); },
     hidden: false, visibilityState: 'visible', readyState: 'complete',
   };
   const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

@@ -4,6 +4,7 @@
 // policy for where the page is served (withPolicy in assets/page-safety.mjs). This file only reads the skill's assets.
 
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scriptJson, scriptCode } from '../../assets/page-safety.mjs';
@@ -38,7 +39,34 @@ function pageParts() {
     favicon: dataUri('favicon.png'),
     uiScripts,
   };
+  // the page code's own stamp: a sha256 of every part above, so a page says which code it carries (the hub makes a
+  // project's page again when its stamp is not the hub's own)
+  const hash = createHash('sha256');
+  for (const k of Object.keys(parts).sort()) hash.update(`${k}\0${parts[k]}\0`);
+  // and the code that puts the page together and makes its data safe, which is page code too
+  hash.update(fs.readFileSync(fileURLToPath(import.meta.url)));
+  hash.update(read('page-safety.mjs'));
+  parts.stamp = hash.digest('hex');
   return parts;
+}
+
+/**
+ * The stamp of the page code this process reads: what every page made now carries in its
+ * <meta name="floorplan-page">.
+ * @returns {string}
+ */
+export function pageStamp() {
+  return pageParts().stamp;
+}
+
+/**
+ * The stamp of the map a page carries: a sha256 of the graph as JSON. The hub makes a page again when it is not
+ * the stamp of the graph.json beside it, so a page written over a newer build's is put right at the next start.
+ * @param {object} graph
+ * @returns {string}
+ */
+export function graphStamp(graph) {
+  return createHash('sha256').update(JSON.stringify(graph)).digest('hex');
 }
 
 function escapeHtml(s) { return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
@@ -60,6 +88,8 @@ export function renderPage(graph, { title }) {
     .replace(/__FLOORPLAN_TITLE__/g, () => escapeHtml(title))
     .replace(/__FLOORPLAN_LOGO__/g, () => p.logo)
     .replace(/__FLOORPLAN_FAVICON__/g, () => p.favicon)
+    .replace('__FLOORPLAN_PAGE__', () => p.stamp)
+    .replace('__FLOORPLAN_GRAPH__', () => graphStamp(graph))
     .replace('<!--__UI_EXTENSIONS__-->', () => p.uiScripts)
     .replace('/*__FLOORPLAN_DATA__*/null', () => scriptJson(graph));
 }

@@ -8,7 +8,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { MAP_DIR } from '../../skills/floorplan/scripts/lib/common.mjs';
+import { MAP_DIR, writeMapFile, mapDirProblem } from '../../skills/floorplan/scripts/lib/common.mjs';
+import { renderPage, pageStamp, graphStamp } from '../../skills/floorplan/scripts/lib/page.mjs';
+import { withPolicy } from '../../skills/floorplan/assets/page-safety.mjs';
 import { stateDir, projectDir, readJson, readSettings } from './state.mjs';
 /** @typedef {import('./state.mjs').Env} Env */
 /** @typedef {import('../types.js').Settings} Settings */
@@ -97,6 +99,62 @@ export const graphFile = (root) => path.join(root, MAP_DIR, 'graph.json');
 export const hasMap = (root) => typeof root === 'string' && fs.existsSync(graphFile(root)) && fs.existsSync(path.join(root, MAP_DIR, 'index.html'));
 
 /**
+ * freshenPage(root, say) -> 'current' | 'rebuilt' | 'failed'. The project's page carries the stamp of the page code
+ * it was made with and the stamp of its map; when the first is not this hub's own, or the second is not the
+ * graph.json beside it (or it has none), the page is made again from graph.json, exactly as the build writes it,
+ * and written in place. No program runs, and nothing but index.html
+ * changes. A page that cannot be made again is left as it is, and say() is told why.
+ * @param {string} root
+ * @param {(line: string) => void} [say]
+ * @returns {'current' | 'rebuilt' | 'failed'}
+ */
+export function freshenPage(root, say = (line) => console.error(line)) {
+  const dir = path.join(root, MAP_DIR);
+  const file = path.join(dir, 'index.html');
+  let wrote = false;
+  try {
+    // never through a linked map folder, nor one with a file where its folders go: the scripts refuse those too
+    const problem = mapDirProblem(dir);
+    if (problem) throw new Error(problem);
+    const graphPath = path.join(dir, 'graph.json');
+    const head = fs.readFileSync(file, 'utf8').slice(0, 200000);
+    // the stamps of the page on disk: as first read, then as the hub itself last wrote it
+    let code = (/<meta name="floorplan-page" content="([0-9a-f]{64})">/.exec(head) || [])[1];
+    let made = (/<meta name="floorplan-graph" content="([0-9a-f]{64})">/.exec(head) || [])[1];
+    // a build may write graph.json while the page is being made: made again from what it wrote, at most twice more
+    for (let tries = 0; tries < 3; tries++) {
+      const text = fs.readFileSync(graphPath, 'utf8');
+      /** @type {{ project?: { name?: unknown }, meta?: unknown, nodes?: unknown, files?: unknown }} */
+      const graph = JSON.parse(text);
+      // the parts the viewer reads as it starts: without them the new page would not show, and the old one may
+      if (!graph || typeof graph !== 'object' || Array.isArray(graph) || !graph.meta || typeof graph.meta !== 'object' || !Array.isArray(graph.nodes) || !Array.isArray(graph.files)) throw new Error('graph.json is not a map');
+      // current: this hub's page code, over the map in graph.json (a page a newer build's graph moved past is not)
+      if (code === pageStamp() && made === graphStamp(graph)) return wrote ? 'rebuilt' : 'current';
+      const name = graph.project && typeof graph.project.name === 'string' && graph.project.name ? graph.project.name : path.basename(root);
+      writeMapFile(dir, file, withPolicy(renderPage(graph, { title: `${name} map` }), 'local'));
+      wrote = true;
+      code = pageStamp();
+      made = graphStamp(graph);
+      if (fs.readFileSync(graphPath, 'utf8') === text) {
+        say(`The page of ${root} was made again with this hub's page code.`);
+        return 'rebuilt';
+      }
+    }
+    // a page was written, from a graph a build has since replaced: it carries that graph's stamp, so the next start
+    // makes it again
+    say(`The page of ${root} was made again, but graph.json kept changing meanwhile; it is checked again at the next start.`);
+    return 'rebuilt';
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    // a retry that failed after a page was written: that page stands, made from the graph.json read first, and its
+    // graph stamp sends the next start to make it again
+    if (wrote) { say(`The page of ${root} was made again from an earlier graph.json, then: ${why}; it is checked again at the next start.`); return 'rebuilt'; }
+    say(`The page of ${root} could not be made again, so the old one is kept: ${why}`);
+    return 'failed';
+  }
+}
+
+/**
  * A port nothing on 127.0.0.1 is listening on, from FIRST_PORT up.
  * @param {number} [port]
  * @returns {Promise<number>}
@@ -127,6 +185,8 @@ export function startMap(name, env = process.env) {
   const ready = (async () => {
     const root = rootOf(name, env);
     if (!hasMap(root)) throw new Error('This project has no map yet.');
+    // the page brought up to this hub's page code before it is served
+    freshenPage(root);
     const port = await freePort();
     // stopped while the port was being found: nothing is started, so nothing is left running untracked
     if (running.get(name) !== entry) throw new Error('the map server was stopped before it started');

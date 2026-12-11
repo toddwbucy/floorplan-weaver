@@ -149,7 +149,7 @@ export function findConflicts({ ratified, draft, map, prs, today, otherQuestions
   const touched = new Set([...diff.added, ...diff.changed, ...diff.removed].map((x) => x.id));
   for (const q of otherQuestions || []) {
     const shared = (q.touchedIds || []).filter((id) => touched.has(id));
-    if (shared.length) out.push({ kind: 'overlap', ids: shared, message: `Question ${q.id} also proposes changes to ${list(shared)}.` });
+    if (shared.length) out.push({ kind: 'overlap', ids: shared, question: q.id, message: `Question ${q.id} also proposes changes to ${list(shared)}.` });
   }
   return out;
 }

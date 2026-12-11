@@ -406,8 +406,7 @@ test('a blocker says the day it began to hold the step up: a stuck one when the 
   assert.deepEqual(got.map((b) => [b.step, b.kind, b.since, b.from]), [
     ['s1', 'checks', null, TODAY],
     ['s1', 'stuck', '2026-11-28', '2026-12-01'],
-    ['s2', 'waiting', '2026-12-03', '2026-12-03'],
-  ]);
+  ]); // s2 waits on the owner: not a blocker
 });
 
 test('stripBars: one bar per stack, its days counted from the strip\'s first day, blocked from the day its step stuck', { skip: POSIX_ONLY }, async () => {
@@ -724,7 +723,7 @@ test('another range is asked again after each payload; while the hub reads furth
   assert.match(textOf(m.H.slots.strip), /GitHub has more pull requests for acme\/shop than the hub reads at once \(400\)/);
 });
 
-test('a merge card: pull request, repository and number, review and checks, Approve disabled with its reason, the stacked child inside', { skip: POSIX_ONLY }, async () => {
+test('a merge card: its title leads with repository and number, review and checks, Open on GitHub leads and no Approve, the stacked child inside', { skip: POSIX_ONLY }, async () => {
   const data = await stripPayload();
   const { H, selected } = await page(data);
   const body = H.lib.body('approvals');
@@ -734,16 +733,21 @@ test('a merge card: pull request, repository and number, review and checks, Appr
   const text = textOf(card);
   assert.match(text, /pull request/);
   assert.match(text, /into main/);
-  assert.ok(all(card).some((x) => x.classList && x.classList.contains('hub-mono') && x.textContent === 'acme/shop #12'));
-  assert.ok(text.includes(`Refund list ${HOSTILE}`));
+  const h3 = all(card).find((x) => x.tagName === 'H3');
+  assert.equal(h3.textContent, `shop #12: Refund list ${HOSTILE}`, 'the title says which pull request it is');
+  assert.ok(!all(card).some((x) => x.classList && x.classList.contains('hub-mono') && /#12/.test(x.textContent)), 'the number is not repeated above');
   const marks = byClass(card, 'hub-mk').map((x) => x.textContent);
   assert.ok(marks.includes('approved') && marks.includes('passing'), marks.join(', '));
-  const approve = all(card).find((x) => x.tagName === 'BUTTON' && x.textContent === 'Approve');
-  assert.equal(approve.disabled, true);
-  assert.match(text, /Merging from the hub needs write access to GitHub, which stage one does not have/);
-  const link = all(card).find((x) => x.tagName === 'A' && x.textContent === 'Open on GitHub');
-  assert.equal(link.getAttribute('href'), 'https://github.com/acme/shop/pull/12');
-  assert.equal(link.getAttribute('rel'), 'noopener noreferrer');
+  assert.equal(all(card).filter((x) => x.tagName === 'BUTTON' && x.textContent === 'Approve').length, 0, 'no dead Approve button');
+  assert.match(text, /Merge it on GitHub: the hub only reads GitHub\./);
+  const acts = byClass(card, 'hub-acts')[0];
+  const first = acts.children[0];
+  assert.equal(first.tagName, 'A', 'Open on GitHub leads');
+  assert.equal(first.textContent, 'Open on GitHub');
+  assert.ok(first.classList.contains('primary'));
+  assert.equal(first.getAttribute('href'), 'https://github.com/acme/shop/pull/12');
+  assert.equal(first.getAttribute('rel'), 'noopener noreferrer');
+  assert.equal(acts.children[1].textContent, 'Review on map');
   // the stacked child: inside, with its words and no button
   const child = byClass(card, 'hub-child')[0];
   assert.ok(child);
@@ -765,7 +769,11 @@ test('an address that is not GitHub\'s gets no link', { skip: POSIX_ONLY }, asyn
   const data = await stripPayload();
   data.approvals = data.approvals.map((a) => (a.kind === 'merge' ? { ...a, url: 'https://example.com/x' } : a));
   const { H } = await page(data);
-  assert.equal(all(H.lib.body('approvals')).filter((x) => x.tagName === 'A').length, 0);
+  const body = H.lib.body('approvals');
+  assert.equal(all(body).filter((x) => x.tagName === 'A').length, 0);
+  const card = all(body).find((x) => x.dataset && x.dataset.approval === 'acme/shop#12');
+  assert.equal(byClass(card, 'hub-acts')[0].children[0].textContent, 'Review on map', 'Review on map alone');
+  assert.match(textOf(card), /Merge it on GitHub: the hub only reads GitHub\./);
 });
 
 // ---------- the hub ----------

@@ -72,6 +72,9 @@ test('the same keys on the page body still work', () => {
 test('the tour handler uses the same helper', () => {
   const tour = fs.readFileSync(path.join(ASSETS, 'ui', '40-tour.js'), 'utf8');
   assert.match(tour, /SC\.typingIn\(ev\.target\)/);
+  // a key aimed at an open menu (Settings, from the hub) is the menu's, not the tour's
+  assert.match(tour, /closest\('\.menu\.open'\)/);
+  assert.match(tour, /t === document\.body/, 'with the keyboard on the page itself while a menu is open, too');
   assert.doesNotMatch(tour, /tagName === 'INPUT'/);
   assert.match(html, /window\.Floorplan = Object\.freeze\(\{[^}]*typingIn/);
 });

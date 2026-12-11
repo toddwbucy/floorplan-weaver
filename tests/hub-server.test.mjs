@@ -101,7 +101,7 @@ test('the project list needs the hub token, and shows each project', async () =>
     assert.equal(r.headers.get('cache-control'), 'no-store');
     const list = await r.json();
     const shop = list.find((p) => p.name === 'shop');
-    assert.deepEqual(shop, { name: 'shop', root, waiting: 0, session: 'off', map: true });
+    assert.deepEqual(shop, { name: 'shop', root, waiting: 0, paired: false, map: true });
     assert.equal(list.find((p) => p.name === 'blank').map, false);
   }, { projects: projects() });
 });
@@ -161,7 +161,7 @@ test('a project with no map gets the whole page with an empty map; unknown proje
     assert.equal(r.status, 200);
     const html = await r.text();
     assert.ok(html.includes('/* ui/70-hub.js */'), 'the hub panels\' scripts are there');
-    assert.ok(html.includes('/* ui/77-hub-chat.js */'), 'and the Claude Code column');
+    assert.ok(html.includes('/* ui/77-hub-tray.js */'), 'and the Claude Code tray');
     const { settings, script } = hubSettings(html);
     assert.equal(settings.empty, true);
     assert.equal(settings.root, empty);
@@ -410,7 +410,7 @@ test('the payload, and a question reaching the events stream within 3 seconds', 
     assert.equal(r.status, 200);
     const payload = await r.json();
     for (const k of ['project', 'today', 'plan', 'progress', 'approvals', 'blockers', 'outside', 'problems', 'prs', 'documents']) assert.ok(k in payload, k);
-    assert.deepEqual(payload.project, { name: 'shop', root, person: 'Todd', timeZone: 'America/Chicago', assistant: { engine: 'claude-code', enabled: false } });
+    assert.deepEqual(payload.project, { name: 'shop', root, person: 'Todd', timeZone: 'America/Chicago' });
     assert.match(payload.today, /^\d{4}-\d{2}-\d{2}$/);
     assert.deepEqual(payload.approvals, []);
 
@@ -681,12 +681,31 @@ test('programs: each found once, and the FLOORPLAN_* settings override them', ()
   const out = execFileSync(process.execPath, ['--input-type=module', '-e', code], {
     encoding: 'utf8', env: { ...process.env, FLOORPLAN_TMUX: '/x/fake-tmux', FLOORPLAN_GH: '/x/fake-gh', FLOORPLAN_CLAUDE: '/x/fake-claude', FLOORPLAN_ALACRITTY: '/x/fake-alacritty', FLOORPLAN_GIT: '/x/fake-git' },
   });
-  // tmux is not one of the hub's programs any more: its setting is not read
-  assert.deepEqual(JSON.parse(out), { claude: '/x/fake-claude', alacritty: '/x/fake-alacritty', gh: '/x/fake-gh', git: '/x/fake-git' });
+  // tmux, claude and alacritty are not the hub's programs any more: their settings are not read
+  assert.deepEqual(JSON.parse(out), { gh: '/x/fake-gh', git: '/x/fake-git' });
 });
 
 test('loadUi runs a page add-on against the stubbed window.Floorplan', () => {
   const win = loadUi(['10-glossary.js'], { hub: { base: '/hub/', token: 't', project: 'x', pageKey: 'k', mapBase: '/p/x/' } });
   assert.ok(Object.keys(win.Floorplan.__listeners).length > 0, 'the add-on registered its listeners');
   assert.equal(win.FLOORPLAN_HUB.mapBase, '/p/x/');
+});
+
+test('the chat and assistant writes are gone', async () => {
+  await withHub(async (hub) => {
+    for (const action of ['chat/send', 'chat/answer', 'chat/stop', 'assistant', 'window']) {
+      assert.equal((await hub.post(`/hub/api/projects/shop/${action}`, {}, { page: true })).status, 404, action);
+    }
+    assert.equal((await hub.get('/hub/api/projects/shop/history?before=x')).status, 404);
+  }, { projects: projects() });
+});
+
+test('an old hub.json with assistant and sessionId still loads', async () => {
+  await withHub(async (hub) => {
+    const r = await hub.get('/hub/api/projects/shop');
+    assert.equal(r.status, 200);
+    const p = await r.json();
+    assert.equal(p.project.name, 'shop');
+    assert.equal(p.project.assistant, undefined);
+  }, { projects: [{ name: 'shop', root, settings: { assistant: { engine: 'claude-code', enabled: true, enabledBy: 'Todd' }, sessionId: '0f9e8d7c-1111-4222-8333-444455556666' } }] });
 });

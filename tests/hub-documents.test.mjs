@@ -386,7 +386,7 @@ test('the payload lists the documents without their text; the documents route ha
     const p = await (await hub.get('/hub/api/projects/shop')).json();
     const ids = p.documents.map((d) => d.id);
     assert.deepEqual(ids, ['r:2026-12-03-refunds.md', 'r:2026-12-02-morning-review.html', 'd:plans/2026-11-30-the-plan.md', 'd:guide.md']);
-    for (const d of p.documents) assert.deepEqual(Object.keys(d).sort(), ['about', 'date', 'file', 'id', 'key', 'kind', 'path', 'rev', 'source', 'summary', 'title']);
+    for (const d of p.documents) assert.deepEqual(Object.keys(d).sort(), ['about', 'added', 'date', 'file', 'id', 'key', 'kind', 'path', 'rev', 'source', 'summary', 'title']);
     const byIdP = Object.fromEntries(p.documents.map((d) => [d.id, d]));
     assert.equal(byIdP['d:guide.md'].path, 'docs/guide.md', 'a project doc names its path in the project');
     assert.equal(byIdP['r:2026-12-03-refunds.md'].path, path.join(hub.stateDir, 'projects', 'shop', 'reports', '2026-12-03-refunds.md'), 'a report names its full path');
@@ -401,7 +401,7 @@ test('the payload lists the documents without their text; the documents route ha
 
 // ---------- the column ----------
 
-const FILES = ['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '76-hub-documents.js', '77-hub-chat.js'];
+const FILES = ['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '76-hub-documents.js', '77-hub-tray.js', '79-hub-report-sheet.js'];
 const HUB = { base: '/hub/', token: 'tok', project: 'shop', pageKey: 'pk', mapBase: '/p/shop/' };
 const pause = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const all = (el) => [el, ...(el.children || []).flatMap(all)];
@@ -415,23 +415,25 @@ const DOCS = [
 ];
 const TEXTS = { 'd:guide.md': 'How to use it. A morning walk.', 'r:2026-12-02-morning-review.html': 'Morning. Two pull requests landed overnight.', 'r:2026-12-03-refunds.md': 'Customers asked for a review of refunds.' };
 const PAYLOAD = {
-  project: { name: 'shop', timeZone: 'America/Chicago', person: 'Todd', assistant: { engine: 'claude-code', enabled: true } },
+  project: { name: 'shop', timeZone: 'America/Chicago', person: 'Todd' },
   today: '2026-12-04',
   plan: { goals: [{ id: 'g1', title: 'Customers see their refunds' }], steps: [{ id: 's1', goal: 'g1', title: 'List refunds' }], rulings: [] },
   approvals: [], blockers: [], progress: {}, events: [], prs: {},
   documents: DOCS, mapIds: { 'GET /api/orders': 'r:GET /api/orders' },
 };
 
-async function column({ docs = DOCS, failTexts = false } = {}) {
+async function column({ docs = DOCS, failTexts = false, width } = {}) {
   const sections = { overview: [], item: [] };
   const revealed = [];
   const asked = [];
+  const posts = [];
   const payload = { ...PAYLOAD, documents: docs };
   const win = loadUi(FILES, {
-    hub: HUB, payload,
+    hub: HUB, payload, ...(width ? { width } : {}),
     floorplan: { addPanelSection: (where, fn) => sections[where].push(fn), reveal: (id) => revealed.push(id) },
-    fetch: (url) => {
+    fetch: (url, opts = {}) => {
       asked.push(url);
+      if (opts.method === 'POST') { posts.push({ url, body: JSON.parse(opts.body) }); const ok = { ok: true }; return { ok: true, status: 200, json: async () => ok, text: async () => '{"ok":true}' }; }
       let out = payload;
       if (/\/documents$/.test(url) && failTexts) return { ok: false, status: 500, json: async () => ({ error: 'no' }), text: async () => '' };
       if (/\/documents$/.test(url)) out = { documents: docs.map((d) => ({ ...d, text: TEXTS[d.id] || '' })) };
@@ -440,7 +442,7 @@ async function column({ docs = DOCS, failTexts = false } = {}) {
     },
   });
   await pause();
-  return { win, H: win.FloorplanHub, col: win.FloorplanHub.slots.document, sections, revealed, asked };
+  return { win, H: win.FloorplanHub, col: win.FloorplanHub.slots.document, sections, revealed, asked, posts };
 }
 
 test('FloorplanHub.lib.searchDocs matches only documents with every word, in title, summary or text', async () => {
@@ -480,8 +482,8 @@ test('the column lists documents newest first, reports and docs marked apart, ev
   assert.ok(!all(col).some((x) => /<img/.test(x.innerHTML || '')), 'nothing from the list is put in as HTML');
 });
 
-test('a Markdown document opens in the column at 18px through the viewer\'s md; selecting text offers Add to message', async () => {
-  const { win, H, col } = await column();
+test('a Markdown document opens in the column at 18px through the viewer\'s md; selecting text offers Stage for Claude Code', async () => {
+  const { win, H, col, posts } = await column();
   const item = all(col).find((x) => x.dataset && x.dataset.doc === 'r:2026-12-03-refunds.md');
   item.dispatch('click');
   await pause();
@@ -499,8 +501,8 @@ test('a Markdown document opens in the column at 18px through the viewer\'s md; 
   goal.dispatch('click');
   assert.deepEqual({ ...H.selection }, { kind: 'goal', id: 'g1', label: 'Customers see their refunds' });
 
-  const add = buttons(col, 'Add to message')[0];
-  assert.ok(add, 'Add to message is offered');
+  const add = buttons(col, 'Stage for Claude Code')[0];
+  assert.ok(add, 'Stage for Claude Code is offered');
   assert.equal(add.disabled, true, 'disabled with nothing selected');
   assert.match(textOf(col), /Select some text in the document first/);
   win.getSelection = () => ({ toString: () => 'The list of refunds shipped.', rangeCount: 1, anchorNode: prose, focusNode: prose });
@@ -508,15 +510,17 @@ test('a Markdown document opens in the column at 18px through the viewer\'s md; 
   prose.dispatch('mouseup'); // as a selection made with the mouse ends
   assert.equal(add.disabled, false, 'a selection in the document enables it');
   add.dispatch('click');
-  assert.deepEqual({ ...H.selection }, { kind: 'passage', id: 'r:2026-12-03-refunds.md', label: 'The list of refunds shipped.' });
-  assert.equal(H.lib.chipText(H.selection), '[passage hub report 2026-12-03-refunds.md /state/projects/shop/reports/2026-12-03-refunds.md "The list of refunds shipped."]', 'a report passage names the report and its full path');
+  await pause();
+  const staged = posts.filter((x) => /\/staged\/add$/.test(x.url)).map((x) => x.body);
+  assert.deepEqual(staged, [{ kind: 'passage', id: 'hub report 2026-12-03-refunds.md /state/projects/shop/reports/2026-12-03-refunds.md', label: 'The list of refunds shipped.' }], 'staged by the path Claude Code reads it at');
+  const refOf = (docId, label) => H.lib.refOf({ kind: 'passage', id: H.lib.docRef(docId), label });
+  assert.equal(refOf('r:2026-12-03-refunds.md', 'The list of refunds shipped.'), '[passage hub report 2026-12-03-refunds.md /state/projects/shop/reports/2026-12-03-refunds.md "The list of refunds shipped."]', 'a report passage names the report and its full path');
   const long = 'word '.repeat(100);
-  assert.equal(H.lib.chipText({ kind: 'passage', id: 'd:guide.md', label: long }), `[passage docs/guide.md "${long.trim().slice(0, 300)}"]`, 'a doc passage names its path in the project and carries up to 300 characters');
-  const ref = H.lib.chipText({ kind: 'passage', id: 'r:2026-12-03-refunds.md', label: long });
-  assert.ok(ref.length <= 400, 'within what the chat accepts for one reference');
+  assert.equal(refOf('d:guide.md', long), `[passage docs/guide.md "${long.trim().slice(0, 300)}"]`, 'a doc passage names its path in the project and carries up to 300 characters');
+  assert.ok(refOf('r:2026-12-03-refunds.md', long).length <= 400, 'within what goes to Claude Code as one reference');
 });
 
-test('an HTML report opens in a sandboxed frame without same-origin; Add to message says why it is off', async () => {
+test('an HTML report opens in a sandboxed frame without same-origin; Stage for Claude Code says why it is off', async () => {
   const { col } = await column();
   all(col).find((x) => x.dataset && x.dataset.doc === 'r:2026-12-02-morning-review.html').dispatch('click');
   await pause();
@@ -525,7 +529,7 @@ test('an HTML report opens in a sandboxed frame without same-origin; Add to mess
   assert.equal(frame.getAttribute('sandbox'), 'allow-scripts');
   assert.equal(frame.src, '/hub/api/projects/shop/documents/r%3A2026-12-02-morning-review.html?key=abc123', 'opened by its own key, never the token');
   assert.match(textOf(col), /This report runs in a sealed frame: it cannot reach the hub, and a link it follows opens inside the frame\./);
-  const add = buttons(col, 'Add to message')[0];
+  const add = buttons(col, 'Stage for Claude Code')[0];
   assert.equal(add.disabled, true);
   assert.match(textOf(col), /Passages can be added from Markdown documents only/);
 });
@@ -547,24 +551,335 @@ test('Details lists the documents about the selected goal, step or card', async 
 });
 
 test('the session is told both passage forms: a project doc by its path, a hub report by its full path', async () => {
-  const { ENGINES } = await importFile(path.join(REPO, 'hub', 'lib', 'engines.mjs'));
-  const args = ENGINES['claude-code'].args({ sessionId: 'x', first: true, clone: '/clone' });
-  const words = args[args.indexOf('--append-system-prompt') + 1];
+  const { briefing } = await importFile(path.join(REPO, 'hub', 'lib', 'briefing.mjs'));
+  const words = briefing({ ...PAYLOAD, project: { name: 'shop', root: '/shop' }, plan: { goals: [], steps: [], rulings: [] }, progress: {}, approvals: [], blockers: [] }, '/clone');
   assert.match(words, /\[passage docs\/<path> "\.\.\."\]/);
   assert.match(words, /\[passage hub report <file> <full path> "\.\.\."\]/);
 });
 
-test('a passage whose path cannot fit in one reference is not offered: Add to message says why', async () => {
+test('a passage whose path cannot fit in one reference is not offered: Stage for Claude Code says why', async () => {
   const long = { id: 'd:' + 'a'.repeat(390) + '.md', source: 'docs', file: 'docs/' + 'a'.repeat(390) + '.md', path: 'docs/' + 'a'.repeat(390) + '.md', key: 'k9', title: 'Long name', date: '2026-12-04', about: [], summary: '', kind: 'md' };
   const { win, H, col } = await column({ docs: [...DOCS, long] });
-  assert.equal(H.lib.chipText({ kind: 'passage', id: long.id, label: 'some words' }), null, 'never the raw id in its place');
+  assert.equal(H.lib.refOf({ kind: 'passage', id: H.lib.docRef(long.id), label: 'some words' }), null, 'never cut short');
   all(col).find((x) => x.dataset && x.dataset.doc === long.id).dispatch('click');
   await pause();
   const prose = all(col).find((x) => x.classList.contains('hub-prose'));
   win.getSelection = () => ({ toString: () => 'The list of refunds shipped.', rangeCount: 1, anchorNode: prose, focusNode: prose });
   prose.contains = () => true;
   prose.dispatch('mouseup');
-  const add = buttons(col, 'Add to message')[0];
+  const add = buttons(col, 'Stage for Claude Code')[0];
   assert.equal(add.disabled, true);
   assert.match(textOf(col), /This file's path is too long to send as a passage/);
+});
+
+// ---------- reports go in the hub (t39) ----------
+
+test('each document says when its file was last written, as added', () => {
+  const docs = byId(indexDocuments({ reportsDir, root }));
+  const st = fs.statSync(path.join(reportsDir, '2026-12-03-refunds.md'));
+  assert.equal(docs['r:2026-12-03-refunds.md'].added, new Date(st.mtimeMs).toISOString());
+});
+
+test('the briefing names the project\'s reports folder, and the tags a report carries', async () => {
+  const { briefing } = await importFile(path.join(REPO, 'hub', 'lib', 'briefing.mjs'));
+  const p = { ...PAYLOAD, project: { name: 'shop', root: '/shop' }, plan: { goals: [], steps: [], rulings: [] }, progress: {}, approvals: [], blockers: [] };
+  const words = briefing(p, '/clone', { reports: "/state/projects/it's shop/reports" });
+  assert.match(words, /Reports for the owner go in '\/state\/projects\/it'\\''s shop\/reports'/);
+  assert.match(words, /hub:about/);
+  assert.match(words, /hub:date/);
+  assert.match(words, /hub:summary/);
+  assert.match(words, /and nowhere else/);
+  assert.ok(words.split('\n').find((l) => l.startsWith('Reports for the owner')).length < 260, 'the line is short: the plan needs the room');
+  assert.ok(!/Reports for the owner/.test(briefing(p, '/clone')), 'no folder given, no line');
+});
+
+test('the column lists the five newest reports at the top, by when they were added', async () => {
+  const reports = Array.from({ length: 7 }, (_, i) => ({ id: `r:2026-12-0${i + 1}-r${i}.md`, source: 'report', file: `2026-12-0${i + 1}-r${i}.md`, path: `/state/r${i}.md`, key: `k${i}`, title: `Report ${i}`, date: `2026-12-0${i + 1}`, about: [], summary: '', kind: 'md', added: `2026-12-09T0${i}:00:00.000Z` }));
+  // r1 was written last, though its own date is older
+  reports[1].added = '2026-12-09T12:00:00.000Z';
+  const docs = [...reports, { ...DOCS[0], added: '2026-12-09T23:00:00.000Z' }];
+  const { col, asked } = await column({ docs });
+  const latest = all(col).find((x) => x.className === 'hub-latest');
+  assert.ok(latest && !latest.hidden, 'the list is there');
+  assert.match(textOf(latest), /Latest reports/);
+  const rows = all(latest).filter((x) => x.tagName === 'BUTTON');
+  assert.deepEqual(rows.map((x) => x.dataset.latest), ['r:2026-12-02-r1.md', 'r:2026-12-07-r6.md', 'r:2026-12-06-r5.md', 'r:2026-12-05-r4.md', 'r:2026-12-04-r3.md'], 'reports only, newest added first, five of them');
+  assert.match(textOf(rows[0]), /Written 9 Dec 2026/, 'a row says when its file was written');
+  assert.equal(rows[0].dataset.hubKind, 'file', 'a row can be staged, as in the list');
+  rows[0].dispatch('click');
+  await pause();
+  assert.ok(asked.some((u) => u.endsWith('/documents/' + encodeURIComponent('r:2026-12-02-r1.md'))), 'a click opens the report');
+});
+
+test('with no reports the latest list is hidden', async () => {
+  const { col } = await column({ docs: [DOCS[0]] });
+  const latest = all(col).find((x) => x.className === 'hub-latest');
+  assert.ok(!latest || latest.hidden);
+});
+
+// ---------- the report sheet over the map (t40) ----------
+
+const HTML_ID = 'r:2026-12-02-morning-review.html';
+const sheetOf = (win) => all(win.document.body).find((x) => String(x.className || '').split(' ').includes('hub-sheet'));
+const barOf = (win) => all(win.document.body).find((x) => String(x.className || '').split(' ').includes('hub-sheetbar'));
+const openIn = async (col, id) => { all(col).find((x) => x.dataset && x.dataset.doc === id).dispatch('click'); await pause(); };
+async function sheetOpen() {
+  const c = await column();
+  await openIn(c.col, HTML_ID);
+  buttons(c.col, 'Open over the map')[0].dispatch('click');
+  await pause();
+  return { ...c, sheet: sheetOf(c.win), bar: barOf(c.win) };
+}
+
+test('Open over the map is offered for an HTML report, not for a Markdown one', async () => {
+  const { col } = await column();
+  await openIn(col, 'r:2026-12-03-refunds.md');
+  assert.equal(buttons(col, 'Open over the map').length, 0, 'a Markdown document stays in the column');
+  await openIn(col, HTML_ID);
+  assert.equal(buttons(col, 'Open over the map').length, 1);
+});
+
+test('the sheet shows the report centred over the map, in the sealed frame opened by its own key', async () => {
+  const { sheet, H } = await sheetOpen();
+  assert.ok(sheet && !sheet.hidden, 'the sheet is open');
+  const frames = all(sheet).filter((x) => x.tagName === 'IFRAME');
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0].getAttribute('sandbox'), 'allow-scripts', 'scripts but no same-origin');
+  assert.equal(frames[0].src, '/hub/api/projects/shop/documents/' + encodeURIComponent(HTML_ID) + '?key=abc123');
+  assert.ok(!frames[0].src.includes('tok'), 'never the hub\'s token');
+  assert.match(textOf(sheet), /Morning review, 2 December/);
+  const m = H.lib.lastLayout().columns.find((c) => c.id === 'map');
+  const w = Math.min(1600, Math.round(m.width * 0.9));
+  assert.equal(sheet.style.width, w + 'px', 'about 90% of the map, at most 1600 px');
+  assert.equal(sheet.style.left, Math.round(m.left + (m.width - w) / 2) + 'px', 'centred over the map');
+  assert.equal(sheet.style.height, Math.round(1440 * 0.88) + 'px', '88% of the window');
+});
+
+test('Minimise keeps the report and shows a bar; the bar brings it back; Close removes it', async () => {
+  const { sheet, bar } = await sheetOpen();
+  const frame = all(sheet).find((x) => x.tagName === 'IFRAME');
+  buttons(sheet, 'Minimise')[0].dispatch('click');
+  assert.ok(sheet.classList.contains('hub-min'), 'minimised');
+  assert.ok(bar && !bar.hidden, 'the bar shows');
+  assert.match(textOf(bar), /Morning review, 2 December/);
+  assert.ok(all(sheet).includes(frame), 'the frame is kept, not reloaded');
+  bar.dispatch('click');
+  assert.ok(!sheet.classList.contains('hub-min') && bar.hidden, 'back where it was');
+  assert.ok(all(sheet).includes(frame), 'the same frame');
+  buttons(sheet, 'Close')[0].dispatch('click');
+  assert.ok(sheet.hidden && bar.hidden, 'closed');
+  assert.ok(!all(sheet).some((x) => x.tagName === 'IFRAME'), 'the frame is gone');
+});
+
+test('a changed report is read again in the sheet; a report that goes away closes it', async () => {
+  const { win, sheet } = await sheetOpen();
+  const first = all(sheet).find((x) => x.tagName === 'IFRAME');
+  const changed = DOCS.map((d) => (d.id === HTML_ID ? { ...d, rev: 'r2', key: 'def456' } : d));
+  win.__events[0].emit('plan', { ...PAYLOAD, documents: changed });
+  await pause();
+  const now = all(sheet).find((x) => x.tagName === 'IFRAME');
+  assert.ok(now && now !== first, 'a new frame');
+  assert.match(now.src, /\?key=def456$/);
+  win.__events[0].emit('plan', { ...PAYLOAD, documents: DOCS.filter((d) => d.id !== HTML_ID) });
+  await pause();
+  assert.ok(sheet.hidden, 'the sheet closes when its report is gone');
+});
+
+test('Details offers Open over the map beside an HTML report about the selected goal', async () => {
+  const docs = DOCS.map((d) => (d.id === HTML_ID ? { ...d, about: ['g1'] } : d));
+  const { win, sections } = await column({ docs });
+  win.FloorplanHub.selection = { kind: 'goal', id: 'g1' };
+  const box = win.document.createElement('div');
+  sections.item[0](null).bind(box);
+  const open = buttons(box, 'Open over the map');
+  assert.equal(open.length, 1, 'beside the HTML report only, not the Markdown one');
+  open[0].dispatch('click');
+  await pause();
+  assert.ok(sheetOf(win) && !sheetOf(win).hidden, 'the sheet opens');
+});
+
+test('the sheet and its bar stay hidden until a report is opened, under the palette and above the panes', async () => {
+  const { win } = await column();
+  // the fake page applies no CSS: the rules themselves are checked
+  const css = all(win.document.head).filter((x) => x.tagName === 'STYLE').map((x) => x.textContent).join('\n');
+  assert.match(css, /\.hub-sheet\[hidden\][^{]*\.hub-sheetbar\[hidden\]\s*\{\s*display:\s*none/, 'a hidden sheet or bar is not shown (its own display: flex would win over the browser\'s rule)');
+  const z = [...css.matchAll(/\.hub-sheet(?:bar)?\s*\{[^}]*z-index:\s*(\d+)/g)].map((m) => Number(m[1]));
+  assert.equal(z.length, 2);
+  assert.ok(z.every((n) => n > 10 && n < 30), `z-index ${z}: above the panes and header (10), under menus (30) and the palette (40)`);
+  assert.ok(sheetOf(win).hidden && barOf(win).hidden);
+});
+
+test('opening the report already in the sheet keeps it; Close gives focus back to the button that opened it', async () => {
+  const { col, sheet } = await sheetOpen();
+  const frame = all(sheet).find((x) => x.tagName === 'IFRAME');
+  buttons(sheet, 'Minimise')[0].dispatch('click');
+  const again = buttons(col, 'Open over the map')[0];
+  again.focus();
+  again.dispatch('click');
+  assert.ok(!sheet.classList.contains('hub-min'), 'brought back');
+  assert.equal(all(sheet).find((x) => x.tagName === 'IFRAME'), frame, 'not read again: its place is kept');
+  buttons(sheet, 'Close')[0].dispatch('click');
+  assert.ok(again.focused, 'focus goes back where it came from');
+});
+
+test('the sheet is named by its report, and the bar sits above the timeline', async () => {
+  const { win, sheet, bar, H } = await sheetOpen();
+  const title = all(sheet).find((x) => x.tagName === 'H2');
+  assert.ok(title.id, 'the title has an id');
+  assert.equal(sheet.getAttribute('aria-labelledby'), title.id);
+  const st = H.lib.lastLayout().stage;
+  assert.equal(bar.style.bottom, Math.round(win.innerHeight - (st.top + st.height) + 12) + 'px', 'over the map, clear of the strip below it');
+});
+
+test('Close gives focus to the column\'s Open button even after the header was drawn again', async () => {
+  const { win, col } = await column();
+  await openIn(col, HTML_ID);
+  const first = buttons(col, 'Open over the map')[0];
+  first.focus();
+  first.dispatch('click');
+  await pause();
+  // an update draws the open report's header again: a new button takes the old one's place
+  win.__events[0].emit('plan', { ...PAYLOAD, today: '2026-12-05' });
+  await pause();
+  const now = buttons(col, 'Open over the map')[0];
+  assert.notEqual(now, first, 'the header was drawn again');
+  buttons(sheetOf(win), 'Close')[0].dispatch('click');
+  assert.ok(now.focused, 'focus goes to the button that is there now');
+});
+
+test('a report that goes away closes the sheet without moving focus from where the owner is typing', async () => {
+  const docs = DOCS.map((d) => (d.id === HTML_ID ? { ...d, about: ['g1'] } : d));
+  const { win, col, sections } = await column({ docs });
+  win.FloorplanHub.selection = { kind: 'goal', id: 'g1' };
+  const box = win.document.createElement('div');
+  sections.item[0](null).bind(box);
+  const fromDetails = buttons(box, 'Open over the map')[0];
+  fromDetails.focus();
+  fromDetails.dispatch('click');
+  await pause();
+  buttons(sheetOf(win), 'Minimise')[0].dispatch('click');
+  const search = all(col).find((x) => x.tagName === 'INPUT');
+  search.focus();
+  win.__events[0].emit('plan', { ...PAYLOAD, documents: docs.filter((d) => d.id !== HTML_ID) });
+  await pause();
+  assert.ok(sheetOf(win).hidden, 'closed');
+  assert.ok(search.focused && !fromDetails.focused, 'the search keeps the focus');
+});
+
+test('with the column\'s report closed, Close in the sheet gives focus to the search', async () => {
+  const { col, sheet } = await sheetOpen();
+  const old = buttons(col, 'Open over the map')[0];
+  buttons(col, 'Close')[0].dispatch('click'); // the column's own Close
+  buttons(sheet, 'Close')[0].dispatch('click');
+  const search = all(col).find((x) => x.tagName === 'INPUT');
+  assert.ok(search.focused && !old.focused, 'the search, not a button in a hidden view');
+});
+
+test('with the Document column folded, Close in the sheet gives focus to its rail', async () => {
+  const { win, col, sheet } = await sheetOpen();
+  const page = all(win.document.body);
+  page.find((x) => x.tagName === 'BUTTON' && x.getAttribute('aria-label') === 'Fold Document').dispatch('click');
+  buttons(sheet, 'Close')[0].dispatch('click');
+  const rail = all(win.document.body).find((x) => x.tagName === 'BUTTON' && x.getAttribute('aria-label') === 'Open Document');
+  assert.ok(rail && !rail.hidden, 'the column is folded to its rail');
+  assert.ok(rail.focused, 'focus goes to the rail, the visible way back to the column');
+  assert.ok(!buttons(col, 'Open over the map')[0].focused);
+});
+
+test('opened from Details, with Details folded, Close in the sheet gives focus to its rail', async () => {
+  const docs = DOCS.map((d) => (d.id === HTML_ID ? { ...d, about: ['g1'] } : d));
+  const { win, sections } = await column({ docs });
+  win.FloorplanHub.selection = { kind: 'goal', id: 'g1' };
+  const box = win.document.createElement('div');
+  sections.item[0](null).bind(box);
+  const fromDetails = buttons(box, 'Open over the map')[0];
+  fromDetails.focus();
+  fromDetails.dispatch('click');
+  await pause();
+  all(win.document.body).find((x) => x.tagName === 'BUTTON' && x.getAttribute('aria-label') === 'Fold Details').dispatch('click');
+  buttons(sheetOf(win), 'Close')[0].dispatch('click');
+  const rail = all(win.document.body).find((x) => x.tagName === 'BUTTON' && x.getAttribute('aria-label') === 'Open Details');
+  assert.ok(rail && !rail.hidden && rail.focused, 'the rail, the visible way back');
+});
+
+test('on a laptop, after switching away from Documents, Close in the sheet gives focus to the Documents switch', async () => {
+  const { win, col } = await column({ width: 1280 });
+  const page = () => all(win.document.body);
+  const view = (word) => page().find((x) => x.tagName === 'BUTTON' && x.textContent === word && x.getAttribute('aria-pressed') !== null);
+  assert.ok(view('Documents'), 'the laptop layout has its switch');
+  view('Documents').dispatch('click');
+  await openIn(col, HTML_ID);
+  buttons(col, 'Open over the map')[0].dispatch('click');
+  await pause();
+  view('Map').dispatch('click');
+  buttons(sheetOf(win), 'Close')[0].dispatch('click');
+  assert.ok(view('Documents').focused, 'the visible way back to the report');
+});
+
+test('opened from Details, Close in the sheet gives focus to the Details button drawn since', async () => {
+  const docs = DOCS.map((d) => (d.id === HTML_ID ? { ...d, about: ['g1'] } : d));
+  const { win, sections } = await column({ docs });
+  win.FloorplanHub.selection = { kind: 'goal', id: 'g1' };
+  const box = win.document.createElement('div');
+  sections.item[0](null).bind(box);
+  const first = buttons(box, 'Open over the map')[0];
+  first.focus();
+  first.dispatch('click');
+  await pause();
+  // an update draws Details again
+  const again = win.document.createElement('div');
+  sections.item[0](null).bind(again);
+  const now = buttons(again, 'Open over the map')[0];
+  buttons(sheetOf(win), 'Close')[0].dispatch('click');
+  assert.ok(now.focused && !first.focused, 'the button there now');
+});
+
+test('opened from Details, with the report gone from Details since, Close gives focus to the Details column', async () => {
+  const docs = DOCS.map((d) => (d.id === HTML_ID ? { ...d, about: ['g1'] } : d));
+  const { win, sections, H } = await column({ docs });
+  win.FloorplanHub.selection = { kind: 'goal', id: 'g1' };
+  const box = win.document.createElement('div');
+  sections.item[0](null).bind(box);
+  buttons(box, 'Open over the map')[0].dispatch('click');
+  await pause();
+  // another goal is selected: Details no longer lists the report
+  win.FloorplanHub.selection = { kind: 'goal', id: 'g2' };
+  const again = win.document.createElement('div');
+  sections.item[0](null).bind(again);
+  assert.equal(buttons(again, 'Open over the map').length, 0);
+  buttons(sheetOf(win), 'Close')[0].dispatch('click');
+  const pane = H.lib.body('details');
+  assert.ok(pane && pane.focused, 'the Details column itself, still on the page');
+  assert.equal(pane.getAttribute('tabindex'), '-1', 'focusable without joining the tab order');
+});
+
+const COPY = { id: 's:x-design-0123abcd.md', source: 'shared', file: 'x-design-0123abcd.md', path: '/state/projects/shop/shared/x-design-0123abcd.md', key: 'k9', title: 'X design', date: '2026-12-09', about: [], summary: 'The design.', kind: 'md', added: '2026-12-09T20:00:00.000Z', share: { source: 'docs/specs/x-design.md', repo: 'acme/shop', number: 7, step: 't4', at: '2026-12-09T20:00:00.000Z' } };
+const proposedOf = (col) => all(col).find((x) => x.tagName === 'SECTION' && x.getAttribute('aria-label') === 'Proposed');
+
+test('shared copies show under Proposed at the top, naming the pull request, step and source; none, no group', async () => {
+  const plain = await column();
+  assert.ok(!proposedOf(plain.col) || proposedOf(plain.col).hidden, 'no copies, no Proposed');
+  const { col } = await column({ docs: [...DOCS, COPY] });
+  const group = proposedOf(col);
+  assert.ok(group && !group.hidden);
+  assert.ok(all(col).indexOf(group) < all(col).findIndex((x) => x.getAttribute && x.getAttribute('aria-label') === 'Latest reports'), 'above Latest reports');
+  const row = all(group).find((x) => x.tagName === 'BUTTON');
+  assert.match(textOf(row), /X design/);
+  assert.match(textOf(row), /PR 7 · t4 · docs\/specs\/x-design\.md/);
+  assert.match(textOf(row), /docs\/specs\/x-design\.md · shared \S/, 'when it was shared');
+  assert.ok(!all(col).filter((x) => x.dataset && x.dataset.latest).some((x) => x.dataset.latest === COPY.id), 'a copy is not a latest report');
+  const item = all(col).find((x) => x.dataset && x.dataset.doc === COPY.id);
+  assert.match(textOf(item), /Proposed/, 'marked in the list');
+});
+
+test('an open shared copy says it is a reading copy of a file on a branch, with its pull request linked', async () => {
+  const { col } = await column({ docs: [...DOCS, COPY] });
+  await openIn(col, COPY.id);
+  const link = all(col).find((x) => x.tagName === 'A' && /pull request 7/.test(x.textContent));
+  assert.ok(link, 'the pull request is linked');
+  assert.equal(link.getAttribute('href'), 'https://github.com/acme/shop/pull/7');
+  assert.equal(link.getAttribute('rel'), 'noopener noreferrer');
+  const line = all(col).find((x) => x.tagName === 'P' && x.children.includes(link));
+  assert.match(textOf(line), /reading copy of docs\/specs\/x-design\.md/);
+  assert.match(textOf(line), /merged or closed/);
 });

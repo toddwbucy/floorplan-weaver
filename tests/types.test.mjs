@@ -16,7 +16,7 @@ const filesUnder = (dir, re) => fs.readdirSync(dir, { recursive: true, withFileT
   .filter((e) => e.isFile() && re.test(e.name))
   .map((e) => path.join(e.parentPath ?? e.path, e.name));
 const hubModules = filesUnder(HUB, /\.mjs$/);
-const hubUi = fs.readdirSync(path.join(SKILL, 'assets', 'ui')).filter((f) => /^7.*-hub.*\.js$/.test(f)).map((f) => path.join(SKILL, 'assets', 'ui', f));
+const hubUi = fs.readdirSync(path.join(SKILL, 'assets', 'ui')).filter((f) => /^[78].*-hub.*\.js$/.test(f)).map((f) => path.join(SKILL, 'assets', 'ui', f));
 const relName = (f) => path.relative(REPO, f).replace(/\\/g, '/');
 
 // The JSDoc block that ends on the line just before line i, or ''.
@@ -64,6 +64,7 @@ test('every hub file the compiler reads asks to be checked (// @ts-check), and t
   assert.ok(config.include.includes('**/*.mjs'), 'every .mjs under hub/');
   assert.ok(config.include.includes('types.d.ts'), 'the types file');
   assert.ok(config.include.includes('../skills/floorplan/assets/ui/7*-hub*.js'), "the page's hub add-ons");
+  assert.ok(config.include.includes('../skills/floorplan/assets/ui/8*-hub*.js'), "the page's later hub add-ons (Settings, from step t49)");
 });
 
 const SHAPES = [
@@ -71,18 +72,18 @@ const SHAPES = [
   'Settings', 'Plan', 'Goal', 'Step', 'Ruling', 'Question', 'Change', 'Block', 'Principal',
   // sent
   'Payload', 'Approval', 'DecisionApproval', 'MergeApproval', 'Blocker', 'Conflict', 'Pr', 'PrStatus', 'Stack', 'Diff',
-  'ProjectSummary', 'PlanEvent', 'ProblemEvent', 'ChatEvent', 'HistoryEvent', 'StreamLine', 'ControlRequest',
-  'ControlResponse', 'Entry', 'ApproveBody', 'WriteResult',
+  'ProjectSummary', 'PlanEvent', 'ProblemEvent', 'ApproveBody', 'WriteResult',
+  'PairingView', 'SessionFile', 'StagedFile', 'StagedItem', 'CollectResult',
+  // read from Claude Code (hub/pair.mjs)
+  'ClaudeSettings', 'HookInput',
   // the page
   'FloorplanHub',
 ];
 
 test('the header of hub/types.d.ts names every union not tagged by kind', () => {
   const header = read(path.join(HUB, 'types.d.ts')).split('\n// ----------')[0];
-  assert.match(header, /stream-json[^]*`type`/);
+  assert.match(header, /ClaudeSettings[^]*HookInput/);
   assert.match(header, /WriteResult[^]*`ok`/);
-  assert.match(header, /ControlResponse[^]*`subtype`/);
-  assert.match(header, /PermissionResult[^]*`behavior`/);
   assert.match(header, /GhResult[^]*`ok`/);
 });
 
@@ -135,8 +136,7 @@ test('an approve writes a ruling with by, the name shown, and byPrincipal from d
     const ruling = json(path.join(dir, 'plan.json')).rulings[0];
     assert.equal(ruling.by, 'Todd');
     assert.deepEqual(ruling.byPrincipal, rec.decider(json(path.join(dir, 'hub.json'))));
-    // the switch and Undo make rulings too: each has its principal
-    await rec.setAssistant(name, { enabled: true }, env);
+    // Undo makes a ruling too: each has its principal
     await rec.undoLast(name, {}, env);
     for (const x of json(path.join(dir, 'plan.json')).rulings) assert.deepEqual(x.byPrincipal, { kind: 'person', personId: 'local:Todd', name: 'Todd' });
   });
@@ -188,45 +188,37 @@ test('hub.json without schemaVersion reads, and every write of it adds schemaVer
     delete hub.schemaVersion;
     fs.writeFileSync(path.join(dir, 'hub.json'), JSON.stringify(hub));
     assert.equal((await rec.readRecord(name, env)).settings.person, 'Todd');
-    const r = await rec.setAssistant(name, { enabled: true }, env);
-    assert.equal(r.ok, true);
-    assert.equal(json(path.join(dir, 'hub.json')).schemaVersion, 1);
+    const r = await rec.setStatus(name, { step: 'nope', status: 'done' }, env);
+    assert.equal(r.ok, false, 'a refused write writes nothing');
+    const q = await rec.askQuestion(name, { question: 'Q', recommendation: 'R', changes: [{ op: 'add', kind: 'goal', id: 'g1', value: { title: 'One' } }] }, env);
+    assert.equal((await rec.approve(name, { id: q.id }, undefined, env)).ok, true);
     assert.equal(json(path.join(dir, 'plan.json')).schemaVersion, 1);
   });
+  // a new project's hub.json gets it too, however its settings came
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-types-new-'));
+  try {
+    const env = { FLOORPLAN_HUB_STATE: state };
+    const { projectDir } = await hubLib('state.mjs');
+    fs.mkdirSync(projectDir('fresh', env), { recursive: true });
+    const settings = defaultSettings('fresh', '/x');
+    delete settings.schemaVersion;
+    assert.equal((await rec.createRecord('fresh', settings, env)).ok, true);
+    assert.equal(json(path.join(projectDir('fresh', env), 'hub.json')).schemaVersion, 1);
+  } finally { fs.rmSync(state, { recursive: true, force: true }); }
 });
 
 test('a hub.json of another schemaVersion is refused when read, and never written over', async () => {
   const rec = await hubLib('record.mjs');
-  const { readyToRun } = await hubLib('sessions.mjs');
   await withProject(async (env, name, dir) => {
     const file = path.join(dir, 'hub.json');
-    const text = JSON.stringify({ ...json(file), schemaVersion: 2, assistant: { engine: 'claude-code', enabled: false } }, null, 2) + '\n';
+    const text = JSON.stringify({ ...json(file), schemaVersion: 2 }, null, 2) + '\n';
     fs.writeFileSync(file, text);
     await assert.rejects(rec.readRecord(name, env), /hub\.json is written as schemaVersion 2, and this hub reads schemaVersion 1/);
-    const on = await rec.setAssistant(name, { enabled: true }, env);
-    assert.equal(on.ok, false);
-    assert.match(JSON.stringify(on), /schemaVersion 2/);
-    assert.equal(read(file), text, 'the switch left hub.json as it was');
-    const id = await rec.setSessionId(name, '0b4c7e6a-1d2f-4a3b-9c8d-7e6f5a4b3c2d', env);
-    assert.equal(id.ok, false);
-    assert.match(JSON.stringify(id), /schemaVersion 2/);
-    assert.equal(read(file), text, 'setSessionId left hub.json as it was');
-    assert.ok(!fs.existsSync(path.join(dir, 'plan.json')), 'no ruling was written either');
-    assert.match(String(/** @type {{ error?: string }} */ (readyToRun(name, env)).error), /schemaVersion 2/);
-  });
-});
-
-test('a hub.json without schemaVersion gets 1 when setSessionId writes it', async () => {
-  const rec = await hubLib('record.mjs');
-  await withProject(async (env, name, dir) => {
-    const file = path.join(dir, 'hub.json');
-    const hub = json(file);
-    delete hub.schemaVersion;
-    fs.writeFileSync(file, JSON.stringify(hub));
-    const r = await rec.setSessionId(name, '0b4c7e6a-1d2f-4a3b-9c8d-7e6f5a4b3c2d', env);
-    assert.equal(r.ok, true);
-    assert.equal(json(file).schemaVersion, 1);
-    assert.equal(json(file).sessionId, '0b4c7e6a-1d2f-4a3b-9c8d-7e6f5a4b3c2d');
+    const asked = await rec.askQuestion(name, { question: 'Q', recommendation: 'R', changes: [{ op: 'add', kind: 'goal', id: 'g1', value: { title: 'One' } }] }, env);
+    assert.equal(asked.ok, false);
+    assert.match(JSON.stringify(asked), /schemaVersion 2/);
+    assert.equal(read(file), text, 'hub.json is left as it was');
+    assert.ok(!fs.existsSync(path.join(dir, 'plan.json')), 'no plan was written either');
   });
 });
 

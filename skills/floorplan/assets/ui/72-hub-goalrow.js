@@ -7,6 +7,7 @@
 (() => {
   /** @typedef {import('../../../../hub/types.js').HubLib} HubLib */
   /** @typedef {import('../../../../hub/types.js').Payload} Payload */
+  /** @typedef {import('../../../../hub/types.js').MapView} MapView */
   /** @typedef {import('../../../../hub/types.js').Plan} Plan */
   /** @typedef {import('../../../../hub/types.js').Goal} Goal */
   /** @typedef {import('../../../../hub/types.js').Step} Step */
@@ -32,7 +33,7 @@
     'not started': 'To do',
     'in work': 'In progress',
     'in review': 'In review',
-    'waiting on you': 'Waiting for approval',
+    'waiting on you': 'Waiting on you',
     done: 'Done',
   };
   const STATUSES = Object.keys(STATUS_WORDS);
@@ -160,19 +161,23 @@
   }
 
   /**
-   * stepChips(step, blockers) -> the status word, plus "Blocked" when any blocker names the step.
+   * stepChips(step, blockers, payload) -> the status word, plus "Blocked" when any blocker names the step, and "Your
+   * pick" while an open choice is about it (a document's decision names the steps it is about): it waits on the
+   * owner, as "waiting on you" does, so it is not Blocked.
    * @param {Step} step
    * @param {Blocker[]} blockers
+   * @param {Payload | null} [payload]
    * @returns {string[]}
    */
-  function stepChips(step, blockers) {
+  function stepChips(step, blockers, payload) {
     const out = [statusWord(step)];
     if (list(blockers).some((b) => b && b.step === step.id)) out.push('Blocked');
+    if (list(payload && payload.choices).some((c) => c && list(c.about).includes(step.id))) out.push('Your pick');
     return out;
   }
 
   /**
-   * The word for a goal as a whole: Blocked, Done, Waiting for approval, In progress or To do.
+   * The word for a goal as a whole: Blocked, Done, Waiting on you, In progress or To do.
    * @param {Payload | null} payload
    * @param {string} goalId
    * @returns {string}
@@ -313,11 +318,25 @@
     // a merge approval has no changes
     return list(payload && payload.approvals).filter(/** @returns {a is DecisionApproval} */ (a) => !!a && 'changes' in a && list(a.changes).some((c) => c && (ids.has(c.id) || (kind === 'goal' && c.kind === 'step' && c.value && c.value.goal === id))));
   }
-  /** The approval being reviewed on the map: the selection, while it is still open. */
-  /** @type {HubLib['reviewed']} */
-  const reviewed = (payload, selection) => (selection && selection.kind === 'approval'
+  /**
+   * The approval being reviewed on the map: the selection, while it is still open. A choice's option shown on the map
+   * (kind 'option', id "<choice id>/<index>") is reviewed the same way, as a proposal of its own changes.
+   * @type {HubLib['reviewed']}
+   */
+  const reviewed = (payload, selection) => {
+    if (!selection) return null;
     // only a decision is reviewed on the map: its Review button selects kind 'approval'
-    ? list(payload && payload.approvals).find(/** @returns {a is DecisionApproval} */ (a) => !!a && a.kind !== 'merge' && a.id === selection.id) || null : null);
+    if (selection.kind === 'approval') return list(payload && payload.approvals).find(/** @returns {a is DecisionApproval} */ (a) => !!a && a.kind !== 'merge' && a.id === selection.id) || null;
+    if (selection.kind !== 'option') return null;
+    const m = /^(.+)\/(\d+)$/.exec(String(selection.id));
+    const c = m ? list(payload && payload.choices).find((x) => !!x && x.id === m[1]) : null;
+    const o = c && m ? list(c.options)[Number(m[2])] : null;
+    if (!c || !o) return null;
+    return {
+      kind: 'decision', id: selection.id, asked: c.asked, by: c.by, question: `"${String(o.name)}" for: ${String(c.question)}`,
+      recommendation: o.tradeoff, changes: list(o.changes), draft: o.draft, diff: o.diff, conflicts: list(o.conflicts), problems: list(o.problems),
+    };
+  };
   /**
    * prStack(payload, id) -> { repo, root, members, steps } | null: the stack a pull request belongs to, from the
    * hub's payload.prs; id is "owner/name#12", for the stack's root or any pull request in it.
@@ -357,7 +376,7 @@
   };
   /** A status chip: the word on its tint (Done, Blocked, the waiting words, or To do on raise). */
   /** @type {Record<string, string>} */
-  const CHIP = { Done: 'hub-done', Blocked: 'hub-blk', 'In progress': 'hub-wait', 'In review': 'hub-wait', 'Waiting for approval': 'hub-wait' };
+  const CHIP = { Done: 'hub-done', Blocked: 'hub-blk', 'In progress': 'hub-wait', 'In review': 'hub-wait', 'Waiting on you': 'hub-wait', 'Your pick': 'hub-wait' };
   /** @param {string} word */
   const chip = (word) => make('span', 'hub-st ' + (CHIP[word] || ''), word);
   /** A progress line: the bar and "done/total", or "2/4 -> 2/6" when a draft changes the numbers. */
@@ -464,6 +483,8 @@
       el.type = 'button';
       el.setAttribute('role', 'listitem');
       el.dataset.goal = c.id;
+      // Stage for Claude Code on a right-click (ui/77)
+      Object.assign(el.dataset, { hubKind: 'goal', hubId: c.id, hubLabel: c.title });
       el.classList.toggle('hub-blocked', c.blocked);
       el.classList.toggle('hub-sel', picked === c.id);
       el.setAttribute('aria-pressed', String(picked === c.id));
@@ -474,7 +495,11 @@
       chips.appendChild(absent);
       el.append(make('span', 'hub-gt', c.title), progressLine(c), chips);
       el.title = c.title;
-      el.addEventListener('click', () => H.select(picked === c.id ? null : { kind: 'goal', id: c.id, label: c.title }));
+      el.addEventListener('click', () => {
+        // a goal whose step is picked: the click clears, as it always has
+        if (picked === c.id && !(H.selection && H.selection.kind === 'goal')) H.select(null);
+        else H.lib.pressShow({ kind: 'goal', id: c.id, label: c.title }, { button: false });
+      });
       return { id: c.id, el, blocked: c.blocked, absent };
     });
     scroller.replaceChildren(...cardEls.map((c) => c.el));
@@ -541,11 +566,7 @@
     const marks = cardMarks(p, reviewed(p, H.selection));
     const sel = H.selection;
     if (sel && (sel.kind === 'goal' || sel.kind === 'step' || sel.kind === 'pr')) {
-      // a pull request lights the cards of the steps that name it
-      const refs = sel.kind === 'pr' ? [...new Set(stepsForPr(p, sel.id).flatMap((id) => touchesOf(p.plan, 'step', id)))] : touchesOf(p.plan, sel.kind, sel.id);
-      for (const ref of refs) {
-        const id = cardIdOf(p, ref);
-        if (!id) continue;
+      for (const id of selectionCards(p, sel)) {
         if (!has(marks, id)) marks[id] = [];
         if (!marks[id].includes('hub-lit')) marks[id].push('hub-lit');
       }
@@ -562,14 +583,144 @@
     SC.markCards(marks);
   }
 
+  /**
+   * The selection's own cards on the map: what a goal's, step's or pull request's steps touch (a pull request lights
+   * the cards of the steps that name it), or what a reviewed approval or choice option adds, changes, removes or
+   * conflicts with.
+   * @param {Payload | null} p
+   * @param {Selection | null} sel
+   * @returns {string[]}
+   */
+  function selectionCards(p, sel) {
+    if (!p || !sel) return [];
+    if (sel.kind === 'goal' || sel.kind === 'step' || sel.kind === 'pr') {
+      const refs = sel.kind === 'pr' ? [...new Set(stepsForPr(p, sel.id).flatMap((id) => touchesOf(p.plan, 'step', id)))] : touchesOf(p.plan, sel.kind, sel.id);
+      return [...new Set(refs.map((r) => cardIdOf(p, r)).filter(/** @returns {id is string} */ (id) => !!id))];
+    }
+    const a = reviewed(p, sel);
+    if (!a) return [];
+    const m = cardMarks(p, a);
+    return Object.keys(m).filter((id) => m[id].some((c) => c !== 'hub-blocked'));
+  }
+
+  // ---- the map goes to the work (t47): a selection opens the board holding its cards and fits them, clearing puts
+  // the map back (unless you moved it since), and after a pan a Review on map button moves it back to the work ----
+  // false: a selection only lights its cards, and the buttons still move the map (t49's setting sets it)
+  H.lib.follow = true;
+  /** @type {MapView | null} the view before a selection first moved the map */
+  let before = null;
+  /** @type {MapView | null} the view the hub left the map in */
+  let placed = null;
+  /** the selection the map was last taken to, as kind:id */
+  let placedFor = '';
+  /** the move under way, if any, by its number */
+  let move = 0;
+  let moving = false;
+  let movingFor = ''; // the selection the move under way is for
+  const keyOf = (/** @type {Selection | null} */ s) => (s ? `${s.kind}:${s.id}` : '');
+  const canMove = () => typeof SC.showCards === 'function' && typeof SC.mapView === 'function';
+  /** @param {MapView | null} a @param {MapView | null} b */
+  const sameView = (a, b) => !!a && !!b && a.container === b.container
+    && Math.abs(a.t.x - b.t.x) < 0.5 && Math.abs(a.t.y - b.t.y) < 0.5 && Math.abs(a.t.k - b.t.k) < 1e-3;
+  /** Whether the map moved (you panned, zoomed, opened a level, or the window changed) since the hub placed it. */
+  const movedSince = () => {
+    if (moving || !placed || !canMove() || !SC.mapView) return false;
+    const now = SC.mapView();
+    // a board you opened that is still being drawn counts too
+    return !sameView(now, placed) || (typeof now.to === 'string' && now.to !== placed.container);
+  };
+  /** Whether the map was moved away from the work of the item selected now. */
+  const awayFromWork = () => placedFor === keyOf(H.selection) && !!placedFor && movedSince();
+  /** @type {Array<{ btn: HTMLButtonElement, sel: Selection, word: string }>} */
+  let workButtons = [];
+  const isSel = (/** @type {Selection} */ s) => keyOf(H.selection) === keyOf(s);
+  /** @param {{ btn: HTMLButtonElement, sel: Selection, word: string }} b @param {boolean} away */
+  const label = (b, away) => { const want = isSel(b.sel) && away ? 'Back to the work' : b.word; if (b.btn.textContent !== want) b.btn.textContent = want; };
+  // run after a column is drawn, never as a button registers: its card is not on the page yet then
+  const prune = () => { workButtons = workButtons.filter((b) => b.btn.isConnected !== false).slice(-1000); };
+  const labelButtons = () => { prune(); const away = awayFromWork(); for (const b of workButtons) label(b, away); };
+  /** @type {MapView | null} where the map is being put back to, until it gets there */
+  let backTo = null;
+  /** Puts the map back where it was before the hub first moved it, and forgets the move. */
+  const putBack = () => {
+    if (before && SC.restoreView) {
+      const target = before;
+      backTo = target;
+      // landed or dropped (your own navigation overtook it), it is no longer where the map is going
+      const done = () => { if (backTo === target) backTo = null; };
+      SC.restoreView(target, { after: done, dropped: done });
+    }
+    before = null; placed = null; placedFor = '';
+  };
+  /** Takes the map to the selection's cards; false when none is on the map. */
+  function toWork() {
+    const ids = selectionCards(H.payload, H.selection);
+    if (!ids.length || !canMove() || !SC.showCards || !SC.mapView) return false;
+    // a pick made while the map is still being put back keeps where it was going back to, as long as the map is still
+    // headed there: once you opened another board, where you are is what counts
+    const now = SC.mapView();
+    const was = backTo && (typeof now.to !== 'string' || now.to === backTo.container) ? backTo : now;
+    const n = ++move, key = keyOf(H.selection), wasMoving = moving, wasFor = movingFor;
+    let landed = false;
+    moving = true; movingFor = key;
+    // the map finished the move: it is at the hub's fit now
+    const land = () => {
+      if (n !== move || landed) return;
+      landed = true; moving = false;
+      if (!H.selection) { putBack(); labelButtons(); return; } // cleared while it moved
+      placed = SC.mapView ? SC.mapView() : null; placedFor = key;
+      labelButtons();
+    };
+    // the map dropped the move (a newer render, yours, overtook it): where the map is now is yours, so a pick
+    // cleared meanwhile puts nothing back
+    const drop = () => {
+      if (n !== move || landed) return;
+      landed = true; moving = false;
+      if (!H.selection) { before = null; placed = null; placedFor = ''; }
+      labelButtons();
+    };
+    if (!SC.showCards(ids, { after: land, dropped: drop })) { move = n - 1; moving = wasMoving; movingFor = wasFor; return false; }
+    if (!before) before = was;
+    backTo = null;
+    // a map that says neither (it should always say one) is taken to have dropped it
+    setTimeout(drop, 10000);
+    return true;
+  }
+  H.lib.selectionCards = selectionCards;
+  H.lib.awayFromWork = awayFromWork;
+  /**
+   * A Review on map or Show on map press, or a click on a goal: selects sel (and moves the map, for a button, even
+   * with follow off); when sel is selected, takes the map back to the work if you moved it, and otherwise clears.
+   */
+  H.lib.pressShow = (sel, { button = true } = {}) => {
+    if (isSel(sel)) {
+      // a button for an item picked another way while the map stays (follow off) takes the map to it first
+      const notThere = button && !H.lib.follow && placedFor !== keyOf(sel) && !(moving && movingFor === keyOf(sel));
+      if (!((notThere || awayFromWork()) && toWork())) H.select(null);
+    } else {
+      H.select(sel);
+      if (button && !H.lib.follow) toWork();
+    }
+  };
+  /** Keeps a button's label in step: "Back to the work" while its item is selected and you moved the map. */
+  H.lib.workButton = (btn, sel, word) => { const b = { btn, sel, word }; workButtons.push(b); btn.textContent = word; label(b, awayFromWork()); };
+  const follow = () => {
+    if (!H.selection) {
+      if (moving) return; // the move's landing puts the map back
+      if (before && placed && !movedSince()) putBack();
+      before = null; placed = null; placedFor = '';
+    } else if (H.lib.follow) toWork();
+  };
+
   /** @type {number | null} */
   let frame = null;
   const soon = () => { if (frame === null) frame = window.requestAnimationFrame(() => { frame = null; drawLines(); }); };
-  H.on('payload', () => { drawRow(); markMap(); });
-  H.on('select', () => { drawRow(); markMap(); });
+  // after every column has drawn its buttons for the payload
+  H.on('payload', () => { drawRow(); markMap(); setTimeout(labelButtons, 0); });
+  H.on('select', () => { drawRow(); markMap(); follow(); labelButtons(); });
   H.on('layout', soon);
-  SC.on('render', soon);
-  SC.on('transform', soon);
+  SC.on('render', () => { soon(); labelButtons(); });
+  SC.on('transform', () => { soon(); labelButtons(); });
   window.addEventListener('resize', soon);
   scroller.addEventListener('scroll', soon);
   if (H.payload) { drawRow(); markMap(); }

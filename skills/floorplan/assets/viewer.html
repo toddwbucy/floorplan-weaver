@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="floorplan-page" content="__FLOORPLAN_PAGE__">
+<meta name="floorplan-graph" content="__FLOORPLAN_GRAPH__">
 <script>
 /* Theme: runs before anything is drawn so the page never flashes the wrong colours. "auto" follows the device. */
 (() => {
@@ -1073,11 +1075,12 @@ async function render(opts = {}) {
   const loading = setTimeout(() => $('#loading').classList.add('on'), 160);
   let res;
   try { res = await layout(view); }
-  catch (e) { console.error(e); clearTimeout(loading); $('#loading').classList.remove('on'); $('#empty').hidden = false; $('#empty').textContent = 'Layout failed: ' + e.message; return; }
+  catch (e) { console.error(e); clearTimeout(loading); $('#loading').classList.remove('on'); $('#empty').hidden = false; $('#empty').textContent = 'Layout failed: ' + e.message; opts.dropped?.(); return; }
   clearTimeout(loading);
   $('#loading').classList.remove('on');
-  if (token !== renderToken) return;
-  state.view = view; state.layout = res;
+  // a newer render overtook this one: its after never runs, and whoever asked is told
+  if (token !== renderToken) { opts.dropped?.(); return; }
+  state.view = view; state.layout = res; state.layoutOf = state.container;
   queueMicrotask(() => emit('render', { container: state.container, view }));
   draw(view, res);
   renderContext(); renderCrumbs(); renderLegend(view);
@@ -1223,6 +1226,8 @@ function itemMenu(id) {
     state.container === 'q:answer' && !id.startsWith('x:') ? { label: 'Show on the map', icon: 'external', run: () => reveal(real) } : null,
     HOST_ASK ? { label: 'Ask about this', icon: 'spark', run: () => askHost([real]) } : null,
     { label: 'Show details', icon: 'panel', run: () => { setPanel(true); if (id.startsWith('x:')) reveal(real); else select(id); } },
+    // what an add-on adds for this card (Floorplan.addMenuItem): one that fails is left out
+    ...ext.menu.map((build) => { try { return build(real, i) || null; } catch (e) { console.error('floorplan extension', e); return null; } }),
     '-',
     path ? { label: i.type === 'route' ? 'Copy endpoint' : 'Copy path', icon: 'copy', run: () => copy(path) } : null,
     { label: 'Copy name', icon: 'copy', run: () => copy(i.name) },
@@ -1385,7 +1390,7 @@ function readHash() {
 }
 window.addEventListener('popstate', () => { const { v, s } = readHash(); go(v, { select: s, push: false }); });
 
-async function go(container, { select: sel = null, push = true, zoomFrom = null, after, force = false } = {}) {
+async function go(container, { select: sel = null, push = true, zoomFrom = null, after, dropped, force = false } = {}) {
   hideTip();
   custom.panel = null;
   const changed = container !== state.container;
@@ -1401,7 +1406,7 @@ async function go(container, { select: sel = null, push = true, zoomFrom = null,
     await new Promise((ok) => setTimeout(ok, 260));
   }
   vp.classList.remove('anim'); vp.style.opacity = '0';
-  await render({ after: () => { vp.classList.add('anim'); requestAnimationFrame(() => { vp.style.opacity = '1'; }); setTimeout(() => vp.classList.remove('anim'), 340); renderPanel(); if (after) after(); } });
+  await render({ after: () => { vp.classList.add('anim'); requestAnimationFrame(() => { vp.style.opacity = '1'; }); setTimeout(() => vp.classList.remove('anim'), 340); renderPanel(); if (after) after(); }, dropped });
 }
 function open(item) {
   if (item.startsWith('x:')) { reveal(connEntity(item)); return; }
@@ -1434,6 +1439,64 @@ function centerOn(item) {
   const a = freeArea();
   const k = Math.max(state.t.k, 0.75);
   setT({ k, x: a.x + a.w / 2 - (c.x + c.width / 2) * k, y: a.y + a.h / 2 - (c.y + c.height / 2) * k }, true);
+}
+
+/** The board that holds every one of ids: the deepest one on all their paths up, or null when none is on the map. */
+function boardFor(ids) {
+  let common = null;
+  for (const id of ids) {
+    if (!parentOf.has(id)) continue;
+    const up = [];
+    for (let c = parentOf.get(id), i = 0; c && i < 64; c = c === 'root' ? null : parentOf.get(c), i++) up.unshift(c);
+    if (common === null) { common = up; continue; }
+    let n = 0;
+    while (n < common.length && n < up.length && common[n] === up[n]) n++;
+    common = common.slice(0, n);
+  }
+  return common && common.length ? common[common.length - 1] : null;
+}
+/** The cards on this board that stand for ids: each one itself, or the card here that holds it. */
+function cardsHere(ids) {
+  const here = new Map((state.layout?.children || []).map((c) => [c.id, c]));
+  const out = new Set();
+  for (const id of ids) for (let c = id, i = 0; c && i < 64; c = parentOf.get(c), i++) if (here.has(c)) { out.add(here.get(c)); break; }
+  return [...out];
+}
+/** Fits the cards that stand for ids on this board, never closer than the cards' own size. */
+function fitCards(ids, animate = true) {
+  const cs = cardsHere(ids); if (!cs.length) return false;
+  const x0 = Math.min(...cs.map((c) => c.x)), y0 = Math.min(...cs.map((c) => c.y));
+  const w = Math.max(...cs.map((c) => c.x + c.width)) - x0, hh = Math.max(...cs.map((c) => c.y + c.height)) - y0;
+  const a = freeArea();
+  const k = Math.min(a.w / (w + 40), a.h / (hh + 20), 1);
+  setT({ k, x: a.x + (a.w - w * k) / 2 - x0 * k, y: a.y + Math.max(0, (a.h - hh * k) / 2) - y0 * k }, animate);
+  return true;
+}
+let showing = 0;
+/** Opens the deepest board holding every card in ids and fits them (the hub's selection); false, and nothing moves, when none is on the map. */
+function showCards(ids, { after, dropped } = {}) {
+  const list = (Array.isArray(ids) ? ids : []).filter((id) => typeof id === 'string' && parentOf.has(id));
+  const board = boardFor(list); if (!board) return false;
+  // only the newest request fits: an older one that lands later leaves the map to it
+  const n = ++showing;
+  // a board whose layout is still being drawn is drawn again, so the cards are fitted on their own board's layout
+  const drawing = board === state.container && state.layoutOf !== board;
+  // the hub's move, not yours: no browser history, so Back still means your own way through the map
+  go(board, { select: board === state.container ? state.selected : null, push: false, force: drawing, dropped, after: () => { if (n !== showing) { dropped?.(); return; } fitCards(list); if (after) after(); } });
+  return true;
+}
+/** Where the map is: the board on screen and its zoom, a copy to give back to restoreView (while another board is
+ * being drawn, the one still on screen, whose zoom state.t still is), and in to the board shown or being drawn. */
+function mapView() { return { container: state.layoutOf || state.container, to: state.container, t: { ...state.t } }; }
+/** Puts the map back on a board and zoom mapView gave (an answer board too, while it is kept); a board that is gone falls back to the top. */
+function restoreView(v, { after, dropped } = {}) {
+  if (!v || typeof v !== 'object' || !v.t || typeof v.t !== 'object') return;
+  const container = v.container === 'root' || parentOf.has(v.container) || (v.container === 'q:answer' && state.answer) ? v.container : 'root';
+  const t = { x: Number(v.t.x) || 0, y: Number(v.t.y) || 0, k: Number(v.t.k) || 1 };
+  // newer than any pick still drawing, so that pick does not fit over it; a board still drawing is drawn again
+  const n = ++showing;
+  const drawing = container === state.container && state.layoutOf !== container;
+  go(container, { select: container === state.container ? state.selected : null, push: false, force: drawing, dropped, after: () => { if (n !== showing) { dropped?.(); return; } setT(t, true); if (after) after(); } });
 }
 
 // ======================= selection =======================
@@ -2122,7 +2185,7 @@ function markCards(marks) {
   cardMarks = marks && typeof marks === 'object' ? { ...marks } : {};
   applyMarks();
 }
-const ext = { sections: { overview: [], item: [] }, listeners: {} };
+const ext = { sections: { overview: [], item: [] }, listeners: {}, menu: [] };
 const custom = { panel: null };
 function emit(event, data) { for (const fn of ext.listeners[event] || []) { try { fn(data); } catch (e) { console.error('floorplan extension', e); } } }
 window.Floorplan = Object.freeze({
@@ -2137,7 +2200,7 @@ window.Floorplan = Object.freeze({
   go, reveal, select, open, up, fit, render: (o) => render({ keepTransform: true, ...o }), refreshPanel: () => renderPanel(),
   showBoard, playFlow, startFlow, stopFlow: () => { if (state.flow) stopFlow(); },
   freeArea: () => freeArea(),
-  setStageBox, movePanel, cardRect, markCards,
+  setStageBox, movePanel, cardRect, markCards, showCards, mapView, restoreView,
   closeMenus: () => { closeMenu(); fm.classList.remove('open'); legendEl.classList.remove('open'); },
   // chrome
   addHeaderButton({ id, label = '', icon: ic, svg, title = '', onClick }) {
@@ -2150,6 +2213,10 @@ window.Floorplan = Object.freeze({
     return b;
   },
   addPanelSection(where, fn) { (ext.sections[where] ||= []).push(fn); },
+  // a card's right-click menu: build(id, info) gives { label, icon, run } or null, added after Show details
+  addMenuItem(build) { if (typeof build === 'function') ext.menu.push(build); },
+  // the same menu, opened by an add-on for its own elements: items as itemMenu gives them
+  openMenu: (ev, items) => { hideTip(); openMenu(ev, items); },
   showPanel(html, bind) { custom.panel = { html, bind }; setPanel(true); renderPanel(); },
   closePanel() { custom.panel = null; renderPanel(); },
   modal: showModal, toast, copy: (text, o) => copy(text, o), openWindow: (url, o) => openWindow(url, o), showAddress: (url) => showAddress(url),

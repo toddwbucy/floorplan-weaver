@@ -212,6 +212,7 @@
         "Aim for: 3-9 top-level nodes; 3-12 children under each big one; `paths` globs covering more than 90% of code files; external nodes for the databases and outside services the code really talks to (with `packages` and `hosts` so the build connects them); edges only for what the scan can't see (queues, scheduled jobs, webhooks, calls through addresses kept in settings); 1-3 flows for the system's main jobs; and a `tour` of 3-8 stops in the order a newcomer should see them (what the app is, the apps people use, the main server, outside services, ending on an important screen's file). Every node needs a `summary`.",
         "Audience: leave `audience` unset (everyone) unless the code is plainly for engineers (a library, an SDK, infrastructure code). Write `project.summary`, every node `label` and `summary`, and the tour in plain language for the app's owner (\"Plain language\" in writing-descriptions.md). Use short labels like \"Main server\" rather than \"Shop API (Flask)\". For everyone, framework and tool names (Express, React, FastAPI, Docker…) may appear once, in `project.summary`; keep them out of node summaries, flow notes and the tour, which say what each part does instead.",
         "Say what the code does today, not what its names suggest (\"Say what it does today\" in writing-descriptions.md): if a part, a flow step or a tour stop is a placeholder that only replies or stores nothing yet, say so.",
+        "If a word the map's glossary pop-ups explain means something else in this project (\"model\" for the language model an agent runs, \"session\" for a chat with it), add a `glossary` entry saying what it means here, in one plain sentence, or false to switch the built-in explanation off (\"glossary\" in schema.md).",
         "Paths are relative to the codebase root and use forward slashes. With several repos side by side, they start with the repo folder, e.g. `api-service/src/**`.",
         "If you were given your last architecture.json and what the build said about it, fix every error the build names, and give each sizeable directory under \"unassigned, by directory\" a home (or an `ignore` entry for things that aren't the system: generated code, vendored copies, fixtures). Reword every label and summary a \"plain language:\" warning names, using the plain phrase it suggests, and split a part the build says holds many files in folders of their own into children by feature area. Keep the rest as it was.",
         "Submit the complete architecture.json."
@@ -230,7 +231,7 @@
       ],
       "instructions": [
         "A map of a codebase is written for everyone, and the build found developer words in some of its part labels and summaries. Each \"plain language:\" warning in what the build said names a part (its node id), the field (label or summary), the words and a plain phrase to use instead (\"Jargon → plain\" in writing-descriptions.md).",
-        "Change ONLY the wording of those labels and summaries. Keep every other field of architecture.json exactly as it is: the node ids, kinds, parents, paths, exclude, packages, hosts and tags, the other nodes, and project, include, ignore, edges, flows, annotations and tour. Don't add, remove or reorder nodes. An answer that changes anything else is sent back.",
+        "Change ONLY the wording of those labels and summaries. Keep every other field of architecture.json exactly as it is: the node ids, kinds, parents, paths, exclude, packages, hosts and tags, the other nodes, and project, include, ignore, edges, flows, annotations, tour and glossary. Don't add, remove or reorder nodes. An answer that changes anything else is sent back.",
         "Say the same thing in plain words, as accurately as before. If a word names something that really is called that in this app (a product name, or the business's own word for it), keep it.",
         "You don't need to read any code. Submit the complete architecture.json."
       ],
@@ -402,6 +403,7 @@
             }
           }
         },
+        "glossary": { "type": "object", "description": "The map's own words for the glossary pop-ups: { \"<word>\": \"<what it means here>\" | false }. build.mjs checks each entry (references/schema.md)." },
         "tour": {
           "type": "array",
           "items": {

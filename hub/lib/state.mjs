@@ -140,7 +140,7 @@ export function snapshot(name, env = process.env) {
 }
 
 /**
- * A new project's hub.json: Claude Code off, no conversation yet.
+ * A new project's hub.json.
  * @param {string} name
  * @param {string} root
  * @returns {Settings}
@@ -154,7 +154,5 @@ export function defaultSettings(name, root) {
     person: 'Todd',
     timeZone: 'America/Chicago',
     stuckDays: 3,
-    assistant: { engine: 'claude-code', enabled: false },
-    sessionId: null,
   };
 }

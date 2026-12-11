@@ -138,8 +138,9 @@
     if (sel.kind === 'goal') return new Set(L.stepsOf(plan, sel.id).map((s) => s.id));
     if (sel.kind === 'step') return new Set([sel.id]);
     if (sel.kind === 'card') return new Set(list(plan.steps).filter((s) => list(s && s.touches).some((t) => L.cardIdOf(payload, t) === sel.id)).map((s) => s.id));
-    if (sel.kind === 'approval') {
-      const a = list(payload && payload.approvals).find((x) => x && x.id === sel.id);
+    // an approval under review, or a choice's option shown on the map: the steps its changes name
+    if (sel.kind === 'approval' || sel.kind === 'option') {
+      const a = sel.kind === 'option' ? L.reviewed(payload, sel) : list(payload && payload.approvals).find((x) => x && x.id === sel.id);
       /** @type {Set<string>} */
       const out = new Set();
       for (const c of list(a && 'changes' in a ? a.changes : null)) {
@@ -517,6 +518,7 @@
         el.setAttribute('title', words);
         el.setAttribute('aria-label', words);
         el.addEventListener('click', () => H.select(isSel ? null : { kind: 'pr', id, label: title }));
+        Object.assign(el.dataset, { hubKind: 'pr', hubId: id, hubLabel: title });
         kids.push(place(el, `${bar.startDay + 2} / ${bar.endDay + 3}`, String(row + (bar.row || 0)))); // every bar got its row above
       }
       row += lane.rows;

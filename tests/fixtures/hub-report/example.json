@@ -1,0 +1,18 @@
+{
+ "errors": [],
+ "warnings": [],
+ "info": {
+  "words": 236,
+  "prose_sentences": 16,
+  "long_sentences": 0,
+  "charts": 1,
+  "svgs": 1,
+  "headings": [
+   "Nightly import time against its 90 minute window",
+   "Finding",
+   "Evidence",
+   "Each million rows adds 35 minutes, so 2.2 million rows fill the window",
+   "Open questions"
+  ]
+ }
+}

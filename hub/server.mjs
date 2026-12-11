@@ -18,34 +18,42 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/page-safety.mjs';
 import { MAP_DIR, oldMapDir, oldMapLineFor } from '../skills/floorplan/scripts/lib/common.mjs';
-import { renderPage, emptyGraph } from '../skills/floorplan/scripts/lib/page.mjs';
+import { renderPage, emptyGraph, pageStamp } from '../skills/floorplan/scripts/lib/page.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
-import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setAssistant } from './lib/record.mjs';
+import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setLink, withdraw as withdrawQuestion, choose, pick, noneOfThese, withdrawChoice, offerDocument } from './lib/record.mjs';
+import { decisionViews } from './lib/decisions.mjs';
 import { today as dateIn } from './lib/plan.mjs';
 import { loadMap } from './lib/maplookup.mjs';
 import { computeProject, pullRequests, prsByStep, stripRange, rangeProblem, addDays, STRIP_MAX_DAYS } from './lib/computed.mjs';
 import { fetchPrs, repoNames, stopGh, DEFAULT_LIMIT, MAX_LIMIT } from './lib/github.mjs';
 import { configureMaps, forward, hasMap, graphFile, stopAll, stopAllNow, FRAME_POLICY } from './lib/maps.mjs';
 import { newProject, listFolders } from './lib/projects.mjs';
-import { openChat, chatFor, stopAllChats, stopAllChatsNow } from './lib/chat.mjs';
-import { findTranscript, follow, before } from './lib/transcript.mjs';
-import { indexDocuments, resolveDocument, openMarkdown, readDocument, metaOf } from './lib/documents.mjs';
+import { indexDocuments, resolveDocument, openMarkdown, readDocument, metaOf, SERVE_CAP } from './lib/documents.mjs';
+import { putShare, dropShare, settleShares, readShares } from './lib/shared.mjs';
+import * as pairing from './lib/pairing.mjs';
+import { writePreferences } from './lib/preferences.mjs';
+import { briefing } from './lib/briefing.mjs';
+import { toldLines } from './lib/client.mjs';
 /** @typedef {import('node:http').IncomingMessage} IncomingMessage */
 /** @typedef {import('node:http').ServerResponse} ServerResponse */
-/** A page's event stream: chatReady once it has had the chat as it is. @typedef {ServerResponse & { chatReady?: boolean }} SseResponse */
 /** @typedef {import('./types.js').Settings} Settings */
+/** @typedef {import('./types.js').Share} Share */
+/** @typedef {import('./types.js').DocPlaces} DocPlaces */
 /** @typedef {import('./types.js').Payload} Payload */
 /** @typedef {import('./types.js').PrsHeld} PrsHeld */
 /** @typedef {import('./types.js').PrFetch} PrFetch */
-/** @typedef {import('./types.js').Entry} Entry */
-/** @typedef {import('./types.js').ChatEvent} ChatEvent */
 /** @typedef {import('./types.js').StreamEvents} StreamEvents */
 /** @typedef {import('./types.js').WriteResult} WriteResult */
+/** @typedef {import('./types.js').WriteRefusal} WriteRefusal */
 /** @typedef {import('./types.js').MapLookup} MapLookup */
+/** @typedef {import('./types.js').LinkBody} LinkBody */
 /** @typedef {import('./types.js').StatusBody} StatusBody */
+/** @typedef {import('./types.js').DocReader} DocReader */
+/** @typedef {import('./types.js').OfferResult} OfferResult */
 /** @typedef {import('./types.js').ApproveBody} ApproveBody */
 /** @typedef {import('./types.js').DeclineBody} DeclineBody */
-/** @typedef {import('./types.js').AssistantBody} AssistantBody */
+/** @typedef {import('./types.js').PairStartBody} PairStartBody */
+/** @typedef {import('./types.js').StagedSelection} StagedSelection */
 /** @typedef {import('./types.js').ServerFile} ServerFile */
 /** @typedef {import('./types.js').HubLock} HubLock */
 /** @typedef {import('./types.js').DocumentsAnswer} DocumentsAnswer */
@@ -57,9 +65,8 @@ import { indexDocuments, resolveDocument, openMarkdown, readDocument, metaOf } f
  *   again: boolean, wishes: Array<{ from: string, at: number }> }} PrEntry
  */
 /**
- * The watches and history of a project with a page open.
- * @typedef {{ clients: Set<SseResponse>, dir: fs.FSWatcher | null, reports: fs.FSWatcher | null, graph: fs.FSWatcher | null, timer: ReturnType<typeof setTimeout> | null,
- *   stopFollow: (() => void) | null, finder: ReturnType<typeof setTimeout> | null, entries: Entry[] | null, more: boolean }} Stream
+ * The watches of a project with a page open.
+ * @typedef {{ clients: Set<ServerResponse>, dir: fs.FSWatcher | null, reports: fs.FSWatcher | null, graph: fs.FSWatcher | null, timer: ReturnType<typeof setTimeout> | null }} Stream
  */
 /**
  * A request body as sent: unchecked JSON, like a serde parse; each record function checks every field it reads.
@@ -78,7 +85,9 @@ const opt = (name, dflt) => { const i = argv.indexOf('--' + name); return i < 0 
 /** @param {string} name */
 const has = (name) => argv.includes('--' + name);
 
-const env = process.env;
+// a state folder given by a relative name is made absolute once, here: every path the hub hands a session or a
+// browser (the briefing's reports folder, a report's path) then names the folder the hub reads, from anywhere
+const env = process.env.FLOORPLAN_HUB_STATE ? { ...process.env, FLOORPLAN_HUB_STATE: path.resolve(process.env.FLOORPLAN_HUB_STATE) } : process.env;
 const STATE = stateDir(env);
 const SERVER_FILE = path.join(STATE, 'server.json');
 const wantPort = Number(opt('port', 4370));
@@ -95,6 +104,8 @@ const pageKey = crypto.randomBytes(16).toString('hex');
 // (docKeyOf), so a report that sends its own address somewhere gives away only the way back to itself
 const docKey = crypto.randomBytes(32);
 configureMaps({ token, pageKey });
+// the page code is read now, once: every page the hub makes matches the code it runs, even after a pull
+pageStamp();
 
 // ---------- pages ----------
 /**
@@ -106,7 +117,7 @@ const inject = (html, value) => html.replace('</head>', () => `<script>window.FL
 const frontPage = withPolicy(inject(fs.readFileSync(path.join(here, 'front.html'), 'utf8'), { base: '/hub/', token, pageKey }), 'local');
 
 // A project without a map yet gets the map page itself, made from an empty map by this clone, so its goals,
-// approvals, strip, documents and Claude Code column are the full page's. Made once per project and folder at
+// approvals, strip, documents and tray are the full page's. Made once per project and folder at
 // each start; the settings go in and the policy is added for each request, as the map's own server does.
 /** @type {Map<string, { root: string, html: string }>} */
 const emptyPages = new Map();
@@ -154,15 +165,18 @@ const settingsOf = (name) => readSettings(path.join(projectDir(name, env), 'hub.
 function summary(name) {
   try {
     const settings = settingsOf(name);
-    const qFile = path.join(projectDir(name, env), 'questions.json');
+    // what waits for the owner: the open questions and the open choices
     let waiting = 0;
-    try { const q = fs.existsSync(qFile) ? readJson(qFile) : []; waiting = Array.isArray(q) ? q.length : 0; } catch { /* counted as none */ }
-    const chat = chatFor(name);
-    const session = settings.assistant && settings.assistant.enabled === true
-      ? (chat && chat.state === 'terminal' ? 'terminal' : chat && chat.running ? 'running' : 'stopped') : 'off';
-    return { name, root: settings.root, waiting, session, map: hasMap(settings.root) };
+    /** @param {string} file */
+    const entries = (file) => { const at = path.join(projectDir(name, env), file); try { const q = fs.existsSync(at) ? readJson(at) : []; return Array.isArray(q) ? q : []; } catch { return []; } };
+    // a choice left beside its ruling (the hub stopped between the two writes) is settled, not waiting
+    /** @type {Set<unknown>} */
+    let settled = new Set();
+    try { const plan = /** @type {{ rulings?: unknown }} */ (readJson(path.join(projectDir(name, env), 'plan.json')) || {}); settled = new Set((Array.isArray(plan.rulings) ? plan.rulings : []).map((/** @type {{ questionId?: unknown }} */ r) => r && r.questionId)); } catch { /* none settled */ }
+    waiting = entries('questions.json').length + entries('choices.json').filter((c) => !(c && settled.has(c.id))).length;
+    return { name, root: settings.root, waiting, paired: !!pairing.readPairing(name, env).paired, map: hasMap(settings.root) };
   } catch (e) {
-    return { name, root: null, waiting: 0, session: 'off', map: false, problem: messageOf(e) };
+    return { name, root: null, waiting: 0, paired: false, map: false, problem: messageOf(e) };
   }
 }
 
@@ -275,6 +289,11 @@ function refreshPrs(name) {
     });
     entry.repos = next;
     entry.at = Date.now();
+    // shared copies whose pull request now reads merged or closed go; the payload sent below no longer lists them
+    try {
+      const gone = settleShares(path.join(projectDir(name, env), 'shared'), next);
+      if (gone.length) console.log(`Removed ${gone.length} shared ${gone.length === 1 ? 'copy' : 'copies'} of ${name}: ${gone.length === 1 ? 'its pull request was' : 'their pull requests were'} merged or closed.`);
+    } catch (e) { console.error(`Shared copies of ${name} could not be settled: ${messageOf(e)}`); }
     // a read that failed counts too, so a page asking again does not start read after read; its status says why
     entry.since = since;
     return { ok: true };
@@ -353,19 +372,57 @@ function refreshAll() {
  */
 const payloadFor = async (name) => {
   const settings = settingsOf(name);
-  const computed = await computeProject(name, { map: mapFor(settings.root), prs: prsOf(name), documents: listDocuments(name, settings) }, env);
+  const computed = await computeProject(name, { map: mapFor(settings.root), prs: prsOf(name), documents: listDocuments(name, settings), docs: docReader(name, settings) }, env);
   // whether the map is there: the empty page reloads into the map page once it is
   return { ...computed, map: hasMap(settings.root) };
 };
 
 // ---------- documents: the project's reports (in its state folder) and its own docs (<root>/docs/**/*.md) ----------
 /**
- * Where a project's documents are: its reports folder, <project state>/reports/ (hub.json names no other), and its root.
+ * Where a project's documents are: its reports folder, <project state>/reports/ (hub.json names no other), its shared
+ * copies, <project state>/shared/, and its root.
  * @param {string} name
  * @param {Settings} settings
- * @returns {{ reportsDir: string, root: string | null }}
+ * @returns {DocPlaces}
  */
-const docPlaces = (name, settings) => ({ reportsDir: path.join(projectDir(name, env), 'reports'), root: typeof settings.root === 'string' ? settings.root : null });
+const docPlaces = (name, settings) => ({ reportsDir: path.join(projectDir(name, env), 'reports'), root: typeof settings.root === 'string' ? settings.root : null, sharedDir: path.join(projectDir(name, env), 'shared') });
+
+/**
+ * Reads a project's Markdown documents for the record (offering a document's decisions, a pick on one): the whole
+ * text and its title, or null for an id that names no Markdown document there, or one larger than the hub serves.
+ * @param {string} name
+ * @param {Settings} settings
+ * @returns {DocReader}
+ */
+const docReader = (name, settings) => {
+  const where = docPlaces(name, settings);
+  return {
+    read: (id) => {
+      const found = resolveDocument(where, id);
+      if (!found || found.kind !== 'md') return null;
+      const text = readDocument(found.file);
+      if (text === null) return null;
+      const open = openMarkdown(where, id);
+      return { text, title: open ? open.title : found.name };
+    },
+  };
+};
+
+/**
+ * The document id a session names: an id as the Document column has it (r:<file>, d:<path>; a shared copy is for reading,
+ * so s:<file> is not one), docs/<path> for one
+ * of the project's own documents, a report's file name, or a report's full path inside the reports folder.
+ * @param {DocPlaces} where
+ * @param {unknown} given
+ * @returns {unknown}
+ */
+const docIdFor = (where, given) => {
+  if (typeof given !== 'string' || !given) return given;
+  if (given.startsWith('r:') || given.startsWith('d:')) return given;
+  if (given.startsWith('docs/')) return 'd:' + given.slice(5);
+  if (path.isAbsolute(given)) return path.dirname(given) === where.reportsDir ? 'r:' + path.basename(given) : given;
+  return 'r:' + given;
+};
 
 /**
  * A document's key: HMAC-SHA256 of the project and the id under docKey, as hex.
@@ -387,14 +444,14 @@ const keyFits = (name, id, given) => {
 };
 /**
  * The project's documents as the payload lists them: no text, and each with its key and the path the session
- * opens (docs/<path> in the project, or a report's full path).
+ * opens (docs/<path> in the project, or a report's or shared copy's full path).
  * @param {string} name
  * @param {Settings} settings
  * @returns {DocListed[]}
  */
 function listDocuments(name, settings) {
   const where = docPlaces(name, settings);
-  return indexDocuments(where).map((d) => ({ ...metaOf(d), key: docKeyOf(name, d.id), path: d.source === 'report' ? path.join(where.reportsDir, d.file) : d.file }));
+  return indexDocuments(where).map((d) => ({ ...metaOf(d), key: docKeyOf(name, d.id), path: d.source === 'report' ? path.join(where.reportsDir, d.file) : d.source === 'shared' ? path.join(where.sharedDir, d.file) : d.file }));
 }
 
 /**
@@ -417,9 +474,9 @@ function reportPage(html) {
  * @param {string} name
  * @param {string | undefined} rawId
  * @param {string | null} key the document's key from the address, when the request had no token in its header
- * @returns {void}
+ * @returns {Promise<void>}
  */
-function documentsRoute(res, name, rawId, key) {
+async function documentsRoute(res, name, rawId, key) {
   /** @type {Settings} */
   let settings;
   try { settings = settingsOf(name); } catch (e) { return json(res, 500, { error: messageOf(e) }); }
@@ -439,7 +496,16 @@ function documentsRoute(res, name, rawId, key) {
     // the title and the header's end as the index found them (cached), not parsed again here
     /** @type {MarkdownDocAnswer | null} */
     const answer = openMarkdown(where, id);
-    return answer ? json(res, 200, answer) : json(res, 404, { error: missing });
+    if (!answer || id === null) return json(res, 404, { error: missing });
+    // each decision block's state, so the page draws it without reading it (open, settled, changed, …)
+    // read from the Markdown answered, so each view's line is the line the page draws
+    if (/^ {0,3}(`{3,}|~{3,})[ \t]*decision\b/m.test(answer.markdown)) {
+      try {
+        const { choices, plan } = await readRecord(name, env);
+        answer.decisions = decisionViews(answer.markdown, id, choices, plan.rulings);
+      } catch { /* drawn as text, as a document with no record is */ }
+    }
+    return json(res, 200, answer);
   }
   const content = readDocument(found.file);
   if (content === null) return json(res, 404, { error: missing });
@@ -455,10 +521,9 @@ function documentsRoute(res, name, rawId, key) {
 }
 
 // ---------- live events: one set of watches per project with an open stream ----------
-// The same stream carries the plan, the session's chat (chat.mjs) and the conversation's history (read from
-// Claude Code's own conversation file, only while Claude Code is on for the project).
+// The stream carries the plan: a fresh payload whenever the project's record or map changes.
 /** @type {Map<string, Stream>} */
-const streams = new Map(); // name -> { clients: Set<res>, dir, graph, timer, stopFollow, finder, entries, more }
+const streams = new Map(); // name -> { clients: Set<res>, dir, reports, graph, timer }
 
 /** @param {fs.FSWatcher | null} w */
 const closeQuiet = (w) => { try { if (w) w.close(); } catch { /* already closed */ } };
@@ -540,10 +605,6 @@ async function flush(s, name) {
   if (!s.clients.size) return;
   armDir(s, name);
   armGraph(s, name);
-  historyFor(s, name);
-  // Claude Code turned off by hand in hub.json: its chat stops as it does when turned off from the page
-  const chat = chatFor(name);
-  if (chat && chat.running) { let on = true; try { on = settingsOf(name).assistant?.enabled === true; } catch { /* unreadable for now: left as it is */ } if (!on) chat.stop(); }
   let payload;
   try { payload = await payloadFor(name); } catch (e) {
     for (const res of s.clients) send(res, 'problem', { error: messageOf(e) });
@@ -554,7 +615,7 @@ async function flush(s, name) {
 
 /**
  * @param {IncomingMessage} req
- * @param {SseResponse} res
+ * @param {ServerResponse} res
  * @param {string} name
  * @returns {Promise<void>}
  */
@@ -562,9 +623,8 @@ async function openStream(req, res, name) {
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
   res.write('retry: 1000\n\n');
   const have = streams.get(name);
-  const joining = !!have;
   /** @type {Stream} */
-  const s = have || { clients: new Set(), dir: null, reports: null, graph: null, timer: null, stopFollow: null, finder: null, entries: null, more: false };
+  const s = have || { clients: new Set(), dir: null, reports: null, graph: null, timer: null };
   if (!have) {
     streams.set(name, s);
     armDir(s, name);
@@ -574,121 +634,13 @@ async function openStream(req, res, name) {
     if (!entry || (!entry.running && Date.now() - entry.at > PR_FRESH)) refreshPrs(name).catch(() => {});
   }
   s.clients.add(res);
-  res.chatReady = false; // the chat's events reach this page once it has had the chat as it is (below)
   req.on('close', () => {
     s.clients.delete(res);
     if (!s.clients.size && streams.get(name) === s) {
-      clearTimeout(s.timer ?? undefined); closeQuiet(s.dir); closeQuiet(s.reports); closeQuiet(s.graph); historyFor(s, name, false); streams.delete(name);
+      clearTimeout(s.timer ?? undefined); closeQuiet(s.dir); closeQuiet(s.reports); closeQuiet(s.graph); streams.delete(name);
     }
   });
   try { send(res, 'plan', await payloadFor(name)); } catch (e) { send(res, 'problem', { error: messageOf(e) }); }
-  // the chat as it is now (its state, the turn so far, its open questions), and the history already read
-  const chat = chatFor(name);
-  /** @type {ChatEvent[]} */
-  const now = chat ? chat.replay() : [{ kind: 'state', state: 'stopped' }];
-  for (const e of now) send(res, 'chat', e);
-  res.chatReady = true;
-  // what was read is sent only while Claude Code is still on (turning it off forgets it a moment later)
-  if (joining && s.entries && enabledOf(name)) send(res, 'history', { entries: s.entries.slice(-HISTORY), reset: true, more: s.more || s.entries.length > HISTORY });
-  historyFor(s, name);
-}
-
-/**
- * tellChat(name, event): a chat event to every page with the project's stream open and the chat replayed.
- * @param {string} name
- * @param {ChatEvent} event
- */
-function tellChat(name, event) {
-  const s = streams.get(name);
-  if (s) for (const res of s.clients) if (res.chatReady) send(res, 'chat', event);
-}
-
-// The project's chat, its events going to the project's pages. chat.mjs keeps one per project; the hub listens once.
-/**
- * @param {string} name
- * @returns {ReturnType<typeof openChat>}
- */
-function chatOf(name) {
-  let chat = chatFor(name);
-  if (!chat) {
-    chat = openChat(name, settingsOf(name), env);
-    chat.on('event', (e) => tellChat(name, e));
-  }
-  return chat;
-}
-
-// ---------- the conversation's history, one watcher per project with an open stream ----------
-const KEEP = 1000; // entries kept for a page that joins; it is sent the last HISTORY of them
-const HISTORY = 200;
-/**
- * @param {string} name
- * @returns {string | null}
- */
-const sessionIdOf = (name) => { try { return settingsOf(name).sessionId; } catch { return null; } };
-
-// Claude Code writes the conversation file once the conversation has started: look for it until it is there.
-/**
- * @param {Stream} s
- * @param {string} name
- */
-function findHistory(s, name) {
-  const file = findTranscript(sessionIdOf(name), env);
-  if (!file) { s.finder = setTimeout(() => findHistory(s, name), 2000); return; }
-  s.finder = null;
-  s.stopFollow = follow(file, (entries, { reset, more }) => {
-    if (reset) { s.entries = entries.slice(); s.more = more; } else if (s.entries) s.entries.push(...entries); else return; // not reached: the first call is a reset
-    if (s.entries.length > KEEP) { s.entries.splice(0, s.entries.length - KEEP); s.more = true; }
-    for (const res of s.clients) send(res, 'history', { entries, reset, more: reset ? more : s.more });
-  });
-}
-
-// The conversation file is read only while Claude Code is on for the project: off stops following it (and forgets
-// what was read); on again starts afresh. It is asked again whenever the project's folder changes (hub.json is in
-// it), so this is safe to repeat. on: true or false, or read from hub.json when not given.
-/**
- * @param {Stream} s
- * @param {string} name
- * @param {boolean} [on]
- */
-function historyFor(s, name, on) {
-  if (on === undefined) on = enabledOf(name);
-  if (!on) {
-    clearTimeout(s.finder ?? undefined);
-    s.finder = null;
-    if (s.stopFollow) s.stopFollow();
-    s.stopFollow = null;
-    s.entries = null;
-    s.more = false;
-    return;
-  }
-  if (!s.stopFollow && !s.finder && streams.get(name) === s) findHistory(s, name);
-}
-
-/**
- * Whether Claude Code is on for the project, read from its hub.json now (false when it cannot be read).
- * @param {string} name
- */
-function enabledOf(name) {
-  try { return settingsOf(name).assistant?.enabled === true; } catch { return false; }
-}
-
-// The entries before one the page has: { entries, more }. With Claude Code off the conversation file is not read.
-/**
- * @param {ServerResponse} res
- * @param {string} name
- * @param {URL} url
- */
-function historyRoute(res, name, url) {
-  const id = url.searchParams.get('before');
-  if (typeof id !== 'string' || !id || id.length > 200) return json(res, 400, { error: 'Say which entry the history should end before (?before=<entry id>).' });
-  /** @type {import('./types.js').HistoryAnswer} */
-  const none = { entries: [], more: false };
-  if (!enabledOf(name)) return json(res, 200, none);
-  const file = findTranscript(sessionIdOf(name), env);
-  const entries = file ? before(file, id, HISTORY) : [];
-  /** @type {import('./types.js').HistoryAnswer} */
-  const answer = { entries, more: entries.length === HISTORY };
-  return json(res, 200, answer);
 }
 
 // keeps idle streams open through anything that drops quiet connections
@@ -725,49 +677,210 @@ const noProject = (name) => `There is no project named "${name}".`;
 
 // ---------- writes ----------
 const MAX_BODY = 1024 * 1024;
+// a shared copy's body: its text (at most SERVE_CAP bytes) as JSON, room for quotes, backslashes and line ends escaped
+// (a text mostly of control characters, six bytes each when escaped, can go past it and is refused with 413)
+const SHARE_BODY = 2 * SERVE_CAP + 64 * 1024;
+
+/**
+ * Keeps or takes away a shared copy (POST .../shared). Its repository must be one of the project's: the one there
+ * is when it has one, else the one named. A project with none cannot share: nothing would ever remove the copy.
+ * @param {string} name
+ * @param {Body} b
+ * @param {Settings} settings
+ * @returns {import('./types.js').ShareResult}
+ */
+function shareWrite(name, b, settings) {
+  /** @param {string} words @returns {WriteRefusal} */
+  const bad = (words) => ({ ok: false, status: 400, problems: [words] });
+  /** @param {string} words @returns {WriteRefusal} */
+  const refused = (words) => ({ ok: false, problems: [words] });
+  const source = b.source;
+  if (typeof source !== 'string' || !source || source.length > 1024 || /[\u0000-\u001f\\]/.test(source) || source.startsWith('/') || /^[A-Za-z]:/.test(source)
+    || source.split('/').some((x) => !x || x === '.' || x === '..')) return bad('The source must be the file\'s path in its repository, such as docs/specs/2026-12-09-thing-design.md.');
+  // by the name's own extension: docs/.md has none
+  const ext = path.posix.extname(source);
+  if (ext !== '.md' && ext !== '.html') return bad('A shared copy is a .md or .html file.');
+  if (!Number.isInteger(b.number) || /** @type {number} */ (b.number) < 1) return bad('Give the pull request\'s number: the copy goes when that pull request is merged or closed.');
+  if (b.step !== undefined && (typeof b.step !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(b.step))) return bad('The step must be a step id, such as t4.');
+  if (b.repo !== undefined && typeof b.repo !== 'string') return bad('The repository must be owner/name.');
+  if (b.remove !== true && typeof b.text !== 'string') return bad('Send the document\'s text.');
+  if (typeof b.text === 'string' && Buffer.byteLength(b.text, 'utf8') > SERVE_CAP) return bad('A shared copy may be at most 5 MiB.');
+  const dir = path.join(projectDir(name, env), 'shared');
+  const number = /** @type {number} */ (b.number);
+  if (b.remove === true) {
+    // found by what was shared, so a copy of a repository no longer the project's can still be taken away
+    const given = typeof b.repo === 'string' ? b.repo.toLowerCase() : null;
+    const found = readShares(dir).filter((x) => x.source === source && x.number === number && (given === null || x.repo.toLowerCase() === given));
+    if (!found.length) return refused(`There is no shared copy of ${source} for pull request ${number}.`);
+    if (found.length > 1) return refused(`${source} is shared for pull request ${number} of more than one repository: say which with --repo (one of ${found.map((x) => x.repo).join(', ')}).`);
+    dropShare(dir, found[0]);
+    notify(name);
+    return { ok: true };
+  }
+  const names = repoNames(settings);
+  if (!names.length) return refused('This project has no repository, so nothing would ever remove a shared copy: add its repository in the project\'s settings first.');
+  let repo = names[0];
+  if (typeof b.repo === 'string') {
+    const given = b.repo.toLowerCase();
+    const named = names.find((n) => n.toLowerCase() === given);
+    if (!named) return refused(`${b.repo} is not one of the project's repositories (${names.join(', ')}).`);
+    repo = named;
+  } else if (names.length > 1) return refused(`The project has more than one repository: say which with --repo (one of ${names.join(', ')}).`);
+  // a pull request already read merged or closed would have its copy removed at the next read, without a word
+  const held = prsOf(name)[repo];
+  const settled = held && held.status === 'ok' ? held.items.find((p) => p.number === number && (p.state === 'merged' || p.state === 'closed')) : null;
+  if (settled) return refused(`Pull request ${number} is already ${settled.state}, so its copy would be removed at once: share a document of an open pull request.`);
+  const share = putShare(dir, { source, repo, number, step: typeof b.step === 'string' ? b.step : null, text: /** @type {string} */ (b.text) });
+  notify(name);
+  return { ok: true, share, id: 's:' + share.file };
+}
+
+/**
+ * Open pages of the project get a fresh payload (the shared folder is not watched).
+ * @param {string} name
+ */
+const notify = (name) => { const s = streams.get(name); if (s) changed(s, name); };
 // Anyone with the token may propose and log a status. Only the page (it holds the page key) may rule.
 // Each record function checks every field of the body it is given; the casts below say which body each one takes.
-/** @type {Record<string, { page: boolean, run: (name: string, b: Body, settings: Settings) => Promise<WriteResult> | WriteResult }>} */
+/** @type {Record<string, { page: boolean, limit?: number, run: (name: string, b: Body, settings: Settings) => Promise<WriteResult> | WriteResult }>} */
 const WRITES = {
-  questions: { page: false, run: (name, b) => askQuestion(name, { question: b.question, recommendation: b.recommendation, changes: b.changes, by: b.by }, env) },
-  status: { page: false, run: (name, b) => setStatus(name, /** @type {Partial<StatusBody>} */ ({ step: b.step, status: b.status, note: b.note }), env) },
+  questions: { page: false, run: (name, b) => askQuestion(name, { question: b.question, recommendation: b.recommendation, changes: b.changes, by: b.by, noTouches: b.noTouches }, env) },
+  // a decision between options: the page picks one (or none), and a picked option with changes becomes an approval
+  // a document's decision blocks are offered as choices ({ document }), each its own
+  choices: { page: false, run: (name, b, settings) => (b.document === undefined
+    ? choose(name, { question: b.question, options: b.options, by: b.by, noTouches: b.noTouches }, env)
+    : offerFrom(name, b, settings)) },
+  'choices/pick': { page: true, run: (name, b, settings) => pick(name, { id: b.id, option: b.option, note: b.note }, env, docReader(name, settings)) },
+  'choices/none': { page: true, run: (name, b, settings) => noneOfThese(name, { id: b.id, note: b.note }, env, docReader(name, settings)) },
+  status: { page: false, run: (name, b) => setStatus(name, /** @type {Partial<StatusBody>} */ ({ step: b.step, status: b.status, note: b.note, headline: b.headline }), env) },
+  // a reading copy of a document on a branch, until its pull request is merged or closed (or taken away: remove)
+  shared: { page: false, limit: SHARE_BODY, run: (name, b, settings) => shareWrite(name, b, settings) },
+  links: { page: false, run: (name, b) => setLink(name, /** @type {Partial<LinkBody>} */ ({ step: b.step, url: b.url, label: b.label, remove: b.remove === true }), env) },
   approve: { page: true, run: async (name, b, settings) => {
     const { plan } = await readRecord(name, env);
     const prs = prsByStep(plan, pullRequests(settings, prsOf(name), plan, settings.timeZone || 'America/Chicago'));
     return approve(name, /** @type {Partial<ApproveBody>} */ ({ id: b.id, note: b.note }), { map: loadMap(settings.root), prs }, env);
   } },
-  decline: { page: true, run: (name, b) => decline(name, /** @type {Partial<DeclineBody>} */ ({ id: b.id }), env) },
-  undo: { page: true, run: (name, b) => undoLast(name, { ruling: typeof b.ruling === 'string' ? b.ruling : undefined }, env) },
-  // off means nothing runs Claude Code for the project: its chat process is stopped too, and its open questions dropped
-  assistant: { page: true, run: async (name, b) => {
-    const result = await setAssistant(name, /** @type {Partial<AssistantBody>} */ ({ enabled: b.enabled }), env);
-    if (!result.ok || b.enabled === true) return result;
-    const chat = chatFor(name);
-    if (chat) await chat.stop();
+  decline: { page: true, run: async (name, b) => {
+    // the question's words first: a decline drops it and records nothing in the plan
+    let question = '';
+    // whether it is truly declined: not when it already has its ruling (a question left beside it when the hub
+    // stopped between the two writes, so declining only clears it). A decline is refused while the plan cannot be
+    // read whole (record.mjs), and nothing is noted then either.
+    let noted = false;
+    try {
+      const rec = await readRecord(name, env);
+      const q = rec.questions.find((x) => x.id === b.id);
+      question = q ? q.question : '';
+      noted = !rec.planBad && !rec.plan.rulings.some((r) => r.questionId === b.id);
+    } catch { noted = false; }
+    const result = await decline(name, /** @type {Partial<DeclineBody>} */ ({ id: b.id }), env);
+    // the paired session is told with its next message
+    // the decline went through whatever happens to its note: a note that cannot be written (the disk refuses) leaves
+    // the paired session to hear it from wait, which sees the question go
+    if (result.ok && noted && typeof b.id === 'string') { try { await pairing.noteDeclined(name, { id: b.id, question }, env); } catch (e) { console.error(`The decline of ${b.id} in ${name} could not be noted for the paired session: ${messageOf(e)}`); } }
     return result;
   } },
-  // the session's chat: only the page sends messages and answers questions, so the session cannot answer its own
-  'chat/send': { page: true, run: (name, b) => chatOf(name).send(b.text, b.refs) },
-  'chat/answer': { page: true, run: (name, b) => chatOf(name).answer(b.requestId, { behavior: b.behavior, message: b.message, suggestion: b.suggestion }) },
-  'chat/stop': { page: true, run: (name) => chatOf(name).interrupt() },
+  // a session takes back its own open question or choice, to ask a better one; nothing in the plan changes
+  withdraw: { page: false, run: async (name, b) => {
+    const id = typeof b.id === 'string' ? b.id : '';
+    if (id.startsWith('c-')) return withdrawOpenChoice(name, id);
+    // the note first, while the question is still open (the ruling read checks a ruling and the open question
+    // before it): a wait that looks in between says Withdrawn, never Declined. Only a page decline at the same
+    // moment can be read as Withdrawn for those milliseconds; nothing in the plan changes either way
+    /** @type {import('./types.js').Question | undefined} */
+    let q;
+    // a record that cannot be read stops it: the question stays, to withdraw once it reads again
+    try { q = (await readRecord(name, env)).questions.find((x) => x.id === id); } catch (e) { return { ok: false, problems: [`The record cannot be read, so nothing was withdrawn: ${messageOf(e)}`] }; }
+    if (q) await pairing.noteWithdrawn(name, { id, question: String(q.question || '') }, env);
+    /** @type {Awaited<ReturnType<typeof withdrawQuestion>>} */
+    let r;
+    // a withdrawal that fails (refused, or a write that throws) takes its note back
+    try { r = await withdrawQuestion(name, { id }, env); } catch (e) {
+      if (q) { try { await pairing.forgetWithdrawn(name, id, env); } catch (f) { console.error(`The note of the failed withdrawal of ${id} in ${name} could not be taken back: ${messageOf(f)}`); } }
+      throw e;
+    }
+    if (!r.ok && q) await pairing.forgetWithdrawn(name, id, env);
+    return r;
+  } },
+  undo: { page: true, run: (name, b) => undoLast(name, { ruling: typeof b.ruling === 'string' ? b.ruling : undefined }, env) },
   // read the project's pull requests from GitHub now; the answer comes once they are read
   refresh: { page: true, run: (name) => refreshPrs(name) },
-  // Continue in a terminal
-  window: { page: true, run: (name) => chatOf(name).continueInTerminal() },
+  // the owner's own Claude Code session, through hub/pair.mjs's hooks (the token): it is paired when it starts (or,
+  // started while the hub was down, when its status line or a message first shows it) and gets the briefing, its next typed message collects what the page armed, and the status line says what is armed
+  'pair/start': { page: false, run: async (name, b) => {
+    const started = await pairing.sessionStarted(name, /** @type {PairStartBody} */ ({ id: b.sessionId, source: b.source, pid: b.pid, remoteId: b.remoteId }), env);
+    if (!started.ok) return { ...started, status: 400 };
+    // kept short: Claude Code shows a hook's context whole only up to 10,000 characters, and the briefing is up to 6,000
+    const told = await toldSince(name, started.since, 3000);
+    const heard = told.lines.length ? `\n\nSince the planner last told this session, the owner ruled:\n${told.lines.join('\n\n')}` : '';
+    // heard moves once the hook says it printed this (pair/heard)
+    return { ok: true, briefing: briefing(await payloadFor(name), CLONE, { reports: path.join(projectDir(name, env), 'reports') }) + heard, heardUpTo: told.upTo };
+  } },
+  'pair/collect': { page: false, run: async (name, b) => {
+    const c = await pairing.collect(name, { id: String(b.sessionId ?? ''), prompt: String(b.prompt ?? ''), pid: typeof b.pid === 'number' ? b.pid : null }, env);
+    // the armed items share the hook's 10,000 characters with the rulings
+    const room = 6000 - c.items.join('\n').length;
+    const told = room > 500 ? await toldSince(name, c.since, room) : { lines: [], upTo: null };
+    return { ok: true, items: c.items, ticket: c.ticket, heard: told.lines, heardUpTo: told.upTo };
+  } },
+  // the hook printed the rulings it was given: the session has heard up to there (never later than now)
+  'pair/heard': { page: false, run: async (name, b) => {
+    const upTo = typeof b.upTo === 'string' ? b.upTo : '';
+    const t = Date.parse(upTo);
+    if (!upTo || Number.isNaN(t) || new Date(t).toISOString() !== upTo) return { ok: false, status: 400, problems: ['pair/heard needs the moment it was given (heardUpTo).'] };
+    const r = await pairing.markHeard(name, { id: String(b.sessionId ?? ''), upTo: new Date(Math.min(t, Date.now())).toISOString() }, env);
+    if (r.ok) await skipWaitedIn(name);
+    return r;
+  } },
+  // propose.mjs wait printed this question's ruling or decline: the hook leaves it out of what it tells
+  'pair/waited': { page: false, run: async (name, b) => {
+    const id = typeof b.question === 'string' ? b.question : '';
+    if (!/^[qc]-[a-z0-9]{1,40}(?:-[0-9]{1,6})?$/.test(id)) return { ok: false, status: 400, problems: ['pair/waited needs the question or choice id wait printed.'] };
+    const noted = await pairing.noteWaited(name, { id }, env);
+    if (noted.ok) await skipWaitedIn(name);
+    return noted;
+  } },
+  'pair/confirm': { page: false, run: (name, b) => pairing.confirm(name, { ticket: String(b.ticket ?? ''), prompt: String(b.prompt ?? '') }, env) },
+  'pair/line': { page: false, run: async (name, b) => {
+    const id = String(b.sessionId ?? '');
+    await pairing.noteSeen(name, { id, pid: typeof b.pid === 'number' ? b.pid : null }, env);
+    if (typeof b.remoteId === 'string') await pairing.noteRemote(name, { id, remoteId: b.remoteId }, env);
+    /** @type {import('./types.js').Ruling[]} */
+    let rulings = [];
+    // the record is read only for the paired session, whose line names a ruling it has not heard
+    const v = pairing.readPairing(name, env);
+    if (v.paired && v.paired.id === id) { try { rulings = (await readRecord(name, env)).plan.rulings; } catch { rulings = []; } }
+    return { ok: true, line: pairing.statusLine(name, { id, rulings }, env) };
+  } },
+  // only the page stages, arms and picks: the session can never arm what goes with its own next message
+  'pair/pick': { page: true, run: (name, b) => pairing.pick(name, { id: String(b.sessionId ?? '') }, env) },
+  'staged/add': { page: true, run: (name, b) => pairing.stage(name, /** @type {StagedSelection} */ ({ kind: b.kind, id: String(b.id ?? ''), label: typeof b.label === 'string' ? b.label : undefined }), env) },
+  'staged/remove': { page: true, run: (name, b) => pairing.unstage(name, { ref: String(b.ref ?? '') }, env) },
+  'staged/send': { page: true, run: (name, b) => pairing.send(name, { refs: Array.isArray(b.refs) ? b.refs.map(String) : [] }, env) },
+  'staged/cancel': { page: true, run: (name) => pairing.cancel(name, env) },
+  'staged/clear': { page: true, run: (name) => pairing.clearSent(name, env) },
+  // the hub's own preferences, the same on every project: changed through any project's page, sent to every open one
+  preferences: { page: true, run: (_name, b) => {
+    const r = writePreferences(b, env);
+    if (r.ok) for (const [n, s] of streams) changed(s, n);
+    return r;
+  } },
 };
 
 /**
  * @param {IncomingMessage} req
+ * @param {number} [limit] bytes
  * @returns {Promise<string>}
  */
-function readBody(req) {
+function readBody(req, limit = MAX_BODY) {
   return new Promise((resolve, reject) => {
     /** @type {Buffer[]} */
     const chunks = [];
     let size = 0;
     req.on('data', (c) => {
       size += c.length;
-      if (size > MAX_BODY) { if (size - c.length <= MAX_BODY) reject(Object.assign(new Error('That request is too large (the limit is 1 MB).'), { status: 413 })); chunks.length = 0; return; }
+      if (size > limit) { if (size - c.length <= limit) reject(Object.assign(new Error(`That request is too large (the limit is ${Math.round(limit / (1024 * 1024))} MB).`), { status: 413 })); chunks.length = 0; return; }
       chunks.push(c);
     });
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
@@ -779,13 +892,14 @@ function readBody(req) {
 /**
  * @param {IncomingMessage} req
  * @param {ServerResponse} res
+ * @param {number} [limit] bytes
  * @returns {Promise<Body | null>}
  */
-async function jsonBody(req, res) {
+async function jsonBody(req, res, limit = MAX_BODY) {
   if (!/^application\/json\s*(;|$)/i.test(String(req.headers['content-type'] || ''))) { json(res, 400, { error: 'Send the request as JSON (Content-Type: application/json).' }); return null; }
   let body;
   try {
-    const raw = await readBody(req);
+    const raw = await readBody(req, limit);
     body = raw.trim() ? JSON.parse(raw) : {};
   } catch (caught) {
     // readBody's own refusal (too large) carries its status; anything else is JSON that does not parse
@@ -796,6 +910,48 @@ async function jsonBody(req, res) {
   }
   if (body === null || typeof body !== 'object' || Array.isArray(body)) { json(res, 400, { error: 'The request must be a JSON object.' }); return null; }
   return body;
+}
+
+/**
+ * Offers a document's decisions, and notes each choice the offer withdrew (a changed block offered again, a block
+ * gone), so a session waiting on one hears it was withdrawn.
+ * @param {string} name
+ * @param {Body} b
+ * @param {Settings} settings
+ * @returns {Promise<OfferResult>}
+ */
+async function offerFrom(name, b, settings) {
+  if (b.options !== undefined || b.question !== undefined) return { ok: false, status: 400, problems: ['Offer a --document, or give a --question and --options: not both.'] };
+  const before = (await readRecord(name, env)).choices;
+  const r = await offerDocument(name, { document: docIdFor(docPlaces(name, settings), b.document), by: b.by }, docReader(name, settings), env);
+  if (!r.ok) return r;
+  for (const l of r.lines) {
+    const gone = l.outcome === 'withdrawn' ? l.id : l.outcome === 'again' ? l.replaced : undefined;
+    const c = gone ? before.find((x) => x.id === gone) : undefined;
+    if (gone && c) await pairing.noteWithdrawn(name, { id: gone, question: String(c.question || '') }, env);
+  }
+  return r;
+}
+
+/**
+ * A session withdraws its own open choice: the note first, as for a question, so wait says Withdrawn.
+ * @param {string} name
+ * @param {string} id
+ * @returns {Promise<WriteResult>}
+ */
+async function withdrawOpenChoice(name, id) {
+  /** @type {import('./types.js').Choice | undefined} */
+  let c;
+  try { c = (await readRecord(name, env)).choices.find((x) => x.id === id); } catch (e) { return { ok: false, problems: [`The record cannot be read, so nothing was withdrawn: ${messageOf(e)}`] }; }
+  if (c) await pairing.noteWithdrawn(name, { id, question: String(c.question || '') }, env);
+  /** @type {Awaited<ReturnType<typeof withdrawChoice>>} */
+  let r;
+  try { r = await withdrawChoice(name, { id }, env); } catch (e) {
+    if (c) { try { await pairing.forgetWithdrawn(name, id, env); } catch (f) { console.error(`The note of the failed withdrawal of ${id} in ${name} could not be taken back: ${messageOf(f)}`); } }
+    throw e;
+  }
+  if (!r.ok && c) await pairing.forgetWithdrawn(name, id, env);
+  return r;
 }
 
 /**
@@ -818,7 +974,7 @@ async function writeRoute(req, res, name, action) {
   if (req.method !== 'POST') return json(res, 405, { error: 'This address takes a POST.' });
   if (w.page && !fromPage(req)) return json(res, 403, { error: PAGE_ONLY });
   if (!projectExists(name)) return json(res, 404, { error: noProject(name) });
-  const body = await jsonBody(req, res);
+  const body = await jsonBody(req, res, w.limit || MAX_BODY);
   if (!body) return;
   /** @type {WriteResult} */
   let result;
@@ -826,6 +982,76 @@ async function writeRoute(req, res, name, action) {
   // a request the hub cannot act on as sent is a 400; one refused in the project's present state, a 409
   if (result && !result.ok && result.status === 400) { const { status, ...rest } = result; return json(res, 400, rest); }
   return json(res, result && result.ok ? 200 : 409, result);
+}
+
+// GET .../ruling?question=<id>, for propose.mjs wait: { state: 'open' } while the question waits, { state: 'approved',
+// ruling } once the page approved it, { state: 'declined', declined } for a decline in the last day (the pairing's
+// note; the plan records nothing for a decline), { state: 'withdrawn', withdrawn } for a question a session took
+// back in the last day, { state: 'gone' } otherwise. For a choice (c-…): open, then { state: 'picked', ruling } or
+// { state: 'none', ruling } once the page settled it, or withdrawn. A 500 when the record cannot be read
+// whole and none of those is certain: wait asks again.
+/**
+ * @param {ServerResponse} res
+ * @param {string} name
+ * @param {string} id
+ * @returns {Promise<void>}
+ */
+async function rulingRoute(res, name, id) {
+  let rec;
+  try { rec = await readRecord(name, env); } catch (e) { return json(res, 500, { error: messageOf(e) }); }
+  // a ruling first: a question still listed beside it (the hub stopped between the two writes) is approved
+  const ruling = id ? rec.plan.rulings.find((r) => r.questionId === id) : undefined;
+  // a choice's ruling is its pick, or None of these
+  if (ruling) return json(res, 200, { state: ruling.choice ? (ruling.choice.picked === null ? 'none' : 'picked') : 'approved', ruling });
+  if (id && (rec.questions.some((q) => q.id === id) || rec.choices.some((c) => c.id === id))) return json(res, 200, { state: 'open' });
+  const declined = id ? pairing.declinedOf(name, id, env) : null;
+  if (declined) return json(res, 200, { state: 'declined', declined });
+  const withdrawn = id ? pairing.withdrawnOf(name, id, env) : null;
+  if (withdrawn) return json(res, 200, { state: 'withdrawn', withdrawn });
+  // unsure only when a ruling or the open question could be there unseen: the plan or the question file cannot be
+  // read whole. Then it says so, never "gone", which wait would take for a decline. A bad entry beside the
+  // questions is not that: it stays, and would keep wait asking all day
+  if (rec.planBad || rec.questionsBad || rec.choicesBad) return json(res, 500, { error: rec.problems.join(' ') });
+  return json(res, 200, { state: 'gone' });
+}
+
+/**
+ * What was ruled since a session last heard (since), with the declines since then: oldest first, a block of lines
+ * each, kept within budget characters, and upTo, the moment of the last one told. The session has heard up to
+ * there only once its hook says it printed them (pair/heard): one not told yet (still being written, past the
+ * budget, or in an answer that was lost) comes next time. Nothing when since is null, or when the plan cannot be
+ * read whole (then nothing moves, and it is all told once it can).
+ * @param {string} name
+ * @param {string | null} since
+ * @param {number} budget
+ * @returns {Promise<{ lines: string[], upTo: string | null }>}
+ */
+async function toldSince(name, since, budget) {
+  const none = { lines: [], upTo: null };
+  if (!since) return none;
+  /** @type {import('./types.js').RecordRead} */
+  let rec;
+  try { rec = await readRecord(name, env); } catch { return none; }
+  if (rec.planBad) return none;
+  // the declines read after the record, so a decline made meanwhile is told too, never skipped
+  // a ruling or decline wait already printed to the session is left out; the others are told
+  const waited = pairing.waitedIds(name, env);
+  const rulings = rec.plan.rulings.filter((r) => !(r.questionId && waited.has(r.questionId)));
+  const t = toldLines(rulings, pairing.declinedAfter(name, since, env).filter((d) => !waited.has(d.id)), since, budget - 80);
+  const more = t.more ? [`(${t.more} more ${t.more === 1 ? 'ruling comes' : 'rulings come'} with the owner's next message.)`] : [];
+  return { lines: [...t.lines, ...more], upTo: t.upTo };
+}
+
+/**
+ * Heard moves past the rulings wait printed (pairing.skipWaited). Nothing moves when the plan cannot be read whole.
+ * @param {string} name
+ */
+async function skipWaitedIn(name) {
+  /** @type {import('./types.js').RecordRead} */
+  let rec;
+  try { rec = await readRecord(name, env); } catch { return; }
+  if (rec.planBad) return;
+  await pairing.skipWaited(name, rec.plan.rulings.map((r) => ({ id: r.questionId || '', at: r.at })), env);
 }
 
 // A new project from a folder the page names: { dir } -> { ok, name }.
@@ -887,15 +1113,15 @@ async function handle(req, res) {
       return json(res, 200, listFolders(env));
     }
     if (!m) return json(res, 404, { error: 'The hub has nothing at this address.' });
-    if (m[2] === 'history' && m[1]) {
-      if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });
-      if (!projectExists(m[1])) return json(res, 404, { error: noProject(m[1]) });
-      return historyRoute(res, m[1], url);
-    }
     if (m[2] === 'strip' && m[1]) {
       if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });
       if (!projectExists(m[1])) return json(res, 404, { error: noProject(m[1]) });
       return stripRoute(res, m[1], url);
+    }
+    if (m[2] === 'ruling' && m[1]) {
+      if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });
+      if (!projectExists(m[1])) return json(res, 404, { error: noProject(m[1]) });
+      return rulingRoute(res, m[1], String(url.searchParams.get('question') || ''));
     }
     if (m[2] && !events) return writeRoute(req, res, m[1], m[2]);
     if (!m[1] && req.method === 'POST') return createRoute(req, res);
@@ -932,7 +1158,7 @@ const server = http.createServer((req, res) => {
 });
 
 // ---------- one hub per state folder ----------
-// Two hubs on one record would each keep their own write queue, chats and page key. The first takes hub.lock (made
+// Two hubs on one record would each keep their own write queue and page key. The first takes hub.lock (made
 // with O_EXCL, naming its pid and, once it listens, its address); a later one finds it and stops. A lock whose pid
 // is gone, or where nothing listens at its address, was left by a hub that stopped without removing it, and is taken
 // over. A live hub that is only slow to answer keeps its lock.
@@ -1024,7 +1250,7 @@ async function leave() {
   forget();
   stopGh();
   setTimeout(() => process.exit(0), 4000).unref();
-  await Promise.all([stopAll(), stopAllChats()]);
+  await stopAll();
   process.exit(0);
 }
 
@@ -1035,7 +1261,7 @@ server.on('listening', () => {
   const lock = { pid: process.pid, url: u, startedAt };
   writeJsonAtomic(LOCK_FILE, lock);
   writeJsonAtomic(SERVER_FILE, { pid: process.pid, port, url: u, token, startedAt });
-  process.on('exit', () => { stopGh(); stopAllNow(); stopAllChatsNow(); forget(); });
+  process.on('exit', () => { stopGh(); stopAllNow(); forget(); });
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, leave);
   console.log(`Hub: ${u}`);
   // pull requests: read once now, without holding up the start, then every 15 minutes

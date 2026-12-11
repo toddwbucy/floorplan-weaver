@@ -17,7 +17,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { blankBlockComments, importStatements } from './common.mjs';
+import { blankBlockComments, importStatements, inRepoPath } from './common.mjs';
 
 const P = path.posix;
 const JS_LANGS = new Set(['typescript', 'javascript', 'vue', 'svelte', 'astro']);
@@ -368,7 +368,8 @@ export function buildScreens({ graph, scan, root }) {
   const topOf = (id) => { let n = nodes.get(id), guard = 0; while (n?.parent && guard++ < 50) n = nodes.get(n.parent); return n?.id || id; };
   const kindsOf = (id) => { const ks = new Set(); let n = nodes.get(id), guard = 0; while (n && guard++ < 50) { ks.add(n.kind); n = nodes.get(n.parent); } return ks; };
   const appOf = (p) => topOf(files.get(p)?.n);
-  const isTest = (p) => TESTY.test(p) || kindsOf(files.get(p)?.n).has('test');
+  // by the path inside its repository: a frontend repository may be called e2e or stories
+  const isTest = (p) => TESTY.test(inRepoPath(scan && scan.repos, p)) || kindsOf(files.get(p)?.n).has('test');
   const isData = (p) => kindsOf(files.get(p)?.n).has('data') || DATA_PATH.test(p);
 
   // ---------- collect screen hints ----------

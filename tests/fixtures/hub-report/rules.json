@@ -1,0 +1,113 @@
+{
+ "errors": [
+  {
+   "rule": "resource",
+   "msg": "line 4: <link rel=\"stylesheet\"> loads from outside the page"
+  },
+  {
+   "rule": "resource",
+   "msg": "line 5: a script loaded from a file or the network (https://cdn.example.com/x.js)"
+  },
+  {
+   "rule": "legend",
+   "msg": "line 17: a separate legend. Label each series directly"
+  },
+  {
+   "rule": "resource",
+   "msg": "line 19: an <iframe> is not part of a self-contained page"
+  },
+  {
+   "rule": "resource",
+   "msg": "the CSS fetches from the network (@import or a url() with a host)"
+  },
+  {
+   "rule": "resource",
+   "msg": "a script on the page can fetch from the network"
+  },
+  {
+   "rule": "ascii",
+   "msg": "line 2: an entity renders a non-ASCII character (EM DASH)"
+  },
+  {
+   "rule": "banned-word",
+   "msg": "line 3: the word \"actually\""
+  },
+  {
+   "rule": "semicolon",
+   "msg": "line 12: semicolon in \"In this report we look at things. It might perhaps be slow; it was ...\""
+  },
+  {
+   "rule": "repeat",
+   "msg": "line 12: repeated adjacent token \"the the\""
+  },
+  {
+   "rule": "ascii",
+   "msg": "line 16: an entity renders a non-ASCII character (RIGHTWARDS ARROW)"
+  },
+  {
+   "rule": "collision",
+   "msg": "identifiers differ by one character: cache_v2 / cache_v3"
+  },
+  {
+   "rule": "shape",
+   "msg": "section \"Background\": the shape has no background section and no summary at the end"
+  },
+  {
+   "rule": "shape",
+   "msg": "section \"Summary\": the shape has no background section and no summary at the end"
+  },
+  {
+   "rule": "shape",
+   "msg": "the parts are out of order. Finding, then Evidence, then Open questions"
+  },
+  {
+   "rule": "finding-length",
+   "msg": "the Finding has 5 sentences. Two at most"
+  }
+ ],
+ "warnings": [
+  {
+   "rule": "chart-inline",
+   "msg": "line 18: <img> found. A chart must be inline SVG"
+  },
+  {
+   "rule": "dash",
+   "msg": "line 16: \"--\" reads as an em-dash in \"A dash -- here. The arrow \u2192 points.\""
+  },
+  {
+   "rule": "chart-name",
+   "msg": "line 20: the chart has no accessible name (aria-labelledby, aria-label or <title>)"
+  },
+  {
+   "rule": "opener",
+   "msg": "line 12: filler opener in \"In this report we look at things.\""
+  },
+  {
+   "rule": "long-sentence",
+   "msg": "1 of 10 prose sentences are over 20 words. Longest: 24 words: \"This sentence goes on and on with many more words ...\""
+  },
+  {
+   "rule": "hedge",
+   "msg": "more than one hedge in \"It might perhaps be slow; it was done by the the team.\""
+  },
+  {
+   "rule": "passive",
+   "msg": "1 sentence(s) may be passive. Check that each names its actor: \"It might perhaps be slow; it was done by the the ...\""
+  }
+ ],
+ "info": {
+  "words": 78,
+  "prose_sentences": 10,
+  "long_sentences": 1,
+  "charts": 1,
+  "svgs": 1,
+  "headings": [
+   "Report on cache_v2 and cache_v3",
+   "Background",
+   "Evidence",
+   "Finding",
+   "Open questions",
+   "Summary"
+  ]
+ }
+}

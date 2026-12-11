@@ -1,4 +1,4 @@
-// The record's operations (hub/lib/record.mjs): questions, Approve, Undo, status and the assistant switch.
+// The record's operations (hub/lib/record.mjs): questions, Approve, Undo and status.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -206,20 +206,19 @@ test('setStatus writes the Chicago date and no ruling', async () => {
     assert.equal((await rec.setStatus(name, { step: 's1', status: 'blocked' }, env)).ok, false);
   });
 });
-test('enabling Claude Code is recorded as a ruling', async () => {
+
+test('waiting on you needs a note that says what it waits on', async () => {
   await withProject(async (env, name, dir) => {
-    const r = await rec.setAssistant(name, { enabled: true }, env);
-    assert.equal(r.ok, true);
-    const hub = readJson(path.join(dir, 'hub.json'));
-    assert.equal(hub.assistant.enabled, true);
-    assert.equal(hub.assistant.enabledBy, 'Todd');
-    assert.ok(hub.assistant.enabledAt);
-    assert.equal(planOf(dir).rulings.at(-1).answer, 'Enabled');
-    await rec.setAssistant(name, { enabled: false }, env);
-    const last = planOf(dir).rulings.at(-1);
-    assert.equal(last.question, 'Turn Claude Code off for this project');
-    assert.equal(last.answer, 'Turned off');
-    assert.equal(readJson(path.join(dir, 'hub.json')).assistant.enabled, false);
+    const q = await ask(env, name, [addGoal('g1'), addStep('s1')]);
+    await rec.approve(name, { id: q.id }, undefined, env);
+    for (const note of [undefined, '', '   ']) {
+      const r = await rec.setStatus(name, { step: 's1', status: 'waiting on you', note }, env);
+      assert.equal(r.ok, false);
+      assert.match(r.problems.join(' '), /what it waits on/);
+      assert.match(r.problems.join(' '), /--note/);
+    }
+    assert.equal((await rec.setStatus(name, { step: 's1', status: 'waiting on you', note: 'PR 9 ready to merge', now: new Date('2026-12-05T18:00:00Z') }, env)).ok, true);
+    assert.equal(planOf(dir).steps[0].history['2026-12-05'], 'waiting on you (PR 9 ready to merge)');
   });
 });
 
@@ -256,18 +255,6 @@ test('undo keeps the daily log and a hand-set status', async () => {
     assert.equal((await rec.readRecord(name, env)).outside, null);
   });
 });
-test('undo after enabling Claude Code undoes the last plan ruling, not the switch', async () => {
-  await withProject(async (env, name, dir) => {
-    await seed(env, name);
-    await rec.setAssistant(name, { enabled: true }, env);
-    const u = await rec.undoLast(name, {}, env);
-    assert.equal(u.ok, true);
-    const plan = planOf(dir);
-    assert.deepEqual(plan.goals, []);
-    assert.equal(plan.rulings.some((r) => r.answer === 'Enabled'), true);
-    assert.equal(readJson(path.join(dir, 'hub.json')).assistant.enabled, true);
-  });
-});
 test('undo twice undoes the next older ruling, then says there is nothing left', async () => {
   await withProject(async (env, name, dir) => {
     const a = await ask(env, name, [addGoal('g1')]);
@@ -293,7 +280,7 @@ test('a blank person stops every write, naming hub.json', async () => {
     const hub = readJson(path.join(dir, 'hub.json'));
     for (const person of ['', '   ']) {
       writeJsonAtomic(path.join(dir, 'hub.json'), { ...hub, person });
-      const e = await rec.setAssistant(name, { enabled: true }, env);
+      const e = await ask(env, name, [addGoal('g1')]);
       assert.equal(e.ok, false);
       assert.match(e.problems.join(' '), /hub\.json/);
       assert.equal((await rec.undoLast(name, {}, env)).ok, false);
@@ -513,5 +500,20 @@ test('undo naming an empty ruling id refuses, and writes nothing', async () => {
     const r = await rec.undoLast(name, { ruling: '' }, env);
     assert.equal(r.ok, false);
     assert.equal(fs.readFileSync(path.join(dir, 'plan.json'), 'utf8'), before);
+  });
+});
+
+test('an old assistant ruling still reads and renders', async () => {
+  await withProject(async (env, name, dir) => {
+    await seed(env, name);
+    const p = planOf(dir);
+    p.rulings.push({ id: 'r-old', at: '2026-12-03T15:00:00.000Z', by: 'Todd', question: 'Enable Claude Code for this project', answer: 'Enabled', changes: [], warnings: [], outside: null });
+    writeJsonAtomic(path.join(dir, 'plan.json'), p);
+    const read = await rec.readRecord(name, env);
+    assert.deepEqual(read.problems, []);
+    assert.equal(read.plan.rulings.at(-1).answer, 'Enabled');
+    const computed = await computeProject(name, {}, env);
+    assert.ok(computed.events.some((e) => e.kind === 'ruling' && e.id === 'r-old'));
+    assert.equal(rec.setAssistant, undefined, 'the switch itself is gone');
   });
 });

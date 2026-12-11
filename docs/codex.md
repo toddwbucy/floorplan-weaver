@@ -9,6 +9,18 @@ Floorplan works in [Codex](https://developers.openai.com/codex) the same way it 
 
 ## Install
 
+**This fork, from your clone**, with the [Codex CLI](https://developers.openai.com/codex/cli):
+
+```bash
+codex plugin marketplace remove floorplan   # only if you added upstream Floorplan's marketplace before
+codex plugin marketplace add /path/to/clone
+codex plugin add floorplan@floorplan
+```
+
+Both marketplaces are named `floorplan`, so upstream's is removed first. Codex copies the plugin into its cache, so after you update the clone, run `codex plugin add floorplan@floorplan` again (see [Trying a working copy](#trying-a-working-copy)).
+
+The steps below install upstream Floorplan from `haydenschmitty/floorplan`, not this fork: it writes its map into `floorplan/`, not `.floorplan_weaver/`, and has no hub.
+
 **In the Codex app** (no terminal needed):
 
 1. Open **Plugins** and choose **Add a marketplace**.
@@ -47,7 +59,14 @@ node .floorplan_weaver/serve.mjs
 
 ## Update or remove it
 
-In the app, open **Plugins**, find the Floorplan marketplace and choose **Upgrade** to get the latest version, or **Remove marketplace** to take it out. From a terminal:
+Installed from your clone: `codex plugin marketplace upgrade` has nothing to refresh for a folder, so update the clone first, then add the plugin again:
+
+```bash
+git -C /path/to/clone pull
+codex plugin add floorplan@floorplan
+```
+
+Installed from GitHub: in the app, open **Plugins**, find the Floorplan marketplace and choose **Upgrade** to get the latest version, or **Remove marketplace** to take it out. From a terminal:
 
 ```bash
 codex plugin marketplace upgrade floorplan

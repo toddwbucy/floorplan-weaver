@@ -40,7 +40,7 @@ test('every /hub/api/ path named in docs/hub.md exists in the server', () => {
   assert.ok(paths.length >= 3, 'the doc names the hub API paths');
   const writes = new Set([...SERVER.matchAll(/^ {2}([a-z]+): \{ page: (?:true|false),/gm)].map((m) => m[1]));
   const reads = readRoutes(SERVER);
-  assert.deepEqual([...reads].sort(), ['documents', 'events', 'history', 'strip'], 'the server\'s read routes');
+  assert.deepEqual([...reads].sort(), ['documents', 'events', 'ruling', 'strip'], 'the server\'s read routes');
   for (const p of paths) {
     const segs = p.split('/').filter(Boolean).slice(2).filter((s) => !/^<.*>$/.test(s));
     if (segs[0] === 'folders') { assert.match(SERVER, /'\/hub\/api\/folders'/); continue; }
@@ -77,11 +77,21 @@ test('the New project form and the guide say a blueprint is planned by an agent 
 
 test('the guide and the New project form say a project with no map gets the whole page, where Claude Code can draw the map', () => {
   assert.match(DOC, /whole page, with an empty map/);
-  assert.match(DOC, /turn on Claude Code in its column and ask it to draw the map/i);
+  assert.match(DOC, /open Claude Code in the project's folder and ask it to draw the map/i);
+  assert.doesNotMatch(DOC, /turn on Claude Code in its column/i, 'the column is gone');
   assert.doesNotMatch(DOC, /shows its plan as plain text/, 'the old plain page is gone');
   const front = read('hub', 'front.html');
   assert.doesNotMatch(front, /which is there once the project has a map/);
   assert.match(front, /ask it to draw the map/);
+});
+
+test('docs/hub.md names every pair.mjs command, and no retired chat part', () => {
+  const PAIR = read('hub', 'pair.mjs');
+  const named = [...new Set([...DOC.matchAll(/hub\/pair\.mjs['"]?\s+([a-z]+)/g)].map((m) => m[1]))].sort();
+  assert.deepEqual(named, ['install', 'remove', 'status'], 'the guide names install, remove and status');
+  for (const c of named) assert.ok(PAIR.includes(`'${c}'`), `pair.mjs has no command "${c}"`);
+  assert.match(DOC, /## Pairing your Claude Code session/);
+  assert.doesNotMatch(DOC, /Enable Claude Code|Continue in a terminal|session column|alacritty|FLOORPLAN_CLAUDE/i);
 });
 
 // A bare floorplan/ folder: not skills/floorplan/ or another path that ends in it, and not a schema id such as

@@ -40,6 +40,7 @@
     .hub-step .hub-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
     .hub-step .hub-t b { font-weight: 500; font-size: 17px; line-height: 1.35; }
     .hub-step .hub-t span { font-family: var(--mono); font-size: 14px; color: var(--text-2); }
+    .hub-step .hub-t span.hub-why { font-family: inherit; font-size: 15px; color: var(--text); }
     .hub-gcard.hub-one { padding: 10px 16px; }
     .hub-gcard .hub-gh .hub-num { font-family: var(--mono); font-size: 15px; white-space: nowrap; }
     .hub-gcard.hub-one .hub-gname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -48,13 +49,21 @@
     .hub-details .hub-dl { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
     .hub-details .hub-dl li { display: flex; flex-direction: column; gap: 4px; font-size: 16px; line-height: 1.45; }
     .hub-details .hub-sub { font-size: 15px; color: var(--text-2); }
-    .hub-details .hub-by { font-size: 14px; color: var(--text-2); }`;
+    .hub-details .hub-by { font-size: 14px; color: var(--text-2); }
+    .hub-details .hub-fold { align-self: flex-start; }
+    .hub-details .hub-fullnote { margin: 0; white-space: pre-wrap; }
+    .hub-links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0 10px 6px 48px; list-style: none; font-size: 15px; }
+    .hub-details .hub-links { padding: 0; }
+    .hub-links a { color: var(--accent, var(--text)); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+    .hub-links a:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }`;
   document.head.appendChild(style);
 
   const body = L.body ? L.body('goals') : null;
   const emptyLine = body && body.children && body.children[0];
   /** @type {Map<string, boolean>} */
   const toggled = new Map(); // goal id -> open or closed, as the person chose this visit
+  /** @type {Set<string>} */
+  const openNotes = new Set(); // steps whose full note the person opened in Details: Details is made again on each payload
   /**
    * @param {string} word
    * @param {string} cls
@@ -86,6 +95,28 @@
   const prSteps = (payload) => new Set(H.selection && H.selection.kind === 'pr' && L.stepsForPr ? L.stepsForPr(payload, H.selection.id) : []);
 
   /**
+   * A step's links, each opening apart; an address that is not http or https is never made a link (a plan.json
+   * edited by hand is read as it is). Null when it has none.
+   * @param {Step} step
+   * @returns {HTMLUListElement | null}
+   */
+  function linkList(step) {
+    const good = list(step.links).filter((l) => l && typeof l.label === 'string' && typeof l.url === 'string' && /^https?:\/\//i.test(l.url));
+    if (!good.length) return null;
+    const ul = make('ul', 'hub-links');
+    for (const l of good) {
+      const a = make('a', '', String(l.label));
+      a.setAttribute('href', String(l.url));
+      a.setAttribute('target', '_blank');
+      a.setAttribute('rel', 'noopener noreferrer');
+      const li = make('li');
+      li.appendChild(a);
+      ul.appendChild(li);
+    }
+    return ul;
+  }
+
+  /**
    * @param {Step} step
    * @param {number} n
    * @param {Payload} payload
@@ -100,9 +131,18 @@
     const t = make('span', 'hub-t');
     const where = [step.id, ...list(step.repos).map(String)].join(' ');
     t.append(make('b', '', String(step.title || step.id)), make('span', '', where));
-    b.append(make('span', 'hub-n', String(n)), t, ...L.stepChips(step, payload.blockers).map(chip));
+    // a step's headline goes under its title; with none, a step waiting on you says what it waits on
+    const st = L.statusOf(step);
+    const head = typeof step.headline === 'string' ? step.headline : '';
+    if (head) t.appendChild(make('span', 'hub-why', head));
+    else if (st.status === 'waiting on you' && st.note) t.appendChild(make('span', 'hub-why', String(st.note)));
+    b.append(make('span', 'hub-n', String(n)), t, ...L.stepChips(step, payload.blockers, payload).map(chip));
     b.addEventListener('click', () => pick('step', step.id, String(step.title || step.id)));
+    Object.assign(b.dataset, { hubKind: 'step', hubId: step.id, hubLabel: String(step.title || step.id) });
     row.appendChild(b);
+    // its links under it, outside the button: a link inside a button would never open
+    const links = linkList(step);
+    if (links) row.appendChild(links);
     return row;
   }
 
@@ -113,7 +153,9 @@
   function draw(force) {
     if (!body) return;
     const p = H.payload;
-    const key = JSON.stringify([p && p.plan && { goals: p.plan.goals, steps: p.plan.steps }, p && p.blockers, p && p.approvals && p.approvals.map((a) => [a.id, 'changes' in a ? a.changes : undefined]), H.selection, [...toggled], p && [...prSteps(p)]]);
+    // the open choices' ids and what each is about: a step's Your pick chip follows them
+    const choicesAbout = p && Array.isArray(p.choices) ? p.choices.map((c) => [c && c.id, c && c.about]) : [];
+    const key = JSON.stringify([p && p.plan && { goals: p.plan.goals, steps: p.plan.steps }, p && p.blockers, p && p.approvals && p.approvals.map((a) => [a.id, 'changes' in a ? a.changes : undefined]), H.selection, [...toggled], p && [...prSteps(p)], choicesAbout]);
     if (!force && key === drawn) return;
     drawn = key;
     const cards = p ? L.goalCards(p) : [];
@@ -124,13 +166,15 @@
       const steps = L.stepsOf(p.plan, c.id);
       const waiting = L.approvalsFor(p, 'goal', c.id);
       const hasLit = steps.some((s) => lit.has(s.id));
-      // a goal opens by itself when it needs you, or when a selected pull request lights one of its steps
-      const needs = c.blocked || waiting.length > 0 || hasLit;
+      // a goal opens by itself when it needs you (blocked, a question on it, a step waiting on you), or when a
+      // selected pull request lights one of its steps
+      const needs = c.blocked || waiting.length > 0 || hasLit || steps.some((s) => L.statusOf(s).status === 'waiting on you');
       const open = toggled.has(c.id) ? toggled.get(c.id) : needs;
       const card = make('article', 'hub-gcard' + (c.blocked ? ' hub-blocked' : '') + (isSel('goal', c.id) || (selStep && selStep.goal === c.id) || hasLit ? ' hub-sel' : ''));
       card.dataset.goal = c.id;
       const head = make('div', 'hub-gh');
       const name = button(c.title, 'hub-gname', () => pick('goal', c.id, c.title));
+      Object.assign(name.dataset, { hubKind: 'goal', hubId: c.id, hubLabel: c.title });
       name.setAttribute('aria-pressed', String(isSel('goal', c.id)));
       head.append(name, chip(L.goalStatus(p, c.id)));
       const toggle = steps.length ? button(open ? 'Hide steps' : `Show ${steps.length === 1 ? 'the step' : `${steps.length} steps`}`, 'btn', () => { toggled.set(c.id, !open); draw(true); }) : null;
@@ -206,12 +250,28 @@
     root.appendChild(section('Steps', steps.map((s) => {
       const li = make('li');
       const row = make('div', 'hub-chips');
-      row.append(make('span', '', String(s.title || s.id)), ...L.stepChips(s, p.blockers).map(chip));
+      row.append(make('span', '', String(s.title || s.id)), ...L.stepChips(s, p.blockers, p).map(chip));
       li.appendChild(row);
       const st = L.statusOf(s);
       const since = st.since ? L.dateWords(st.since, tz) : '';
-      const line = [since ? `Since ${since}` : 'Not started yet', st.note ? String(st.note) : ''].filter(Boolean).join('. ');
+      // the headline first; the note it sums up behind a fold, so a long note never fills the column
+      const head = typeof s.headline === 'string' ? s.headline : '';
+      const line = [since ? `Since ${since}` : 'Not started yet', head || (st.note ? String(st.note) : '')].filter(Boolean).join('. ');
       li.appendChild(make('span', 'hub-sub', line));
+      if (head && st.note) {
+        const full = make('p', 'hub-sub hub-fullnote', String(st.note));
+        const shown = () => { fold.setAttribute('aria-expanded', String(!full.hidden)); fold.textContent = full.hidden ? 'Show the note' : 'Hide the note'; };
+        const fold = button('Show the note', 'btn hub-fold', () => {
+          full.hidden = !full.hidden;
+          if (full.hidden) openNotes.delete(s.id); else openNotes.add(s.id);
+          shown();
+        });
+        full.hidden = !openNotes.has(s.id);
+        shown();
+        li.append(fold, full);
+      }
+      const links = linkList(s);
+      if (links) li.appendChild(links);
       return li;
     })));
 
@@ -229,7 +289,10 @@
       li.appendChild(make('span', '', String(a.question || '')));
       if (a.recommendation) li.appendChild(make('span', 'hub-sub', `Recommended: ${String(a.recommendation)}`));
       const row = make('div', 'hub-acts');
-      row.appendChild(button('Review on map', 'btn soft', () => H.select({ kind: 'approval', id: a.id, label: String(a.question || a.id) })));
+      const sel = { kind: /** @type {const} */ ('approval'), id: a.id, label: String(a.question || a.id) };
+      const review = button('Review on map', 'btn soft', () => H.lib.pressShow(sel));
+      H.lib.workButton(review, sel, 'Review on map');
+      row.appendChild(review);
       li.appendChild(row);
       return li;
     }) : [make('li', 'hub-sub', 'No approval is open on this.')]));
