@@ -575,7 +575,7 @@ export interface FolderList { root: string | null; folders: string[]; error?: st
 export type SessionSource = 'startup' | 'resume' | 'clear' | 'compact';
 /** A Claude Code session seen in a project's folder. pid is its terminal's Claude Code process, when known. */
 /** heard: rulings and declines up to this moment have been told to the session (its briefing, or a message that carried them); null reads as started. */
-export interface SessionSeen { id: string; pid: number | null; started: Moment; source: SessionSource; lastPrompt: Moment | null; remoteId: string | null; heard: Moment | null }
+export interface SessionSeen { id: string; pid: number | null; started: Moment; source: SessionSource; lastPrompt: Moment | null; remoteId: string | null; heard: Moment | null; /** the last reorder of the goals it was told (step t53); with none, when it started (its briefing gave the order) */ orderHeard?: Moment | null }
 /** A question the page declined, kept a day so the paired session is told (the plan records nothing for a decline). */
 export interface DeclinedQuestion { id: string; question: string; at: Moment }
 /** session.json: the paired session, whether the owner picked it by hand, the last day's sessions (newest first, at most 10) and the last day's declined questions (at most 20). */
@@ -609,7 +609,7 @@ export type PreferencesResult = WriteResult<{ preferences: Preferences }>;
 /** What the page is told about pairing (Payload.pairing). */
 export interface PairingView { paired: SessionSeen | null; recent: SessionSeen[]; items: StagedItem[]; armed: string[] }
 /** What pairing's collect gives the hub: the refs to attach, the ticket to confirm them with (null when none), and for the paired session's typed message the moment it last heard rulings up to (null otherwise) with the declines since. */
-export interface CollectResult { items: string[]; ticket: string | null; since: Moment | null; declined: DeclinedQuestion[] }
+export interface CollectResult { items: string[]; ticket: string | null; since: Moment | null; declined: DeclinedQuestion[]; /** a reorder of the goals after this is told (step t53) */ orderSince?: Moment | null }
 /** staged/add */
 export type StageResult = WriteResult<{ ref: string }>;
 /** pair/start, from the SessionStart hook: the session's id, how it started, its terminal's Claude Code process and its Remote Control id. */

@@ -339,12 +339,14 @@ export function toldLines(rulings, declined, since, budget) {
 export function toldNote(lines) {
   const ids = lines.map((l) => (/^(?:Approved|Declined) (q-\S+)/.exec(l) || /^(?:Picked|No option picked for) (c-\S+)/.exec(l) || [])[1]).filter(Boolean);
   const undos = lines.filter((l) => l.startsWith('Undid ruling ')).length;
-  const others = lines.length - ids.length - undos;
+  const reorders = lines.filter((l) => l.startsWith('The owner reordered the goals')).length;
+  const others = lines.length - ids.length - undos - reorders;
   /** @type {string[]} */
   const parts = [];
   if (ids.length) parts.push(`ruled on ${ids.length > 1 ? `${ids.slice(0, -1).join(', ')} and ${ids.at(-1)}` : ids[0]}`);
   if (undos) parts.push(undos === 1 ? 'undid an earlier ruling' : `undid ${undos} earlier rulings`);
   if (others) parts.push(others === 1 ? 'made a ruling' : `made ${others} rulings`);
+  if (reorders) parts.push('reordered the goals');
   return `The planner told this session: the owner ${parts.join(', and ')}.`;
 }
 

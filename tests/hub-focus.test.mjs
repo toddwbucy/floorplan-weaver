@@ -326,7 +326,7 @@ test('with nothing in focus, a card kept by a pick still sits beside the line th
 
 // ---------- the goals' order (step t53): drag a goal by its grip, or Alt+Arrow keys ----------
 const ORDER_PAYLOAD = PAYLOAD;
-async function orderPage({ answer = { ok: true } } = {}) {
+async function orderPage({ answer = { ok: true }, answers = null } = {}) {
   const sent = [];
   const stage = element('div');
   stage.getBoundingClientRect = () => ({ left: 0, top: 200, width: 2000, height: 800, right: 2000, bottom: 1000 });
@@ -335,7 +335,12 @@ async function orderPage({ answer = { ok: true } } = {}) {
     elements: { stage },
     floorplan: { markCards: () => {}, cardRect: () => null },
     fetch: (url, opts) => {
-      if (/\/order$/.test(url)) { sent.push(JSON.parse(opts.body).goals); return { ok: answer.ok !== false, status: answer.ok === false ? 409 : 200, json: async () => answer }; }
+      if (/\/order$/.test(url)) {
+        sent.push(JSON.parse(opts.body).goals);
+        // answers: one per write, each a value or a promise the test settles
+        const got = answers ? answers.shift() : answer;
+        return Promise.resolve(got).then((v) => ({ ok: v.ok !== false, status: v.ok === false ? 409 : 200, json: async () => v }));
+      }
       return { ok: true, status: 200, json: async () => ORDER_PAYLOAD, text: async () => JSON.stringify(ORDER_PAYLOAD) };
     },
   });
@@ -465,4 +470,41 @@ test('a drag carries the hub\'s own kind of data, never plain text; a drop witho
   card('g1').dispatch('drop', { dataTransfer: other, clientY: 80 });
   await tick();
   assert.deepEqual(sent, []);
+});
+
+test('order writes go one at a time, the latest order last, so the last move is the one saved (CodeRabbit, PR 36)', async () => {
+  let settle;
+  const first = new Promise((r) => { settle = r; });
+  const { sent, grip } = await orderPage({ answers: [first, { ok: true }, { ok: true }] });
+  grip('g1').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  grip('g1').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  grip('g5').dispatch('keydown', { key: 'ArrowUp', altKey: true });
+  await tick();
+  assert.equal(sent.length, 1, 'the next waits for the first answer');
+  settle({ ok: true });
+  await tick();
+  // only the latest order goes next: the moves made meanwhile are in it
+  assert.deepEqual(sent, [['g2', 'g3', 'g4', 'g1', 'g5'], ['g2', 'g3', 'g5', 'g4', 'g1']]);
+});
+
+test('a refusal of an older move leaves the newer move\'s words and focus (CodeRabbit, PR 36)', async () => {
+  let settle;
+  const first = new Promise((r) => { settle = r; });
+  const { win, sent, grip, note } = await orderPage({ answers: [first, { ok: true }] });
+  grip('g1').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  grip('g1').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  settle({ ok: false, problems: ['The order names every goal once: g1, g2, g3, g4, g5'] });
+  await tick();
+  assert.equal(sent.length, 2, 'the newer order still goes');
+  assert.equal(note().textContent, 'Moved Refunds to place 3 of 5.');
+  win.__events[0].emit('plan', { ...ORDER_PAYLOAD, plan: { ...PLAN, goals: ['g2', 'g3', 'g4', 'g5', 'g1'].map((id) => PLAN.goals.find((x) => x.id === id)) } });
+  await tick();
+  assert.equal(win.document.activeElement, grip('g1'));
+});
+
+test('a refusal for another reason says the hub\'s reason (CodeRabbit, PR 36)', async () => {
+  const { grip, note } = await orderPage({ answer: { ok: false, problems: ['plan.json could not be read'] } });
+  grip('g1').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  await tick();
+  assert.equal(note().textContent, 'The order could not be saved: plan.json could not be read');
 });

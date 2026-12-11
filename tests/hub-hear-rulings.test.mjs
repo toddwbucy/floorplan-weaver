@@ -123,7 +123,7 @@ const start = (hub, id = 's-1') => hub.post(`${API}/pair/start`, { sessionId: id
 const collectRaw = async (hub, prompt, id = 's-1') => (await hub.post(`${API}/pair/collect`, { sessionId: id, prompt })).json();
 const collect = async (hub, prompt, id = 's-1') => {
   const c = await collectRaw(hub, prompt, id);
-  if (c.heardUpTo) assert.equal((await hub.post(`${API}/pair/heard`, { sessionId: id, upTo: c.heardUpTo })).status, 200);
+  if (c.heardUpTo || c.heardOrderAt) assert.equal((await hub.post(`${API}/pair/heard`, { sessionId: id, upTo: c.heardUpTo, orderAt: c.heardOrderAt })).status, 200);
   return c;
 };
 const line = async (hub, id = 's-1') => (await (await hub.post(`${API}/pair/line`, { sessionId: id })).json()).line;
@@ -599,4 +599,31 @@ test('a running session hears the owner\'s new goal order once, on its next mess
     if (b.heardUpTo) await hub.post(`${API}/pair/heard`, { sessionId: 's-2', upTo: b.heardUpTo });
     assert.deepEqual((await collect(hub, 'hi', 's-2')).heard, []);
   }, { projects: projects() });
+});
+
+test('a ruling that wait printed never hides a reorder made before it (CodeRabbit, PR 36)', async () => {
+  await withHub(async (hub) => {
+    const g = ask(hub, [...GOAL, { op: 'add', kind: 'goal', id: 'g2', value: { title: 'Second' } }], 'Two goals?');
+    await hub.post(`${API}/approve`, { id: g.id }, { page: true });
+    await pause(20);
+    await start(hub);
+    assert.equal((await hub.post(`${API}/order`, { goals: ['g2', 'g1'] }, { page: true })).status, 200);
+    await pause(20);
+    // a question asked after the reorder, ruled while wait runs: wait prints it and moves heard past it
+    const q = ask(hub, [{ op: 'add', kind: 'goal', id: 'g3', value: { title: 'Third' } }], 'A third goal?');
+    const w = waitFor(hub, q.id);
+    await pause(300);
+    await hub.post(`${API}/approve`, { id: q.id }, { page: true });
+    assert.equal((await w.done).status, 0);
+    const c = await collect(hub, 'next');
+    assert.ok(c.heard.some((l) => l.startsWith('The owner reordered the goals (the first comes first): g2 Second, g1 First')), JSON.stringify(c.heard));
+    assert.ok(!c.heard.some((l) => l.includes('A third goal?')), 'the waited ruling is not told again');
+    assert.deepEqual((await collect(hub, 'again')).heard, [], 'the reorder is told once');
+  }, { projects: projects() });
+});
+
+test('the hook\'s note says the owner reordered the goals (step t53)', async () => {
+  const { toldNote } = await importFile(path.join(REPO, 'hub', 'lib', 'client.mjs'));
+  assert.equal(toldNote(['The owner reordered the goals (the first comes first): g2 B, g1 A']), 'The planner told this session: the owner reordered the goals.');
+  assert.equal(toldNote(['Approved q-1 at x: Q?', 'The owner reordered the goals (the first comes first): g2 B']), 'The planner told this session: the owner ruled on q-1, and reordered the goals.');
 });

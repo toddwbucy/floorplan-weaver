@@ -368,7 +368,7 @@ async function prompt(input) {
   const w = where(input);
   if (!w || typeof input.prompt !== 'string') return;
   const r = await callHub(w.hub, 'POST', `${w.base}/pair/collect`, { sessionId: w.id, pid: terminalPid(), prompt: input.prompt }, { timeout: HUB_WAIT });
-  const data = /** @type {{ items?: unknown, ticket?: unknown, heard?: unknown, heardUpTo?: unknown } | null} */ (r && r.ok ? r.data : null);
+  const data = /** @type {{ items?: unknown, ticket?: unknown, heard?: unknown, heardUpTo?: unknown, heardOrderAt?: unknown } | null} */ (r && r.ok ? r.data : null);
   if (!data) return;
   const items = Array.isArray(data.items) && typeof data.ticket === 'string' ? data.items.map(String) : [];
   const heard = Array.isArray(data.heard) ? data.heard.map(String) : [];
@@ -394,7 +394,9 @@ async function prompt(input) {
   // both at once, so one slow answer does not cut the other off
   await Promise.all([
     items.length ? callHub(w.hub, 'POST', `${w.base}/pair/confirm`, { ticket: data.ticket, prompt: input.prompt }, { timeout: HUB_WAIT }) : null,
-    heard.length && typeof data.heardUpTo === 'string' ? callHub(w.hub, 'POST', `${w.base}/pair/heard`, { sessionId: w.id, upTo: data.heardUpTo }, { timeout: HUB_WAIT }) : null,
+    heard.length && (typeof data.heardUpTo === 'string' || typeof data.heardOrderAt === 'string')
+      ? callHub(w.hub, 'POST', `${w.base}/pair/heard`, { sessionId: w.id, upTo: typeof data.heardUpTo === 'string' ? data.heardUpTo : null, orderAt: typeof data.heardOrderAt === 'string' ? data.heardOrderAt : null }, { timeout: HUB_WAIT })
+      : null,
   ]);
 }
 

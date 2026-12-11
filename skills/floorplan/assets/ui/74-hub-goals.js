@@ -201,12 +201,31 @@
     pending = next;
     refocus = { id, want: next.join('\n') };
     orderNote.textContent = `Moved ${title} to place ${shown.indexOf(id) + 1} of ${next.length}.`;
-    H.write('order', { goals: next }).then((r) => {
-      if (!r || r.ok !== false) return;
-      // refused (the goals changed meanwhile, say): the next move works from the plan again, and no draw takes the focus
-      if (pending === next) pending = null;
-      refocus = null;
-      orderNote.textContent = 'The order could not be saved: the goals changed while you moved this one. Try again.';
+    queuedOrder = next;
+    if (!writing) writeNext();
+  }
+  /** the order waiting to be written, the latest only @type {string[] | null} */
+  let queuedOrder = null;
+  let writing = false;
+  /** Writes one order at a time, always the latest, so the last move is the one the hub keeps. */
+  function writeNext() {
+    const goals = queuedOrder;
+    if (!goals) { writing = false; return; }
+    queuedOrder = null;
+    writing = true;
+    H.write('order', { goals }).then((r) => {
+      // an answer to an older move, with a newer one made since, changes nothing on the page
+      if (r && r.ok === false && !queuedOrder && pending === goals) {
+        // refused: the next move works from the plan again, and no draw takes the focus
+        pending = null;
+        refocus = null;
+        const problems = 'problems' in r && Array.isArray(r.problems) ? r.problems.map(String) : [];
+        const why = problems.join(' ') || ('error' in r && r.error ? String(r.error) : 'the hub could not be reached');
+        orderNote.textContent = problems.some((x) => x.startsWith('The order names every goal once'))
+          ? 'The order could not be saved: the goals changed while you moved this one. Try again.'
+          : `The order could not be saved: ${why}`;
+      }
+      writeNext();
     });
   }
   /**
