@@ -477,3 +477,18 @@ test('after preferences.json is reset by hand, the page follows the hub again', 
   assert.equal(H.lib.follow, false, 'the click stands');
   assert.equal(radios(menu())[1].checked, true);
 });
+
+test('at the ceiling, another page\'s later save with the same number wins over this page\'s late answer', async () => {
+  const hold = [];
+  const CAP = 2 ** 52;
+  const { win, open, menu, H, payload } = await page({ hold, save: { status: 200, data: { ok: true, preferences: { follow: 'button', version: CAP } } }, preferences: { follow: 'every', version: CAP } });
+  const m = await open();
+  const r = radios(m)[1]; r.checked = true; r.dispatch('change'); // this page saves stays: answered at the ceiling
+  await tick();
+  win.__events[0].emit('plan', { ...payload, preferences: { follow: 'button', version: CAP } }); // its own save
+  win.__events[0].emit('plan', { ...payload, preferences: { follow: 'every', version: CAP } }); // then another page's
+  await tick();
+  hold[0](); await tick(); // this page's answer comes last
+  assert.equal(H.lib.follow, true, 'the later save stands');
+  assert.equal(radios(menu())[0].checked, true);
+});

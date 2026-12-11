@@ -17,8 +17,8 @@ import { stateDir, writeJsonAtomic } from './state.mjs';
 /** The ceiling of the save numbers: about 140,000 years of milliseconds, so only a number edited by hand reaches
  * it. A number past it, up to the largest safe integer, counts as the ceiling; anything else that is not a safe
  * whole number counts as 0. Saves from the ceiling carry it, so the numbers never go back and stay safe integers
- * (ordinary saves, numbered by the time, rise far below it). At the ceiling two saves share a number, so a page
- * may show its own choice over another page's later one until the next page data: only a hand edit gets there. */
+ * (ordinary saves, numbered by the time, rise far below it). At the ceiling two saves share a number; a page takes
+ * its own answer only when strictly newer than what it knows, so the hub's page data, which comes in order, decides. */
 const MAX_VERSION = 2 ** 52;
 /** The last save number this hub gave out. */
 let lastGiven = 0;

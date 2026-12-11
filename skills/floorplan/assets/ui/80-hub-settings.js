@@ -64,14 +64,15 @@
   const lastWords = (s) => (s.lastPrompt ? `last message ${time(s.lastPrompt)}` : 'no message yet');
 
   // The hub numbers every save (version). Its page data comes in order on one stream, so it is taken as it comes
-  // (also after preferences.json was reset by hand). Only this page's own answer, which can arrive after page data
-  // carrying a later save from another page, is taken when it is not older than what is known. While this page's
-  // own save is under way its choice stays shown; once the newest of its saves is answered, the choice known is.
+  // (also after preferences.json was reset by hand). This page's own answer can arrive after page data carrying a
+  // later save from another page, so it is taken only when strictly newer than what is known: an equal number means
+  // the page data already carries this save or one after it (at the number's ceiling, saves share it). While this
+  // page's own save is under way its choice stays shown; once the newest of its saves is answered, the choice known is.
   let saving = 0, saved = 0;
   /** @type {Preferences} the newest preferences the hub has said */
   let known = prefs;
   /** @param {Preferences} p */
-  const learn = (p) => { if ((p.version || 0) >= (known.version || 0)) known = p; }; // an answer to this page's save
+  const learn = (p) => { if ((p.version || 0) > (known.version || 0)) known = p; }; // an answer to this page's save
   /** @param {'every' | 'button'} want */
   async function save(want) {
     if (want === prefs.follow) return;
