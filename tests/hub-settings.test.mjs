@@ -53,9 +53,11 @@ test('a change is saved and read back, numbered; an unknown key or value is refu
   const e = freshEnv();
   const r = prefs.writePreferences({ follow: 'button' }, e);
   assert.equal(r.ok, true);
-  assert.deepEqual(plain(r.preferences), { follow: 'button', version: 1 });
-  assert.deepEqual(prefs.readPreferences(e), { follow: 'button', version: 1 });
-  assert.equal(prefs.writePreferences({ follow: 'every' }, e).preferences.version, 2, 'each save gets the next number');
+  const v1 = r.preferences.version;
+  assert.deepEqual(plain(r.preferences), { follow: 'button', version: v1 });
+  assert.deepEqual(prefs.readPreferences(e), { follow: 'button', version: v1 });
+  const v2 = prefs.writePreferences({ follow: 'every' }, e).preferences.version;
+  assert.ok(v2 > v1, 'each save gets a higher number');
   const bad = prefs.writePreferences({ follow: 'sometimes' }, e);
   assert.equal(bad.ok, false);
   assert.equal(bad.status, 400);
@@ -66,7 +68,29 @@ test('a change is saved and read back, numbered; an unknown key or value is refu
   assert.equal(prefs.writePreferences({ version: 99 }, e).ok, false, 'the number is the hub\'s own');
   for (const notObject of [null, [], 'every', 3]) assert.equal(prefs.writePreferences(notObject, e).ok, false);
   assert.equal(prefs.writePreferences({}, e).ok, false, 'a change that changes nothing is refused');
-  assert.deepEqual(prefs.readPreferences(e), { follow: 'every', version: 2 }, 'a refused change leaves the file alone');
+  assert.deepEqual(prefs.readPreferences(e), { follow: 'every', version: v2 }, 'a refused change leaves the file alone');
+});
+
+test('save numbers keep rising after preferences.json is deleted, and never go back', () => {
+  const e = freshEnv();
+  const file = prefs.preferencesFile(e);
+  const first = prefs.writePreferences({ follow: 'button' }, e).preferences.version;
+  fs.rmSync(file);
+  const after = prefs.writePreferences({ follow: 'every' }, e).preferences.version;
+  assert.ok(after > first, 'a save after the reset is numbered above one before it');
+  fs.writeFileSync(file, JSON.stringify({ follow: 'every', version: Date.now() + 3600000 })); // a clock that was ahead
+  const ahead = prefs.readPreferences(e).version;
+  assert.equal(prefs.writePreferences({ follow: 'button' }, e).preferences.version, ahead + 1);
+});
+
+test('a save number edited by hand to the largest safe number still gives safe numbers after it', () => {
+  const e = freshEnv();
+  fs.writeFileSync(prefs.preferencesFile(e), JSON.stringify({ follow: 'every', version: Number.MAX_SAFE_INTEGER - 1 }));
+  for (let i = 0; i < 3; i++) {
+    const v = prefs.writePreferences({ follow: i % 2 ? 'every' : 'button' }, e).preferences.version;
+    assert.ok(Number.isSafeInteger(v) && v > 0, `save ${i}: ${v}`);
+    assert.equal(prefs.readPreferences(e).version, v);
+  }
 });
 
 test('a change keeps the other saved values and leaves no temporary file', () => {
@@ -74,7 +98,9 @@ test('a change keeps the other saved values and leaves no temporary file', () =>
   const file = prefs.preferencesFile(e);
   fs.writeFileSync(file, JSON.stringify({ follow: 'button', later: 'kept' }));
   assert.equal(prefs.writePreferences({ follow: 'every' }, e).ok, true);
-  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { follow: 'every', later: 'kept', version: 1 }, 'a value a newer hub saved stays');
+  const back = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual({ ...back, version: 0 }, { follow: 'every', later: 'kept', version: 0 }, 'a value a newer hub saved stays');
+  assert.ok(back.version > 0);
   assert.deepEqual(fs.readdirSync(e.FLOORPLAN_HUB_STATE), ['preferences.json']);
 });
 
@@ -129,7 +155,9 @@ test('only the page changes the preferences, and every open project hears the ch
         const heard = events.next((e, d) => e === 'plan' && d.preferences && d.preferences.follow === 'button', 3000);
         const ok = await hub.post(`${API}/shop/preferences`, { follow: 'button' }, { page: true });
         assert.equal(ok.status, 200);
-        assert.deepEqual((await ok.json()).preferences, { follow: 'button', version: 1 });
+        const answer = (await ok.json()).preferences;
+        assert.equal(answer.follow, 'button');
+        assert.ok(Number.isSafeInteger(answer.version) && answer.version > 0);
         await heard; // changed through the shop page, heard on the notes page
       } finally { events.close(); }
       assert.equal((await (await hub.get(`${API}/notes`)).json()).preferences.follow, 'button');

@@ -3,7 +3,9 @@
 // browser, in <state folder>/preferences.json. Only the page changes them (the server's page-only "preferences"
 // action). A missing or broken file, or a value this hub does not know, gives the default for that value; a value
 // a newer hub saved under a key this one does not know is kept when a change is written. Each save is numbered
-// (version), so a page can tell a newer save made on another page from its own slower answer.
+// (version), so a page can tell a newer save made on another page from its own slower answer. The number is the
+// save's time in milliseconds, and always above the last one given out, so it keeps rising even after the file is
+// deleted or reset by hand.
 import fs from 'node:fs';
 import path from 'node:path';
 import { stateDir, writeJsonAtomic } from './state.mjs';
@@ -11,6 +13,9 @@ import { stateDir, writeJsonAtomic } from './state.mjs';
 /** @typedef {import('./state.mjs').Env} Env */
 /** @typedef {import('../types.js').Preferences} Preferences */
 /** @typedef {import('../types.js').PreferencesResult} PreferencesResult */
+
+/** The last save number this hub gave out. */
+let lastGiven = 0;
 
 /** Each preference and the values it takes; the first is the default. */
 const CHOICES = {
@@ -75,6 +80,10 @@ export function writePreferences(change, env = process.env) {
   }
   if (problems.length) return { ok: false, status: 400, problems };
   const before = saved(env);
-  writeJsonAtomic(preferencesFile(env), { ...before, ...c, version: versionOf(before) + 1 });
+  // a term past the largest safe number (a number edited by hand) is left out, so the number falls back to the time once
+  const safe = (/** @type {number} */ n) => (Number.isSafeInteger(n) ? n : 0);
+  const version = Math.max(safe(versionOf(before) + 1), Date.now(), safe(lastGiven + 1));
+  writeJsonAtomic(preferencesFile(env), { ...before, ...c, version });
+  lastGiven = version;
   return { ok: true, preferences: readPreferences(env) };
 }
