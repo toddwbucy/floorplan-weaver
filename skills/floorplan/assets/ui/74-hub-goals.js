@@ -41,6 +41,7 @@
     .hub-step .hub-t b { font-weight: 500; font-size: 17px; line-height: 1.35; }
     .hub-step .hub-t span { font-family: var(--mono); font-size: 14px; color: var(--text-2); }
     .hub-step .hub-t span.hub-why { font-family: inherit; font-size: 15px; color: var(--text); }
+    .hub-step .hub-t span.hub-setby { font-family: inherit; font-size: 14px; color: var(--text-2); }
     .hub-gcard.hub-one { padding: 10px 16px; }
     .hub-gcard .hub-gh .hub-num { font-family: var(--mono); font-size: 15px; white-space: nowrap; }
     .hub-gcard.hub-one .hub-gname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -136,6 +137,9 @@
     const head = typeof step.headline === 'string' ? step.headline : '';
     if (head) t.appendChild(make('span', 'hub-why', head));
     else if (st.status === 'waiting on you' && st.note) t.appendChild(make('span', 'hub-why', String(st.note)));
+    // who set its status, and when (step t21)
+    const setBy = L.setWords(step, L.timeZoneOf(payload), payload.today);
+    if (setBy) t.appendChild(make('span', 'hub-setby', setBy));
     b.append(make('span', 'hub-n', String(n)), t, ...L.stepChips(step, payload.blockers, payload).map(chip));
     b.addEventListener('click', () => pick('step', step.id, String(step.title || step.id)));
     Object.assign(b.dataset, { hubKind: 'step', hubId: step.id, hubLabel: String(step.title || step.id) });
@@ -258,6 +262,8 @@
       const head = typeof s.headline === 'string' ? s.headline : '';
       const line = [since ? `Since ${since}` : 'Not started yet', head || (st.note ? String(st.note) : '')].filter(Boolean).join('. ');
       li.appendChild(make('span', 'hub-sub', line));
+      const setBy = L.setWords(s, tz, p.today);
+      if (setBy) li.appendChild(make('span', 'hub-sub hub-setby', setBy));
       if (head && st.note) {
         const full = make('p', 'hub-sub hub-fullnote', String(st.note));
         const shown = () => { fold.setAttribute('aria-expanded', String(!full.hidden)); fold.textContent = full.hidden ? 'Show the note' : 'Hide the note'; };

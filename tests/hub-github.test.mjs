@@ -386,7 +386,7 @@ async function page(data, answers = {}, { storage = {} } = {}) {
     storage,
     fetch: (url) => {
       if (/\/strip\?/.test(url)) return stripAnswer(data, url, answers.strip);
-      const action = /\/(approve|decline|undo|refresh)$/.exec(url)?.[1];
+      const action = /\/(approve|decline|undo|refresh|check)$/.exec(url)?.[1];
       return { ok: true, status: 200, json: async () => (action ? (answers[action] || { ok: true }) : data) };
     },
   });
@@ -544,17 +544,51 @@ test('when GitHub is not signed in, the strip says so and the rest of the page w
   assert.match(textOf(none.H.slots.strip), /names no GitHub repositories/);
 });
 
-test('Refresh on the strip asks the hub with the page key', { skip: POSIX_ONLY }, async () => {
+test('the strip\'s button reads Check the PRs, asks the hub with the page key, then says what moved', { skip: POSIX_ONLY }, async () => {
   const data = await stripPayload();
-  const { win, H } = await page(data);
-  const refresh = all(H.slots.strip).find((x) => x.tagName === 'BUTTON' && x.textContent === 'Refresh');
-  assert.ok(refresh);
-  refresh.dispatch('click');
-  await tick();
-  const sent = win.__fetches.find((f) => f.url.endsWith('/api/projects/shop/refresh'));
-  assert.ok(sent, 'refresh was posted');
+  const press = async (answer) => {
+    const { win, H } = await page(data, { check: answer });
+    const b = all(H.slots.strip).find((x) => x.tagName === 'BUTTON' && x.textContent === 'Check the PRs');
+    assert.ok(b, 'the button');
+    b.dispatch('click');
+    await tick();
+    return { win, text: textOf(H.slots.strip) };
+  };
+  const two = await press({ ok: true, moved: [{ step: 't3', status: 'in review' }, { step: 't5', status: 'done' }], unread: [] });
+  const sent = two.win.__fetches.find((f) => f.url.endsWith('/api/projects/shop/check'));
+  assert.ok(sent, 'check was posted');
   assert.equal(sent.method, 'POST');
   assert.equal(sent.headers['x-hub-page'], 'pk');
+  assert.match(two.text, /2 steps moved: t3 to In review, t5 to Done/);
+  assert.match((await press({ ok: true, moved: [{ step: 't3', status: 'in work' }], unread: [] })).text, /1 step moved: t3 to In progress/);
+  assert.match((await press({ ok: true, moved: [], unread: [] })).text, /No steps moved/);
+  const unread = await press({ ok: true, moved: [], unread: ['o/shop#13', 'o/shop#14'] });
+  assert.match(unread.text, /No steps moved\. Could not read: o\/shop#13, o\/shop#14/);
+  assert.match((await press({ ok: false, error: 'Run gh auth login to sign in to GitHub.' })).text, /Run gh auth login to sign in to GitHub\./);
+  assert.ok(!all((await page(data)).H.slots.strip).some((x) => x.tagName === 'BUTTON' && x.textContent === 'Refresh'), 'Refresh is gone');
+});
+
+test('while Check the PRs runs, the strip says so', { skip: POSIX_ONLY }, async () => {
+  const data = await stripPayload();
+  let answer;
+  const win = loadUi(FILES, {
+    hub: HUB,
+    fetch: (url) => {
+      if (/\/strip\?/.test(url)) return stripAnswer(data, url);
+      if (/\/check$/.test(url)) return new Promise((r) => { answer = r; });
+      return { ok: true, status: 200, json: async () => data };
+    },
+  });
+  await tick();
+  const H = win.FloorplanHub;
+  all(H.slots.strip).find((x) => x.tagName === 'BUTTON' && x.textContent === 'Check the PRs').dispatch('click');
+  await tick();
+  const b = all(H.slots.strip).find((x) => x.tagName === 'BUTTON' && x.classList.contains('hub-check'));
+  assert.equal(b.textContent, 'Checking the pull requests...');
+  assert.equal(b.disabled, true);
+  answer({ ok: true, status: 200, json: async () => ({ ok: true, moved: [], unread: [] }) });
+  await tick();
+  assert.match(textOf(H.slots.strip), /No steps moved/);
 });
 
 // ---------- the strip's range ----------

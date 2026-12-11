@@ -664,6 +664,8 @@ export interface CreateBody { dir: string }
 export interface WriteRefusal { ok: false; problems?: string[]; error?: string; status?: 400 | 409 }
 /** What a write answers: ok, with what that write gives back, or refused. */
 export type WriteResult<T extends object = {}> = ({ ok: true } & T) | WriteRefusal;
+/** What Check the PRs answers (step t21): each step it moved, to what, and the pull requests it could not read, as "owner/name#12". */
+export interface CheckAnswer { moved: Array<{ step: ItemId; status: Status }>; unread: string[] }
 /** questions */
 export type AskResult = WriteResult<{ id: string }>;
 /** shared: the copy kept and its document id (nothing more when one is taken away). */
@@ -828,6 +830,8 @@ export interface HubLib {
   blockedGoalIds: (payload: Payload | null) => Set<ItemId>;
   blockedStepIds: (payload: Payload | null) => Set<ItemId>;
   dateWords: (value: unknown, timeZone?: string) => string;
+  /** Who set a step's status and when (step t21): "set by PR #12 at 3:10 PM", the date before the time when not today; '' with no stamp. */
+  setWords: (step: Partial<Step> | null | undefined, timeZone: string, today?: Day) => string;
   decidedBy: (ruling: Ruling, timeZone?: string) => string;
   rulingsFor: (plan: Partial<Plan> | null | undefined, kind: string, id: ItemId) => Ruling[];
   approvalsFor: (payload: Payload | null, kind: string, id: ItemId) => DecisionApproval[];
@@ -910,6 +914,8 @@ export interface FloorplanHub {
   decline(id: string): Promise<WriteResult>;
   undo(rulingId?: string): Promise<RulingResult>;
   refresh(): Promise<WriteResult>;
+  /** Check the PRs (step t21): the steps it moved and the pull requests it could not read. */
+  check(): Promise<WriteResult<CheckAnswer>>;
   /** Any other write the page makes with its key (the staging tray's). */
   write<T extends object = {}>(action: string, body: object): Promise<WriteResult<T>>;
   strip(from: Day, to: Day): Promise<({ ok: true } & StripAnswer) | { ok: false; error: string }>;
