@@ -2,7 +2,8 @@
 // The hub's preferences (step t49): choices kept for the whole hub, the same on every project and in every
 // browser, in <state folder>/preferences.json. Only the page changes them (the server's page-only "preferences"
 // action). A missing or broken file, or a value this hub does not know, gives the default for that value; a value
-// a newer hub saved under a key this one does not know is kept when a change is written.
+// a newer hub saved under a key this one does not know is kept when a change is written. Each save is numbered
+// (version), so a page can tell a newer save made on another page from its own slower answer.
 import fs from 'node:fs';
 import path from 'node:path';
 import { stateDir, writeJsonAtomic } from './state.mjs';
@@ -39,13 +40,19 @@ function saved(env) {
 }
 
 /**
+ * @param {Record<string, unknown>} s
+ * @returns {number}
+ */
+const versionOf = (s) => (Number.isSafeInteger(s.version) && /** @type {number} */ (s.version) >= 0 ? /** @type {number} */ (s.version) : 0);
+
+/**
  * @param {Env} [env]
  * @returns {Preferences}
  */
 export function readPreferences(env = process.env) {
   const s = saved(env);
   const follow = CHOICES.follow.find((c) => c === s.follow) || CHOICES.follow[0];
-  return { follow };
+  return { follow, version: versionOf(s) };
 }
 
 /**
@@ -67,6 +74,7 @@ export function writePreferences(change, env = process.env) {
     if (!allowed.includes(/** @type {string} */ (c[k]))) problems.push(`${k} must be ${allowed.join(' or ')}.`);
   }
   if (problems.length) return { ok: false, status: 400, problems };
-  writeJsonAtomic(preferencesFile(env), { ...saved(env), ...c });
+  const before = saved(env);
+  writeJsonAtomic(preferencesFile(env), { ...before, ...c, version: versionOf(before) + 1 });
   return { ok: true, preferences: readPreferences(env) };
 }

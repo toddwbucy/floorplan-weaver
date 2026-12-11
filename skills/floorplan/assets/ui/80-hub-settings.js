@@ -41,7 +41,7 @@
   msg.setAttribute('role', 'status');
 
   /** @type {Preferences} the preferences as last saved or sent by the hub */
-  let prefs = { follow: 'every' };
+  let prefs = { follow: 'every', version: 0 };
   /** @param {Preferences} p */
   const apply = (p) => { prefs = p; L.follow = p.follow !== 'button'; };
 
@@ -63,11 +63,15 @@
   /** @param {SessionSeen} s */
   const lastWords = (s) => (s.lastPrompt ? `last message ${time(s.lastPrompt)}` : 'no message yet');
 
-  // saves are numbered: only the newest one's answer counts, and page data that arrives while one is under way
-  // (computed perhaps before it landed) leaves the choice alone; the payload the save sends to every page follows
+  // The hub numbers every save (version). Its page data comes in order on one stream, so it is taken as it comes
+  // (also after preferences.json was reset by hand). Only this page's own answer, which can arrive after page data
+  // carrying a later save from another page, is taken when it is not older than what is known. While this page's
+  // own save is under way its choice stays shown; once the newest of its saves is answered, the choice known is.
   let saving = 0, saved = 0;
-  /** @type {Preferences} the preferences as the hub last said them, to fall back to when a save fails */
+  /** @type {Preferences} the newest preferences the hub has said */
   let known = prefs;
+  /** @param {Preferences} p */
+  const learn = (p) => { if ((p.version || 0) >= (known.version || 0)) known = p; }; // an answer to this page's save
   /** @param {'every' | 'button'} want */
   async function save(want) {
     if (want === prefs.follow) return;
@@ -75,11 +79,10 @@
     apply({ ...prefs, follow: want }); // in force at once; the hub's answer and its next payload confirm it
     msg.textContent = '';
     const r = await H.write('preferences', { follow: want });
-    if (n === saving) {
-      if (r.ok) { const got = /** @type {{ preferences?: Preferences }} */ (r).preferences; if (got) { apply(got); known = got; } }
-      else { apply(known); msg.textContent = `Not saved: ${problemOf(r)}`; }
-    }
     saved = Math.max(saved, n);
+    if (r.ok) { const got = /** @type {{ preferences?: Preferences }} */ (r).preferences; if (got) learn(got); }
+    else if (n === saving) msg.textContent = `Not saved: ${problemOf(r)}`;
+    if (saved === saving) apply(known);
     draw();
   }
 
@@ -227,7 +230,7 @@
   /** @param {Payload | null} p */
   const take = (p) => {
     const pr = p && p.preferences;
-    if (pr && (pr.follow === 'every' || pr.follow === 'button')) { known = pr; if (saved === saving) apply(pr); }
+    if (pr && (pr.follow === 'every' || pr.follow === 'button')) { known = pr; if (saved === saving) apply(known); }
     if (isOpen()) draw();
   };
   H.on('payload', take);

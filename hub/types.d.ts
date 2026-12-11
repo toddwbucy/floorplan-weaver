@@ -562,6 +562,8 @@ export interface StagedFile { items: StagedItem[]; armed: string[]; pending: Pen
 export interface Preferences {
   /** When you pick something: the map goes to its work (every), or stays until Review on map / Show on map (button). */
   follow: 'every' | 'button';
+  /** The save's number, one more for each save (0 before the first): the newest save wins on every page. */
+  version: number;
 }
 /** writePreferences: the preferences as saved, or what is wrong with the change. */
 export type PreferencesResult = WriteResult<{ preferences: Preferences }>;

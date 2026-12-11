@@ -34,25 +34,28 @@ const freshEnv = () => ({ FLOORPLAN_HUB_STATE: fs.mkdtempSync(path.join(stateDir
 
 test('a missing, broken or unknown preferences file gives the defaults', () => {
   const e = freshEnv();
-  assert.deepEqual(prefs.readPreferences(e), { follow: 'every' });
+  assert.deepEqual(prefs.readPreferences(e), { follow: 'every', version: 0 });
   const file = prefs.preferencesFile(e);
   assert.equal(file, path.join(e.FLOORPLAN_HUB_STATE, 'preferences.json'));
   fs.writeFileSync(file, '{ not json');
-  assert.deepEqual(prefs.readPreferences(e), { follow: 'every' });
-  fs.writeFileSync(file, JSON.stringify({ follow: 'sometimes', other: 1 }));
-  assert.deepEqual(prefs.readPreferences(e), { follow: 'every' });
+  assert.deepEqual(prefs.readPreferences(e), { follow: 'every', version: 0 });
+  fs.writeFileSync(file, JSON.stringify({ follow: 'sometimes', other: 1, version: -3 }));
+  assert.deepEqual(prefs.readPreferences(e), { follow: 'every', version: 0 });
   fs.writeFileSync(file, JSON.stringify(['button']));
-  assert.deepEqual(prefs.readPreferences(e), { follow: 'every' });
-  fs.writeFileSync(file, JSON.stringify({ follow: 'button' }));
-  assert.deepEqual(prefs.readPreferences(e), { follow: 'button' });
+  assert.deepEqual(prefs.readPreferences(e), { follow: 'every', version: 0 });
+  fs.writeFileSync(file, JSON.stringify({ follow: 'button', version: 'x' }));
+  assert.deepEqual(prefs.readPreferences(e), { follow: 'button', version: 0 });
+  fs.writeFileSync(file, JSON.stringify({ follow: 'button', version: 7 }));
+  assert.deepEqual(prefs.readPreferences(e), { follow: 'button', version: 7 });
 });
 
-test('a change is saved and read back; an unknown key or value is refused with the reason', () => {
+test('a change is saved and read back, numbered; an unknown key or value is refused with the reason', () => {
   const e = freshEnv();
   const r = prefs.writePreferences({ follow: 'button' }, e);
   assert.equal(r.ok, true);
-  assert.deepEqual(plain(r.preferences), { follow: 'button' });
-  assert.deepEqual(prefs.readPreferences(e), { follow: 'button' });
+  assert.deepEqual(plain(r.preferences), { follow: 'button', version: 1 });
+  assert.deepEqual(prefs.readPreferences(e), { follow: 'button', version: 1 });
+  assert.equal(prefs.writePreferences({ follow: 'every' }, e).preferences.version, 2, 'each save gets the next number');
   const bad = prefs.writePreferences({ follow: 'sometimes' }, e);
   assert.equal(bad.ok, false);
   assert.equal(bad.status, 400);
@@ -60,9 +63,10 @@ test('a change is saved and read back; an unknown key or value is refused with t
   const unknown = prefs.writePreferences({ colour: 'red' }, e);
   assert.equal(unknown.ok, false);
   assert.match(unknown.problems.join(' '), /colour/);
+  assert.equal(prefs.writePreferences({ version: 99 }, e).ok, false, 'the number is the hub\'s own');
   for (const notObject of [null, [], 'every', 3]) assert.equal(prefs.writePreferences(notObject, e).ok, false);
   assert.equal(prefs.writePreferences({}, e).ok, false, 'a change that changes nothing is refused');
-  assert.deepEqual(prefs.readPreferences(e), { follow: 'button' }, 'a refused change leaves the file alone');
+  assert.deepEqual(prefs.readPreferences(e), { follow: 'every', version: 2 }, 'a refused change leaves the file alone');
 });
 
 test('a change keeps the other saved values and leaves no temporary file', () => {
@@ -70,7 +74,7 @@ test('a change keeps the other saved values and leaves no temporary file', () =>
   const file = prefs.preferencesFile(e);
   fs.writeFileSync(file, JSON.stringify({ follow: 'button', later: 'kept' }));
   assert.equal(prefs.writePreferences({ follow: 'every' }, e).ok, true);
-  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { follow: 'every', later: 'kept' }, 'a value a newer hub saved stays');
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { follow: 'every', later: 'kept', version: 1 }, 'a value a newer hub saved stays');
   assert.deepEqual(fs.readdirSync(e.FLOORPLAN_HUB_STATE), ['preferences.json']);
 });
 
@@ -125,7 +129,7 @@ test('only the page changes the preferences, and every open project hears the ch
         const heard = events.next((e, d) => e === 'plan' && d.preferences && d.preferences.follow === 'button', 3000);
         const ok = await hub.post(`${API}/shop/preferences`, { follow: 'button' }, { page: true });
         assert.equal(ok.status, 200);
-        assert.deepEqual((await ok.json()).preferences, { follow: 'button' });
+        assert.deepEqual((await ok.json()).preferences, { follow: 'button', version: 1 });
         await heard; // changed through the shop page, heard on the notes page
       } finally { events.close(); }
       assert.equal((await (await hub.get(`${API}/notes`)).json()).preferences.follow, 'button');
@@ -151,6 +155,7 @@ async function basePayload() {
 /** The page with Settings, a Health button in the header before it, and the hub's answer to a save. */
 async function page({ preferences = { follow: 'every' }, pairing = { paired: SEEN, recent: [SEEN], items: [], armed: [] }, save = null, hold = null } = {}) {
   const log = [];
+  let version = preferences.version || 0;
   const p = { ...(await basePayload()), preferences, pairing };
   const hdr = element('div');
   const health = element('button');
@@ -185,7 +190,7 @@ async function page({ preferences = { follow: 'every' }, pairing = { paired: SEE
       if (opts.method === 'POST') {
         const body = JSON.parse(opts.body);
         log.push({ url, body, headers: opts.headers || {} });
-        const answer = save || { status: 200, data: { ok: true, preferences: { ...preferences, ...body } } };
+        const answer = save || { status: 200, data: { ok: true, preferences: { ...preferences, ...body, version: ++version } } };
         // hold: an array the test fills with a release function per save, to answer them in any order
         const wait = hold && /\/preferences$/.test(url) ? new Promise((r) => hold.push(r)) : null;
         return { ok: answer.status < 400, status: answer.status, json: async () => { if (wait) await wait; return answer.data; }, text: async () => JSON.stringify(answer.data) };
@@ -412,4 +417,30 @@ test('the keyboard on Open in claude.ai stays there when new page data arrives',
   win.__events[0].emit('plan', { ...payload, preferences: { follow: 'every' }, pairing });
   await tick();
   assert.equal(all(menu()).find((x) => x.tagName === 'A').focused, true);
+});
+
+test('a newer save from another page wins over this page\'s slower answer', async () => {
+  const hold = [];
+  const { win, open, menu, H, payload } = await page({ hold, preferences: { follow: 'every', version: 3 } });
+  const m = await open();
+  const r = radios(m)[1]; r.checked = true; r.dispatch('change'); // this page saves stays: its answer will be number 4
+  await tick();
+  // another page saved goes after it, number 5, and its page data arrives first
+  win.__events[0].emit('plan', { ...payload, preferences: { follow: 'every', version: 5 } });
+  await tick();
+  hold[0](); await tick(); // this page's answer (number 4) comes late
+  assert.equal(H.lib.follow, true, 'the newer save stands');
+  assert.equal(radios(menu())[0].checked, true);
+});
+
+test('after preferences.json is reset by hand, the page follows the hub again', async () => {
+  const { win, open, menu, H, payload } = await page({ preferences: { follow: 'button', version: 5 } });
+  win.__events[0].emit('plan', { ...payload, preferences: { follow: 'every', version: 0 } }); // the file was removed
+  await tick();
+  assert.equal(H.lib.follow, true, 'the hub\'s page data is taken as it comes');
+  const m = await open();
+  const r = radios(m)[1]; r.checked = true; r.dispatch('change'); // saved as number 1 now
+  await tick();
+  assert.equal(H.lib.follow, false, 'the click stands');
+  assert.equal(radios(menu())[1].checked, true);
 });
