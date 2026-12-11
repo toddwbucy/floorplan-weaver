@@ -84,6 +84,8 @@ export interface Block {
 
 /** A pull request a step names. */
 export interface PrLink { repo: RepoName; number: number }
+/** When, and by what, a step's current status was set (step t21): by hand, or by a pull request's event. */
+export type StatusSet = { at: Moment; by: 'hand' } | { at: Moment; by: 'pr'; pr: PrLink };
 
 export type Goal = {
   id: ItemId;
@@ -105,6 +107,8 @@ export type Step = {
   links?: StepLink[];
   /** The latest status's one-line headline (status --headline), shown before its note; the next status without one clears it. */
   headline?: string;
+  /** Who set the current status, and when; written by the hub alone (absent on steps written before step t21). */
+  set?: StatusSet;
   /** One entry per local date. A step added by a ruling starts with {}; a hand-written one may have none. */
   history?: Record<Day, HistoryText>;
   touches?: string[];
