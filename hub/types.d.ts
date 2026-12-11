@@ -841,6 +841,8 @@ export interface HubLib {
   /** The goal row's focus on this page (step t51), and whether a goal is in it. */
   focus?: () => 'open' | 'finished' | 'all';
   inFocus?: (goalId: string) => boolean;
+  /** The goals' order with one moved just before or after another (step t53); every goal still once. */
+  moveGoal: (order: ItemId[], id: ItemId, target: ItemId, place: 'before' | 'after') => ItemId[];
   cardIdOf: (payload: Payload | null, ref: string) => string | null;
   goalTouches: (plan: Partial<Plan> | null | undefined, goalId: ItemId) => string[];
   touchesOf: (plan: Partial<Plan> | null | undefined, kind: string, id: ItemId) => string[];
