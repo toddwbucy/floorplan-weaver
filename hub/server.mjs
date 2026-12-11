@@ -62,8 +62,8 @@ import { toldLines } from './lib/client.mjs';
 /** @typedef {import('./types.js').DocListed} DocListed */
 /**
  * A project's pull requests as last read, and the read under way.
- * @typedef {{ repos: PrsHeld, running: Promise<WriteResult> | null, at: number, since: string | null, runningSince: string | null,
- *   again: boolean, wishes: Array<{ from: string, at: number }> }} PrEntry
+ * @typedef {{ repos: PrsHeld, began: string, running: Promise<WriteResult> | null, at: number, since: string | null,
+ *   runningSince: string | null, again: boolean, wishes: Array<{ from: string, at: number }> }} PrEntry
  */
 /**
  * The watches of a project with a page open.
@@ -203,7 +203,8 @@ function mapFor(root) {
 }
 
 // ---------- pull requests: read from GitHub with gh, kept in memory, one read at a time per project ----------
-// name -> { repos: { [repo]: { status, message?, items, limit?, limited? } }, running: Promise|null, at: ms,
+// name -> { repos: { [repo]: { status, message?, items, limit?, limited? } }, began: when the read that gave the
+//           repositories read "ok" began (an ISO time), running: Promise|null, at: ms,
 //           since: the first day the last read went back to, runningSince: the same for the read under way,
 //           again: read once more when the one under way ends (a page asked for further back meanwhile),
 //           wishes: [{ from, at: ms }], the first days pages' strips asked for }
@@ -220,7 +221,7 @@ const prsOf = (name) => { const e = pulls.get(name); return (e && e.repos) || {}
  */
 const entryOf = (name) => {
   let entry = pulls.get(name);
-  if (!entry) { entry = { repos: Object.create(null), running: null, at: 0, since: null, runningSince: null, again: false, wishes: [] }; pulls.set(name, entry); }
+  if (!entry) { entry = { repos: Object.create(null), began: '', running: null, at: 0, since: null, runningSince: null, again: false, wishes: [] }; pulls.set(name, entry); }
   return entry;
 };
 /** @param {Settings} settings */
@@ -275,6 +276,7 @@ function refreshPrs(name) {
       return { ok: false, error: messageOf(e) };
     }
     const now = Date.now();
+    const began = new Date(now).toISOString();
     entry.wishes = entry.wishes.filter((w) => now - w.at < PR_WISH);
     const since = sinceFor(settings, entry);
     const limit = limitFor(since, todayOf(settings));
@@ -289,6 +291,7 @@ function refreshPrs(name) {
       next[repo] = got.status === 'ok' ? got : { ...got, items: last ? last.items : [] };
     });
     entry.repos = next;
+    entry.began = began;
     entry.at = Date.now();
     noteDrafts(name, next);
     // shared copies whose pull request now reads merged or closed go; the payload sent below no longer lists them
@@ -411,9 +414,9 @@ async function checkOnce(name) {
   if (!read.ok) return { ok: false, error: read.error || 'The pull requests could not be read.' };
   const settings = settingsOf(name);
   const held = prsOf(name);
+  const listBegan = entryOf(name).began;
   const repos = Object.values(held);
-  // GitHub could not be read at all (signed out, gh missing): nothing moves, and the answer says why
-  if (repos.length && repos.every((r) => r.status !== 'ok')) return { ok: false, error: repos.find((r) => r.message)?.message || 'GitHub could not be read.' };
+  const noList = repos.length > 0 && repos.every((r) => r.status !== 'ok');
   const { plan } = await readRecord(name, env);
   /** @type {Map<string, import('./types.js').Pr>} */
   const listed = new Map();
@@ -432,6 +435,7 @@ async function checkOnce(name) {
     // one the read lists as merged or closed needs no more: its state and time are in the list
     if (item && item.state !== 'open') {
       views.push({ repo: p.repo, number: p.number, state: item.state, draft: item.draft, opened: item.opened, closed: item.closed, merged: item.merged, head: '', headAt: null, reviews: [], summary: null });
+      if (listBegan) readAt.set(key, listBegan);
       return;
     }
     const began = new Date().toISOString();
@@ -439,9 +443,13 @@ async function checkOnce(name) {
     if (got.ok) { views.push(got.view); readAt.set(key, began); } else unread.push(`${p.repo}#${p.number}`);
   }));
   unread.sort();
+  // GitHub could not be read at all (signed out, gh missing): nothing moves, and the answer says why. A pull request
+  // read on its own (one in a repository the project does not list, say) still counts
+  if (noList && !views.length) return { ok: false, error: repos.find((r) => r.message)?.message || 'GitHub could not be read.' };
   const had = readSeen(name, env);
   // a pull request read before the hub last noted it (a refresh landed while this check read GitHub) is older than
-  // what the hub knows: it is left out, and its step waits for the next press
+  // what the hub knows: it is left out, and its step waits for the next press. One merged or closed in the list is
+  // timed by when that list read began
   const fresh = views.filter((v) => {
     const began = readAt.get(seenKey(v));
     const was = had[seenKey(v)];

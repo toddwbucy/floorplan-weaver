@@ -803,6 +803,42 @@ test('a pull request read before a refresh noted it newer is left out of that ch
   });
 });
 
+test('a closed state from a list read older than the hub\'s latest note does not move the step (CodeRabbit, PR 33)', { skip: POSIX_ONLY }, async () => {
+  await withCheckHub([12, 13], async (hub, programs) => {
+    const seenOf = () => JSON.parse(fs.readFileSync(path.join(stateLib.projectDir('shop', hub.env), '.seen.json'), 'utf8'));
+    // the hub has seen #12 open
+    assert.equal((await hub.post('/hub/api/projects/shop/refresh', {}, { page: true })).status, 200);
+    assert.equal(seenOf()['acme/shop#12'].draft, false);
+    // the check's list says #12 closed; #13 (open in the list) is read on its own, slowly, and has merged
+    programs.setPrs({ 'acme/shop': [{ ...prItem(12), state: 'CLOSED', closedAt: '2026-12-10T11:00:00Z' }, prItem(13)] });
+    programs.setViews({ 'acme/shop#13': prView(13, { state: 'MERGED', mergedAt: '2026-12-10T12:00:00Z', closedAt: '2026-12-10T12:00:00Z' }) });
+    programs.setViewDelays({ 'acme/shop#13': 3000 });
+    const press = hub.post('/hub/api/projects/shop/check', {}, { page: true });
+    for (let i = 0; i < 100 && !programs.calls('gh').some((c) => c[1] === 'view' && c[2] === '13'); i++) await new Promise((r) => setTimeout(r, 20));
+    // meanwhile #12 is reopened, and a refresh notes it (its list leaves out #13, so only #12's note is newer)
+    programs.setPrs({ 'acme/shop': [prItem(12)] });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal((await hub.post('/hub/api/projects/shop/refresh', {}, { page: true })).status, 200);
+    assert.deepEqual(await (await press).json(), { ok: true, moved: [], unread: [] }, 'not Done while #12 is open again');
+    assert.equal(Object.values(planOfHub(hub).steps[0].history).at(-1), 'not started');
+  });
+});
+
+test('when every listed repository fails, a linked pull request elsewhere is still read and moves its step (CodeRabbit, PR 33)', { skip: POSIX_ONLY }, async () => {
+  await withCheckHub([], async (hub, programs) => {
+    programs.setListFails(['acme/shop']);
+    await recordLib.setLink('shop', { step: 's1', url: 'https://github.com/acme/other/pull/5' }, hub.env);
+    programs.setViews({ 'acme/other#5': { ...prView(5, { reviews: [crReview('Actionable comments posted: 2', '2026-12-10T10:00:00Z')] }) } });
+    const got = await (await hub.post('/hub/api/projects/shop/check', {}, { page: true })).json();
+    assert.deepEqual(got, { ok: true, moved: [{ step: 's1', status: 'in work' }], unread: [] });
+    // with nothing readable at all, it still says GitHub could not be read
+    programs.setViews({});
+    const none = await (await hub.post('/hub/api/projects/shop/check', {}, { page: true })).json();
+    assert.equal(none.ok, false);
+    assert.match(none.error, /Could not resolve to a Repository/);
+  });
+});
+
 test('two presses at once share one check: each pull request is read once, and both get the same answer (CodeRabbit, PR 33)', { skip: POSIX_ONLY }, async () => {
   await withCheckHub([12], async (hub, programs) => {
     programs.setViews({ 'acme/shop#12': prView(12, { reviews: [crReview('Actionable comments posted: 2', '2026-12-10T10:00:00Z')] }) });

@@ -16,7 +16,8 @@ The owner chose an on-demand button over anything that runs all the time: "no ne
 - **One button, "Check the PRs"**, reads GitHub and sets the status of every step that has a pull request, with a note naming the pull request.
 - **Newest wins**, judged by a full date and time, not the day: a status set by hand after a pull request's event stays; a pull request's event after a status set by hand moves the step.
 - **The page shows who set each status**: "set by PR #12" or "set by hand".
-- **Nothing reads GitHub on a timer.**
+- **Only the button moves steps.** (As first designed, nothing read GitHub on a timer; the owner kept the
+  15-minute read and the read at start-up, which refresh the strip and the cards. See "Changed while building".)
 
 ## Non-goals
 
@@ -111,13 +112,13 @@ One pull request gives a status and the time of the event that gave it:
 
 **When it left draft (or went back).** GitHub's `gh pr list` and `gh pr view` give no time for this. The hub keeps, per project, the last change it saw in each linked pull request's draft state, and when it saw it, in a small file in the project's record folder (`.seen.json`), so a restart does not reset it. Every read keeps this file up to date, page-open reads included, so the time is as close as the reads are.
 
-- **A change the hub saw** (draft to out of draft, or back) is timed by the read that first saw it. So a pull request turned back into a draft moves its step back to in work, and out again to in review.
-- **A pull request the hub has never seen as a draft** counts as opened out of draft: its time is its opening time (`createdAt`). The hub cannot tell "opened ready" from "left draft before the hub looked", and the opening time is the older of the two, so an unknown time never beats a status set by hand. In particular, the first press after this change ships moves no step on an out-of-draft time alone.
+- **A change the hub saw** (draft to out of draft, or back) is timed at the earliest it could have happened: the read before the one that first saw it. So a pull request turned back into a draft moves its step back to in work, and out again to in review, and a status set by hand after that earlier read still wins.
+- **A pull request the hub has never seen as a draft** counts as opened out of draft: its time is its opening time (`createdAt`). The hub cannot tell "opened ready" from "left draft before the hub looked", and the opening time is the older of the two, so an unknown time never beats a status set by hand. So a step set after the pull request opened is not moved on an out-of-draft time alone; a step last set before it opened can be, since the opening is then the newer event.
 
 **CodeRabbit's verdict** comes from the newer of two places, both by `coderabbitai`:
 
 - **Its latest review.** The count of comments is the number in its summary line ("Actionable comments posted: 3"). A review that asks for changes but has no number reads as comments with no count ("CodeRabbit asked for changes"). A review with 0, or one that approves, reads as clean. The review's commit says which commit it covers.
-- **Its summary comment**, which it edits after each pass. When a pass finds nothing it often posts no review at all, only "No actionable comments were generated in the recent review" there. The comment carries the commit it covered (`coveredCommitId`), and its edit time is the verdict's time.
+- **Its summary comment**, which it edits after each pass. When a pass finds nothing it often posts no review at all, only "No actionable comments were generated in the recent review" there. The comment carries the commit it covered (`coveredCommitId`). Its edit time is not used: a clean verdict there is timed at the earliest it could be, the later of its commit's time and a press that saw that commit not yet clean, and never before the pull request last left draft.
 
 A clean verdict counts as **ready to merge** only when the commit it covers is the pull request's latest commit (`headRefOid`). Any other review is not counted, and the pull request stays as out of draft. A verdict the hub cannot read stays as out of draft too.
 
@@ -148,10 +149,10 @@ Then the page says what happened, beside the button: "3 steps moved: t3 to In re
 - **The Refresh button on the week strip becomes "Check the PRs".** It reads GitHub as now, then applies the statuses, and while it runs it says what it is doing.
 - **Where a step's status and note show** (the goal rows and the step's panel), a small line says "set by PR #12 at 3:10 PM" or "set by hand at 2:32 PM", with the date when it is not today. A step with no `set` shows no line.
 
-### No timer
+### When GitHub is read
 
-- The hub stops reading GitHub every 15 minutes (`PR_EVERY`) and stops its read at start-up. It reads when a page opens (when the last read is older than `PR_FRESH`) and when the button is pressed.
-- The read on page open only refreshes the strip and the "first seen out of draft" times. It never writes statuses.
+- As first designed, the hub stopped reading GitHub every 15 minutes (`PR_EVERY`) and at start-up. The owner kept both (q-mxj9518j, see "Changed while building"): it reads at start-up, every 15 minutes, when a page opens (when the last read is older than `PR_FRESH`) and when the button is pressed.
+- Every read but the button's only refreshes the strip, the cards and the draft times in `.seen.json`. It never writes statuses.
 
 ## Left to the builder (my calls)
 

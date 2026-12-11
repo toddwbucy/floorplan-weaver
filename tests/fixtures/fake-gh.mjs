@@ -11,6 +11,7 @@
 //               ({ "owner/name#12": { ...gh's JSON... } }), or, when it is not there, says GitHub could not
 //               resolve the pull request and exits 1; gh-view-delay.json ({ "owner/name#12": 1500 }) makes that
 //               answer wait so many milliseconds
+//               A repository named in gh-list-fail.json (["owner/name"]) fails its list as in "fail"
 //   signed-out  says to run gh auth login, as gh does when no one is signed in, and exits 4
 //   fail        prints a GitHub error on two lines and exits 1
 //   sleep       writes its pid to gh-sleep.pid and waits 60 seconds
@@ -53,6 +54,12 @@ if (mode === 'sleep') {
     if (Object.hasOwn(delays, key)) setTimeout(answer, Number(delays[key]));
     else answer();
   } else {
+    let failing = [];
+    try { failing = JSON.parse(read(path.join(dir, 'gh-list-fail.json'), '[]')); } catch { failing = []; }
+    if (failing.includes(repo)) {
+      process.stderr.write(`GraphQL: Could not resolve to a Repository with the name '${repo}'. (repository)\n`);
+      process.exit(1);
+    }
     let data = {};
     try { data = JSON.parse(read(process.env.FAKE_GH_DATA || path.join(dir, 'gh-prs.json'), '{}')); } catch { data = {}; }
     const l = args.indexOf('--limit');
