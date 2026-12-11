@@ -227,6 +227,10 @@
   const grid = make('div', 'hub-sgrid');
   scroller.appendChild(grid);
   let busy = false, failed = '', scrolledFor = '';
+  let report = ''; // what the last Check the PRs did, until the next
+  // its words go in a live region that stays on the page, so a screen reader announces each new report
+  const reportLine = make('span', 'hub-snote hub-check-report');
+  reportLine.setAttribute('role', 'status');
 
   // what the strip shows now: the choice, the hub's answer for a range not in the payload, and the control's state
   let choice = loadChoice();
@@ -324,7 +328,7 @@
     choose({ from, to });
   }
   applyButton.addEventListener('click', apply);
-  top.append(head, control, act);
+  top.append(head, control, act, reportLine);
 
   /** @type {Record<string, (repo: string, got: Partial<RepoPrs>) => string>} */
   const STATUS_WORDS = {
@@ -387,13 +391,30 @@
    */
   const place = (el, col, row) => { el.style.gridColumn = col; el.style.gridRow = row; return el; };
 
-  async function refresh() {
-    if (busy || typeof H.refresh !== 'function') return;
-    busy = true; failed = '';
+  /**
+   * What a press of Check the PRs did, in words: "2 steps moved: t3 to In review, t5 to Done", or "No steps moved",
+   * then the pull requests it could not read.
+   * @param {{ moved?: Array<{ step: string, status: string }>, unread?: string[] }} r
+   * @returns {string}
+   */
+  const checkWords = (r) => {
+    const moved = list(r.moved);
+    /** @type {Record<string, string>} */
+    const words = L.STATUS_WORDS;
+    const parts = [moved.length ? `${moved.length} ${moved.length === 1 ? 'step' : 'steps'} moved: ${moved.map((m) => `${m.step} to ${has(words, m.status) ? words[m.status] : m.status}`).join(', ')}` : 'No steps moved'];
+    const unread = list(r.unread);
+    if (unread.length) parts.push(`Could not read: ${unread.join(', ')}`);
+    return parts.join('. ') + '.';
+  };
+  // Check the PRs (step t21): reads GitHub and moves the steps whose pull requests moved
+  async function check() {
+    if (busy || typeof H.check !== 'function') return;
+    busy = true; failed = ''; report = '';
     draw(true);
-    const r = await H.refresh();
+    const r = await H.check();
     busy = false;
-    if (!r || !r.ok) failed = (r && r.error) || 'The hub could not read GitHub just now.';
+    if (!r || !r.ok) failed = (r && 'error' in r && r.error) || 'The hub could not read GitHub just now.';
+    else report = checkWords(r);
     draw(true);
   }
 
@@ -408,12 +429,12 @@
     const data = dataFor(r);
     // until the hub answers for a new range, its days show without bars
     const days = data ? list(data.days) : Array.from({ length: daysFrom(r.from, r.to) + 1 }, (_, i) => addDays(r.from, i));
-    const key = JSON.stringify([p.prs, p.blockers, today, p.plan && p.plan.steps, H.selection, busy, failed, r, data, askError, customOpen, why]);
+    const key = JSON.stringify([p.prs, p.blockers, today, p.plan && p.plan.steps, H.selection, busy, failed, report, r, data, askError, customOpen, why]);
     if (!force && key === drawn) return;
     drawn = key;
     band.classList.add('hub-has-strip');
 
-    // the top line: the title and dates, the range control, Refresh and the legend
+    // the top line: the title and dates, the range control, Check the PRs and the legend
     const parts = [make('b', '', r.title)];
     if (!r.custom) parts.push(make('span', 'hub-rng', `${L.dateWords(r.from)} to ${L.dateWords(r.to)}`));
     head.replaceChildren(...parts);
@@ -426,14 +447,17 @@
     toField.setAttribute('max', today);
     whyLine.textContent = why;
     whyLine.hidden = !why;
-    const b = make('button', 'btn soft', busy ? 'Reading...' : 'Refresh');
+    const b = make('button', 'btn soft hub-check', busy ? 'Checking the pull requests...' : 'Check the PRs');
     b.type = 'button';
     b.disabled = busy;
-    b.addEventListener('click', refresh);
+    b.title = 'Read the pull requests from GitHub and move the steps they say moved';
+    b.addEventListener('click', check);
     /** @type {HTMLElement[]} */
     const actions = [b];
+    const words = busy ? '' : report;
+    if (reportLine.textContent !== words) reportLine.textContent = words;
     if (busy) actions.push(make('span', 'hub-snote', 'Reading from GitHub, which can take up to 30 seconds'));
-    else if (data && data.reading) actions.push(make('span', 'hub-snote', `Reading pull requests from GitHub back to ${L.dateWords(r.from)}...`));
+    else if (!report && data && data.reading) actions.push(make('span', 'hub-snote', `Reading pull requests from GitHub back to ${L.dateWords(r.from)}...`));
     act.replaceChildren(...actions);
 
     /**

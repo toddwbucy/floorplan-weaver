@@ -4,7 +4,7 @@
 // stacks, a merge approval for each open one into main, the dated events, and the strip under the map for any range
 // of days). Reads only.
 import { readRecord, waitsForChoice, blockState } from './record.mjs';
-import { applyChanges, diffPlans, validatePlan, progress as progressOf, today as dateIn } from './plan.mjs';
+import { applyChanges, diffPlans, validatePlan, progress as progressOf, today as dateIn, stepPrs } from './plan.mjs';
 import { findConflicts } from './conflicts.mjs';
 import { findBlockers } from './blockers.mjs';
 import { repoNames, stacks as stacksOf, sameRepo, DEFAULT_BRANCH } from './github.mjs';
@@ -76,8 +76,7 @@ export function pullRequests(settings, prs, plan, timeZone) {
   /** @type {Map<string, string[]>} */
   const linked = new Map(); // "repo#n" -> [step ids]
   for (const s of (plan && plan.steps) || []) {
-    for (const p of Array.isArray(s && s.prs) ? s.prs || [] : []) {
-      if (!p || typeof p.repo !== 'string' || !Number.isInteger(p.number)) continue;
+    for (const p of stepPrs(s)) {
       const k = linkKey(p.repo, p.number);
       const ids = linked.get(k) || [];
       linked.set(k, ids);
@@ -111,8 +110,8 @@ export function prsByStep(plan, pulls) {
   for (const s of (plan && plan.steps) || []) {
     /** @type {LinkedPr[]} */
     const mine = [];
-    for (const p of Array.isArray(s && s.prs) ? s.prs || [] : []) {
-      const repo = p && typeof p.repo === 'string' ? byRepo(pulls, p.repo) : null;
+    for (const p of stepPrs(s)) {
+      const repo = byRepo(pulls, p.repo);
       const pr = repo && Array.isArray(repo.items) ? repo.items.find((x) => x.number === p.number) : null;
       if (pr) mine.push({ ...pr, open: pr.state === 'open' });
     }

@@ -7,6 +7,12 @@
 //               no more than --limit items. With --state open it prints only the open ones, and with
 //               --search updated:>=DAY only those whose updatedAt is on or after DAY (an item without updatedAt
 //               always passes)
+//               `pr view <n> -R <repo>` prints the object for "<repo>#<n>" from gh-views.json in that folder
+//               ({ "owner/name#12": { ...gh's JSON... } }), or, when it is not there, says GitHub could not
+//               resolve the pull request and exits 1; gh-view-delay.json ({ "owner/name#12": 1500 }) makes that
+//               answer wait so many milliseconds
+//               gh-list-delay.json ({ "owner/name": 1500 }) makes a list answer wait so many milliseconds.
+//               A repository named in gh-list-fail.json (["owner/name"]) fails its list as in "fail"
 //   signed-out  says to run gh auth login, as gh does when no one is signed in, and exits 4
 //   fail        prints a GitHub error on two lines and exits 1
 //   sleep       writes its pid to gh-sleep.pid and waits 60 seconds
@@ -35,16 +41,40 @@ if (mode === 'sleep') {
 } else {
   const i = args.indexOf('-R');
   const repo = i < 0 ? '' : args[i + 1];
-  let data = {};
-  try { data = JSON.parse(read(process.env.FAKE_GH_DATA || path.join(dir, 'gh-prs.json'), '{}')); } catch { data = {}; }
-  const l = args.indexOf('--limit');
-  const limit = l < 0 ? 30 : Number(args[l + 1]);
-  let items = Object.hasOwn(data, repo) && Array.isArray(data[repo]) ? data[repo] : [];
-  const st = args.indexOf('--state');
-  if (st >= 0 && args[st + 1] === 'open') items = items.filter((x) => x && x.state === 'OPEN');
-  const se = args.indexOf('--search');
-  const day = se < 0 ? null : /^updated:>=(\d{4}-\d{2}-\d{2})$/.exec(args[se + 1] || '')?.[1];
-  if (day) items = items.filter((x) => !x || typeof x.updatedAt !== 'string' || x.updatedAt.slice(0, 10) >= day);
-  process.stdout.write(JSON.stringify(items.slice(0, limit)) + '\n');
-  process.exit(0);
+  if (args[0] === 'pr' && args[1] === 'view') {
+    let views = {};
+    try { views = JSON.parse(read(path.join(dir, 'gh-views.json'), '{}')); } catch { views = {}; }
+    const key = `${repo}#${args[2]}`;
+    if (!Object.hasOwn(views, key)) {
+      process.stderr.write(`GraphQL: Could not resolve to a PullRequest with the number of ${args[2]}. (repository.pullRequest)\n`);
+      process.exit(1);
+    }
+    let delays = {};
+    try { delays = JSON.parse(read(path.join(dir, 'gh-view-delay.json'), '{}')); } catch { delays = {}; }
+    const answer = () => { process.stdout.write(JSON.stringify(views[key]) + '\n'); process.exit(0); };
+    if (Object.hasOwn(delays, key)) setTimeout(answer, Number(delays[key]));
+    else answer();
+  } else {
+    let failing = [];
+    try { failing = JSON.parse(read(path.join(dir, 'gh-list-fail.json'), '[]')); } catch { failing = []; }
+    if (failing.includes(repo)) {
+      process.stderr.write(`GraphQL: Could not resolve to a Repository with the name '${repo}'. (repository)\n`);
+      process.exit(1);
+    }
+    let data = {};
+    try { data = JSON.parse(read(process.env.FAKE_GH_DATA || path.join(dir, 'gh-prs.json'), '{}')); } catch { data = {}; }
+    const l = args.indexOf('--limit');
+    const limit = l < 0 ? 30 : Number(args[l + 1]);
+    let items = Object.hasOwn(data, repo) && Array.isArray(data[repo]) ? data[repo] : [];
+    const st = args.indexOf('--state');
+    if (st >= 0 && args[st + 1] === 'open') items = items.filter((x) => x && x.state === 'OPEN');
+    const se = args.indexOf('--search');
+    const day = se < 0 ? null : /^updated:>=(\d{4}-\d{2}-\d{2})$/.exec(args[se + 1] || '')?.[1];
+    if (day) items = items.filter((x) => !x || typeof x.updatedAt !== 'string' || x.updatedAt.slice(0, 10) >= day);
+    let delays = {};
+    try { delays = JSON.parse(read(path.join(dir, 'gh-list-delay.json'), '{}')); } catch { delays = {}; }
+    const answer = () => { process.stdout.write(JSON.stringify(items.slice(0, limit)) + '\n'); process.exit(0); };
+    if (Object.hasOwn(delays, repo)) setTimeout(answer, Number(delays[repo]));
+    else answer();
+  }
 }

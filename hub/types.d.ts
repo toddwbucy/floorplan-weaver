@@ -84,6 +84,8 @@ export interface Block {
 
 /** A pull request a step names. */
 export interface PrLink { repo: RepoName; number: number }
+/** When, and by what, a step's current status was set (step t21): by hand, or by a pull request's event. */
+export type StatusSet = { at: Moment; by: 'hand' } | { at: Moment; by: 'pr'; pr: PrLink };
 
 export type Goal = {
   id: ItemId;
@@ -105,6 +107,8 @@ export type Step = {
   links?: StepLink[];
   /** The latest status's one-line headline (status --headline), shown before its note; the next status without one clears it. */
   headline?: string;
+  /** Who set the current status, and when; written by the hub alone (absent on steps written before step t21). */
+  set?: StatusSet;
   /** One entry per local date. A step added by a ruling starts with {}; a hand-written one may have none. */
   history?: Record<Day, HistoryText>;
   touches?: string[];
@@ -267,6 +271,38 @@ export interface Pr {
   /** Its branch is in another repository (a fork). */
   cross: boolean;
 }
+
+/** A CodeRabbit review of a pull request (step t21): when, of which commit, its state, and the comments it counts (null: none named). */
+export interface CrReview { at: Moment; commit: string; state: string; count: number | null }
+/** CodeRabbit's summary comment: the commit it last covered, and whether that pass found nothing. */
+export interface CrSummary { commit: string; clean: boolean }
+/** One pull request as gh pr view gives it, with CodeRabbit's reviews and summary. */
+export interface PrView {
+  repo: RepoName; number: number; state: PrState; draft: boolean; opened: Moment | null; closed: Moment | null; merged: boolean;
+  /** Its latest commit (headRefOid). */
+  head: string;
+  /** When that commit was made (its committedDate), or null when GitHub did not say. */
+  headAt: Moment | null;
+  reviews: CrReview[];
+  summary: CrSummary | null;
+}
+export type PrViewFetch = { ok: true; view: PrView } | { ok: false; message: string };
+/**
+ * What the hub saw of a pull request (step t21, kept in .seen.json): its draft state since when at the earliest, the
+ * last read that saw it (checked), and the last press that read its latest commit not yet clean (look). clean is
+ * left by builds before the review of PR 33 and never read.
+ */
+export interface SeenEntry { draft: boolean; at: Moment; checked?: Moment; look?: { commit: string; at: Moment }; clean?: { commit: string; at: Moment } }
+/** Keyed "owner/name#12", the repository in lower case. */
+export type Seen = Record<string, SeenEntry>;
+/** What noteSeen reads of a pull request: a list read's or a view. */
+export type SeenInput = Pick<PrView, 'repo' | 'number' | 'draft' | 'opened' | 'state'> & Partial<Pick<PrView, 'head' | 'summary'>>;
+/** What a pull request (or a step's, together) says: a status, its note and headline, and when the event that gave it happened. */
+export interface Signal { status: Status; note: string; headline: string; at: Moment; pr: PrLink }
+/** A status the press writes: on the event's day in the project's time zone, set by the pull request. */
+export interface Move extends Signal { step: ItemId; day: Day }
+/** What CodeRabbit last said; a clean summary's time is null (the rules give it the earliest it could be). */
+export type Verdict = { kind: 'clean'; commit: string; at: Moment | null } | { kind: 'comments'; count: number | null; at: Moment } | { kind: 'none' };
 
 /** How the last read of a repository's pull requests went; 'reading' until the hub has read it once. */
 export type PrStatus = 'ok' | 'missing' | 'signed-out' | 'error' | 'reading';
@@ -636,6 +672,8 @@ export interface CreateBody { dir: string }
 export interface WriteRefusal { ok: false; problems?: string[]; error?: string; status?: 400 | 409 }
 /** What a write answers: ok, with what that write gives back, or refused. */
 export type WriteResult<T extends object = {}> = ({ ok: true } & T) | WriteRefusal;
+/** What Check the PRs answers (step t21): each step it moved, to what, and the pull requests it could not read, as "owner/name#12". */
+export interface CheckAnswer { moved: Array<{ step: ItemId; status: Status }>; unread: string[] }
 /** questions */
 export type AskResult = WriteResult<{ id: string }>;
 /** shared: the copy kept and its document id (nothing more when one is taken away). */
@@ -807,6 +845,8 @@ export interface HubLib {
   blockedGoalIds: (payload: Payload | null) => Set<ItemId>;
   blockedStepIds: (payload: Payload | null) => Set<ItemId>;
   dateWords: (value: unknown, timeZone?: string) => string;
+  /** Who set a step's status and when (step t21): "set by PR #12 at 3:10 PM", the date before the time when not today; '' with no stamp. */
+  setWords: (step: Partial<Step> | null | undefined, timeZone: string, today?: Day) => string;
   decidedBy: (ruling: Ruling, timeZone?: string) => string;
   rulingsFor: (plan: Partial<Plan> | null | undefined, kind: string, id: ItemId) => Ruling[];
   approvalsFor: (payload: Payload | null, kind: string, id: ItemId) => DecisionApproval[];
@@ -891,6 +931,8 @@ export interface FloorplanHub {
   decline(id: string): Promise<WriteResult>;
   undo(rulingId?: string): Promise<RulingResult>;
   refresh(): Promise<WriteResult>;
+  /** Check the PRs (step t21): the steps it moved and the pull requests it could not read. */
+  check(): Promise<WriteResult<CheckAnswer>>;
   /** Any other write the page makes with its key (the staging tray's). */
   write<T extends object = {}>(action: string, body: object): Promise<WriteResult<T>>;
   strip(from: Day, to: Day): Promise<({ ok: true } & StripAnswer) | { ok: false; error: string }>;

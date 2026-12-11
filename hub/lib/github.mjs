@@ -11,6 +11,11 @@ import { PROGRAMS } from './programs.mjs';
 /** @typedef {import('../types.js').GhResult} GhResult */
 /** @typedef {import('../types.js').Checks} Checks */
 /** @typedef {import('../types.js').Review} Review */
+/** @typedef {import('../types.js').PrView} PrView */
+/** @typedef {import('../types.js').PrViewFetch} PrViewFetch */
+/** @typedef {import('../types.js').CrReview} CrReview */
+/** @typedef {import('../types.js').CrSummary} CrSummary */
+/** @typedef {import('../types.js').Verdict} Verdict */
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -227,6 +232,92 @@ export async function fetchPrs(repo, { since, limit = DEFAULT_LIMIT, timeout = T
 }
 
 /** @typedef {{ pr: Pr, updated: string }} Seen a pull request as one read saw it, and when it was last updated ('' unknown) */
+// ---------- one pull request, and CodeRabbit's verdict on it (step t21) ----------
+const VIEW_FIELDS = 'number,state,isDraft,createdAt,mergedAt,closedAt,headRefOid,reviews,comments,commits';
+/** The reviewer whose verdict moves a step; GitHub names it with or without "[bot]". */
+export const REVIEWER = 'coderabbitai';
+/** @param {unknown} author */
+const byReviewer = (author) => !!author && typeof author === 'object' && String(/** @type {{ login?: unknown }} */ (author).login || '').replace(/\[bot\]$/, '') === REVIEWER;
+/**
+ * The number of comments a CodeRabbit review says it left, in either of its summary forms
+ * ("Actionable comments posted: 3", or "**1 actionable comment inline**"), or null when it names none.
+ * @param {string} body
+ * @returns {number | null}
+ */
+function countIn(body) {
+  const m = /Actionable comments posted:\s*(\d+)/i.exec(body) || /\*\*(\d+) actionable comments? inline\*\*/i.exec(body);
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * fetchPrView(repo, number, { timeout }) -> one pull request as gh pr view gives it, with CodeRabbit's reviews and
+ * summary comment; { ok: false, message } when it cannot be read (gone, no access, gh failing or signed out).
+ * @param {unknown} repo
+ * @param {unknown} number
+ * @param {{ timeout?: number }} [opts]
+ * @returns {Promise<PrViewFetch>}
+ */
+export async function fetchPrView(repo, number, { timeout = TIMEOUT } = {}) {
+  if (!isRepoName(repo)) return { ok: false, message: `"${String(repo)}" is not a GitHub repository name written as owner/name.` };
+  if (!Number.isInteger(number) || Number(number) < 1) return { ok: false, message: `"${String(number)}" is not a pull request number.` };
+  const name = /** @type {string} */ (repo), n = /** @type {number} */ (number);
+  const r = await runGh(['pr', 'view', String(n), '-R', name, '--json', VIEW_FIELDS], { timeout });
+  if (!r.ok) {
+    if (r.missing) return { ok: false, message: 'GitHub\'s command line tool (gh) is not installed on this computer.' };
+    if (signedOut(r.stderr)) return { ok: false, message: 'GitHub is not signed in on this computer: run gh auth login' };
+    return { ok: false, message: `${name}#${n} could not be read: ${r.error}` };
+  }
+  /** @type {Record<string, unknown>} */
+  let x;
+  try { x = JSON.parse(r.stdout); } catch { return { ok: false, message: `GitHub's answer for ${name}#${n} could not be read.` }; }
+  if (!x || typeof x !== 'object') return { ok: false, message: `GitHub's answer for ${name}#${n} was not a pull request.` };
+  const pr = toPr(name, { ...x, number: n });
+  /** @type {CrReview[]} */
+  const reviews = [];
+  for (const v of Array.isArray(x.reviews) ? x.reviews : []) {
+    if (!v || typeof v !== 'object' || !byReviewer(v.author)) continue;
+    const at = when(v.submittedAt);
+    if (!at) continue;
+    const commit = v.commit && typeof v.commit === 'object' ? str(v.commit.oid) : '';
+    reviews.push({ at, commit, state: str(v.state).toUpperCase(), count: countIn(str(v.body)) });
+  }
+  /** @type {CrSummary | null} */
+  let summary = null;
+  for (const c of Array.isArray(x.comments) ? x.comments : []) {
+    if (!c || typeof c !== 'object' || !byReviewer(c.author)) continue;
+    const body = str(c.body);
+    const covered = /"coveredCommitId"\s*:\s*"([^"\s]{1,64})"/.exec(body);
+    if (covered) summary = { commit: covered[1], clean: /No actionable comments were generated/i.test(body) };
+  }
+  // when its latest commit was made: a lower bound for anything CodeRabbit said of it
+  const head = str(x.headRefOid);
+  const commits = Array.isArray(x.commits) ? x.commits : [];
+  const top = commits.find((c) => c && typeof c === 'object' && head && str(c.oid) === head);
+  const headAt = top ? when(top.committedDate) : null;
+  return { ok: true, view: { repo: name, number: n, state: pr.state, draft: pr.draft, opened: pr.opened, closed: pr.closed, merged: pr.merged, head, headAt, reviews, summary } };
+}
+
+/**
+ * verdictOf(view) -> what CodeRabbit last said: clean on a commit, comments (with how many, when it says), or none.
+ * Its latest review that is a verdict counts (a count given, or approved, or changes asked for; a review with no
+ * count is a reply in a thread). A summary comment clean on the latest commit wins over a review of an older one;
+ * it carries no time (null), which the rules give it.
+ * @param {PrView} view
+ * @returns {Verdict}
+ */
+export function verdictOf(view) {
+  const counted = view.reviews.filter((r) => r.count !== null || r.state === 'APPROVED' || r.state === 'CHANGES_REQUESTED');
+  const last = counted.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
+  if (view.summary && view.summary.clean && view.head && view.summary.commit === view.head && !(last && last.commit === view.head && !clean(last))) {
+    return { kind: 'clean', commit: view.head, at: last && last.commit === view.head ? last.at : null };
+  }
+  if (!last) return { kind: 'none' };
+  if (clean(last)) return { kind: 'clean', commit: last.commit, at: last.at };
+  return { kind: 'comments', count: last.count, at: last.at };
+}
+/** @param {CrReview} r */
+const clean = (r) => r.state === 'APPROVED' || r.count === 0;
+
 /**
  * One gh pr list read of the repository, with the given state, limit and search arguments.
  * @param {string} repo

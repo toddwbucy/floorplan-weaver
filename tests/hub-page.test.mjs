@@ -908,3 +908,30 @@ test("refOf matches the hub's refOf", async () => {
   ];
   for (const sel of inputs) assert.equal(win.FloorplanHub.lib.refOf(sel), hubRefOf(sel), JSON.stringify(sel).slice(0, 60));
 });
+
+// ---------- who set each status (step t21) ----------
+test('setWords says who set a step\'s status and when: the time today, the date before it on another day', async () => {
+  const { lib } = await page();
+  const TZ = 'America/Chicago';
+  assert.equal(lib.setWords({ id: 's1', set: { at: '2026-12-10T21:10:00Z', by: 'pr', pr: { repo: 'o/shop', number: 12 } } }, TZ, '2026-12-10'), 'set by PR #12 at 3:10 PM');
+  assert.equal(lib.setWords({ id: 's1', set: { at: '2026-12-10T20:32:00Z', by: 'hand' } }, TZ, '2026-12-10'), 'set by hand at 2:32 PM');
+  assert.equal(lib.setWords({ id: 's1', set: { at: '2026-12-05T20:32:00Z', by: 'hand' } }, TZ, '2026-12-10'), 'set by hand on 5 Dec 2026 at 2:32 PM');
+  assert.equal(lib.setWords({ id: 's1' }, TZ, '2026-12-10'), '');
+  assert.equal(lib.setWords({ id: 's1', set: { at: 'nonsense', by: 'hand' } }, TZ, '2026-12-10'), '');
+});
+
+test('each step in Goals and in its goal\'s details says who set its status; a step with no stamp says nothing', async () => {
+  const stamped = plain(payload);
+  stamped.project = { ...stamped.project, timeZone: 'America/Chicago' };
+  stamped.today = '2026-12-10';
+  stamped.plan.steps.find((s) => s.id === 's1').set = { at: '2026-12-10T21:10:00Z', by: 'pr', pr: { repo: 'o/shop', number: 12 } };
+  const { H, win, sections } = await page({ data: stamped });
+  const goals = textOf(H.slots.goals);
+  assert.match(goals, /set by PR #12 at 3:10 PM/, 'the step row in Goals');
+  assert.equal((goals.match(/set by /g) || []).length, 1, 'no stamp, no words');
+  H.select({ kind: 'goal', id: 'g1', label: 'Customers see their refunds' });
+  await tick();
+  const holder = win.document.createElement('div');
+  sections.find((x) => x.where === 'overview').fn('root').bind(holder);
+  assert.match(textOf(holder), /set by PR #12 at 3:10 PM/, 'and the goal\'s step list in Details');
+});

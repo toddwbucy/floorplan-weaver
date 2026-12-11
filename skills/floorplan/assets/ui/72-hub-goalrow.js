@@ -290,6 +290,19 @@
     const [y, m, d] = ymd.split('-').map(Number);
     return `${d} ${MONTHS[m - 1] || ''} ${y}`;
   }
+  /** @type {HubLib['setWords']} */
+  const setWords = (step, timeZone, today) => {
+    const set = step && step.set;
+    const t = set && typeof set.at === 'string' ? new Date(set.at) : null;
+    if (!set || !t || Number.isNaN(t.getTime())) return '';
+    let clock = '', day = '';
+    try {
+      clock = t.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone });
+      day = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(t);
+    } catch { return ''; }
+    const who = set.by === 'pr' && set.pr && Number(set.pr.number) > 0 ? `PR #${Number(set.pr.number)}` : 'hand';
+    return `set by ${who}${day === today ? '' : ` on ${dateWords(day)}`} at ${clock}`;
+  };
   /** "Decided by Todd, 2 Dec 2026": a ruling says who decided it and when. */
   /** @type {HubLib['decidedBy']} */
   const decidedBy = (ruling, timeZone) => {
@@ -380,7 +393,7 @@
 
   Object.assign(H.lib, {
     STATUS_WORDS, statusOf, statusWord, progressOf, goalCards, stepChips, goalStatus, cardMarks, cardIdOf, goalTouches, touchesOf,
-    blockedGoalIds, blockedStepIds, dateWords, decidedBy, rulingsFor, approvalsFor, reviewed, itemOf, stepsOf, timeZoneOf, personOf,
+    blockedGoalIds, blockedStepIds, dateWords, setWords, decidedBy, rulingsFor, approvalsFor, reviewed, itemOf, stepsOf, timeZoneOf, personOf,
     prStack, stepsForPr, finishedGoalIds,
   });
 

@@ -3,6 +3,8 @@
 /** @typedef {import('../types.js').Plan} Plan */
 /** @typedef {import('../types.js').Goal} Goal */
 /** @typedef {import('../types.js').Step} Step */
+/** @typedef {import('../types.js').PrLink} PrLink */
+/** @typedef {import('../types.js').StepLink} StepLink */
 /** @typedef {import('../types.js').Change} Change */
 /** @typedef {import('../types.js').GoalValue} GoalValue */
 /** @typedef {import('../types.js').StepValue} StepValue */
@@ -75,10 +77,40 @@ export function webAddress(url) {
   try { const u = new URL(url); return u.protocol === 'http:' || u.protocol === 'https:'; } catch { return false; }
 }
 /**
+ * @param {unknown} v
+ * @returns {boolean}
+ */
+const goodSet = (v) => isObj(v) && typeof v.at === 'string' && !Number.isNaN(Date.parse(v.at))
+  && (v.by === 'hand' || (v.by === 'pr' && isObj(v.pr) && typeof v.pr.repo === 'string' && REPO_RE.test(v.pr.repo) && Number.isInteger(v.pr.number) && Number(v.pr.number) > 0));
+/**
  * @param {unknown} l
  * @returns {boolean}
  */
 const goodLink = (l) => isObj(l) && typeof l.label === 'string' && !!l.label.trim() && l.label.length <= 120 && webAddress(l.url);
+const PULL_URL = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)(?:[/?#].*)?$/;
+/**
+ * stepPrs(step) -> the pull requests a step names: its "prs", then every link to a GitHub pull request (how
+ * propose.mjs link puts one on a step), once each (a repository's name in any case is the same repository). The
+ * button, the strip, the blockers and the conflicts all read a step's pull requests through this.
+ * @param {Partial<Step> | null | undefined} step
+ * @returns {PrLink[]}
+ */
+export function stepPrs(step) {
+  /** @type {PrLink[]} */
+  const out = [];
+  /** @param {string} repo @param {number} number */
+  const add = (repo, number) => {
+    if (!REPO_RE.test(repo) || !Number.isInteger(number) || number < 1) return;
+    if (!out.some((p) => p.number === number && p.repo.toLowerCase() === repo.toLowerCase())) out.push({ repo, number });
+  };
+  for (const p of Array.isArray(step && step.prs) ? /** @type {PrLink[]} */ (step && step.prs) : []) if (isObj(p) && typeof p.repo === 'string') add(p.repo, p.number);
+  for (const l of Array.isArray(step && step.links) ? /** @type {StepLink[]} */ (step && step.links) : []) {
+    const m = isObj(l) && typeof l.url === 'string' ? PULL_URL.exec(l.url) : null;
+    if (m) add(m[1], Number(m[2]));
+  }
+  return out;
+}
+
 /**
  * linkLabel(url) -> a short label for an address given none: "shop #384" for a GitHub pull request or issue, else the
  * host and the path's last part.
@@ -173,6 +205,7 @@ export function validatePlan(input) {
       if (!ok) problems.push(`Step ${s.id}: "prs" must be a list of pull requests, each { "repo": "owner/name", "number": 12 }`);
     }
     if (s.headline !== undefined && !(typeof s.headline === 'string' && s.headline.length <= 120 && !/[\r\n]/.test(s.headline))) problems.push(`Step ${s.id}: "headline" is one line of words, at most 120 characters`);
+    if (s.set !== undefined && !goodSet(s.set)) problems.push(`Step ${s.id}: "set" says when and by what its status was set: {"at": "<moment>", "by": "hand"} or {"at": "<moment>", "by": "pr", "pr": {"repo": "owner/name", "number": 12}}`);
     if (s.links !== undefined && (!Array.isArray(s.links) || s.links.length > MAX_LINKS || !s.links.every(goodLink))) problems.push(`Step ${s.id}: ${LINK_SHAPE}`);
     if (s.history !== undefined) {
       if (!isObj(s.history)) problems.push(`Step ${s.id}: the history must be a set of dates and statuses`);
@@ -342,6 +375,7 @@ export function applyChanges(plan, changes, { by, at } = {}) {
       }
       if (value.history !== undefined && c.kind === 'goal') { problems.push(`${label}: a goal has no status history`); continue; }
       if (value.headline !== undefined) { problems.push(`${label}: the headline belongs to a status: log it with propose.mjs status --headline`); continue; }
+      if (value.set !== undefined) { problems.push(`${label}: "set" is written by the hub when a status changes, set by the hub alone`); continue; }
       const item = /** @type {Goal | Step} */ ({ id: c.id, ...value });
       if (c.kind === 'step' && /** @type {Step} */ (item).history === undefined) /** @type {Step} */ (item).history = {};
       list.push(item);
@@ -349,6 +383,7 @@ export function applyChanges(plan, changes, { by, at } = {}) {
       if (at0 < 0) { problems.push(`${label} does not exist`); continue; }
       if (value.history !== undefined) { problems.push(`${label}: the status history cannot be changed here; change the status through its own action`); continue; }
       if (value.headline !== undefined) { problems.push(`${label}: the headline belongs to a status: log it with propose.mjs status --headline`); continue; }
+      if (value.set !== undefined) { problems.push(`${label}: "set" is written by the hub when a status changes, set by the hub alone`); continue; }
       /** @type {Goal | Step} */
       const item = { ...list[at0], ...value, id: c.id };
       if (clear) delete item.block;

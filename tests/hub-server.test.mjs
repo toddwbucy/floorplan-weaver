@@ -709,3 +709,167 @@ test('an old hub.json with assistant and sessionId still loads', async () => {
     assert.equal(p.project.assistant, undefined);
   }, { projects: [{ name: 'shop', root, settings: { assistant: { engine: 'claude-code', enabled: true, enabledBy: 'Todd' }, sessionId: '0f9e8d7c-1111-4222-8333-444455556666' } }] });
 });
+
+// ---------- Check the PRs (step t21) ----------
+const recordLib = await importFile(path.join(REPO, 'hub', 'lib', 'record.mjs'));
+const crReview = (body, at) => ({ author: { login: 'coderabbitai' }, state: 'COMMENTED', body, submittedAt: at, commit: { oid: 'a1' } });
+const prView = (n, o = {}) => ({ number: n, state: 'OPEN', isDraft: false, createdAt: '2026-12-09T09:00:00Z', mergedAt: null, closedAt: null, headRefOid: 'a1', reviews: [], comments: [], ...o });
+const prItem = (n) => ({ number: n, title: `PR ${n}`, url: `https://github.com/acme/shop/pull/${n}`, state: 'OPEN', isDraft: false, createdAt: '2026-12-09T09:00:00Z', mergedAt: null, closedAt: null, headRefName: `b${n}`, baseRefName: 'main', statusCheckRollup: [], reviewDecision: '' });
+/** A hub with project "shop" (acme/shop) whose step s1 was set by hand on 1 December and is linked to the given pull requests. */
+async function withCheckHub(numbers, fn) {
+  const programs = fakePrograms();
+  programs.setPrs({ 'acme/shop': numbers.map(prItem) });
+  const shopRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-check-root-'));
+  try {
+    await withHub(async (hub) => {
+      const q = await recordLib.askQuestion('shop', { question: 'Q?', recommendation: 'Yes', changes: [{ op: 'add', kind: 'goal', id: 'g1', value: { title: 'Refunds' } }, { op: 'add', kind: 'step', id: 's1', value: { goal: 'g1', title: 'List refunds' } }] }, hub.env);
+      await recordLib.approve('shop', { id: q.id }, undefined, hub.env);
+      await recordLib.setStatus('shop', { step: 's1', status: 'not started', now: new Date('2026-12-01T12:00:00Z') }, hub.env);
+      for (const n of numbers) await recordLib.setLink('shop', { step: 's1', url: `https://github.com/acme/shop/pull/${n}` }, hub.env);
+      await fn(hub, programs);
+    }, { programs, projects: [{ name: 'shop', root: shopRoot, settings: { repos: ['acme/shop'] } }] });
+  } finally { programs.cleanup(); fs.rmSync(shopRoot, { recursive: true, force: true }); }
+}
+const planOfHub = (hub) => JSON.parse(fs.readFileSync(path.join(stateLib.projectDir('shop', hub.env), 'plan.json'), 'utf8'));
+
+test('Check the PRs moves a step whose pull request left draft, and says so', { skip: POSIX_ONLY }, async () => {
+  await withCheckHub([12], async (hub, programs) => {
+    programs.setViews({ 'acme/shop#12': prView(12, { reviews: [crReview('Actionable comments posted: 2', '2026-12-10T10:00:00Z')] }) });
+    const r = await hub.post('/hub/api/projects/shop/check', {}, { page: true });
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), { ok: true, moved: [{ step: 's1', status: 'in work' }], unread: [] });
+    const s1 = planOfHub(hub).steps.find((s) => s.id === 's1');
+    assert.match(Object.values(s1.history).at(-1), /^in work \(PR #12: CodeRabbit left 2 comments\)$/);
+    assert.deepEqual(s1.set, { at: '2026-12-10T10:00:00Z', by: 'pr', pr: { repo: 'acme/shop', number: 12 } });
+    // a second press finds nothing new
+    assert.deepEqual(await (await hub.post('/hub/api/projects/shop/check', {}, { page: true })).json(), { ok: true, moved: [], unread: [] });
+    // what the hub saw is kept
+    assert.ok(fs.existsSync(path.join(stateLib.projectDir('shop', hub.env), '.seen.json')));
+  });
+});
+
+test('a pull request that cannot be read leaves its step alone and is named', { skip: POSIX_ONLY }, async () => {
+  await withCheckHub([13], async (hub, programs) => {
+    programs.setViews({});
+    const got = await (await hub.post('/hub/api/projects/shop/check', {}, { page: true })).json();
+    assert.deepEqual(got, { ok: true, moved: [], unread: ['acme/shop#13'] });
+    assert.equal(Object.values(planOfHub(hub).steps[0].history).at(-1), 'not started');
+  });
+});
+
+test('GitHub signed out moves nothing and says why', { skip: POSIX_ONLY }, async () => {
+  await withCheckHub([12], async (hub, programs) => {
+    programs.setViews({ 'acme/shop#12': prView(12, { reviews: [crReview('Actionable comments posted: 2', '2026-12-10T10:00:00Z')] }) });
+    programs.setGhMode('signed-out');
+    const got = await (await hub.post('/hub/api/projects/shop/check', {}, { page: true })).json();
+    assert.equal(got.ok, false);
+    assert.match(got.error, /gh auth login|signed in/i);
+    assert.equal(Object.values(planOfHub(hub).steps[0].history).at(-1), 'not started');
+  });
+});
+
+test('the hub still reads GitHub when it starts and every 15 minutes, beside Check the PRs (q-mxj9518j)', { skip: POSIX_ONLY }, async () => {
+  const src = fs.readFileSync(path.join(REPO, 'hub', 'server.mjs'), 'utf8');
+  assert.match(src, /const PR_EVERY = 15 \* 60 \* 1000;/);
+  assert.match(src, /setInterval\(refreshAll, PR_EVERY\)\.unref\(\);/);
+  await withCheckHub([12], async (hub, programs) => {
+    for (let i = 0; i < 100 && !programs.calls('gh').some((c) => c.includes('list')); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(programs.calls('gh').some((c) => c.includes('list')), 'read when the hub started');
+  });
+});
+
+test('the check action needs the page\'s key', { skip: POSIX_ONLY }, async () => {
+  await withCheckHub([12], async (hub) => {
+    assert.equal((await hub.post('/hub/api/projects/shop/check', {})).status, 403);
+    assert.equal((await hub.post('/hub/api/projects/nobody/check', {}, { page: true })).status, 404);
+  });
+});
+
+test('a pull request read before a refresh noted it newer is left out of that check (CodeRabbit, PR 33)', { skip: POSIX_ONLY }, async () => {
+  await withCheckHub([12, 13], async (hub, programs) => {
+    // the check reads #12 as a draft, then waits on #13; meanwhile a refresh lists #12 as ready
+    programs.setViews({ 'acme/shop#12': prView(12, { isDraft: true }), 'acme/shop#13': prView(13) });
+    programs.setViewDelays({ 'acme/shop#13': 3000 });
+    const seenOf = () => JSON.parse(fs.readFileSync(path.join(stateLib.projectDir('shop', hub.env), '.seen.json'), 'utf8'));
+    const press = hub.post('/hub/api/projects/shop/check', {}, { page: true });
+    // once the check has read #12, the refresh lands while it waits on #13
+    for (let i = 0; i < 100 && !programs.calls('gh').some((c) => c[1] === 'view' && c[2] === '12'); i++) await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 50));
+    programs.setViews({ 'acme/shop#12': prView(12), 'acme/shop#13': prView(13) });
+    assert.equal((await hub.post('/hub/api/projects/shop/refresh', {}, { page: true })).status, 200);
+    programs.setViewDelays({});
+    const got = await (await press).json();
+    // the older draft read is read once more, and what GitHub says now moves the step: both out of draft
+    assert.deepEqual(got, { ok: true, moved: [{ step: 's1', status: 'in review' }], unread: [] });
+    assert.equal(programs.calls('gh').filter((c) => c[1] === 'view' && c[2] === '12').length, 2, '#12 was read again');
+    assert.equal(seenOf()['acme/shop#12'].draft, false, 'the older read does not undo what the refresh noted');
+    assert.equal(Object.values(planOfHub(hub).steps[0].history).at(-1), 'in review (PR #12 out of draft and 1 more)');
+  });
+});
+
+test('a closed state from a list read older than the hub\'s latest note does not move the step (CodeRabbit, PR 33)', { skip: POSIX_ONLY }, async () => {
+  await withCheckHub([12, 13], async (hub, programs) => {
+    const seenOf = () => JSON.parse(fs.readFileSync(path.join(stateLib.projectDir('shop', hub.env), '.seen.json'), 'utf8'));
+    // the hub has seen #12 open
+    assert.equal((await hub.post('/hub/api/projects/shop/refresh', {}, { page: true })).status, 200);
+    assert.equal(seenOf()['acme/shop#12'].draft, false);
+    // the check's list says #12 closed; #13 (open in the list) is read on its own, slowly, and has merged
+    programs.setPrs({ 'acme/shop': [{ ...prItem(12), state: 'CLOSED', closedAt: '2026-12-10T11:00:00Z' }, prItem(13)] });
+    programs.setViews({ 'acme/shop#13': prView(13, { state: 'MERGED', mergedAt: '2026-12-10T12:00:00Z', closedAt: '2026-12-10T12:00:00Z' }) });
+    programs.setViewDelays({ 'acme/shop#13': 3000 });
+    const press = hub.post('/hub/api/projects/shop/check', {}, { page: true });
+    for (let i = 0; i < 100 && !programs.calls('gh').some((c) => c[1] === 'view' && c[2] === '13'); i++) await new Promise((r) => setTimeout(r, 20));
+    // meanwhile #12 is reopened, and a refresh notes it (its list leaves out #13, so only #12's note is newer)
+    programs.setPrs({ 'acme/shop': [prItem(12)] });
+    programs.setViews({ 'acme/shop#12': prView(12), 'acme/shop#13': prView(13, { state: 'MERGED', mergedAt: '2026-12-10T12:00:00Z', closedAt: '2026-12-10T12:00:00Z' }) });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal((await hub.post('/hub/api/projects/shop/refresh', {}, { page: true })).status, 200);
+    // #12 is read again on its own, open: the step is in review, not Done
+    assert.deepEqual(await (await press).json(), { ok: true, moved: [{ step: 's1', status: 'in review' }], unread: [] }, 'not Done while #12 is open again');
+  });
+});
+
+test('when every listed repository fails, a linked pull request elsewhere is still read and moves its step (CodeRabbit, PR 33)', { skip: POSIX_ONLY }, async () => {
+  await withCheckHub([], async (hub, programs) => {
+    programs.setListFails(['acme/shop']);
+    await recordLib.setLink('shop', { step: 's1', url: 'https://github.com/acme/other/pull/5' }, hub.env);
+    programs.setViews({ 'acme/other#5': { ...prView(5, { reviews: [crReview('Actionable comments posted: 2', '2026-12-10T10:00:00Z')] }) } });
+    const got = await (await hub.post('/hub/api/projects/shop/check', {}, { page: true })).json();
+    assert.deepEqual(got, { ok: true, moved: [{ step: 's1', status: 'in work' }], unread: [] });
+    // with nothing readable at all, it still says GitHub could not be read
+    programs.setViews({});
+    const none = await (await hub.post('/hub/api/projects/shop/check', {}, { page: true })).json();
+    assert.equal(none.ok, false);
+    assert.match(none.error, /Could not resolve to a Repository/);
+  });
+});
+
+test('a list read that began before a newer note does not overwrite it (CodeRabbit, PR 33)', { skip: POSIX_ONLY }, async () => {
+  await withCheckHub([12], async (hub, programs) => {
+    const seenOf = () => JSON.parse(fs.readFileSync(path.join(stateLib.projectDir('shop', hub.env), '.seen.json'), 'utf8'));
+    // a check reads the list (#12 a draft), then reads #12 on its own, slowly: it is out of draft by then
+    programs.setPrs({ 'acme/shop': [{ ...prItem(12), isDraft: true }] });
+    programs.setViews({ 'acme/shop#12': prView(12) });
+    programs.setViewDelays({ 'acme/shop#12': 2000 });
+    const press = hub.post('/hub/api/projects/shop/check', {}, { page: true });
+    for (let i = 0; i < 100 && !programs.calls('gh').some((c) => c[1] === 'view' && c[2] === '12'); i++) await new Promise((r) => setTimeout(r, 20));
+    // a refresh starts reading the list, slowly, before the check notes #12 out of draft; its list is older
+    programs.setListDelays({ 'acme/shop': 4000 });
+    const refresh = hub.post('/hub/api/projects/shop/refresh', {}, { page: true });
+    await press;
+    assert.equal(seenOf()['acme/shop#12'].draft, false, 'the check noted it out of draft');
+    await refresh;
+    assert.equal(seenOf()['acme/shop#12'].draft, false, 'the older list does not put the draft back');
+  });
+});
+
+test('two presses at once share one check: each pull request is read once, and both get the same answer (CodeRabbit, PR 33)', { skip: POSIX_ONLY }, async () => {
+  await withCheckHub([12], async (hub, programs) => {
+    programs.setViews({ 'acme/shop#12': prView(12, { reviews: [crReview('Actionable comments posted: 2', '2026-12-10T10:00:00Z')] }) });
+    const before = programs.calls('gh').filter((c) => c[1] === 'view').length;
+    const [a, b] = await Promise.all([1, 2].map(async () => (await hub.post('/hub/api/projects/shop/check', {}, { page: true })).json()));
+    assert.deepEqual(a, b);
+    assert.deepEqual(a.moved, [{ step: 's1', status: 'in work' }]);
+    assert.equal(programs.calls('gh').filter((c) => c[1] === 'view').length - before, 1);
+  });
+});
