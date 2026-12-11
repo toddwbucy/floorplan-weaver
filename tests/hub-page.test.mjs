@@ -258,15 +258,22 @@ test('the banners follow a fresh payload that changes only the outside edit or t
   assert.match(text, /questions\.json is not a list/);
 });
 
-test('the goal row: a card per goal, Blocked on the blocked one, before and after while an approval is reviewed', async () => {
+test('the goal row: a card per goal in focus, Blocked on the blocked one, before and after while an approval is reviewed', async () => {
   const { win, H } = await page();
   const row = H.slots.goalRow;
   const text = textOf(row);
   assert.match(text, /Customers see their refunds/);
   assert.match(text, /0\/1/);
   assert.match(text, /Blocked/);
-  assert.match(text, /Staff notes/);
-  assert.match(text, /1\/1/);
+  // the finished goal is counted, not shown, on Open (step t52); All shows it
+  assert.doesNotMatch(text, /Staff notes/);
+  assert.match(text, /Finished 1/);
+  buttons(row, 'All 2')[0].dispatch('click');
+  await tick();
+  assert.match(textOf(row), /Staff notes/);
+  assert.match(textOf(row), /1\/1/);
+  buttons(row, 'Open 1')[0].dispatch('click');
+  await tick();
   const reviewBtn = buttons(H.slots.approvals, 'Review on map')[0];
   assert.ok(reviewBtn, 'the approval has Review on map');
   reviewBtn.dispatch('click');
