@@ -449,6 +449,8 @@
     .hub-goalrow.hub-wrap .hub-fx-set { justify-content: flex-start; }
     .hub-goalrow.hub-has-goals { display: flex; gap: 12px; align-items: stretch; }
     .hub-goalrow.hub-has-goals .hub-goals-row { flex: 1; min-width: 0; width: auto; }
+    /* a row made taller but short of two lines keeps one line of cards at their height, centred */
+    .hub-goalrow.hub-has-goals:not(.hub-wrap) .hub-goals-row { max-height: 120px; align-self: center; }
     .hub-fx-set { flex: none; display: flex; flex-direction: column; justify-content: center; gap: 3px; }
     .hub-fx { font-size: 15px; padding: 3px 12px; height: 28px; justify-content: flex-start; white-space: nowrap; }
     .hub-fx[aria-pressed="true"] { background: var(--focus); border-color: var(--ring); font-weight: 600; }
@@ -662,10 +664,13 @@
       // only the goals in focus draw their lines, and a picked one wherever it is
       if (!box || !targets.length || (!inFocus(c.id) && !picked.has(c.id))) continue;
       const g = c.el.getBoundingClientRect();
-      // in a wrapped row a card scrolled out of sight draws nothing, and the lines start at the row's bottom edge, so
-      // a line from an upper card never crosses the cards under it
-      if (wrap && band && g.height > 0 && (g.bottom <= band.top || g.top >= band.bottom)) continue;
-      const x0 = g.left + g.width / 2 - box.left, y0 = (wrap && band ? band.bottom : g.bottom) - box.top;
+      // in a wrapped row each line starts at its own card's bottom (one from an upper card crosses the cards under it,
+      // so it never seems to leave them); a card scrolled out of sight draws nothing, unless it is picked: then its
+      // lines start at the row's edge where the card went
+      const out = wrap && band && g.height > 0 && (g.bottom <= band.top || g.top >= band.bottom);
+      if (out && !picked.has(c.id)) continue;
+      const from = wrap && band ? Math.min(Math.max(g.bottom, band.top), band.bottom) : g.bottom;
+      const x0 = g.left + g.width / 2 - box.left, y0 = from - box.top;
       for (const r of targets) {
         const x1 = r.left + r.width / 2 - box.left, y1 = r.top - box.top;
         const bend = Math.max(40, Math.abs(y1 - y0) / 2);

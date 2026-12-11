@@ -219,6 +219,7 @@ test('a new payload counts the finished goals again: the set kept for one payloa
   await tick();
   assert.equal(lib.inFocus('g1'), false, 'g1 finished in the new payload');
   assert.deepEqual(control().map((b) => b.textContent), ['Open 2', 'Finished 3', 'All 5']);
+});
 
 // ---------- a taller goal row shows more goals (step t52) ----------
 test('a goal row with room for one line of cards scrolls sideways; with room for two the cards wrap, open work first', async () => {
@@ -231,8 +232,37 @@ test('a goal row with room for one line of cards scrolls sideways; with room for
   assert.equal(two.lines().length, 3, 'the open goals still draw their lines');
 });
 
-test('in a wrapped goal row every line starts at the row\'s bottom edge, under its card, so none crosses a card', async () => {
-  const { lines } = await page({ rowH: 240 });
-  // the lines are drawn from the row's top (80): its bottom edge is 240 below it
-  for (const l of lines()) assert.match(l.getAttribute('d'), /^M[\d.]+ 240\.0 /, l.getAttribute('d'));
+// card positions in a wrapped row 240px tall from y 80: the open goals on the first line, the rest on the second
+const placeCards = (cards, at) => cards().forEach((c, i) => {
+  const [top, left] = at(c.dataset.goal, i);
+  c.getBoundingClientRect = () => ({ left, top, width: 340, height: 96, right: left + 340, bottom: top + 96 });
+});
+const redrawLines = async (row) => { all(row).find((x) => x.classList?.contains('hub-goals-row')).dispatch('scroll'); await tick(); };
+
+test('in a wrapped goal row each line starts at its own card\'s bottom, so none seems to leave the card under it', async () => {
+  const { row, cards, lines } = await page({ rowH: 240 });
+  placeCards(cards, (id, i) => (i < 3 ? [82, i * 356] : [194, (i - 3) * 356]));
+  await redrawLines(row);
+  // the lines are drawn from the row's top (80): a first-line card's bottom is 98 below it
+  assert.equal(lines().length, 3);
+  for (const l of lines()) assert.match(l.getAttribute('d'), /^M[\d.]+ 98\.0 /, l.getAttribute('d'));
+});
+
+test('in a wrapped goal row a card scrolled out of sight draws no lines, unless it is picked: then from the row\'s edge', async () => {
+  const { H, row, cards, lines } = await page({ rowH: 240 });
+  // scrolled down: the first line is above the row's top
+  placeCards(cards, (id, i) => (i < 3 ? [-60, i * 356] : [90, (i - 3) * 356]));
+  await redrawLines(row);
+  assert.equal(lines().length, 0, 'the open goals are out of sight');
+  H.select({ kind: 'goal', id: 'g1' });
+  await tick();
+  placeCards(cards, (id, i) => (i < 3 ? [-60, i * 356] : [90, (i - 3) * 356]));
+  await redrawLines(row);
+  assert.equal(lines().length, 1, 'the picked goal keeps its line');
+  assert.match(lines()[0].getAttribute('d'), /^M[\d.]+ 0\.0 /, 'from the row\'s top edge, where its card went');
+});
+
+test('a goal row taller than one line of cards but short of two keeps its cards a card\'s height, centred', () => {
+  const src = fs.readFileSync(new URL('../skills/floorplan/assets/ui/72-hub-goalrow.js', import.meta.url), 'utf8');
+  assert.match(src, /\.hub-goalrow\.hub-has-goals:not\(\.hub-wrap\) \.hub-goals-row \{ max-height: 120px; align-self: center; \}/);
 });

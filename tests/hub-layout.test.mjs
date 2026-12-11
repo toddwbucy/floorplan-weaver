@@ -594,4 +594,5 @@ test('on a laptop the goal row keeps its height and has no handle', async () => 
   const laptop = page({ width: 1440, storage: { [key]: JSON.stringify({ widths: {}, folded: {}, goalRow: 300 }) } });
   await tick();
   assert.equal(rowGap(laptop.win).hidden, true);
+  assert.equal(rowOf(laptop.win).style.height, '96px', 'the saved height is for a wide screen');
 });
