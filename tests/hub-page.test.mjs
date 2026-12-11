@@ -853,6 +853,34 @@ test('the Staged menu keeps the keyboard: it goes to the first box on open, and 
   assert.equal(btn.focused, true);
 });
 
+test('the Staged menu keeps the keyboard when its control turns disabled or goes', async () => {
+  const { win, btn, col } = await tray({ paired: SEEN, recent: [SEEN], items: ITEMS, armed: [] }, {}, {}, { closed: true });
+  btn.dispatch('click');
+  await tick();
+  boxesOf(col)[1].focus();
+  // another page sends: the boxes are disabled while armed, so the keyboard goes to Cancel
+  win.__events[0].emit('plan', { ...plain(payload), pairing: { paired: SEEN, recent: [SEEN], items: ITEMS, armed: [ITEMS[1].ref] } });
+  await tick();
+  assert.equal(buttons(col, 'Cancel')[0].focused, true, 'on Cancel, not lost to the page');
+  // the last item removed elsewhere: nothing is left in the menu, so the keyboard goes back to the button
+  buttons(col, 'Cancel')[0].focus();
+  win.__events[0].emit('plan', { ...plain(payload), pairing: { paired: SEEN, recent: [SEEN], items: [], armed: [] } });
+  await tick();
+  assert.equal(btn.focused, true);
+});
+
+test('a refusal is said where it is seen, and an old one is gone when the menu opens again', async () => {
+  const { win, btn, col } = await tray({ paired: SEEN, recent: [SEEN], items: ITEMS, armed: [] }, {}, {}, { closed: true });
+  assert.equal(await win.FloorplanHub.lib.stage({ kind: 'file', id: 'a]b', label: 'x' }), false);
+  const line = all(col).find((x) => x.classList?.contains('hub-tr-msg'));
+  assert.equal(line.getAttribute('role'), 'status', 'read out when it changes');
+  assert.match(line.textContent, /unpaired square bracket/);
+  btn.dispatch('click'); // closes
+  btn.dispatch('click'); // opens again, later
+  await tick();
+  assert.equal(line.textContent, '', 'the old reason is not shown again');
+});
+
 test("refOf matches the hub's refOf", async () => {
   const { win } = await tray({ paired: null, recent: [], items: [], armed: [] });
   const long = 'word "quoted"\n'.repeat(60);

@@ -735,7 +735,6 @@ export interface GoalCard { id: ItemId; title: string; done: number; total: numb
 export interface StepStatus { status: string; note: string; since: Day | null }
 export interface PrStackRef { repo: RepoName; root: number; members: number[]; steps: ItemId[] }
 
-/** The helpers the page's hub parts share (FloorplanHub.lib), each added by the part that owns it. */
 /** ui/71-hub-layout.js headerMenu: a menu under a button in the map's header (Settings, Staged). */
 export interface HeaderMenuOptions {
   /** The button's id, as other menus' `after` names it. */
@@ -769,6 +768,7 @@ export interface HeaderMenu {
   focusKey: (key: string) => void;
 }
 
+/** The helpers the page's hub parts share (FloorplanHub.lib), each added by the part that owns it. */
 export interface HubLib {
   // ui/71-hub-layout.js
   COLUMNS?: ColumnDef[];

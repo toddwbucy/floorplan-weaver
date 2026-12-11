@@ -1,4 +1,4 @@
-// The hub's cockpit layout (ui/70-hub.js, ui/71-hub-layout.js): seven columns side by side on a wide screen, side
+// The hub's cockpit layout (ui/70-hub.js, ui/71-hub-layout.js): six columns side by side on a wide screen, side
 // columns that fold to rails and resize by dragging or with the keyboard, and the map that never folds. What is staged
 // for Claude Code is in the header's Staged menu (step t50), not a column.
 // Run in a stub page (tests/hub-helpers.mjs loadUi), not a real browser.

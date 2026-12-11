@@ -695,14 +695,17 @@
     menu.setAttribute('aria-label', o.label);
     document.body.appendChild(menu);
     const isOpen = () => menu.classList.contains('open');
-    const focusFirst = () => { const k = o.firstFocus ? o.firstFocus() : ''; const el = k ? findKey(menu, k) : null; if (el) el.focus(); };
+    /** @param {HTMLElement | null} el */
+    const usable = (el) => !!el && !(/** @type {HTMLButtonElement} */ (el).disabled);
+    // the control firstFocus names; with none to take it (the menu emptied), the keyboard goes back to the button
+    const focusFirst = () => { const k = o.firstFocus ? o.firstFocus() : ''; const el = k ? findKey(menu, k) : null; if (el && usable(el)) el.focus(); else btn.focus(); };
     const redraw = () => {
       const was = /** @type {HTMLElement | null} */ (document.activeElement);
       const key = was && menu.contains(was) ? was.getAttribute('data-menu-key') || '' : null;
       menu.replaceChildren(...o.draw());
       if (key === null || !isOpen()) return;
       const again = key ? findKey(menu, key) : null;
-      if (again) again.focus(); else focusFirst();
+      if (again && usable(again)) again.focus(); else focusFirst(); // a control now gone or disabled (armed elsewhere)
     };
     const place = () => {
       const r = btn.getBoundingClientRect();

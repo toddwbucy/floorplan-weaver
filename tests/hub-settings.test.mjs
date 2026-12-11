@@ -329,8 +329,10 @@ test('the Claude Code session picker is in Settings, and not in the Staged menu'
 
 test('Staged sits right after Settings, and opening one menu closes the other', async () => {
   const { hdr, health, settingsBtn, stagedBtn, open, menu, stagedMenu } = await page();
-  // the tray's file loads before Settings': its button moves once Settings is in the header
+  // the tray's file loads before Settings': its button moves once Settings is in the header, ahead of a button
+  // added between them (the header's later button sat after Health before either was added)
   assert.deepEqual(hdr.children.slice(0, 3), [health, settingsBtn, stagedBtn]);
+  assert.equal(hdr.children.length, 4, 'and the later button follows them');
   await open();
   assert.equal(menu().classList.contains('open'), true);
   stagedBtn.dispatch('click');

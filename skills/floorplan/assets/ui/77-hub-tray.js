@@ -73,10 +73,13 @@
 
   // ---------- staging, from anywhere on the page ----------
   const line = L.make ? L.make('p', 'hub-tr-msg') : null;
+  if (line) line.setAttribute('role', 'status');
   /** @type {HeaderMenu | null} the Staged menu, once it is made (below) */
   let menu = null;
   /** lights the Staged button for a moment, once it is made */
   let light = () => {};
+  /** set while a refusal opens the menu, so opening keeps its reason (any other open drops an old one) */
+  let refusing = false;
   /** @param {string} words */
   const say = (words) => { if (line) { line.textContent = words; line.hidden = !words; } };
   /**
@@ -86,7 +89,12 @@
   async function stage(sel) {
     // the menu stays closed for a staged thing, so it never covers the map uninvited: the count goes up and the
     // button lights. A refusal opens it, so its reason can be read
-    const refuse = (/** @type {string} */ why) => { say(why); if (menu && !menu.isOpen()) menu.open(); return false; };
+    const refuse = (/** @type {string} */ why) => {
+      say(why);
+      if (menu && !menu.isOpen()) { refusing = true; menu.open(); refusing = false; }
+      if (line && typeof line.scrollIntoView === 'function') line.scrollIntoView({ block: 'nearest' }); // under a long list too
+      return false;
+    };
     if (!refOf(sel)) return refuse(whyNot(sel));
     const r = await H.write('staged/add', { kind: sel.kind, id: sel.id, label: sel.label ?? sel.id });
     if (!r.ok) return refuse(problemOf(r));
@@ -290,6 +298,7 @@
   menu = L.headerMenu ? L.headerMenu({
     id: 'btn-staged', label: 'Staged', icon: 'spark', after: 'btn-settings', cls: 'hub-stg', width: 480,
     title: 'What you staged for Claude Code', draw: build, firstFocus,
+    onOpen: () => { if (!refusing) say(''); },
   }) : null;
   if (!menu) return;
   const staged = menu; // known to be there, in the functions below too
