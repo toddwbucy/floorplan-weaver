@@ -778,16 +778,19 @@ test('an address that is not GitHub\'s gets no link', { skip: POSIX_ONLY }, asyn
 
 // ---------- the hub ----------
 
-test('the hub reads pull requests when it starts, refreshes on the page\'s word, and keeps the last good ones when gh fails', { skip: POSIX_ONLY }, async () => {
+test('the hub reads pull requests when the page asks (never at start-up, step t21), and keeps the last good ones when gh fails', { skip: POSIX_ONLY }, async () => {
   const programs = fakePrograms();
   programs.setPrs({ 'acme/shop': SHOP });
   const root = tempDir('hub-github-root-');
   try {
     await withHub(async (hub) => {
       const payload = async () => (await hub.get('/hub/api/projects/shop')).json();
+      // nothing is read until a page asks (step t21): its stream connecting, or its Check the PRs
+      assert.equal(programs.calls('gh').filter((c) => c.includes('list')).length, 0, 'no read at start-up');
+      await hub.post('/hub/api/projects/shop/refresh', {}, { page: true });
       let p;
       for (let i = 0; i < 100; i++) { p = await payload(); if (p.prs['acme/shop'] && p.prs['acme/shop'].status === 'ok') break; await new Promise((r) => setTimeout(r, 50)); }
-      assert.equal(p.prs['acme/shop'].status, 'ok', 'read when the hub started');
+      assert.equal(p.prs['acme/shop'].status, 'ok', 'read when the page asked');
       assert.equal(p.prs['acme/shop'].items.length, SHOP.length);
       assert.deepEqual(p.approvals.filter((a) => a.kind === 'merge').map((a) => a.number), [12, 14]);
       const sinceArg = windowed(programs.calls('gh')).at(-1)[9];
@@ -840,6 +843,9 @@ test('the strip route: a range\'s days, bars and rulings for the token, read onl
   try {
     await withHub(async (hub) => {
       const payload = async () => (await hub.get('/hub/api/projects/shop')).json();
+      // nothing is read until a page asks (step t21): its stream connecting, or its Check the PRs
+      assert.equal(programs.calls('gh').filter((c) => c.includes('list')).length, 0, 'no read at start-up');
+      await hub.post('/hub/api/projects/shop/refresh', {}, { page: true });
       let p;
       for (let i = 0; i < 100; i++) { p = await payload(); if (p.prs['acme/shop'] && p.prs['acme/shop'].status === 'ok') break; await new Promise((r) => setTimeout(r, 50)); }
       const today = p.today;
@@ -916,9 +922,11 @@ test('stopping the hub stops a gh still reading', { skip: POSIX_ONLY }, async ()
   const root = tempDir('hub-github-root-');
   const pidFile = path.join(programs.dir, 'gh-sleep.pid');
   try {
-    await withHub(async () => {
+    await withHub(async (hub) => {
+      // the read never ends (gh sleeps), so the page's ask is not waited for
+      hub.post('/hub/api/projects/shop/refresh', {}, { page: true }).catch(() => {});
       for (let i = 0; i < 100 && !fs.existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 50));
-      assert.ok(fs.existsSync(pidFile), 'gh started when the hub did');
+      assert.ok(fs.existsSync(pidFile), 'gh started when the page asked');
     }, { programs, projects: [{ name: 'shop', root, settings: { repos: ['acme/shop'] } }] });
     const pid = Number(fs.readFileSync(pidFile, 'utf8'));
     for (let i = 0; i < 40 && alive(pid); i++) await new Promise((r) => setTimeout(r, 50));

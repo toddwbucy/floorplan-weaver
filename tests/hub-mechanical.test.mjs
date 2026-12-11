@@ -120,3 +120,10 @@ test('a step whose pull requests were not read, or are all closed unmerged, is l
   const linked = step({ prs: [], links: [{ label: 'x', url: 'https://github.com/O/Shop/pull/12' }] });
   assert.equal(planMoves({ plan: plan(linked), views: [view({ draft: true })], seen: {}, timeZone: TZ }).length, 1);
 });
+
+test('a step already done is never re-noted by its merge: the note written by hand stays', () => {
+  // done by hand on the day of the merge, before the merge's hour; no stamp (logged before step t21)
+  const s = step({ history: { '2026-12-11': 'done (merged as PR 12 after review)' } });
+  const merged = view({ state: 'merged', merged: true, closed: '2026-12-11T20:00:00Z' });
+  assert.deepEqual(planMoves({ plan: plan(s), views: [merged], seen: {}, timeZone: TZ }), []);
+});

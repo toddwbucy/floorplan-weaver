@@ -20,12 +20,13 @@ import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/pa
 import { MAP_DIR, oldMapDir, oldMapLineFor } from '../skills/floorplan/scripts/lib/common.mjs';
 import { renderPage, emptyGraph, pageStamp } from '../skills/floorplan/scripts/lib/page.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
-import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setLink, withdraw as withdrawQuestion, choose, pick, noneOfThese, withdrawChoice, offerDocument } from './lib/record.mjs';
+import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setLink, withdraw as withdrawQuestion, choose, pick, noneOfThese, withdrawChoice, offerDocument, applyMoves, readSeen, writeSeen } from './lib/record.mjs';
+import { noteSeen, planMoves, seenKey } from './lib/mechanical.mjs';
 import { decisionViews } from './lib/decisions.mjs';
-import { today as dateIn } from './lib/plan.mjs';
+import { today as dateIn, stepPrs } from './lib/plan.mjs';
 import { loadMap } from './lib/maplookup.mjs';
 import { computeProject, pullRequests, prsByStep, stripRange, rangeProblem, addDays, STRIP_MAX_DAYS } from './lib/computed.mjs';
-import { fetchPrs, repoNames, stopGh, DEFAULT_LIMIT, MAX_LIMIT } from './lib/github.mjs';
+import { fetchPrs, fetchPrView, repoNames, stopGh, DEFAULT_LIMIT, MAX_LIMIT } from './lib/github.mjs';
 import { configureMaps, forward, hasMap, graphFile, stopAll, stopAllNow, FRAME_POLICY } from './lib/maps.mjs';
 import { newProject, listFolders } from './lib/projects.mjs';
 import { indexDocuments, resolveDocument, openMarkdown, readDocument, metaOf, SERVE_CAP } from './lib/documents.mjs';
@@ -93,7 +94,6 @@ const SERVER_FILE = path.join(STATE, 'server.json');
 const wantPort = Number(opt('port', 4370));
 if (!Number.isInteger(wantPort) || wantPort < 1 || wantPort > 65535) { console.error('The port must be a whole number from 1 to 65535.'); process.exit(1); }
 const DEBOUNCE = 300;
-const PR_EVERY = 15 * 60 * 1000; // GitHub is read for every project this often, and when the page asks
 const PR_DAYS = 14; // the strip's two weeks
 const PR_FRESH = 60 * 1000; // a page that connects within this long of the last read does not read again
 const PR_WISH = 60 * 60 * 1000; // pull requests are read back to the earliest day a page's strip asked for in this long
@@ -289,6 +289,7 @@ function refreshPrs(name) {
     });
     entry.repos = next;
     entry.at = Date.now();
+    noteDrafts(name, next);
     // shared copies whose pull request now reads merged or closed go; the payload sent below no longer lists them
     try {
       const gone = settleShares(path.join(projectDir(name, env), 'shared'), next);
@@ -357,13 +358,73 @@ async function stripRoute(res, name, url) {
   return json(res, 200, answer);
 }
 
-/** @returns {void} */
-function refreshAll() {
-  // a project removed since the last read is forgotten
-  for (const name of [...pulls.keys()]) if (!projectExists(name)) pulls.delete(name);
-  for (const name of listProjects(env)) {
-    if (projectExists(name)) refreshPrs(name).catch((e) => console.error(`Pull requests for ${name} could not be read: ${messageOf(e)}`));
+/**
+ * noteDrafts(name, held): what a read of the strip saw of each open pull request's draft state, kept in .seen.json
+ * (step t21), so Check the PRs can time a change of draft state by the read that first saw it.
+ * @param {string} name
+ * @param {PrsHeld} held
+ * @returns {void}
+ */
+function noteDrafts(name, held) {
+  try {
+    const items = Object.values(held).filter((r) => r.status === 'ok').flatMap((r) => r.items)
+      .map((p) => ({ repo: p.repo, number: p.number, draft: p.draft, opened: p.opened, state: p.state }));
+    const had = readSeen(name, env);
+    const seen = noteSeen(had, items, new Date().toISOString());
+    if (JSON.stringify(seen) !== JSON.stringify(had)) writeSeen(name, seen, env);
+  } catch (e) { console.error(`What the hub saw of ${name}'s pull requests could not be kept: ${messageOf(e)}`); }
+}
+
+/**
+ * checkPrs(name) -> the press of Check the PRs (step t21): reads the repositories again, then each pull request of a
+ * step that is open or missing from that read, and moves the steps whose pull requests say something newer than
+ * what set their status. { ok: true, moved, unread } or { ok: false, error } when GitHub could not be read at all.
+ * @param {string} name
+ * @returns {Promise<{ ok: true, moved: Array<{ step: string, status: string }>, unread: string[] } | { ok: false, error: string }>}
+ */
+async function checkPrs(name) {
+  const read = await refreshPrs(name);
+  if (!read.ok) return { ok: false, error: read.error || 'The pull requests could not be read.' };
+  const settings = settingsOf(name);
+  const held = prsOf(name);
+  const repos = Object.values(held);
+  // GitHub could not be read at all (signed out, gh missing): nothing moves, and the answer says why
+  if (repos.length && repos.every((r) => r.status !== 'ok')) return { ok: false, error: repos.find((r) => r.message)?.message || 'GitHub could not be read.' };
+  const { plan } = await readRecord(name, env);
+  /** @type {Map<string, import('./types.js').Pr>} */
+  const listed = new Map();
+  for (const r of repos) if (r.status === 'ok') for (const p of r.items) listed.set(seenKey(p), p);
+  /** @type {Map<string, { repo: string, number: number }>} */
+  const wanted = new Map();
+  for (const st of plan.steps) for (const p of stepPrs(st)) if (!wanted.has(seenKey(p))) wanted.set(seenKey(p), p);
+  /** @type {import('./types.js').PrView[]} */
+  const views = [];
+  /** @type {string[]} */
+  const unread = [];
+  await Promise.all([...wanted].map(async ([key, p]) => {
+    const item = listed.get(key);
+    // one the read lists as merged or closed needs no more: its state and time are in the list
+    if (item && item.state !== 'open') {
+      views.push({ repo: p.repo, number: p.number, state: item.state, draft: item.draft, opened: item.opened, closed: item.closed, merged: item.merged, head: '', reviews: [], summary: null });
+      return;
+    }
+    const got = await fetchPrView(p.repo, p.number).catch((e) => ({ ok: /** @type {const} */ (false), message: messageOf(e) }));
+    if (got.ok) views.push(got.view); else unread.push(`${p.repo}#${p.number}`);
+  }));
+  unread.sort();
+  const seen = noteSeen(readSeen(name, env), views, new Date().toISOString());
+  writeSeen(name, seen, env);
+  const moves = planMoves({ plan, views, seen, timeZone: settings.timeZone || 'America/Chicago' });
+  /** @type {Array<{ step: string, status: string }>} */
+  let moved = [];
+  if (moves.length) {
+    const r = await applyMoves(name, moves, env);
+    if (!r.ok) return { ok: false, error: r.problems.join(' ') };
+    moved = r.moved.map((m) => ({ step: m.step, status: m.status }));
+    const st = streams.get(name);
+    if (st) changed(st, name);
   }
+  return { ok: true, moved, unread };
 }
 
 /**
@@ -806,6 +867,7 @@ const WRITES = {
   undo: { page: true, run: (name, b) => undoLast(name, { ruling: typeof b.ruling === 'string' ? b.ruling : undefined }, env) },
   // read the project's pull requests from GitHub now; the answer comes once they are read
   refresh: { page: true, run: (name) => refreshPrs(name) },
+  check: { page: true, run: (name) => checkPrs(name) },
   // the owner's own Claude Code session, through hub/pair.mjs's hooks (the token): it is paired when it starts (or,
   // started while the hub was down, when its status line or a message first shows it) and gets the briefing, its next typed message collects what the page armed, and the status line says what is armed
   'pair/start': { page: false, run: async (name, b) => {
@@ -1264,9 +1326,7 @@ server.on('listening', () => {
   process.on('exit', () => { stopGh(); stopAllNow(); forget(); });
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, leave);
   console.log(`Hub: ${u}`);
-  // pull requests: read once now, without holding up the start, then every 15 minutes
-  setTimeout(refreshAll, 0);
-  setInterval(refreshAll, PR_EVERY).unref();
+  // pull requests are read when a project's first page connects and when the page's Check the PRs asks (step t21)
   if (!has('no-open')) {
     /** @type {[string, string[]]} */
     const opener = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', u]] : process.platform === 'darwin' ? ['open', [u]] : ['xdg-open', [u]];

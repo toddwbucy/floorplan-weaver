@@ -129,6 +129,9 @@ export function planMoves({ plan, views, seen, timeZone }) {
     if (!sig) continue;
     const now = statusOf(s);
     if (now.status === sig.status && now.note === sig.note) continue;
+    // a step already done says all a merge would: its own note stays (a status logged before the hub stamped
+    // statuses would otherwise be re-noted on the first press)
+    if (now.status === 'done' && sig.status === 'done') continue;
     const days = Object.keys(s.history || {}).sort();
     const since = s.set ? Date.parse(s.set.at) : days.length ? midnight(/** @type {string} */ (days.at(-1)), timeZone) : -Infinity;
     if (!(Date.parse(sig.at) > since)) continue;

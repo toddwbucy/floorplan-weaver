@@ -709,3 +709,78 @@ test('an old hub.json with assistant and sessionId still loads', async () => {
     assert.equal(p.project.assistant, undefined);
   }, { projects: [{ name: 'shop', root, settings: { assistant: { engine: 'claude-code', enabled: true, enabledBy: 'Todd' }, sessionId: '0f9e8d7c-1111-4222-8333-444455556666' } }] });
 });
+
+// ---------- Check the PRs (step t21) ----------
+const recordLib = await importFile(path.join(REPO, 'hub', 'lib', 'record.mjs'));
+const crReview = (body, at) => ({ author: { login: 'coderabbitai' }, state: 'COMMENTED', body, submittedAt: at, commit: { oid: 'a1' } });
+const prView = (n, o = {}) => ({ number: n, state: 'OPEN', isDraft: false, createdAt: '2026-12-09T09:00:00Z', mergedAt: null, closedAt: null, headRefOid: 'a1', reviews: [], comments: [], ...o });
+const prItem = (n) => ({ number: n, title: `PR ${n}`, url: `https://github.com/acme/shop/pull/${n}`, state: 'OPEN', isDraft: false, createdAt: '2026-12-09T09:00:00Z', mergedAt: null, closedAt: null, headRefName: `b${n}`, baseRefName: 'main', statusCheckRollup: [], reviewDecision: '' });
+/** A hub with project "shop" (acme/shop) whose step s1 was set by hand on 1 December and is linked to the given pull requests. */
+async function withCheckHub(numbers, fn) {
+  const programs = fakePrograms();
+  programs.setPrs({ 'acme/shop': numbers.map(prItem) });
+  const shopRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-check-root-'));
+  try {
+    await withHub(async (hub) => {
+      const q = await recordLib.askQuestion('shop', { question: 'Q?', recommendation: 'Yes', changes: [{ op: 'add', kind: 'goal', id: 'g1', value: { title: 'Refunds' } }, { op: 'add', kind: 'step', id: 's1', value: { goal: 'g1', title: 'List refunds' } }] }, hub.env);
+      await recordLib.approve('shop', { id: q.id }, undefined, hub.env);
+      await recordLib.setStatus('shop', { step: 's1', status: 'not started', now: new Date('2026-12-01T12:00:00Z') }, hub.env);
+      for (const n of numbers) await recordLib.setLink('shop', { step: 's1', url: `https://github.com/acme/shop/pull/${n}` }, hub.env);
+      await fn(hub, programs);
+    }, { programs, projects: [{ name: 'shop', root: shopRoot, settings: { repos: ['acme/shop'] } }] });
+  } finally { programs.cleanup(); fs.rmSync(shopRoot, { recursive: true, force: true }); }
+}
+const planOfHub = (hub) => JSON.parse(fs.readFileSync(path.join(stateLib.projectDir('shop', hub.env), 'plan.json'), 'utf8'));
+
+test('Check the PRs moves a step whose pull request left draft, and says so', { skip: POSIX_ONLY }, async () => {
+  await withCheckHub([12], async (hub, programs) => {
+    programs.setViews({ 'acme/shop#12': prView(12, { reviews: [crReview('Actionable comments posted: 2', '2026-12-10T10:00:00Z')] }) });
+    const r = await hub.post('/hub/api/projects/shop/check', {}, { page: true });
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), { ok: true, moved: [{ step: 's1', status: 'in work' }], unread: [] });
+    const s1 = planOfHub(hub).steps.find((s) => s.id === 's1');
+    assert.match(Object.values(s1.history).at(-1), /^in work \(PR #12: CodeRabbit left 2 comments\)$/);
+    assert.deepEqual(s1.set, { at: '2026-12-10T10:00:00Z', by: 'pr', pr: { repo: 'acme/shop', number: 12 } });
+    // a second press finds nothing new
+    assert.deepEqual(await (await hub.post('/hub/api/projects/shop/check', {}, { page: true })).json(), { ok: true, moved: [], unread: [] });
+    // what the hub saw is kept
+    assert.ok(fs.existsSync(path.join(stateLib.projectDir('shop', hub.env), '.seen.json')));
+  });
+});
+
+test('a pull request that cannot be read leaves its step alone and is named', { skip: POSIX_ONLY }, async () => {
+  await withCheckHub([13], async (hub, programs) => {
+    programs.setViews({});
+    const got = await (await hub.post('/hub/api/projects/shop/check', {}, { page: true })).json();
+    assert.deepEqual(got, { ok: true, moved: [], unread: ['acme/shop#13'] });
+    assert.equal(Object.values(planOfHub(hub).steps[0].history).at(-1), 'not started');
+  });
+});
+
+test('GitHub signed out moves nothing and says why', { skip: POSIX_ONLY }, async () => {
+  await withCheckHub([12], async (hub, programs) => {
+    programs.setViews({ 'acme/shop#12': prView(12, { reviews: [crReview('Actionable comments posted: 2', '2026-12-10T10:00:00Z')] }) });
+    programs.setGhMode('signed-out');
+    const got = await (await hub.post('/hub/api/projects/shop/check', {}, { page: true })).json();
+    assert.equal(got.ok, false);
+    assert.match(got.error, /gh auth login|signed in/i);
+    assert.equal(Object.values(planOfHub(hub).steps[0].history).at(-1), 'not started');
+  });
+});
+
+test('the hub no longer reads GitHub on a timer or at start-up', { skip: POSIX_ONLY }, async () => {
+  const src = fs.readFileSync(path.join(REPO, 'hub', 'server.mjs'), 'utf8');
+  assert.doesNotMatch(src, /setInterval\(refreshAll/);
+  assert.doesNotMatch(src, /PR_EVERY/);
+  await withCheckHub([12], async (hub, programs) => {
+    await new Promise((r) => setTimeout(r, 400));
+    assert.equal(programs.calls('gh').filter((c) => c.includes('list')).length, 0, 'no pr list before a page connects');
+  });
+});
+
+test('the check action needs the page\'s key', { skip: POSIX_ONLY }, async () => {
+  await withCheckHub([12], async (hub) => {
+    assert.equal((await hub.post('/hub/api/projects/shop/check', {})).status, 403);
+    assert.equal((await hub.post('/hub/api/projects/nobody/check', {}, { page: true })).status, 404);
+  });
+});
