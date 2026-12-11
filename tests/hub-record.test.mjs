@@ -517,3 +517,52 @@ test('an old assistant ruling still reads and renders', async () => {
     assert.equal(rec.setAssistant, undefined, 'the switch itself is gone');
   });
 });
+
+// ---------- the moves of Check the PRs, and what the hub saw (step t21) ----------
+const move = (o = {}) => ({ step: 's1', status: 'in review', note: 'PR #12 out of draft', headline: 'PR #12 out of draft', at: '2026-12-10T18:00:00.000Z', day: '2026-12-10', pr: { repo: 'o/shop', number: 12 }, ...o });
+
+test('the moves are written in one go, under each event\'s day, set by the pull request', async () => {
+  await withProject(async (env, name, dir) => {
+    await seed(env, name);
+    const r = await rec.applyMoves(name, [move()], env);
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.moved.map((m) => m.step), ['s1']);
+    const s = planOf(dir).steps[0];
+    assert.equal(s.history['2026-12-10'], 'in review (PR #12 out of draft)');
+    assert.equal(s.headline, 'PR #12 out of draft');
+    assert.deepEqual(s.set, { at: '2026-12-10T18:00:00.000Z', by: 'pr', pr: { repo: 'o/shop', number: 12 } });
+    // statuses are not rulings
+    assert.equal(planOf(dir).rulings.length, 1);
+  });
+});
+
+test('a move for a step removed meanwhile is skipped', async () => {
+  await withProject(async (env, name) => {
+    await seed(env, name);
+    const r = await rec.applyMoves(name, [move({ step: 's9' }), move()], env);
+    assert.deepEqual(r.moved.map((m) => m.step), ['s1']);
+  });
+});
+
+test('a press while a hand edit waits keeps the hand edit flagged', async () => {
+  await withProject(async (env, name, dir) => {
+    await seed(env, name);
+    hand(dir, (p) => p.goals.push({ id: 'g9', title: 'By hand' }));
+    await rec.applyMoves(name, [move()], env);
+    const out = (await rec.readRecord(name, env)).outside;
+    assert.match(out.summary, /g9/);
+    assert.doesNotMatch(out.summary, /s1/);
+  });
+});
+
+test('what the hub saw survives a restart', async () => {
+  await withProject(async (env, name, dir) => {
+    await seed(env, name);
+    assert.deepEqual(rec.readSeen(name, env), {});
+    const seen = { 'o/shop#12': { draft: false, at: '2026-12-10T08:00:00Z', clean: { commit: 'b2', at: '2026-12-10T09:00:00Z' } } };
+    rec.writeSeen(name, seen, env);
+    assert.deepEqual(rec.readSeen(name, env), seen);
+    fs.writeFileSync(path.join(dir, '.seen.json'), '{ not json');
+    assert.deepEqual(rec.readSeen(name, env), {});
+  });
+});

@@ -20,6 +20,8 @@ import { parseDecisions, MAX_NOTE } from './decisions.mjs';
 /** @typedef {import('../types.js').LinkBody} LinkBody */
 /** @typedef {import('../types.js').LinkResult} LinkResult */
 /** @typedef {import('../types.js').Step} StepItem */
+/** @typedef {import('../types.js').Move} Move */
+/** @typedef {import('../types.js').Seen} Seen */
 /** @typedef {import('../types.js').StepLink} StepLink */
 /** @typedef {import('../types.js').UndoBody} UndoBody */
 /** @typedef {import('../types.js').Change} Change */
@@ -1016,28 +1018,92 @@ export function setStatus(name, { step, status, note, headline, now = new Date()
     const head = typeof headline === 'string' ? headline.trim() : '';
     const date = today(settings.timeZone, now);
     const text = n ? `${status} (${n})` : status;
-    const pending = pendingOutside(f, plan);
-    // the headline belongs to this status: a status logged without one clears the last, so it never goes stale
-    /** @param {StepItem} x */
+    // the headline belongs to this status: a status logged without one clears the last, so it never goes stale;
     // and it says it was set by hand, and when: the button's pull-request events after it win, older ones never do
-    const setHead = (x) => {
+    return writeStatuses(f, plan, (p) => {
+      const x = p.steps.find((y) => y.id === step);
+      if (!x) return;
       x.history = { ...(x.history || {}), [date]: text };
       if (head) x.headline = head; else delete x.headline;
       x.set = { at: now.toISOString(), by: 'hand' };
-    };
-    setHead(s);
-    const bad = validatePlan(plan);
-    if (bad.length) return { ok: false, problems: bad };
-    if (!pending) { writePlan(f, plan); return { ok: true }; }
-    // a hand edit is still waiting for a ruling: the baseline takes the status entry too, so only the hand edit stays flagged
-    const base = readBaseline(f);
-    writeJsonAtomic(f.plan, versioned(plan));
-    if (base) {
-      const bs = base.steps.find((x) => x.id === step);
-      if (bs) { setHead(bs); writeJsonAtomic(f.baseline, versioned(base)); }
-    }
-    return { ok: true };
+    });
   });
+}
+
+/**
+ * Writes status entries into the plan (change, applied to it) with no ruling. A hand edit still waiting for a
+ * ruling stays flagged: the baseline takes the same entries, so only the hand edit differs from it.
+ * @param {Files} f
+ * @param {Plan} plan
+ * @param {(p: Plan) => void} change
+ * @returns {{ ok: true } | { ok: false, problems: string[] }}
+ */
+function writeStatuses(f, plan, change) {
+  const pending = pendingOutside(f, plan);
+  change(plan);
+  const bad = validatePlan(plan);
+  if (bad.length) return { ok: false, problems: bad };
+  if (!pending) { writePlan(f, plan); return { ok: true }; }
+  const base = readBaseline(f);
+  writeJsonAtomic(f.plan, versioned(plan));
+  if (base) { change(base); writeJsonAtomic(f.baseline, versioned(base)); }
+  return { ok: true };
+}
+
+/**
+ * applyMoves(name, moves, env) -> { ok, moved } or the problems: the statuses Check the PRs works out, written in one
+ * queued write with no ruling: each under its event's day, with its headline, set by its pull request. A move for a
+ * step no longer in the plan is skipped.
+ * @param {string} name
+ * @param {Move[]} moves
+ * @param {Env} [env]
+ * @returns {Promise<{ ok: true, moved: Move[] } | { ok: false, problems: string[] }>}
+ */
+export function applyMoves(name, moves, env = process.env) {
+  return queued(name, () => {
+    const f = files(name, env);
+    const { problem } = settingsFor(f);
+    if (problem) return { ok: false, problems: [problem] };
+    const { plan, problems } = loadPlan(f);
+    if (problems.length) return { ok: false, problems };
+    const ids = new Set(plan.steps.map((x) => x.id));
+    const moved = moves.filter((m) => ids.has(m.step));
+    if (!moved.length) return { ok: true, moved };
+    const r = writeStatuses(f, plan, (p) => {
+      for (const m of moved) {
+        const x = p.steps.find((y) => y.id === m.step);
+        if (!x) continue;
+        x.history = { ...(x.history || {}), [m.day]: m.note ? `${m.status} (${m.note})` : m.status };
+        if (m.headline) x.headline = m.headline; else delete x.headline;
+        x.set = { at: m.at, by: 'pr', pr: { repo: m.pr.repo, number: m.pr.number } };
+      }
+    });
+    return r.ok ? { ok: true, moved } : r;
+  });
+}
+
+/**
+ * readSeen(name, env) -> what the hub saw of the project's pull requests (.seen.json in its record folder): the
+ * draft changes it saw and when, and when it first saw CodeRabbit clean. A missing or unreadable file is {}.
+ * @param {string} name
+ * @param {Env} [env]
+ * @returns {Seen}
+ */
+export function readSeen(name, env = process.env) {
+  try {
+    const v = readJson(path.join(files(name, env).dir, '.seen.json'));
+    return v && typeof v === 'object' && !Array.isArray(v) ? /** @type {Seen} */ (v) : {};
+  } catch { return {}; }
+}
+/**
+ * writeSeen(name, seen, env): keeps what the hub saw, for the next read and after a restart.
+ * @param {string} name
+ * @param {Seen} seen
+ * @param {Env} [env]
+ * @returns {void}
+ */
+export function writeSeen(name, seen, env = process.env) {
+  writeJsonAtomic(path.join(files(name, env).dir, '.seen.json'), seen);
 }
 
 /**
