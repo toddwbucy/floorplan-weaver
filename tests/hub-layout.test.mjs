@@ -258,9 +258,9 @@ test('the page has one pane per column, the slots later parts fill, and the map 
   assert.equal(box.left, 16 + 660 + 16 + 44 + 16 + 480 + 16, 'Goals, the Choices rail, Approvals');
   assert.equal(box.width, 2704);
   assert.ok(box.top > 64 + 16 && box.height > 600 && box.top + box.height < 1440 - 16, JSON.stringify(box));
-  // five gaps that resize, each a focusable separator named for its column
+  // five gaps that resize, each a focusable separator named for its column, then the map column's two bands, top first
   const seps = nodes.filter((n) => n.getAttribute?.('role') === 'separator');
-  assert.deepEqual(plain(seps.map((n) => n.getAttribute('aria-label'))), ['Resize Goals', 'Resize Choices', 'Resize Approvals', 'Resize Details', 'Resize Document', 'Resize the timeline']);
+  assert.deepEqual(plain(seps.map((n) => n.getAttribute('aria-label'))), ['Resize Goals', 'Resize Choices', 'Resize Approvals', 'Resize Details', 'Resize Document', 'Resize the goal row', 'Resize the timeline']);
   for (const s of seps) assert.equal(s.getAttribute('tabindex'), '0');
   assert.ok(seps.every((s) => s.children.some((k) => k.textContent === s.getAttribute('aria-label'))), 'each gap carries its "Resize" mark');
 });
@@ -523,4 +523,76 @@ test('on a short window, ArrowUp at the limit keeps a taller saved height, and w
   await tick();
   stripGap(up.win).dispatch('keydown', { key: 'ArrowUp' });
   assert.ok(JSON.parse(up.win.localStorage.getItem(key)).strip >= 500, 'taller is never saved as shorter');
+});
+
+// ---------- the goal row resizes by its bottom edge (t52) ----------
+const rowOf = (win) => all(win.document.body).find((n) => n.classList?.contains('hub-goalrow'));
+const rowGap = (win) => all(win.document.body).find((n) => n.getAttribute?.('aria-label') === 'Resize the goal row');
+
+test('the goal row grows taller by its bottom edge, with the keyboard, and Home puts it back', async () => {
+  const { win, calls } = page();
+  await tick();
+  const sep = rowGap(win);
+  assert.ok(sep, 'a separator under the goal row');
+  assert.equal(sep.getAttribute('role'), 'separator');
+  assert.equal(sep.getAttribute('aria-orientation'), 'horizontal');
+  assert.equal(sep.getAttribute('tabindex'), '0');
+  assert.equal(rowOf(win).style.height, '116px');
+  assert.equal(sep.style.top, `${64 + 16 + 116}px`, 'between the row and the map');
+  // the row's edge is at its bottom: ArrowDown makes it taller, and the map shorter by as much
+  sep.dispatch('keydown', { key: 'ArrowDown' });
+  assert.equal(rowOf(win).style.height, '132px');
+  assert.equal(calls.stage.at(-1).top, 64 + 16 + 132 + 16);
+  assert.equal(calls.stage.at(-1).height, COLUMN_H - 132 - 296 - 2 * 16);
+  assert.equal(JSON.parse(win.localStorage.getItem('floorplan-hub:layout:shop')).goalRow, 132, 'remembered');
+  sep.dispatch('keydown', { key: 'ArrowUp' });
+  assert.equal(rowOf(win).style.height, '116px');
+  sep.dispatch('keydown', { key: 'ArrowUp' });
+  assert.equal(rowOf(win).style.height, '116px', 'never under one line of cards');
+  sep.dispatch('keydown', { key: 'ArrowDown' });
+  sep.dispatch('keydown', { key: 'Home' });
+  assert.equal(rowOf(win).style.height, '116px');
+  assert.equal(JSON.parse(win.localStorage.getItem('floorplan-hub:layout:shop')).goalRow, undefined);
+});
+
+test('dragging the goal row\'s edge down makes it taller; the map keeps 240px, and a saved height is read back', async () => {
+  const { win, calls } = page();
+  await tick();
+  const sep = rowGap(win);
+  sep.dispatch('pointerdown', { button: 0, clientY: 200, pointerId: 1 });
+  sep.dispatch('pointermove', { clientY: 300 });
+  sep.dispatch('pointerup', {});
+  await tick();
+  assert.equal(rowOf(win).style.height, '216px', 'dragged 100px down');
+  assert.equal(JSON.parse(win.localStorage.getItem('floorplan-hub:layout:shop')).goalRow, 216);
+  for (let i = 0; i < 100; i++) sep.dispatch('keydown', { key: 'ArrowDown' });
+  assert.ok(calls.stage.at(-1).height >= 240, 'the map keeps 240px');
+  const key = 'floorplan-hub:layout:shop';
+  const saved = page({ storage: { [key]: JSON.stringify({ widths: {}, folded: {}, goalRow: 300 }) } });
+  await tick();
+  assert.equal(rowOf(saved.win).style.height, '300px');
+  assert.equal(saved.calls.stage.at(-1).height, COLUMN_H - 300 - 296 - 2 * 16);
+  for (const bad of ['tall', -5, 99999]) {
+    const p = page({ storage: { [key]: JSON.stringify({ widths: {}, folded: {}, goalRow: bad }) } });
+    await tick();
+    assert.equal(rowOf(p.win).style.height, '116px', String(bad));
+  }
+});
+
+test('the goal row and the strip share the column: the map never goes under 240px with both tall', async () => {
+  const key = 'floorplan-hub:layout:shop';
+  const both = page({ storage: { [key]: JSON.stringify({ widths: {}, folded: {}, goalRow: 600, strip: 600 }) } });
+  await tick();
+  assert.ok(both.calls.stage.at(-1).height >= 240, `the map: ${both.calls.stage.at(-1).height}`);
+  const row = parseInt(rowOf(both.win).style.height, 10), strip = parseInt(stripOf(both.win).style.height, 10);
+  assert.ok(row >= 116 && strip >= 160);
+  assert.equal(row + strip + 2 * 16 + both.calls.stage.at(-1).height, COLUMN_H);
+});
+
+test('on a laptop the goal row keeps its height and has no handle', async () => {
+  const key = 'floorplan-hub:layout:shop';
+  const laptop = page({ width: 1440, storage: { [key]: JSON.stringify({ widths: {}, folded: {}, goalRow: 300 }) } });
+  await tick();
+  assert.equal(rowGap(laptop.win).hidden, true);
+  assert.equal(rowOf(laptop.win).style.height, '96px', 'the saved height is for a wide screen');
 });

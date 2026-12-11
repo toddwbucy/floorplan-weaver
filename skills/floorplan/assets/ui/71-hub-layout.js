@@ -39,8 +39,9 @@
   const SHORT = 640, LAPTOP_MAP_MIN = 400;
   // heights of the bands inside the map column: the goal row above the map, the two-week strip under it
   const BANDS = { wide: { goalRow: 116, strip: 296 }, laptop: { goalRow: 96, strip: 120 } };
-  // on a wide screen the strip resizes by its top edge: never under STRIP_MIN, never leaving the map under MAP_MIN_H
-  const STRIP_MIN = 160, MAP_MIN_H = 240;
+  // on a wide screen the strip resizes by its top edge: never under STRIP_MIN, never leaving the map under MAP_MIN_H;
+  // the goal row resizes by its bottom edge (step t51's row, t52): never under one line of cards, ROW_MIN
+  const STRIP_MIN = 160, MAP_MIN_H = 240, ROW_MIN = 116;
   // which side columns give way first when nobody has opened any: the first of these
   const GIVE_WAY = ['document', 'details', 'choices', 'goals', 'approvals'];
   // side columns that are a rail until they are opened: Choices, while no choice waits
@@ -279,7 +280,7 @@
     try { got = JSON.parse(window.localStorage.getItem(KEY) || 'null'); } catch { got = null; }
     if (!got || typeof got !== 'object' || Array.isArray(got)) return state;
     // what the browser kept: every field is checked before it is used
-    const saved = /** @type {{ widths?: Record<string, unknown>, folded?: Record<string, unknown>, opened?: unknown, view?: unknown, strip?: unknown }} */ (got);
+    const saved = /** @type {{ widths?: Record<string, unknown>, folded?: Record<string, unknown>, opened?: unknown, view?: unknown, strip?: unknown, goalRow?: unknown }} */ (got);
     for (const c of COLUMNS) {
       if (c.id === 'map') continue;
       const w = whole(saved.widths?.[c.id]);
@@ -289,6 +290,8 @@
     }
     const strip = whole(saved.strip);
     if (strip !== null) state.strip = strip;
+    const goalRow = whole(saved.goalRow);
+    if (goalRow !== null) state.goalRow = goalRow;
     if (Array.isArray(saved.opened)) {
       for (const id of saved.opened) if (typeof id === 'string' && foldable(def(id)) && !state.opened.includes(id)) state.opened.push(id);
     }
@@ -358,6 +361,7 @@
     .hub-gap.hub-sgap { width: auto; height: ${GAP}px; cursor: row-resize; }
     .hub-sgap .hub-line { left: 0; right: 0; top: 7px; bottom: auto; width: auto; height: 2px; }
     .hub-sgap .hub-mark { top: auto; bottom: 24px; left: 50%; transform: translateX(-50%); }
+    .hub-rgap .hub-mark { bottom: auto; top: 24px; }
     body.hub-resizing-rows, body.hub-resizing-rows * { cursor: row-resize !important; user-select: none; }
     .hub-problem { position: fixed; z-index: 8; left: 50%; top: calc(var(--hh, 64px) + 24px); transform: translateX(-50%); max-width: 720px; margin: 0; padding: 10px 16px; border-radius: var(--r-ctl); background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--hair-2); font-size: 17px; }
     .hub-switch { z-index: 4; display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--raise); }
@@ -376,6 +380,13 @@
   stripGap.setAttribute('aria-label', 'Resize the timeline');
   stripGap.setAttribute('aria-valuemin', String(STRIP_MIN));
   stripGap.setAttribute('tabindex', '0');
+  // the goal row's bottom edge, the same way: ArrowDown makes the row taller
+  const rowGap = make('div', 'hub-gap hub-sgap hub-rgap');
+  rowGap.setAttribute('role', 'separator');
+  rowGap.setAttribute('aria-orientation', 'horizontal');
+  rowGap.setAttribute('aria-label', 'Resize the goal row');
+  rowGap.setAttribute('aria-valuemin', String(ROW_MIN));
+  rowGap.setAttribute('tabindex', '0');
 
   /** @type {Record<string, HTMLElement>} */
   const panes = {};
@@ -405,6 +416,7 @@
       slots.strip.appendChild(make('p', 'hub-empty', EMPTY.strip));
       col.append(slots.goalRow, slots.strip);
       stripGap.append(make('span', 'hub-line'), make('span', 'hub-mark', 'Resize the timeline'));
+      rowGap.append(make('span', 'hub-line'), make('span', 'hub-mark', 'Resize the goal row'));
       panes.map = col;
       root.appendChild(col);
       continue;
@@ -477,6 +489,7 @@
   }
   // gaps go after every pane, so they sit above the panes they border
   for (const c of COLUMNS) if (gaps[c.id]) root.appendChild(gaps[c.id]);
+  root.appendChild(rowGap);
   root.appendChild(stripGap);
 
   // the laptop layout's switch for the map's area
@@ -574,7 +587,7 @@
   // ---------- placing everything ----------
   const headerHeight = () => { const hd = document.querySelector('header'); return (hd && hd.offsetHeight) || 64; };
   // the map column itself is a plain holder for its two bands and is never hidden
-  const hideAll = () => { for (const el of [...COLUMNS.filter((c) => c.id !== 'map').map((c) => panes[c.id]), ...Object.values(rails), ...Object.values(gaps), stripGap, slots.goalRow, slots.strip, sw]) el.hidden = true; };
+  const hideAll = () => { for (const el of [...COLUMNS.filter((c) => c.id !== 'map').map((c) => panes[c.id]), ...Object.values(rails), ...Object.values(gaps), stripGap, rowGap, slots.goalRow, slots.strip, sw]) el.hidden = true; };
 
   /** The layout for the window as it is: a window too short for the wide bands gets the laptop layout. */
   const layoutNow = () => (window.innerHeight < SHORT ? laptop(Math.max(0, Math.round(Number(window.innerWidth) || 0))) : layoutColumns(window.innerWidth, state));
@@ -582,8 +595,18 @@
   /** The columns' height, as apply lays them out. */
   const columnHeight = () => Math.max(240, window.innerHeight - (headerHeight() + 16) - 16);
   /**
+   * The goal row's height in columns of the given height: the owner's (or the default), kept between ROW_MIN and what
+   * leaves the strip its STRIP_MIN and the map MAP_MIN_H. The row is laid out first: on a short window it takes room
+   * from the strip, whose own saved height comes back when the row is shorter again.
+   * @param {number} height
+   * @param {number} [want]
+   */
+  const rowHeight = (height, want = state.goalRow ?? BANDS.wide.goalRow) => Math.max(ROW_MIN, Math.min(want, rowRoom(height)));
+  /** @param {number} height */
+  const rowRoom = (height) => height - STRIP_MIN - 2 * GAP - MAP_MIN_H;
+  /**
    * The strip's height in columns of the given height: the owner's (or the default), kept between STRIP_MIN and what
-   * leaves the map MAP_MIN_H.
+   * leaves the map MAP_MIN_H under the goal row.
    * @param {number} height
    * @param {number} [want]
    */
@@ -592,64 +615,77 @@
    * The most the strip can take in columns of the given height, leaving the map MAP_MIN_H.
    * @param {number} height
    */
-  const stripRoom = (height) => height - BANDS.wide.goalRow - 2 * GAP - MAP_MIN_H;
+  const stripRoom = (height) => height - rowHeight(height) - 2 * GAP - MAP_MIN_H;
+
   /**
-   * A new state with the strip at this height (kept within its limits), or at its default with null.
-   * @param {number | null} want
-   * @returns {LayoutState}
+   * A band of the map column that resizes by its edge (the strip by its top, the goal row by its bottom): drag it, or
+   * use ArrowUp / ArrowDown on it, to make the band taller or shorter, and Home (or a double-click) puts it back. Its
+   * height is kept in the layout state under key and saved for the project.
+   * @param {{ gap: HTMLElement, key: 'strip' | 'goalRow', shown: (height: number, want?: number) => number, room: (height: number) => number, grows: 'ArrowUp' | 'ArrowDown' }} o
    */
-  const withStrip = (want) => {
-    const next = copy(state);
-    if (want === null) delete next.strip;
-    else next.strip = stripHeight(columnHeight(), want);
-    return next;
-  };
-  stripGap.addEventListener('keydown', (ev) => {
-    if (!['ArrowUp', 'ArrowDown', 'Home'].includes(ev.key)) return;
-    ev.preventDefault();
-    ev.stopPropagation(); // the map's own keys stay out of it
-    const height = columnHeight();
-    const now = stripHeight(height);
-    // at the top of what this window allows, ArrowUp changes nothing: a taller height saved on a taller window stays
-    if (ev.key === 'ArrowUp' && now >= stripRoom(height)) return;
-    const next = withStrip(ev.key === 'Home' ? null : ev.key === 'ArrowUp' ? Math.min(now + STEP, stripRoom(height)) : now - STEP);
-    // a press that changes nothing on this window (ArrowDown at the floor) saves nothing either
-    if (ev.key !== 'Home' && stripHeight(height, next.strip) === now) return;
-    setState(next, true);
-  });
-  stripGap.addEventListener('dblclick', () => setState(withStrip(null), true));
-  stripGap.addEventListener('pointerdown', (ev) => {
-    if (ev.button !== undefined && ev.button !== 0) return;
-    if (!document.body.classList.contains('hub-wide')) return;
-    const from = { y: ev.clientY, height: stripHeight(columnHeight()), strip: state.strip };
-    let moved = false;
-    try { stripGap.setPointerCapture?.(ev.pointerId); } catch { /* not a real pointer */ }
-    /** @param {PointerEvent} e */
-    const move = (e) => {
-      if (!moved && Math.abs(e.clientY - from.y) < 4) return;
-      if (!moved) { moved = true; document.body.classList.add('hub-resizing-rows'); stripGap.classList.add('hub-dragging'); }
-      // dragging up makes the strip taller
-      state = { ...withStrip(from.height + (from.y - e.clientY)), view: state.view };
-      if (frame === null) frame = window.requestAnimationFrame(() => { frame = null; apply(); });
+  function bandEdge(o) {
+    const shrinks = o.grows === 'ArrowUp' ? 'ArrowDown' : 'ArrowUp';
+    /**
+     * A new state with the band at this height (kept within its limits), or at its default with null.
+     * @param {number | null} want
+     * @returns {LayoutState}
+     */
+    const withBand = (want) => {
+      const next = copy(state);
+      if (want === null) delete next[o.key];
+      else next[o.key] = o.shown(columnHeight(), want);
+      return next;
     };
-    const end = () => {
-      stripGap.removeEventListener('pointermove', move);
-      stripGap.removeEventListener('pointerup', end);
-      stripGap.removeEventListener('pointercancel', end);
-      document.body.classList.remove('hub-resizing-rows');
-      stripGap.classList.remove('hub-dragging');
-      if (!moved) return;
-      // a drag that ends where it began (up against the top of a short window) keeps a taller saved height
-      if (stripHeight(columnHeight()) === from.height) {
-        state = copy(state);
-        if (from.strip === undefined) delete state.strip; else state.strip = from.strip;
-      }
-      save(); apply();
-    };
-    stripGap.addEventListener('pointermove', move);
-    stripGap.addEventListener('pointerup', end);
-    stripGap.addEventListener('pointercancel', end);
-  });
+    o.gap.addEventListener('keydown', (ev) => {
+      if (!['ArrowUp', 'ArrowDown', 'Home'].includes(ev.key)) return;
+      ev.preventDefault();
+      ev.stopPropagation(); // the map's own keys stay out of it
+      const height = columnHeight();
+      const now = o.shown(height);
+      // at the most this window allows, growing changes nothing: a taller height saved on a taller window stays
+      if (ev.key === o.grows && now >= o.room(height)) return;
+      const next = withBand(ev.key === 'Home' ? null : ev.key === o.grows ? Math.min(now + STEP, o.room(height)) : now - STEP);
+      // a press that changes nothing on this window (shrinking at the floor) saves nothing either
+      if (ev.key === shrinks && o.shown(height, next[o.key]) === now) return;
+      setState(next, true);
+    });
+    o.gap.addEventListener('dblclick', () => setState(withBand(null), true));
+    o.gap.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== undefined && ev.button !== 0) return;
+      if (!document.body.classList.contains('hub-wide')) return;
+      const from = { y: ev.clientY, height: o.shown(columnHeight()), saved: state[o.key] };
+      let moved = false;
+      try { o.gap.setPointerCapture?.(ev.pointerId); } catch { /* not a real pointer */ }
+      /** @param {PointerEvent} e */
+      const move = (e) => {
+        if (!moved && Math.abs(e.clientY - from.y) < 4) return;
+        if (!moved) { moved = true; document.body.classList.add('hub-resizing-rows'); o.gap.classList.add('hub-dragging'); }
+        // dragging toward the band's far side makes it taller: up for the strip, down for the goal row
+        const by = o.grows === 'ArrowUp' ? from.y - e.clientY : e.clientY - from.y;
+        state = { ...withBand(from.height + by), view: state.view };
+        if (frame === null) frame = window.requestAnimationFrame(() => { frame = null; apply(); });
+      };
+      const end = () => {
+        o.gap.removeEventListener('pointermove', move);
+        o.gap.removeEventListener('pointerup', end);
+        o.gap.removeEventListener('pointercancel', end);
+        document.body.classList.remove('hub-resizing-rows');
+        o.gap.classList.remove('hub-dragging');
+        if (!moved) return;
+        // a drag that ends where it began (up against the limit of a short window) keeps a taller saved height
+        if (o.shown(columnHeight()) === from.height) {
+          state = copy(state);
+          if (from.saved === undefined) delete state[o.key]; else state[o.key] = from.saved;
+        }
+        save(); apply();
+      };
+      o.gap.addEventListener('pointermove', move);
+      o.gap.addEventListener('pointerup', end);
+      o.gap.addEventListener('pointercancel', end);
+    });
+  }
+  bandEdge({ gap: stripGap, key: 'strip', shown: stripHeight, room: stripRoom, grows: 'ArrowUp' });
+  bandEdge({ gap: rowGap, key: 'goalRow', shown: rowHeight, room: rowRoom, grows: 'ArrowDown' });
 
   // ---------- a menu under a header button (Settings, Staged): one way to open, close and use them ----------
   const menuStyle = make('style');
@@ -778,7 +814,6 @@
     /** @type {Box} */
     let stage;
     if (lay.mode === 'wide') {
-      const band = BANDS.wide;
       for (const c of lay.columns) {
         if (c.id === 'map') continue;
         if (c.folded) place(rails[c.id], c.left, top, RAIL, height);
@@ -788,13 +823,16 @@
         g.setAttribute('aria-valuenow', String(c.width));
       }
       const m = by.map;
-      place(slots.goalRow, m.left, top, m.width, band.goalRow);
-      // the strip spans the map, so a folded column makes the timeline longer; its height is the owner's
+      // the goal row and the strip span the map, so a folded column makes them longer; their heights are the owner's
+      const rh = rowHeight(height);
+      place(slots.goalRow, m.left, top, m.width, rh);
+      place(rowGap, m.left, top + rh, m.width, GAP);
+      rowGap.setAttribute('aria-valuenow', String(rh));
       const sh = stripHeight(height);
       place(slots.strip, m.left, top + height - sh, m.width, sh);
       place(stripGap, m.left, top + height - sh - GAP, m.width, GAP);
       stripGap.setAttribute('aria-valuenow', String(sh));
-      stage = { left: m.left, top: top + band.goalRow + GAP, width: m.width, height: height - band.goalRow - sh - 2 * GAP };
+      stage = { left: m.left, top: top + rh + GAP, width: m.width, height: height - rh - sh - 2 * GAP };
     } else {
       const band = BANDS.laptop, m = by.map;
       place(sw, m.left, top, Math.min(m.width, 420), 42);
