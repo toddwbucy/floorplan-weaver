@@ -654,8 +654,8 @@ const boxesOf = (col) => all(col).filter((x) => x.tagName === 'INPUT' && x.type 
 test('the tray lists staged items and sends the ticked ones', async () => {
   const { col, log } = await tray({ paired: SEEN, recent: [SEEN], items: ITEMS, armed: [] });
   const text = textOf(col);
-  // on a later day the times carry their date ("Dec 7, 9:02 AM"), so either form passes whatever day the test runs
-  assert.match(text, /Paired with the session started ([A-Z][a-z]{2} \d{1,2}, )?\d{1,2}:02 (AM|PM), last message ([A-Z][a-z]{2} \d{1,2}, )?\d{1,2}:14 (AM|PM)/);
+  // which session is paired is said in Settings since step t49 (tests/hub-settings.test.mjs)
+  assert.doesNotMatch(text, /Paired with/);
   assert.match(text, /List refunds on the orders page/);
   assert.match(text, /sent with “why is this stuck\?”/);
   assert.equal(boxesOf(col).length, 3);
@@ -714,18 +714,12 @@ test('armed items show the line and Cancel', async () => {
   assert.equal(log.filter((x) => /\/staged\/cancel$/.test(x.url)).length, 1);
 });
 
-test('no paired session says how to pair; other sessions can be picked', async () => {
-  const none = await tray({ paired: null, recent: [], items: [], armed: [] });
-  assert.match(textOf(none.col), /No session paired\. Open Claude Code in .+ to pair one\./);
-  assert.match(textOf(none.col), /Things you stage for Claude Code wait here\./);
+test('an empty tray says how to stage; pairing is in Settings now', async () => {
   const other = { ...SEEN, id: 's-2', started: '2026-12-07T14:00:00.000Z', lastPrompt: null };
-  const two = await tray({ paired: { ...SEEN, remoteId: 'session_01abc' }, recent: [SEEN, other], items: [], armed: [] });
-  assert.match(textOf(two.col), /Other sessions here/);
-  const link = all(two.col).find((x) => x.tagName === 'A' && x.textContent === 'Open in claude.ai');
-  assert.equal(link.getAttribute('href'), 'https://claude.ai/code/session_01abc');
-  buttons(two.col, 'Pair this one')[0].dispatch('click');
-  await tick();
-  assert.deepEqual(two.log.filter((x) => /\/pair\/pick$/.test(x.url)).map((x) => x.body), [{ sessionId: 's-2' }]);
+  const none = await tray({ paired: null, recent: [SEEN, other], items: [], armed: [] });
+  assert.match(textOf(none.col), /Things you stage for Claude Code wait here\./);
+  assert.doesNotMatch(textOf(none.col), /No session paired|Other sessions here/);
+  assert.equal(buttons(none.col, 'Pair this one').length, 0);
 });
 
 test('right-click on a goal stages it', async () => {

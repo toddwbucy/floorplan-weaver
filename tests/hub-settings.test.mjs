@@ -1,0 +1,312 @@
+// Step t49: the hub's preferences (hub/lib/preferences.mjs), saved for the whole hub in the state folder and changed
+// only by the page, and the Settings button beside Health (ui/80-hub-settings.js), which holds them and the Claude
+// Code session picker.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { cleanup, REPO, importFile } from './helpers.mjs';
+import { withHub, loadUi, element } from './hub-helpers.mjs';
+
+const prefs = await importFile(path.join(REPO, 'hub', 'lib', 'preferences.mjs'));
+const { computeProject } = await importFile(path.join(REPO, 'hub', 'lib', 'computed.mjs'));
+const { defaultSettings, writeJsonAtomic, projectDir } = await importFile(path.join(REPO, 'hub', 'lib', 'state.mjs'));
+
+const plain = (x) => JSON.parse(JSON.stringify(x));
+const tick = () => new Promise((r) => setTimeout(r, 20));
+const all = (el) => [el, ...(el.children || []).flatMap(all)];
+const textOf = (el) => all(el).map((x) => x.textContent || '').join(' ');
+const buttons = (el, word) => all(el).filter((x) => x.tagName === 'BUTTON' && x.textContent === word);
+const radios = (el) => all(el).filter((x) => x.tagName === 'INPUT' && x.type === 'radio');
+
+let root, stateDir, env;
+before(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-settings-root-'));
+  stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-settings-state-'));
+  env = { FLOORPLAN_HUB_STATE: stateDir };
+});
+after(() => { cleanup(root); fs.rmSync(stateDir, { recursive: true, force: true }); });
+
+// ---------- hub/lib/preferences.mjs ----------
+const freshEnv = () => ({ FLOORPLAN_HUB_STATE: fs.mkdtempSync(path.join(stateDir, 'p-')) });
+
+test('a missing, broken or unknown preferences file gives the defaults', () => {
+  const e = freshEnv();
+  assert.deepEqual(prefs.readPreferences(e), { follow: 'every' });
+  const file = prefs.preferencesFile(e);
+  assert.equal(file, path.join(e.FLOORPLAN_HUB_STATE, 'preferences.json'));
+  fs.writeFileSync(file, '{ not json');
+  assert.deepEqual(prefs.readPreferences(e), { follow: 'every' });
+  fs.writeFileSync(file, JSON.stringify({ follow: 'sometimes', other: 1 }));
+  assert.deepEqual(prefs.readPreferences(e), { follow: 'every' });
+  fs.writeFileSync(file, JSON.stringify(['button']));
+  assert.deepEqual(prefs.readPreferences(e), { follow: 'every' });
+  fs.writeFileSync(file, JSON.stringify({ follow: 'button' }));
+  assert.deepEqual(prefs.readPreferences(e), { follow: 'button' });
+});
+
+test('a change is saved and read back; an unknown key or value is refused with the reason', () => {
+  const e = freshEnv();
+  const r = prefs.writePreferences({ follow: 'button' }, e);
+  assert.equal(r.ok, true);
+  assert.deepEqual(plain(r.preferences), { follow: 'button' });
+  assert.deepEqual(prefs.readPreferences(e), { follow: 'button' });
+  const bad = prefs.writePreferences({ follow: 'sometimes' }, e);
+  assert.equal(bad.ok, false);
+  assert.equal(bad.status, 400);
+  assert.match(bad.problems.join(' '), /follow.*every.*button/);
+  const unknown = prefs.writePreferences({ colour: 'red' }, e);
+  assert.equal(unknown.ok, false);
+  assert.match(unknown.problems.join(' '), /colour/);
+  for (const notObject of [null, [], 'every', 3]) assert.equal(prefs.writePreferences(notObject, e).ok, false);
+  assert.equal(prefs.writePreferences({}, e).ok, false, 'a change that changes nothing is refused');
+  assert.deepEqual(prefs.readPreferences(e), { follow: 'button' }, 'a refused change leaves the file alone');
+});
+
+test('a change keeps the other saved values and leaves no temporary file', () => {
+  const e = freshEnv();
+  const file = prefs.preferencesFile(e);
+  fs.writeFileSync(file, JSON.stringify({ follow: 'button', later: 'kept' }));
+  assert.equal(prefs.writePreferences({ follow: 'every' }, e).ok, true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { follow: 'every', later: 'kept' }, 'a value a newer hub saved stays');
+  assert.deepEqual(fs.readdirSync(e.FLOORPLAN_HUB_STATE), ['preferences.json']);
+});
+
+// ---------- the hub ----------
+function openEvents(url) {
+  const seen = [];
+  let waiter = null, buf = '';
+  const check = () => {
+    if (!waiter) return;
+    const i = seen.findIndex((x) => waiter.want(x.event, x.data));
+    if (i >= 0) { const { data } = seen[i]; seen.splice(0, i + 1); clearTimeout(waiter.timer); waiter.resolve(data); waiter = null; }
+  };
+  const req = http.get(url, (res) => {
+    res.setEncoding('utf8');
+    res.on('data', (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const block = buf.slice(0, i); buf = buf.slice(i + 2);
+        const event = /^event: (.*)$/m.exec(block)?.[1];
+        const data = /^data: (.*)$/m.exec(block)?.[1];
+        if (event && data) seen.push({ event, data: JSON.parse(data) });
+      }
+      check();
+    });
+  });
+  req.on('error', () => {});
+  return {
+    next(want, ms) {
+      return new Promise((resolve, reject) => {
+        waiter = { want, resolve, reject, timer: setTimeout(() => { waiter = null; reject(new Error(`no matching event within ${ms} ms`)); }, ms) };
+        check();
+      });
+    },
+    close: () => req.destroy(),
+  };
+}
+
+test('only the page changes the preferences, and every open project hears the change', async () => {
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-settings-other-'));
+  try {
+    await withHub(async (hub) => {
+      const API = '/hub/api/projects';
+      assert.equal((await (await hub.get(`${API}/shop`)).json()).preferences.follow, 'every');
+      const refused = await hub.post(`${API}/shop/preferences`, { follow: 'button' });
+      assert.equal(refused.status, 403);
+      const bad = await hub.post(`${API}/shop/preferences`, { follow: 'sometimes' }, { page: true });
+      assert.equal(bad.status, 400);
+      const events = openEvents(`${hub.url}${API}/notes/events?token=${hub.token}`);
+      try {
+        await events.next((e) => e === 'plan', 3000);
+        const heard = events.next((e, d) => e === 'plan' && d.preferences && d.preferences.follow === 'button', 3000);
+        const ok = await hub.post(`${API}/shop/preferences`, { follow: 'button' }, { page: true });
+        assert.equal(ok.status, 200);
+        assert.deepEqual((await ok.json()).preferences, { follow: 'button' });
+        await heard; // changed through the shop page, heard on the notes page
+      } finally { events.close(); }
+      assert.equal((await (await hub.get(`${API}/notes`)).json()).preferences.follow, 'button');
+      assert.equal(JSON.parse(fs.readFileSync(path.join(hub.stateDir, 'preferences.json'), 'utf8')).follow, 'button');
+    }, { projects: [{ name: 'shop', root }, { name: 'notes', root: other }] });
+  } finally { cleanup(other); }
+});
+
+// ---------- the page: ui/80-hub-settings.js ----------
+const FILES = ['70-hub.js', '71-hub-layout.js', '72-hub-goalrow.js', '77-hub-tray.js', '80-hub-settings.js'];
+const HUB = { base: '/hub/', token: 'tok', project: 'shop', pageKey: 'pk', mapBase: '/p/shop/' };
+const SEEN = { id: 's-1', pid: 7, started: '2026-12-07T15:02:00.000Z', source: 'startup', lastPrompt: '2026-12-07T16:14:00.000Z', remoteId: null };
+
+let base = null;
+async function basePayload() {
+  if (base) return base;
+  writeJsonAtomic(path.join(projectDir('shop', env), 'hub.json'), defaultSettings('shop', root));
+  writeJsonAtomic(path.join(projectDir('shop', env), 'plan.json'), { goals: [], steps: [], rulings: [] });
+  base = plain(await computeProject('shop', { map: null }, env));
+  return base;
+}
+
+/** The page with Settings, a Health button in the header before it, and the hub's answer to a save. */
+async function page({ preferences = { follow: 'every' }, pairing = { paired: SEEN, recent: [SEEN], items: [], armed: [] }, save = null } = {}) {
+  const log = [];
+  const p = { ...(await basePayload()), preferences, pairing };
+  const hdr = element('div');
+  const health = element('button');
+  health.id = 'btn-health';
+  hdr.appendChild(health);
+  const later = element('button');
+  hdr.appendChild(later);
+  for (const b of [health, later]) b.parentNode = hdr;
+  Object.defineProperty(health, 'nextSibling', { get: () => hdr.children[hdr.children.indexOf(health) + 1] || null });
+  hdr.insertBefore = (kid, ref) => {
+    hdr.children = hdr.children.filter((k) => k !== kid);
+    const i = ref ? hdr.children.indexOf(ref) : -1;
+    if (i < 0) hdr.children.push(kid); else hdr.children.splice(i, 0, kid);
+    kid.parentNode = hdr;
+    return kid;
+  };
+  let settingsBtn = null;
+  const win = loadUi(FILES, {
+    hub: HUB,
+    elements: { 'btn-health': health },
+    floorplan: {
+      addHeaderButton: ({ id, label, onClick }) => {
+        const b = element('button');
+        b.id = id; b.textContent = label; b.parentNode = hdr;
+        hdr.appendChild(b);
+        b.addEventListener('click', (ev) => onClick && onClick(ev, b));
+        if (id === 'btn-settings') settingsBtn = b;
+        return b;
+      },
+    },
+    fetch: (url, opts = {}) => {
+      if (opts.method === 'POST') {
+        const body = JSON.parse(opts.body);
+        log.push({ url, body, headers: opts.headers || {} });
+        const answer = save || { status: 200, data: { ok: true, preferences: { ...preferences, ...body } } };
+        return { ok: answer.status < 400, status: answer.status, json: async () => answer.data, text: async () => JSON.stringify(answer.data) };
+      }
+      return { ok: true, status: 200, json: async () => p, text: async () => JSON.stringify(p) };
+    },
+  });
+  await tick();
+  const menu = () => all(win.document.body).find((x) => x.classList && x.classList.contains('hub-set'));
+  const open = async () => { settingsBtn.dispatch('click'); await tick(); return menu(); };
+  return { win, H: win.FloorplanHub, hdr, health, settingsBtn, open, menu, log, payload: p };
+}
+
+test('the Settings button sits right after Health', async () => {
+  const { hdr, health, settingsBtn } = await page();
+  assert.ok(settingsBtn, 'a Settings button');
+  assert.equal(settingsBtn.textContent, 'Settings');
+  assert.equal(hdr.children.indexOf(settingsBtn), hdr.children.indexOf(health) + 1);
+});
+
+test('the saved choice sets whether a pick moves the map', async () => {
+  const every = await page({ preferences: { follow: 'every' } });
+  assert.equal(every.H.lib.follow, true);
+  const button = await page({ preferences: { follow: 'button' } });
+  assert.equal(button.H.lib.follow, false);
+  const m = await button.open();
+  const [goes, stays] = radios(m);
+  assert.equal(goes.checked, false);
+  assert.equal(stays.checked, true);
+  assert.match(textOf(m), /When you pick something/);
+  assert.match(textOf(m), /The map goes to its work/);
+  assert.match(textOf(m), /The map stays until you press Review on map or Show on map/);
+  // a change from another page arrives with the next payload
+  button.win.__events[0].emit('plan', { ...button.payload, preferences: { follow: 'every' } });
+  await tick();
+  assert.equal(button.H.lib.follow, true);
+  assert.equal(radios(button.menu())[0].checked, true, 'the open menu shows it too');
+});
+
+test('picking a choice saves it with the page key', async () => {
+  const { open, log, H } = await page();
+  const m = await open();
+  const stays = radios(m)[1];
+  stays.checked = true;
+  stays.dispatch('change');
+  await tick();
+  const saves = log.filter((x) => /\/projects\/shop\/preferences$/.test(x.url));
+  assert.deepEqual(plain(saves.map((x) => x.body)), [{ follow: 'button' }]);
+  assert.equal(saves[0].headers['x-hub-page'], 'pk');
+  assert.equal(H.lib.follow, false, 'in force at once, before the next payload');
+});
+
+test('a failed save keeps the old choice marked and says why', async () => {
+  const { open, menu, H } = await page({ save: { status: 400, data: { ok: false, problems: ['follow must be every or button.'] } } });
+  const m = await open();
+  const stays = radios(m)[1];
+  stays.checked = true;
+  stays.dispatch('change');
+  await tick();
+  assert.equal(radios(menu())[0].checked, true);
+  assert.equal(radios(menu())[1].checked, false);
+  assert.equal(H.lib.follow, true);
+  assert.match(textOf(menu()), /follow must be every or button\./);
+});
+
+test('the menu closes with Escape, with a click outside it, or with the button', async () => {
+  const { win, open, menu, settingsBtn } = await page();
+  await open();
+  assert.equal(menu().classList.contains('open'), true);
+  win.document.dispatch('keydown', { key: 'Escape', stopImmediatePropagation() {} });
+  assert.equal(menu().classList.contains('open'), false);
+  await open();
+  win.document.dispatch('click', { target: element('div') });
+  assert.equal(menu().classList.contains('open'), false);
+  await open();
+  settingsBtn.dispatch('click');
+  await tick();
+  assert.equal(menu().classList.contains('open'), false);
+});
+
+test('the Claude Code session picker is in Settings, and no longer in the tray', async () => {
+  const other = { ...SEEN, id: 's-2', started: '2026-12-07T14:00:00.000Z', lastPrompt: null };
+  const { open, H, log } = await page({ pairing: { paired: { ...SEEN, remoteId: 'session_01abc' }, recent: [SEEN, other], items: [], armed: [] } });
+  const m = await open();
+  const text = textOf(m);
+  assert.match(text, /Claude Code session/);
+  assert.match(text, /Paired with the session started ([A-Z][a-z]{2} \d{1,2}, )?\d{1,2}:02 (AM|PM), last message ([A-Z][a-z]{2} \d{1,2}, )?\d{1,2}:14 (AM|PM)/);
+  assert.match(text, /Other sessions here/);
+  const link = all(m).find((x) => x.tagName === 'A' && x.textContent === 'Open in claude.ai');
+  assert.equal(link.getAttribute('href'), 'https://claude.ai/code/session_01abc');
+  buttons(m, 'Pair this one')[0].dispatch('click');
+  await tick();
+  assert.deepEqual(plain(log.filter((x) => /\/pair\/pick$/.test(x.url)).map((x) => x.body)), [{ sessionId: 's-2' }]);
+  const tray = textOf(H.slots.tray);
+  assert.doesNotMatch(tray, /Paired with|Other sessions here|No session paired/);
+  assert.match(tray, /Things you stage for Claude Code wait here\./);
+});
+
+test('with no session paired, Settings says how to pair one', async () => {
+  const { open } = await page({ pairing: { paired: null, recent: [], items: [], armed: [] } });
+  const m = await open();
+  assert.match(textOf(m), /No session paired\. Open Claude Code in .+ to pair one\./);
+});
+
+test('Escape closes only the menu: the map keeps its selection', async () => {
+  const { win, open, menu } = await page();
+  await open();
+  let stopped = false;
+  win.document.dispatch('keydown', { key: 'Escape', stopImmediatePropagation() { stopped = true; } });
+  assert.equal(menu().classList.contains('open'), false);
+  assert.equal(stopped, true, 'the viewer does not also clear its selection or go up a level');
+  // closed, Escape is the viewer's again
+  stopped = false;
+  win.document.dispatch('keydown', { key: 'Escape', stopImmediatePropagation() { stopped = true; } });
+  assert.equal(stopped, false);
+});
+
+test('a saved choice keeps the keyboard on it', async () => {
+  const { open, menu } = await page();
+  const m = await open();
+  const stays = radios(m)[1];
+  stays.checked = true;
+  stays.dispatch('change');
+  await tick();
+  assert.equal(radios(menu())[1].focused, true);
+});

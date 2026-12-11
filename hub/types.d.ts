@@ -435,6 +435,8 @@ export interface Payload {
   map: boolean;
   /** The paired Claude Code session, the others seen lately, and the staging tray. */
   pairing: PairingView;
+  /** The hub's preferences, the same on every project (2026-12-10). */
+  preferences: Preferences;
 }
 
 // ---------- documents: the project's reports and its own Markdown docs ----------
@@ -555,6 +557,16 @@ export interface PendingCollect { ticket: string; refs: string[]; at: Moment }
 /** staged.json: the tray, the refs armed for the next message, and a pending collect. */
 export interface StagedFile { items: StagedItem[]; armed: string[]; pending: PendingCollect | null }
 /** What the page is told about pairing (Payload.pairing). */
+// ---------- preferences: the hub's own, the same on every project (hub/lib/preferences.mjs) ----------
+
+/** The hub's preferences (step t49), kept in <state folder>/preferences.json. */
+export interface Preferences {
+  /** When you pick something: the map goes to its work (every), or stays until Review on map / Show on map (button). */
+  follow: 'every' | 'button';
+}
+/** writePreferences: the preferences as saved, or what is wrong with the change. */
+export type PreferencesResult = WriteResult<{ preferences: Preferences }>;
+
 export interface PairingView { paired: SessionSeen | null; recent: SessionSeen[]; items: StagedItem[]; armed: string[] }
 /** What pairing's collect gives the hub: the refs to attach, the ticket to confirm them with (null when none), and for the paired session's typed message the moment it last heard rulings up to (null otherwise) with the declines since. */
 export interface CollectResult { items: string[]; ticket: string | null; since: Moment | null; declined: DeclinedQuestion[] }
@@ -772,6 +784,8 @@ export interface HubLib {
   stageRect: () => DOMRect | null;
   /** false: a selection only lights its cards, and Review on map still moves the map (t47; t49's setting sets it). */
   follow: boolean;
+  // ui/77-hub-tray.js: a moment as the tray says it (the time today, else the date and time), for Settings too
+  clockOf?: (iso: unknown) => string;
   /** The selection's own cards on the map (t47). */
   selectionCards: (payload: Payload | null, sel: Selection | null) => string[];
   /** Whether you moved the map since the hub took it to the selection's work (t47). */
@@ -867,6 +881,8 @@ export interface FloorplanPage {
   setStageBox(box: Box): void;
   /** A card's right-click menu gains what build gives for it (null for nothing). */
   addMenuItem?: (build: (id: string, info: CardInfo | null) => MenuItem | null) => void;
+  /** A button in the map's header (Settings uses it). */
+  addHeaderButton?: (b: { id?: string; label?: string; icon?: string; svg?: string; title?: string; onClick?: (ev: MouseEvent, btn: HTMLButtonElement) => void }) => HTMLButtonElement;
   /** Opens the map's own right-click menu with these items. */
   openMenu?: (ev: MouseEvent, items: Array<MenuItem | MenuTitle | '-' | null>) => void;
 }

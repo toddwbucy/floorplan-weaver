@@ -9,6 +9,7 @@ import { findConflicts } from './conflicts.mjs';
 import { findBlockers } from './blockers.mjs';
 import { repoNames, stacks as stacksOf, sameRepo, DEFAULT_BRANCH } from './github.mjs';
 import { readPairing } from './pairing.mjs';
+import { readPreferences } from './preferences.mjs';
 /** @typedef {import('../types.js').DocReader} DocReader */
 /** @typedef {import('./state.mjs').Env} Env */
 /** @typedef {import('../types.js').Settings} Settings */
@@ -442,5 +443,5 @@ export async function computeProject(name, { map = null, prs = {}, documents = [
   };
   const { from, to } = defaultRange(today);
   // the strip is the default range's, drawn from the payload's own pull requests, blockers and events
-  return { ...base, strip: stripRange(base, from, to), documents, pairing: readPairing(name, env), mapIds: mapIdsOf([plan, ...decisions.map((a) => a.draft), ...choiceCards.flatMap((c) => c.options.map((o) => o.draft))], map, documents.flatMap((d) => (d && Array.isArray(d.about) ? d.about : []))) };
+  return { ...base, strip: stripRange(base, from, to), documents, pairing: readPairing(name, env), preferences: readPreferences(env), mapIds: mapIdsOf([plan, ...decisions.map((a) => a.draft), ...choiceCards.flatMap((c) => c.options.map((o) => o.draft))], map, documents.flatMap((d) => (d && Array.isArray(d.about) ? d.about : []))) };
 }
