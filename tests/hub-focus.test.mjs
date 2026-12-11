@@ -210,3 +210,13 @@ test('the focus buttons fit the laptop goal band: each is 28px high, not the 36p
   const src = fs.readFileSync(new URL('../skills/floorplan/assets/ui/72-hub-goalrow.js', import.meta.url), 'utf8');
   assert.match(src, /\.hub-fx \{[^}]*[{;] height: 28px;/);
 });
+
+test('a new payload counts the finished goals again: the set kept for one payload never goes stale', async () => {
+  const { win, lib, control } = await page();
+  assert.equal(lib.inFocus('g1'), true);
+  const plan = { ...PLAN, steps: PLAN.steps.map((s) => (s.id === 's1' ? { ...s, history: { ...s.history, '2026-12-05': 'done' } } : s)) };
+  win.__events[0].emit('plan', { ...PAYLOAD, plan });
+  await tick();
+  assert.equal(lib.inFocus('g1'), false, 'g1 finished in the new payload');
+  assert.deepEqual(control().map((b) => b.textContent), ['Open 2', 'Finished 3', 'All 5']);
+});

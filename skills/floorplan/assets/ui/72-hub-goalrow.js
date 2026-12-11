@@ -506,11 +506,19 @@
     const f = p && p.preferences ? p.preferences.focus : undefined;
     focusSaved = FOCI.find((x) => x === f) || 'open';
   };
+  // the finished goals, worked out once for each payload: inFocus runs for every card on every redraw of the lines,
+  // while the map pans too (each payload from the hub is a new object)
+  /** @type {{ payload: Payload | null, ids: Set<string> } | null} */
+  let finished = null;
+  const finishedNow = () => {
+    if (!finished || finished.payload !== H.payload) finished = { payload: H.payload, ids: finishedGoalIds(H.payload) };
+    return finished.ids;
+  };
   /** @param {string} goalId */
   const inFocus = (goalId) => {
     const f = focusNow();
     if (f === 'all') return true;
-    const done = finishedGoalIds(H.payload).has(goalId);
+    const done = finishedNow().has(goalId);
     return f === 'finished' ? done : !done;
   };
   /** @param {Focus} f */
@@ -525,7 +533,7 @@
   fxSet.setAttribute('aria-label', 'Focus');
   /** @param {GoalCard[]} cards */
   function drawFocus(cards) {
-    const done = finishedGoalIds(H.payload);
+    const done = finishedNow();
     const n = { open: cards.filter((c) => !done.has(c.id)).length, finished: cards.filter((c) => done.has(c.id)).length, all: cards.length };
     const was = /** @type {HTMLElement | null} */ (document.activeElement);
     const keep = was && fxSet.contains(was) ? was.getAttribute('data-focus') : null;
