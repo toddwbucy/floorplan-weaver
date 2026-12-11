@@ -180,7 +180,8 @@
       // selected pull request lights one of its steps
       const needs = c.blocked || waiting.length > 0 || hasLit || steps.some((s) => L.statusOf(s).status === 'waiting on you');
       // a goal aside is one line until opened by hand, even one that needs you: the focus is elsewhere
-      const open = toggled.has(c.id) ? toggled.get(c.id) : needs && !aside;
+      // a goal aside opens only for a step that is lit, so what was picked is seen
+      const open = toggled.has(c.id) ? toggled.get(c.id) : (needs && !aside) || hasLit;
       const card = make('article', 'hub-gcard' + (aside ? ' hub-aside' : '') + (c.blocked ? ' hub-blocked' : '') + (isSel('goal', c.id) || (selStep && selStep.goal === c.id) || hasLit ? ' hub-sel' : ''));
       card.dataset.goal = c.id;
       const head = make('div', 'hub-gh');

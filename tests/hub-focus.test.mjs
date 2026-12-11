@@ -181,3 +181,32 @@ test('a goal row too wide for the map keeps its cards\' titles: they never shrin
   assert.match(src, /\.hub-goal > \* \{ flex: none; \}/);
   assert.match(src, /\.hub-goals-row \{[^}]*scrollbar-width: thin;/);
 });
+
+test('a goal whose steps are all done but which is still blocked, or has an approval waiting, stays open', async () => {
+  const plan = { ...PLAN, goals: PLAN.goals.map((g) => (g.id === 'g2' ? { ...g, block: { reason: 'Waiting on the bank' } } : g)) };
+  const approvals = [{ id: 'q-1', question: 'Add a step to Exports?', changes: [{ op: 'add', kind: 'step', id: 's9', value: { goal: 'g3', title: 'Zip the file' } }] }];
+  const { control, aside, lib, column } = await page({ data: { ...PAYLOAD, plan, approvals } });
+  assert.equal(lib.inFocus('g2'), true, 'blocked by hand: open work');
+  assert.equal(lib.inFocus('g3'), true, 'an approval waits on it: open work');
+  assert.deepEqual(control().map((b) => b.textContent), ['Open 5', 'Finished 0', 'All 5']);
+  assert.deepEqual(aside(), []);
+  const g2 = column().find((c) => textOf(c).includes('Notes'));
+  assert.ok(!g2.classList.contains('hub-aside'));
+});
+
+test('picking a pull request of a goal aside lights its card, draws its lines and opens it in Goals', async () => {
+  const prs = { 'o/shop': { pulls: [], stacks: [{ root: 7, members: [7], steps: ['s2'] }] } };
+  const { H, cards, lines, column } = await page({ data: { ...PAYLOAD, prs } });
+  H.select({ kind: 'pr', id: 'o/shop#7' });
+  await tick();
+  const g2 = cards().find((c) => c.dataset.goal === 'g2');
+  assert.ok(g2.classList.contains('hub-sel'), 'its card lights');
+  assert.equal(lines().length, 4, 'the three open goals and the one the pull request is for');
+  const col = column().find((c) => textOf(c).includes('Notes'));
+  assert.ok(textOf(col).includes('Save a note'), 'its steps show, so the lit one is seen');
+});
+
+test('the focus buttons fit the laptop goal band: each is 28px high, not the 36px of a plain button', () => {
+  const src = fs.readFileSync(new URL('../skills/floorplan/assets/ui/72-hub-goalrow.js', import.meta.url), 'utf8');
+  assert.match(src, /\.hub-fx \{[^}]*[{;] height: 28px;/);
+});

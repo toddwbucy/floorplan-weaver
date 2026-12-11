@@ -363,13 +363,17 @@
   /** @type {HubLib['timeZoneOf']} */
   const timeZoneOf = (payload) => (payload && payload.project && payload.project.timeZone) || 'America/Chicago';
   /**
-   * The goals that are finished: they have steps, and every one is done. A goal with no steps yet is open.
-   * @param {PlanIn} plan
+   * The goals that are finished: they have steps, every one is done, and nothing still holds them: no blocker (a done
+   * step can still have one, and a goal can be blocked by hand) and no approval waiting on them. A goal with no steps
+   * yet is open.
+   * @param {Payload | null} payload
    * @returns {Set<string>}
    */
-  function finishedGoalIds(plan) {
-    const pr = progressOf(plan);
-    return new Set(Object.keys(pr).filter((id) => pr[id].total > 0 && pr[id].done === pr[id].total));
+  function finishedGoalIds(payload) {
+    const pr = progressOf(payload && payload.plan);
+    const blocked = blockedGoalIds(payload);
+    return new Set(Object.keys(pr).filter((id) => pr[id].total > 0 && pr[id].done === pr[id].total
+      && !blocked.has(id) && !approvalsFor(payload, 'goal', id).length));
   }
   /** @type {HubLib['personOf']} */
   const personOf = (payload) => (payload && payload.project && typeof payload.project.person === 'string' && payload.project.person) || 'you';
@@ -437,7 +441,7 @@
     .hub-goalrow.hub-has-goals { display: flex; gap: 12px; align-items: stretch; }
     .hub-goalrow.hub-has-goals .hub-goals-row { flex: 1; min-width: 0; width: auto; }
     .hub-fx-set { flex: none; display: flex; flex-direction: column; justify-content: center; gap: 3px; }
-    .hub-fx { font-size: 15px; padding: 3px 12px; min-height: 28px; justify-content: flex-start; white-space: nowrap; }
+    .hub-fx { font-size: 15px; padding: 3px 12px; height: 28px; justify-content: flex-start; white-space: nowrap; }
     .hub-fx[aria-pressed="true"] { background: var(--focus); border-color: var(--ring); font-weight: 600; }
     .hub-fx:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
     .hub-goal .hub-gt { font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -506,7 +510,7 @@
   const inFocus = (goalId) => {
     const f = focusNow();
     if (f === 'all') return true;
-    const done = finishedGoalIds(H.payload && H.payload.plan).has(goalId);
+    const done = finishedGoalIds(H.payload).has(goalId);
     return f === 'finished' ? done : !done;
   };
   /** @param {Focus} f */
@@ -521,7 +525,7 @@
   fxSet.setAttribute('aria-label', 'Focus');
   /** @param {GoalCard[]} cards */
   function drawFocus(cards) {
-    const done = finishedGoalIds(H.payload && H.payload.plan);
+    const done = finishedGoalIds(H.payload);
     const n = { open: cards.filter((c) => !done.has(c.id)).length, finished: cards.filter((c) => done.has(c.id)).length, all: cards.length };
     const was = /** @type {HTMLElement | null} */ (document.activeElement);
     const keep = was && fxSet.contains(was) ? was.getAttribute('data-focus') : null;
@@ -537,12 +541,19 @@
     if (keep) { const again = fxSet.children[FOCI.indexOf(/** @type {Focus} */ (keep))]; if (again) /** @type {HTMLElement} */ (again).focus(); }
   }
 
-  const selectedGoal = () => {
+  /**
+   * The goals the selection is about: a goal, a step's goal, or the goals of the steps a pull request is for.
+   * @returns {Set<string>}
+   */
+  const pickedGoals = () => {
     const sel = H.selection, p = H.payload;
-    if (!sel) return null;
-    if (sel.kind === 'goal') return sel.id;
-    if (sel.kind === 'step') { const s = itemOf(p && p.plan, 'step', sel.id); return s ? s.goal : null; }
-    return null;
+    /** @type {Set<string>} */
+    const out = new Set();
+    if (!sel) return out;
+    if (sel.kind === 'goal') out.add(sel.id);
+    const steps = sel.kind === 'step' ? [sel.id] : sel.kind === 'pr' ? stepsForPr(p, sel.id) : [];
+    for (const id of steps) { const s = itemOf(p && p.plan, 'step', id); if (s) out.add(s.goal); }
+    return out;
   };
 
   function drawRow() {
@@ -556,7 +567,7 @@
       if (emptyLine) row.replaceChildren(emptyLine);
       return;
     }
-    const picked = selectedGoal();
+    const picked = pickedGoals();
     drawFocus(cards);
     // the goals in focus first, in the plan's order, then the rest, aside
     const ordered = [...cards.filter((c) => inFocus(c.id)), ...cards.filter((c) => !inFocus(c.id))];
@@ -569,8 +580,8 @@
       // Stage for Claude Code on a right-click (ui/77)
       Object.assign(el.dataset, { hubKind: 'goal', hubId: c.id, hubLabel: c.title });
       el.classList.toggle('hub-blocked', c.blocked);
-      el.classList.toggle('hub-sel', picked === c.id);
-      el.setAttribute('aria-pressed', String(picked === c.id));
+      el.classList.toggle('hub-sel', picked.has(c.id));
+      el.setAttribute('aria-pressed', String(picked.has(c.id)));
       const chips = make('div', 'hub-chips');
       chips.appendChild(chip(c.blocked ? 'Blocked' : goalStatus(p, c.id)));
       const absent = make('span', 'hub-st hub-absent', 'Not on this board');
@@ -580,7 +591,7 @@
       el.title = c.title;
       el.addEventListener('click', () => {
         // a goal whose step is picked: the click clears, as it always has
-        if (picked === c.id && !(H.selection && H.selection.kind === 'goal')) H.select(null);
+        if (picked.has(c.id) && !(H.selection && H.selection.kind === 'goal')) H.select(null);
         else H.lib.pressShow({ kind: 'goal', id: c.id, label: c.title }, { button: false });
       });
       return { id: c.id, el, blocked: c.blocked, absent };
@@ -610,7 +621,7 @@
     const review = reviewed(p, H.selection);
     /** @type {Partial<Plan>} */
     const plan = (review && asPlan(review)) || (p && p.plan) || {};
-    const picked = selectedGoal();
+    const picked = pickedGoals();
     /** @type {SVGPathElement[]} */
     const paths = [];
     for (const c of cardEls) {
@@ -629,7 +640,7 @@
       c.el.classList.toggle('hub-dim', targets.length === 0);
       c.absent.hidden = targets.length > 0;
       // only the goals in focus draw their lines, and a picked one wherever it is
-      if (!box || !targets.length || (!inFocus(c.id) && picked !== c.id)) continue;
+      if (!box || !targets.length || (!inFocus(c.id) && !picked.has(c.id))) continue;
       const g = c.el.getBoundingClientRect();
       const x0 = g.left + g.width / 2 - box.left, y0 = g.bottom - box.top;
       for (const r of targets) {
@@ -638,7 +649,7 @@
         const path = document.createElementNS(NS, 'path');
         path.setAttribute('d', `M${x0.toFixed(1)} ${y0.toFixed(1)} C${x0.toFixed(1)} ${(y0 + bend).toFixed(1)}, ${x1.toFixed(1)} ${(y1 - bend).toFixed(1)}, ${x1.toFixed(1)} ${y1.toFixed(1)}`);
         if (c.blocked) path.setAttribute('class', 'hub-blocked');
-        else if (picked === c.id) path.setAttribute('class', 'hub-sel');
+        else if (picked.has(c.id)) path.setAttribute('class', 'hub-sel');
         paths.push(path);
       }
     }

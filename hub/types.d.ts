@@ -795,7 +795,7 @@ export interface HubLib {
   goalStatus: (payload: Payload | null, goalId: ItemId) => string;
   cardMarks: (payload: Payload | null, approval?: DecisionApproval | null, keep?: (goalId: string) => boolean) => Record<string, string[]>;
   /** The goals that have steps, every one done. */
-  finishedGoalIds: (plan: Partial<Plan> | null | undefined) => Set<string>;
+  finishedGoalIds: (payload: Payload | null) => Set<string>;
   /** The goal row's focus on this page (step t51), and whether a goal is in it. */
   focus?: () => 'open' | 'finished' | 'all';
   inFocus?: (goalId: string) => boolean;
