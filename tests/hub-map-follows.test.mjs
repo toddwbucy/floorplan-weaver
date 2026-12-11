@@ -32,12 +32,24 @@ const plain = (x) => JSON.parse(JSON.stringify(x));
 function viewer(container = 'root') {
   const ctx = {
     parentOf: new Map(Object.entries(PARENTS)),
-    state: { container, selected: null, t: { x: 5, y: 6, k: 0.5 }, layout: layoutOf(container) },
+    state: { container, selected: null, t: { x: 5, y: 6, k: 0.5 }, layout: layoutOf(container), layoutOf: container },
+    deferred: false,
+    queue: [],
+    finish(i) { const q = ctx.queue[i]; ctx.state.layout = layoutOf(q.board); ctx.state.layoutOf = q.board; if (q.after) q.after(); },
     gone: [],
     pushed: [],
+    showing: 0,
     freeArea: () => AREA,
     setT(t) { ctx.state.t = t; },
-    go(board, { select = null, after, push = true } = {}) { ctx.gone.push(board); ctx.pushed.push(push); ctx.state.container = board; ctx.state.selected = select; ctx.state.layout = layoutOf(board); if (after) after(); },
+    go(board, { select = null, after, push = true, force = false } = {}) {
+      ctx.gone.push(board); ctx.pushed.push(push); ctx.forced = force;
+      const same = board === ctx.state.container && !force;
+      ctx.state.container = board; ctx.state.selected = select;
+      // the real go: the same board with no render forced runs after at once against the layout it has
+      if (same) { if (after) after(); return; }
+      if (ctx.deferred) { ctx.queue.push({ board, after }); return; }
+      ctx.state.layout = layoutOf(board); ctx.state.layoutOf = board; if (after) after();
+    },
   };
   vm.createContext(ctx);
   for (const f of ['function boardFor(', 'function cardsHere(', 'function fitCards(', 'function showCards(', 'function mapView(', 'function restoreView(']) vm.runInContext(piece(f), ctx);
@@ -121,7 +133,7 @@ let root;
 before(() => { root = shopApp(); });
 after(() => { cleanup(root); });
 
-async function page({ questions = [], late = null } = {}) {
+async function page({ questions = [], late = null, detached = false } = {}) {
   const env = { FLOORPLAN_HUB_STATE: fs.mkdtempSync(path.join(os.tmpdir(), 'hub-follows-')) };
   const dir = projectDir('shop', env);
   writeJsonAtomic(path.join(dir, 'hub.json'), defaultSettings('shop', root));
@@ -136,14 +148,17 @@ async function page({ questions = [], late = null } = {}) {
       addPanelSection: () => {}, markCards: () => {},
       parentOf: (id) => PARENTS[id],
       // the fake map moves at once: the board the cards share and a zoom of 2
-      showCards(ids, { after: done } = {}) {
+      showCards(ids, { after: done, dropped } = {}) {
         const known = ids.filter((id) => PARENTS[id]);
         if (!known.length) return false;
         map.shown.push(ids);
         const land = () => { map.view = { container: PARENTS[known[0]], t: { x: 10 + map.shown.length, y: 20, k: 2 } }; if (done) done(); };
         // late 'soon': the move lands a moment later, as a board change renders; 'never': it is overtaken
         if (late === 'soon') setTimeout(land, 10);
-        else if (late !== 'never') land();
+        else if (late === 'slow') setTimeout(land, 1100);
+        // 'dropped': another render (yours) overtook it, and the map says so
+        else if (late === 'dropped') setTimeout(() => { if (dropped) dropped(); }, 10);
+        else land();
         return true;
       },
       mapView: () => structuredClone(map.view),
@@ -151,6 +166,8 @@ async function page({ questions = [], late = null } = {}) {
     },
     fetch: () => ({ ok: true, status: 200, json: async () => payload }),
   });
+  // a new element is off the page until the test says it is attached, as in a browser
+  if (detached) { const make = win.document.createElement; win.document.createElement = (tag) => { const e = make(tag); e.isConnected = false; return e; }; }
   await tick();
   // you pan: the view changes and the map says so
   const pan = () => { map.view = { ...map.view, t: { ...map.view.t, x: map.view.t.x + 300 } }; win.Floorplan.emit('transform', map.view.t); };
@@ -303,12 +320,18 @@ test('a pick cleared before its move lands puts the map back', async () => {
   assert.equal(H.lib.awayFromWork(), false);
 });
 
-test('a move the viewer never finishes does not jam the labels', async () => {
-  const { H, pan } = await page({ late: 'never' });
+test('a move the map drops stops counting as under way, and leaves the map to you', async () => {
+  const { H, map, pan } = await page({ late: 'dropped' });
   H.select({ kind: 'step', id: 's1', label: 'Deep' });
-  await new Promise((r) => setTimeout(r, 1100));
+  await tick();
   pan();
-  assert.equal(H.lib.awayFromWork(), true, 'after the wait, a pan counts as moving the map');
+  assert.equal(H.lib.awayFromWork(), false, 'the hub does not know where it left the map');
+  H.select(null);
+  assert.deepEqual(plain(map.restored), [], 'so clearing puts nothing back over where you are');
+  // the next pick starts afresh
+  map.view = { container: 'n:b', t: { x: 1, y: 1, k: 1 } };
+  H.select({ kind: 'step', id: 's1', label: 'Deep' });
+  assert.equal(map.shown.length, 2);
 });
 
 test('clicking a goal while one of its steps is picked clears, as before', async () => {
@@ -318,4 +341,90 @@ test('clicking a goal while one of its steps is picked clears, as before', async
   assert.ok(goal, 'the goal card');
   goal.dispatch('click');
   assert.equal(H.selection, null);
+});
+
+test('a pick while an earlier move is still drawing is fitted on its own board, and the older move does not win', () => {
+  const v = viewer();
+  v.deferred = true;
+  v.showCards(['f:x']); // to n:a1, still drawing
+  v.showCards(['f:y']); // the same board, its layout not there yet: drawn again, not fitted on the old layout
+  assert.equal(v.forced, true);
+  const k0 = v.state.t.k;
+  assert.equal(k0, 0.5, 'nothing fitted against the old layout');
+  v.finish(0); // the older move lands: it must not fit
+  assert.deepEqual(plain(v.state.t), { x: 5, y: 6, k: 0.5 });
+  v.finish(1);
+  // fitted to f:y alone (the second card of n:a1, at x 300): centred at its own size; f:x alone would be x 400
+  assert.deepEqual(plain(v.state.t), { k: 1, x: 100, y: 200 });
+});
+
+test('a pick cleared while its move is overtaken (you went elsewhere) does not undo where you went', async () => {
+  const { H, map } = await page({ late: 'dropped' });
+  H.select({ kind: 'step', id: 's1', label: 'Deep' });
+  H.select(null);
+  map.view = { container: 'n:b', t: { x: 7, y: 7, k: 1 } }; // you opened another board
+  await tick();
+  assert.deepEqual(plain(map.restored), []);
+  assert.deepEqual(plain(map.view), { container: 'n:b', t: { x: 7, y: 7, k: 1 } });
+});
+
+test('a move that lands after the safety wait still records where it left the map', async () => {
+  const { H, map } = await page({ late: 'slow' });
+  H.select({ kind: 'step', id: 's1', label: 'Deep' });
+  await new Promise((r) => setTimeout(r, 1250));
+  assert.equal(H.lib.awayFromWork(), false, 'the hub\'s own fit is not your move');
+  H.select(null);
+  assert.equal(map.restored.length, 1, 'clearing puts the map back');
+});
+
+test('every Review on map button keeps its label in step, not only the last one drawn', async () => {
+  const q = (n) => ({ question: `Add ${n}?`, recommendation: 'R', changes: [{ op: 'add', kind: 'step', id: `s${n}`, value: { goal: 'g1', title: n, touches: [n === 'z' ? 'src/z.mjs' : 'src/w.mjs'] } }] });
+  const { H, pan } = await page({ questions: [q('z'), q('w')], detached: true });
+  const buttons = () => all(H.lib.body('approvals') || H.slots.approvals).filter((e) => e.tagName === 'BUTTON' && /^(Review on map|Back to the work)$/.test(e.textContent || ''));
+  assert.equal(buttons().length, 2);
+  // mark them attached, as the page's are once the column is drawn
+  for (const b of buttons()) b.isConnected = true;
+  buttons()[0].dispatch('click');
+  await tick();
+  for (const b of buttons()) b.isConnected = true;
+  pan();
+  await tick();
+  assert.deepEqual(buttons().map((b) => b.textContent).sort(), ['Back to the work', 'Review on map']);
+});
+
+test('a pick cleared at once while a slow board draws still puts the map back when it lands', async () => {
+  const { H, map } = await page({ late: 'slow' });
+  H.select({ kind: 'step', id: 's1', label: 'Deep' });
+  H.select(null);
+  await new Promise((r) => setTimeout(r, 1250));
+  assert.deepEqual(plain(map.restored), [{ container: 'root', t: { x: 0, y: 0, k: 1 } }]);
+  // and cleared after a second has passed, before the landing
+  const b = await page({ late: 'slow' });
+  b.H.select({ kind: 'step', id: 's1', label: 'Deep' });
+  await new Promise((r) => setTimeout(r, 1050));
+  b.H.select(null);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(b.map.restored.length, 1);
+});
+
+test('the viewer says when a move it was asked for is dropped for a newer one', () => {
+  const v = viewer();
+  v.deferred = true;
+  const said = [];
+  v.showCards(['f:x'], { after: () => said.push('landed x'), dropped: () => said.push('dropped x') });
+  v.showCards(['f:y'], { after: () => said.push('landed y'), dropped: () => said.push('dropped y') });
+  v.finish(0);
+  v.finish(1);
+  assert.deepEqual(plain(said), ['dropped x', 'landed y']);
+});
+
+test('a restore while a pick\'s board is still drawing wins over that pick', () => {
+  const v = viewer();
+  v.deferred = true;
+  v.showCards(['f:x']); // to n:a1, drawing
+  v.restoreView({ container: 'n:a1', t: { x: 9, y: 9, k: 0.3 } }); // the same board, still drawing: drawn again
+  assert.equal(v.forced, true);
+  v.finish(0); // the pick's draw lands: it must not fit over the restore
+  v.finish(1);
+  assert.deepEqual(plain(v.state.t), { x: 9, y: 9, k: 0.3 });
 });

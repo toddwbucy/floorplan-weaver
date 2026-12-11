@@ -852,7 +852,7 @@ export interface FloorplanPage {
   info?: (id: string) => CardInfo | null;
   markCards?: (marks: Record<string, string[]>) => void;
   /** Opens the deepest board holding every card in ids and fits them; false, and nothing moves, when none is on the map (t47). */
-  showCards?: (ids: string[], opts?: { after?: () => void }) => boolean;
+  showCards?: (ids: string[], opts?: { after?: () => void; /** Called instead of after when a newer render overtook the move. */ dropped?: () => void }) => boolean;
   /** Where the map is: its board and zoom, to give back to restoreView (t47). */
   mapView?: () => MapView;
   /** Puts the map back on a board and zoom mapView gave (t47). */

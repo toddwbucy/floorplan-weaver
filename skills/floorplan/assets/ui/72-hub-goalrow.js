@@ -613,10 +613,9 @@
   let placed = null;
   /** the selection the map was last taken to, as kind:id */
   let placedFor = '';
-  /** the move under way, if any: its number, and whether the pick was cleared before it landed */
+  /** the move under way, if any, by its number */
   let move = 0;
   let moving = false;
-  let clearedWhileMoving = false;
   const keyOf = (/** @type {Selection | null} */ s) => (s ? `${s.kind}:${s.id}` : '');
   const canMove = () => typeof SC.showCards === 'function' && typeof SC.mapView === 'function';
   /** @param {MapView | null} a @param {MapView | null} b */
@@ -631,7 +630,8 @@
   const isSel = (/** @type {Selection} */ s) => keyOf(H.selection) === keyOf(s);
   /** @param {{ btn: HTMLButtonElement, sel: Selection, word: string }} b @param {boolean} away */
   const label = (b, away) => { const want = isSel(b.sel) && away ? 'Back to the work' : b.word; if (b.btn.textContent !== want) b.btn.textContent = want; };
-  const prune = () => { workButtons = workButtons.filter((b) => b.btn.isConnected !== false).slice(-200); };
+  // run after a column is drawn, never as a button registers: its card is not on the page yet then
+  const prune = () => { workButtons = workButtons.filter((b) => b.btn.isConnected !== false).slice(-1000); };
   const labelButtons = () => { prune(); const away = awayFromWork(); for (const b of workButtons) label(b, away); };
   /** Puts the map back where it was before the hub first moved it, and forgets the move. */
   const putBack = () => {
@@ -643,19 +643,29 @@
     const ids = selectionCards(H.payload, H.selection);
     if (!ids.length || !canMove() || !SC.showCards || !SC.mapView) return false;
     const was = SC.mapView();
-    const n = ++move, key = keyOf(H.selection);
-    moving = true; clearedWhileMoving = false;
+    const n = ++move, key = keyOf(H.selection), wasMoving = moving;
+    let landed = false;
+    moving = true;
+    // the map finished the move: it is at the hub's fit now
     const land = () => {
-      if (n !== move || !moving) return;
-      moving = false;
-      if (clearedWhileMoving) { clearedWhileMoving = false; putBack(); labelButtons(); return; }
+      if (n !== move || landed) return;
+      landed = true; moving = false;
+      if (!H.selection) { putBack(); labelButtons(); return; } // cleared while it moved
       placed = SC.mapView ? SC.mapView() : null; placedFor = key;
       labelButtons();
     };
-    if (!SC.showCards(ids, { after: land })) { moving = false; return false; }
+    // the map dropped the move (a newer render, yours, overtook it): where the map is now is yours, so a pick
+    // cleared meanwhile puts nothing back
+    const drop = () => {
+      if (n !== move || landed) return;
+      landed = true; moving = false;
+      if (!H.selection) { before = null; placed = null; placedFor = ''; }
+      labelButtons();
+    };
+    if (!SC.showCards(ids, { after: land, dropped: drop })) { move = n - 1; moving = wasMoving; return false; }
     if (!before) before = was;
-    // a move the map never finishes (another render overtook it) stops counting as under way
-    setTimeout(() => { if (n === move && moving) land(); }, 1000);
+    // a map that says neither (it should always say one) is taken to have dropped it
+    setTimeout(drop, 10000);
     return true;
   }
   H.lib.selectionCards = selectionCards;
@@ -673,10 +683,10 @@
     }
   };
   /** Keeps a button's label in step: "Back to the work" while its item is selected and you moved the map. */
-  H.lib.workButton = (btn, sel, word) => { prune(); const b = { btn, sel, word }; workButtons.push(b); btn.textContent = word; label(b, awayFromWork()); };
+  H.lib.workButton = (btn, sel, word) => { const b = { btn, sel, word }; workButtons.push(b); btn.textContent = word; label(b, awayFromWork()); };
   const follow = () => {
     if (!H.selection) {
-      if (moving) { clearedWhileMoving = true; return; }
+      if (moving) return; // the move's landing puts the map back
       if (before && placed && !movedSince()) putBack();
       before = null; placed = null; placedFor = '';
     } else if (H.lib.follow) toWork();
@@ -685,7 +695,8 @@
   /** @type {number | null} */
   let frame = null;
   const soon = () => { if (frame === null) frame = window.requestAnimationFrame(() => { frame = null; drawLines(); }); };
-  H.on('payload', () => { drawRow(); markMap(); });
+  // after every column has drawn its buttons for the payload
+  H.on('payload', () => { drawRow(); markMap(); setTimeout(labelButtons, 0); });
   H.on('select', () => { drawRow(); markMap(); follow(); labelButtons(); });
   H.on('layout', soon);
   SC.on('render', () => { soon(); labelButtons(); });
