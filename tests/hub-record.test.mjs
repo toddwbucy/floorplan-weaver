@@ -609,6 +609,12 @@ test('setOrder rewrites the goals in the order given, with no ruling', async () 
     const set = await rec.setOrder(name, { goals: ['g3', 'g1', 'g2'] }, env);
     assert.equal(set.ok, true);
     assert.equal(set.at, rec.orderSetAt(name, env), 'it says when the order was set');
+    // the clock stepped back (or two writes in one millisecond): the time still moves forward, so a page never
+    // takes an older plan for one that has its write
+    const ahead = new Date(Date.now() + 3600000).toISOString();
+    fs.writeFileSync(path.join(dir, '.order.json'), JSON.stringify({ at: ahead }));
+    const again = await rec.setOrder(name, { goals: ['g3', 'g1', 'g2'] }, env);
+    assert.ok(again.at > ahead, `${again.at} after ${ahead}`);
     assert.deepEqual(goalIds(dir), ['g3', 'g1', 'g2']);
     assert.equal(planOf(dir).rulings.length, rulings);
     assert.equal((await rec.readRecord(name, env)).outside, null);

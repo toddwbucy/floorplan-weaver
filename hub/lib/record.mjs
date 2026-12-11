@@ -1069,7 +1069,9 @@ export function setOrder(name, { goals } = {}, env = process.env) {
     if (!r.ok) return r;
     // when the owner last set it: a running paired session is told on its next message, and the page knows which
     // plans have this write (every payload says it, as orderAt)
-    const at = new Date().toISOString();
+    // always after the last one, even if the clock stepped back or two writes share a millisecond
+    const prev = orderSetAt(name, env);
+    const at = new Date(Math.max(Date.now(), prev ? Date.parse(prev) + 1 : 0)).toISOString();
     writeJsonAtomic(path.join(f.dir, '.order.json'), { at });
     return { ...r, at };
   });
