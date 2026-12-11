@@ -655,8 +655,10 @@
   function toWork() {
     const ids = selectionCards(H.payload, H.selection);
     if (!ids.length || !canMove() || !SC.showCards || !SC.mapView) return false;
-    // a pick made while the map is still being put back keeps where it was going back to
-    const was = backTo || SC.mapView();
+    // a pick made while the map is still being put back keeps where it was going back to, as long as the map is still
+    // headed there: once you opened another board, where you are is what counts
+    const now = SC.mapView();
+    const was = backTo && (typeof now.to !== 'string' || now.to === backTo.container) ? backTo : now;
     const n = ++move, key = keyOf(H.selection), wasMoving = moving;
     let landed = false;
     moving = true;

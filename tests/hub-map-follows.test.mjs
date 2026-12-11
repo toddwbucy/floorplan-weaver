@@ -168,6 +168,8 @@ async function page({ questions = [], late = null, detached = false } = {}) {
       restoreView(v, { after: done, dropped } = {}) {
         map.restored.push(v);
         const mine = ++map.seq;
+        // as in the viewer, the board it is headed for is known at once (to), before the board is drawn
+        if (late === 'slowBack') map.view = { ...map.view, to: v.container };
         const land = () => { if (mine !== map.seq) return; map.view = structuredClone(v); if (done) done(); };
         // late 'slowBack': putting the map back takes a moment, as a board change renders
         if (late === 'slowBack') setTimeout(land, 50);
@@ -495,4 +497,16 @@ test('your own navigation still drawing counts as moving the map: clearing does 
   map.view = { ...map.view, to: 'n:a' };
   H.select(null);
   assert.deepEqual(plain(map.restored), []);
+});
+
+test('a pick after you navigated during a restore saves where you are, not the restore\'s old target', async () => {
+  const { H, map } = await page({ late: 'slowBack' });
+  H.select({ kind: 'step', id: 's1', label: 'Deep' });
+  H.select(null); // putting back to the top...
+  map.view = { container: 'n:a1', to: 'n:b', t: { x: 4, y: 4, k: 1 } }; // ...and you opened another board
+  H.select({ kind: 'goal', id: 'g1', label: 'G' }); // before the restore says it was dropped
+  await new Promise((r) => setTimeout(r, 80));
+  H.select(null);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(map.restored.at(-1).container, 'n:a1', 'the board on screen when you picked, not the old target');
 });
