@@ -205,7 +205,7 @@ async function page({ preferences = { follow: 'every' }, pairing = { paired: SEE
     kid.parentNode = hdr;
     return kid;
   };
-  let settingsBtn = null;
+  let settingsBtn = null, stagedBtn = null;
   const win = loadUi(FILES, {
     hub: HUB,
     elements: { 'btn-health': health },
@@ -213,9 +213,11 @@ async function page({ preferences = { follow: 'every' }, pairing = { paired: SEE
       addHeaderButton: ({ id, label, onClick }) => {
         const b = element('button');
         b.id = id; b.textContent = label; b.parentNode = hdr;
+        Object.defineProperty(b, 'nextSibling', { get: () => hdr.children[hdr.children.indexOf(b) + 1] || null });
         hdr.appendChild(b);
         b.addEventListener('click', (ev) => onClick && onClick(ev, b));
         if (id === 'btn-settings') settingsBtn = b;
+        if (id === 'btn-staged') stagedBtn = b;
         return b;
       },
     },
@@ -234,7 +236,8 @@ async function page({ preferences = { follow: 'every' }, pairing = { paired: SEE
   await tick();
   const menu = () => all(win.document.body).find((x) => x.classList && x.classList.contains('hub-set'));
   const open = async () => { settingsBtn.dispatch('click'); await tick(); return menu(); };
-  return { win, H: win.FloorplanHub, hdr, health, settingsBtn, open, menu, log, payload: p };
+  const stagedMenu = () => all(win.document.body).find((x) => x.classList && x.classList.contains('hub-stg'));
+  return { win, H: win.FloorplanHub, hdr, health, settingsBtn, stagedBtn, stagedMenu, open, menu, log, payload: p };
 }
 
 test('the Settings button sits right after Health', async () => {
@@ -304,9 +307,9 @@ test('the menu closes with Escape, with a click outside it, or with the button',
   assert.equal(menu().classList.contains('open'), false);
 });
 
-test('the Claude Code session picker is in Settings, and no longer in the tray', async () => {
+test('the Claude Code session picker is in Settings, and not in the Staged menu', async () => {
   const other = { ...SEEN, id: 's-2', started: '2026-12-07T14:00:00.000Z', lastPrompt: null };
-  const { open, H, log } = await page({ pairing: { paired: { ...SEEN, remoteId: 'session_01abc' }, recent: [SEEN, other], items: [], armed: [] } });
+  const { open, log, stagedBtn, stagedMenu } = await page({ pairing: { paired: { ...SEEN, remoteId: 'session_01abc' }, recent: [SEEN, other], items: [], armed: [] } });
   const m = await open();
   const text = textOf(m);
   assert.match(text, /Claude Code session/);
@@ -317,9 +320,28 @@ test('the Claude Code session picker is in Settings, and no longer in the tray',
   buttons(m, 'Pair this one')[0].dispatch('click');
   await tick();
   assert.deepEqual(plain(log.filter((x) => /\/pair\/pick$/.test(x.url)).map((x) => x.body)), [{ sessionId: 's-2' }]);
-  const tray = textOf(H.slots.tray);
+  stagedBtn.dispatch('click');
+  await tick();
+  const tray = textOf(stagedMenu());
   assert.doesNotMatch(tray, /Paired with|Other sessions here|No session paired/);
-  assert.match(tray, /Things you stage for Claude Code wait here\./);
+  assert.match(tray, /Nothing is staged\./);
+});
+
+test('Staged sits right after Settings, and opening one menu closes the other', async () => {
+  const { hdr, health, settingsBtn, stagedBtn, open, menu, stagedMenu } = await page();
+  // the tray's file loads before Settings': its button moves once Settings is in the header, ahead of a button
+  // added between them (the header's later button sat after Health before either was added)
+  assert.deepEqual(hdr.children.slice(0, 3), [health, settingsBtn, stagedBtn]);
+  assert.equal(hdr.children.length, 4, 'and the later button follows them');
+  await open();
+  assert.equal(menu().classList.contains('open'), true);
+  stagedBtn.dispatch('click');
+  await tick();
+  assert.equal(stagedMenu().classList.contains('open'), true);
+  assert.equal(menu().classList.contains('open'), false, 'Settings closed when Staged opened');
+  await open();
+  assert.equal(menu().classList.contains('open'), true);
+  assert.equal(stagedMenu().classList.contains('open'), false, 'and the other way round');
 });
 
 test('with no session paired, Settings says how to pair one', async () => {

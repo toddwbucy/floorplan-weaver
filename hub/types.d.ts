@@ -700,7 +700,7 @@ export type SelectionKind = 'goal' | 'step' | 'card' | 'pr' | 'passage' | 'appro
 /** The one selection every column shares. */
 export interface Selection { kind: SelectionKind; id: string; label: string }
 
-export type ColumnId = 'goals' | 'choices' | 'approvals' | 'map' | 'details' | 'tray' | 'document';
+export type ColumnId = 'goals' | 'choices' | 'approvals' | 'map' | 'details' | 'document';
 export interface ColumnDef { id: ColumnId; width?: number; floor: number }
 export interface PlacedColumn { id: ColumnId; left: number; width: number; folded: boolean }
 export interface Layout { mode: 'wide' | 'laptop'; columns: PlacedColumn[] }
@@ -727,7 +727,6 @@ export interface Slots {
   choices: HTMLElement;
   approvals: HTMLElement;
   details: HTMLElement;
-  tray: HTMLElement;
   document: HTMLElement;
 }
 
@@ -735,6 +734,39 @@ export interface Slots {
 export interface GoalCard { id: ItemId; title: string; done: number; total: number; after: Progress | null; blocked: boolean }
 export interface StepStatus { status: string; note: string; since: Day | null }
 export interface PrStackRef { repo: RepoName; root: number; members: number[]; steps: ItemId[] }
+
+/** ui/71-hub-layout.js headerMenu: a menu under a button in the map's header (Settings, Staged). */
+export interface HeaderMenuOptions {
+  /** The button's id, as other menus' `after` names it. */
+  id: string;
+  label: string;
+  icon?: string;
+  title?: string;
+  /** The id of the button this one goes right after (now, or once that one is added). */
+  after?: string;
+  /** An extra class on the menu, for its own styles. */
+  cls?: string;
+  /** The menu's width in px (440 when not given). */
+  width?: number;
+  /** The menu's contents, drawn on open and on redraw. */
+  draw: () => Node[];
+  /** The data-menu-key of the control the keyboard goes to on open (and when the focused control is gone). */
+  firstFocus?: () => string;
+  onOpen?: () => void;
+}
+export interface HeaderMenu {
+  btn: HTMLElement;
+  menu: HTMLElement;
+  isOpen: () => boolean;
+  open: () => void;
+  close: (backToButton?: boolean) => void;
+  /** Draws the contents again, keeping the keyboard on the same control. */
+  redraw: () => void;
+  /** Changes the button's words (and the name a screen reader says). */
+  setLabel: (words: string) => void;
+  /** Puts the keyboard on the control with this data-menu-key, if it is there. */
+  focusKey: (key: string) => void;
+}
 
 /** The helpers the page's hub parts share (FloorplanHub.lib), each added by the part that owns it. */
 export interface HubLib {
@@ -786,6 +818,8 @@ export interface HubLib {
   stageRect: () => DOMRect | null;
   /** false: a selection only lights its cards, and Review on map still moves the map (t47; t49's setting sets it). */
   follow: boolean;
+  // ui/71-hub-layout.js
+  headerMenu?: (o: HeaderMenuOptions) => HeaderMenu | null;
   // ui/77-hub-tray.js: a moment as the tray says it (the time today, else the date and time), for Settings too
   clockOf?: (iso: unknown) => string;
   /** The selection's own cards on the map (t47). */

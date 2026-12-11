@@ -1,12 +1,11 @@
 // @ts-check
-// The hub's cockpit layout, for a map page opened through the hub: on a wide screen seven columns side by side
-// (goals, choices, approvals, the map with its goal row and two-week strip, details, the open document, the Claude
-// Code tray). Choices starts as its rail: it opens by itself when a choice arrives, where there is room, and folds
+// The hub's cockpit layout, for a map page opened through the hub: on a wide screen six columns side by side
+// (goals, choices, approvals, the map with its goal row and two-week strip, details, the open document; what is
+// staged for Claude Code is in the header's Staged menu since step t50). Choices starts as its rail: it opens by itself when a choice arrives, where there is room, and folds
 // again when none is left. Side columns fold to a 44px rail and resize by dragging the 16px gap beside them (or with the arrow
-// keys and Home on a focused gap); the map gives or takes the difference. The map never folds; the tray is a side
-// column like the others. Narrower than the map and one side column need (lib.WIDE, 1908px), the page is the laptop
-// layout: the map's area and the tray (40% of the width, at most its 480px) side by side, with a Map / Documents /
-// Work switch.
+// keys and Home on a focused gap); the map gives or takes the difference. The map never folds. Narrower than the
+// map and one side column need (lib.WIDE, 1848px), the page is the laptop layout: the map's area across the page,
+// with a Map / Documents / Work switch.
 // Each column's element is in FloorplanHub.slots; later parts fill their slot. Without the hub nothing happens.
 (() => {
   /** @typedef {import('../../../../hub/types.js').ColumnDef} ColumnDef */
@@ -34,9 +33,8 @@
     { id: 'map', floor: 1200 },
     { id: 'details', width: 360, floor: 360 },
     { id: 'document', width: 760, floor: 360 },
-    { id: 'tray', width: 480, floor: 360 },
   ];
-  const GAP = 16, RAIL = 44, MARGIN = 16, LAPTOP_TRAY = 0.4, STEP = 16;
+  const GAP = 16, RAIL = 44, MARGIN = 16, STEP = 16;
   // a window shorter than this leaves the wide layout's map no height, and a laptop map under LAPTOP_MAP_MIN no width
   const SHORT = 640, LAPTOP_MAP_MIN = 400;
   // heights of the bands inside the map column: the goal row above the map, the two-week strip under it
@@ -44,7 +42,7 @@
   // on a wide screen the strip resizes by its top edge: never under STRIP_MIN, never leaving the map under MAP_MIN_H
   const STRIP_MIN = 160, MAP_MIN_H = 240;
   // which side columns give way first when nobody has opened any: the first of these
-  const GIVE_WAY = ['document', 'details', 'tray', 'choices', 'goals', 'approvals'];
+  const GIVE_WAY = ['document', 'details', 'choices', 'goals', 'approvals'];
   // side columns that are a rail until they are opened: Choices, while no choice waits
   const RAIL_FIRST = ['choices'];
 
@@ -120,12 +118,7 @@
    * @returns {Layout}
    */
   function laptop(total) {
-    const tray = Math.min(known('tray').width ?? RAIL, Math.round(total * LAPTOP_TRAY));
-    const map = Math.max(0, total - 2 * MARGIN - GAP - tray);
-    return { mode: 'laptop', columns: [
-      { id: 'map', left: MARGIN, width: map, folded: false },
-      { id: 'tray', left: MARGIN + map + GAP, width: tray, folded: false },
-    ] };
+    return { mode: 'laptop', columns: [{ id: 'map', left: MARGIN, width: Math.max(0, total - 2 * MARGIN), folded: false }] };
   }
 
   /**
@@ -261,13 +254,12 @@
 
   // ---------- the page ----------
   /** @type {Record<string, string>} */
-  const NAMES = { goals: 'Goals', choices: 'Choices', approvals: 'Approvals', map: 'Map', details: 'Details', tray: 'Claude Code', document: 'Document' };
+  const NAMES = { goals: 'Goals', choices: 'Choices', approvals: 'Approvals', map: 'Map', details: 'Details', document: 'Document' };
   /** @type {Record<string, string>} */
   const EMPTY = {
     goals: 'Goals will appear here when the plan has some.',
     choices: 'No choice is open. When Claude Code asks you to pick between options, they show here.',
     approvals: 'Nothing waits for your approval.',
-    tray: 'Things you stage for Claude Code wait here.',
     document: 'Open a report or document to read it here.',
     goalRow: 'The plan\'s goals show here, above the map.',
     strip: 'Pull requests and rulings of the last two weeks show here.',
@@ -553,13 +545,10 @@
     const notDone = goals ? goals.filter((g) => { const pr = p.progress?.[g.id]; return !(pr && pr.total > 0 && pr.done === pr.total); }).length : null;
     const waiting = Array.isArray(p.approvals) ? p.approvals.length : null;
     const open = Array.isArray(p.choices) ? p.choices.length : null;
-    // the tray's: what is staged and not sent yet
-    const items = p.pairing && Array.isArray(p.pairing.items) ? p.pairing.items : null;
-    const staged = items ? items.filter((i) => !i.sent).length : null;
-    return { goals: notDone, choices: open, approvals: waiting, work: waiting === null && open === null ? null : (waiting || 0) + (open || 0), tray: staged };
+    return { goals: notDone, choices: open, approvals: waiting, work: waiting === null && open === null ? null : (waiting || 0) + (open || 0) };
   }
   /** @type {Record<string, string>} */
-  const WORDS = { goals: 'not done', choices: 'open', approvals: 'waiting', tray: 'staged' };
+  const WORDS = { goals: 'not done', choices: 'open', approvals: 'waiting' };
   /**
    * @param {number} k
    * @param {string} one
@@ -575,7 +564,7 @@
     empties.goals.textContent = goalCount ? `The plan has ${plural(goalCount, 'goal', 'goals')}.` : EMPTY.goals;
     empties.approvals.textContent = n.approvals ? `${plural(n.approvals, 'approval waits', 'approvals wait')} for you.` : EMPTY.approvals;
     empties.choices.textContent = n.choices ? `${plural(n.choices, 'choice is', 'choices are')} open.` : EMPTY.choices;
-    for (const id of ['goals', 'choices', 'approvals', 'work', 'tray']) {
+    for (const id of ['goals', 'choices', 'approvals', 'work']) {
       for (const b of badges[id] || []) { b.textContent = n[id] ? String(n[id]) : ''; b.hidden = !n[id]; }
       if (rails[id]) rails[id].setAttribute('aria-label', `Open ${NAMES[id]}` + (n[id] ? `, ${n[id]} ${WORDS[id]}` : ''));
     }
@@ -662,6 +651,117 @@
     stripGap.addEventListener('pointercancel', end);
   });
 
+  // ---------- a menu under a header button (Settings, Staged): one way to open, close and use them ----------
+  const menuStyle = make('style');
+  menuStyle.textContent = `
+    .hub-hm { position: fixed; z-index: 40; max-height: min(80vh, 760px); overflow: auto; padding: 18px; display: none; flex-direction: column; gap: 18px; }
+    .hub-hm.open { display: flex; }
+    .hub-hm .btn:focus-visible, .hub-hm input:focus-visible, .hub-hm a:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }`;
+  document.head.appendChild(menuStyle);
+  /** @type {{ btn: HTMLElement, after: string, isOpen: () => boolean, close: () => void }[]} each menu: its button, the button it goes after */
+  const menuButtons = [];
+  /**
+   * @param {HTMLElement} btn
+   * @param {string} afterId
+   */
+  const putAfter = (btn, afterId) => {
+    const own = menuButtons.find((m) => m.btn.id === afterId);
+    const ref = !afterId ? null : own ? own.btn : document.getElementById(afterId);
+    if (ref && ref.parentNode && ref.parentNode === btn.parentNode) ref.parentNode.insertBefore(btn, ref.nextSibling);
+  };
+  /**
+   * @param {Element} el
+   * @param {string} key
+   * @returns {HTMLElement | null}
+   */
+  const findKey = (el, key) => {
+    if (el.getAttribute && el.getAttribute('data-menu-key') === key) return /** @type {HTMLElement} */ (el);
+    for (const k of Array.from(el.children || [])) { const f = findKey(k, key); if (f) return f; }
+    return null;
+  };
+  /**
+   * A button in the map's header that opens a menu under it. The menu closes with Escape (the keyboard goes back
+   * to the button), a press anywhere outside it, the keyboard leaving it, or another menu opening; while it is open,
+   * keys aimed at it stay out of the viewer's shortcuts. draw() gives its contents; redraw() draws them again and
+   * keeps the keyboard on the control with the same data-menu-key (or on firstFocus() when that one is gone).
+   * The button goes right after the button `after` names, now or once that one is added.
+   * @param {import('../../../../hub/types.js').HeaderMenuOptions} o
+   * @returns {import('../../../../hub/types.js').HeaderMenu | null}
+   */
+  H.lib.headerMenu = (o) => {
+    if (typeof SC.addHeaderButton !== 'function') return null;
+    const menu = make('div', 'hub-hm menu glass' + (o.cls ? ' ' + o.cls : ''));
+    menu.setAttribute('role', 'dialog');
+    menu.setAttribute('aria-label', o.label);
+    document.body.appendChild(menu);
+    const isOpen = () => menu.classList.contains('open');
+    /** @param {HTMLElement | null} el */
+    const usable = (el) => !!el && !(/** @type {HTMLButtonElement} */ (el).disabled);
+    // the control firstFocus names; with none to take it (the menu emptied), the keyboard goes back to the button
+    const focusFirst = () => { const k = o.firstFocus ? o.firstFocus() : ''; const el = k ? findKey(menu, k) : null; if (el && usable(el)) el.focus(); else btn.focus(); };
+    const redraw = () => {
+      const was = /** @type {HTMLElement | null} */ (document.activeElement);
+      const key = was && menu.contains(was) ? was.getAttribute('data-menu-key') || '' : null;
+      menu.replaceChildren(...o.draw());
+      if (key === null || !isOpen()) return;
+      const again = key ? findKey(menu, key) : null;
+      if (again && usable(again)) again.focus(); else focusFirst(); // a control now gone or disabled (armed elsewhere)
+    };
+    const place = () => {
+      const r = btn.getBoundingClientRect();
+      const w = Math.min(o.width || 440, window.innerWidth - 16);
+      menu.style.top = r.bottom + 8 + 'px';
+      menu.style.width = w + 'px';
+      menu.style.right = Math.min(Math.max(8, window.innerWidth - r.right), window.innerWidth - 8 - w) + 'px';
+    };
+    const open = () => {
+      for (const m of menuButtons) if (m.btn !== btn && m.isOpen()) m.close(); // one header menu open at a time
+      if (typeof document.body.click === 'function') document.body.click(); // the viewer's own menus close
+      if (o.onOpen) o.onOpen();
+      menu.replaceChildren(...o.draw());
+      place();
+      menu.classList.add('open');
+      btn.setAttribute('aria-expanded', 'true');
+      focusFirst(); // the menu is at the end of the page: the keyboard goes to it
+    };
+    /** @param {boolean} [backToButton] */
+    const close = (backToButton = false) => {
+      menu.classList.remove('open');
+      btn.setAttribute('aria-expanded', 'false');
+      if (backToButton) btn.focus();
+    };
+    const btn = SC.addHeaderButton({ id: o.id, label: o.label, icon: o.icon, title: o.title, onClick: () => (isOpen() ? close() : open()) });
+    btn.setAttribute('aria-haspopup', 'dialog');
+    btn.setAttribute('aria-expanded', 'false');
+    putAfter(btn, o.after || '');
+    menuButtons.push({ btn, after: o.after || '', isOpen, close: () => close() });
+    // a menu whose button was waiting for this one goes after it now
+    for (const m of menuButtons) if (m.btn !== btn && m.after === o.id) putAfter(m.btn, o.id);
+    const outside = (/** @type {Node | null} */ t) => !menu.contains(t) && !btn.contains(t);
+    document.addEventListener('pointerdown', (ev) => { if (isOpen() && outside(/** @type {Node | null} */ (ev.target))) close(); }, true);
+    document.addEventListener('focusin', (ev) => { if (isOpen() && outside(/** @type {Node | null} */ (ev.target))) close(); }, true);
+    document.addEventListener('click', (ev) => { if (isOpen() && ev.target === document.body) close(); });
+    document.addEventListener('keydown', (ev) => {
+      if (!isOpen()) return;
+      const t = /** @type {Node | null} */ (ev.target);
+      const ours = !t || t === document.body || menu.contains(t);
+      if (ev.key === 'Escape') {
+        ev.stopImmediatePropagation(); ev.preventDefault();
+        close(ours); // the keyboard goes back to the button only from the menu (or from nowhere)
+      } else if (ours) ev.stopPropagation();
+    }, true);
+    window.addEventListener('resize', () => { if (isOpen()) place(); });
+    /** @param {string} words */
+    const setLabel = (words) => {
+      const bl = btn.querySelector ? btn.querySelector('.bl') : null;
+      if (bl) bl.textContent = words; else btn.textContent = words;
+      btn.setAttribute('aria-label', words);
+    };
+    /** @param {string} key */
+    const focusKey = (key) => { const el = findKey(menu, key); if (el) el.focus(); };
+    return { btn, menu, isOpen, open, close, redraw, setLabel, focusKey };
+  };
+
   /** The layout as apply placed it last, for a part that starts after the first one (ui/79's sheet). @type {LayoutEvent | null} */
   let last = null;
   H.lib.lastLayout = () => last;
@@ -696,8 +796,7 @@
       stripGap.setAttribute('aria-valuenow', String(sh));
       stage = { left: m.left, top: top + band.goalRow + GAP, width: m.width, height: height - band.goalRow - sh - 2 * GAP };
     } else {
-      const band = BANDS.laptop, m = by.map, s = by.tray;
-      place(panes.tray, s.left, top, s.width, height);
+      const band = BANDS.laptop, m = by.map;
       place(sw, m.left, top, Math.min(m.width, 420), 42);
       for (const [v] of VIEWS) viewButtons[v].setAttribute('aria-pressed', String(state.view === v));
       const at = top + 42 + GAP, h = height - 42 - GAP;

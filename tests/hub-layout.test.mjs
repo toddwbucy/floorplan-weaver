@@ -1,5 +1,6 @@
-// The hub's cockpit layout (ui/70-hub.js, ui/71-hub-layout.js): seven columns side by side on a wide screen, side
-// columns that fold to rails and resize by dragging or with the keyboard (the staging tray is one), and the map that never folds.
+// The hub's cockpit layout (ui/70-hub.js, ui/71-hub-layout.js): six columns side by side on a wide screen, side
+// columns that fold to rails and resize by dragging or with the keyboard, and the map that never folds. What is staged
+// for Claude Code is in the header's Staged menu (step t50), not a column.
 // Run in a stub page (tests/hub-helpers.mjs loadUi), not a real browser.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -37,18 +38,18 @@ test('at 5120 the columns match the design system', () => {
   const { mode, columns } = lib.layoutColumns(5120);
   assert.equal(mode, 'wide');
   // Choices is its rail until a choice waits
-  assert.deepEqual(plain(columns.map((c) => [c.id, c.width])), [['goals', 660], ['choices', 44], ['approvals', 480], ['map', 2208], ['details', 360], ['document', 760], ['tray', 480]]);
+  assert.deepEqual(plain(columns.map((c) => [c.id, c.width])), [['goals', 660], ['choices', 44], ['approvals', 480], ['map', 2704], ['details', 360], ['document', 760]]);
   assert.equal(columns[1].folded, true);
   assert.equal(columns[0].left, 16);
   for (let i = 1; i < columns.length; i++) assert.equal(columns[i].left, columns[i - 1].left + columns[i - 1].width + 16, `a 16px gap before ${columns[i].id}`);
   assert.equal(columns.at(-1).left + columns.at(-1).width + 16, 5120);
   assert.deepEqual(plain(lib.COLUMNS), [
     { id: 'goals', width: 660, floor: 360 }, { id: 'choices', width: 480, floor: 360 }, { id: 'approvals', width: 480, floor: 360 }, { id: 'map', floor: 1200 },
-    { id: 'details', width: 360, floor: 360 }, { id: 'document', width: 760, floor: 360 }, { id: 'tray', width: 480, floor: 360 },
+    { id: 'details', width: 360, floor: 360 }, { id: 'document', width: 760, floor: 360 },
   ]);
   // opened (a choice waits), Choices sits between Goals and Approvals at its 480px
   const open = plain(lib.layoutColumns(5120, { widths: {}, folded: { choices: false } }).columns.map((c) => [c.id, c.width]));
-  assert.deepEqual(open.slice(0, 4), [['goals', 660], ['choices', 480], ['approvals', 480], ['map', 2208 - 480 + 44]]);
+  assert.deepEqual(open.slice(0, 4), [['goals', 660], ['choices', 480], ['approvals', 480], ['map', 2704 - 480 + 44]]);
   assert.equal(lib.openColumn(s0, 'choices').folded.choices, false);
 });
 
@@ -57,28 +58,26 @@ test('folding a column gives its width to the map', () => {
   const by = Object.fromEntries(columns.map((c) => [c.id, c]));
   assert.equal(by.goals.width, 44);
   assert.equal(by.goals.folded, true);
-  assert.equal(by.map.width, 2208 + 660 - 44);
+  assert.equal(by.map.width, 2704 + 660 - 44);
   assert.equal(columns.at(-1).left + columns.at(-1).width + 16, 5120);
-  // the map ignores a fold; the tray folds like any side column
+  // the map ignores a fold; a fold saved for the old Claude Code column is ignored too, and it has no column
   const never = lib.layoutColumns(5120, { widths: {}, folded: { map: true, tray: true } }).columns;
   assert.equal(never.find((c) => c.id === 'map').folded, false);
-  assert.equal(never.find((c) => c.id === 'tray').width, 44);
-  assert.equal(never.find((c) => c.id === 'tray').folded, true);
+  assert.equal(never.find((c) => c.id === 'tray'), undefined);
+  assert.equal(never.find((c) => c.id === 'map').width, 2704);
 });
 
-test('resizing below the floor folds, the tray too; the map never folds', () => {
+test('resizing below the floor folds; the map never folds', () => {
   assert.equal(lib.resizeColumn(s0, 'details', 300, 5120).folded.details, true);
-  assert.equal(lib.resizeColumn(s0, 'tray', 300, 5120).folded.tray, true);
-  assert.equal(lib.resizeColumn(s0, 'tray', 600, 5120).widths.tray, 600);
   assert.notEqual(lib.resizeColumn(s0, 'map', 100, 5120).folded.map, true);
-  // widening the document by 1500 stops where the map would go under 1200
-  const wide = lib.resizeColumn(s0, 'document', 760 + 1500, 5120);
-  assert.equal(wide.widths.document, 760 + 2208 - 1200);
+  // widening the document by 2000 stops where the map would go under 1200
+  const wide = lib.resizeColumn(s0, 'document', 760 + 2000, 5120);
+  assert.equal(wide.widths.document, 760 + 2704 - 1200);
   assert.equal(lib.layoutColumns(5120, wide).columns.find((c) => c.id === 'map').width, 1200);
   // widening one column takes width from the map only
   const goals = lib.resizeColumn(s0, 'goals', 700, 5120);
   const cols = Object.fromEntries(lib.layoutColumns(5120, goals).columns.map((c) => [c.id, c.width]));
-  assert.deepEqual(plain(cols), { goals: 700, choices: 44, approvals: 480, map: 2168, details: 360, tray: 480, document: 760 });
+  assert.deepEqual(plain(cols), { goals: 700, choices: 44, approvals: 480, map: 2664, details: 360, document: 760 });
   // the state given is not changed
   assert.deepEqual(plain(s0), { widths: {}, folded: {} });
 });
@@ -105,16 +104,14 @@ test('the arrow keys move a gap 16px, and Home or a reset puts the column back t
 });
 
 test('below the width where the map and one side column fit, the page is in laptop mode', () => {
-  // the map at 1200, one side column at its floor, the other five as rails, six gaps, two margins
-  const WIDE = 16 + 1200 + 16 + 360 + 5 * (16 + 44) + 16;
+  // the map at 1200, one side column at its floor, the other four as rails, five gaps, two margins
+  const WIDE = 16 + 1200 + 16 + 360 + 4 * (16 + 44) + 16;
   assert.equal(lib.WIDE, WIDE);
+  assert.equal(WIDE, 1848);
   const lay = lib.layoutColumns(1440);
   assert.equal(lay.mode, 'laptop');
-  const by = Object.fromEntries(lay.columns.map((c) => [c.id, c]));
-  assert.equal(by.tray.width, 480, 'the tray at most its 480px, not 40% of the page');
-  assert.equal(lib.layoutColumns(1000).columns.find((c) => c.id === 'tray').width, 400, 'or 40% of a narrower one');
-  assert.equal(by.map.left + by.map.width + 16, by.tray.left);
-  assert.equal(by.tray.left + by.tray.width + 16, 1440);
+  // the map's area across the page: no Claude Code column beside it
+  assert.deepEqual(plain(lay.columns), [{ id: 'map', left: 16, width: 1440 - 32, folded: false }]);
   assert.equal(lib.layoutColumns(WIDE - 1).mode, 'laptop');
   assert.equal(lib.layoutColumns(5120).mode, 'wide');
   // at the threshold one side column is open, at its floor, and the map has its 1200
@@ -142,9 +139,9 @@ test('widening a column never narrows it, whatever the window width', () => {
       for (const st of [lib.nudgeColumn(s0, id, key, w), dragged]) assert.ok(shown(w, st, 'map').width >= 1200, `${w} ${id}: the map keeps 1200`);
     }
   }
-  // the measured case, where Goals has given way: at 3400 dragging Goals to 760 gets Goals more room, not 360
-  assert.ok(shown(3400, s0, 'goals').width < 660, 'Goals gave way at 3400');
-  assert.ok(shown(3400, lib.resizeColumn(s0, 'goals', 760, 3400), 'goals').width > shown(3400, s0, 'goals').width);
+  // the measured case, where Goals has given way: at 2960 dragging Goals to 760 gets Goals more room, not 360
+  assert.ok(shown(2960, s0, 'goals').width < 660, 'Goals gave way at 2960');
+  assert.ok(shown(2960, lib.resizeColumn(s0, 'goals', 760, 2960), 'goals').width > shown(2960, s0, 'goals').width);
 });
 
 test('a rail never ignores a click: the column opened gets its room, the others give way first', () => {
@@ -155,8 +152,8 @@ test('a rail never ignores a click: the column opened gets its room, the others 
   assert.ok(at2880.map.width >= 1200);
   // at every wide width, opening any side column shows it
   for (let w = lib.WIDE; w <= 4480; w += 8) {
-    for (const id of ['goals', 'choices', 'approvals', 'details', 'tray', 'document']) {
-      const opened = lib.layoutColumns(w, lib.openColumn({ widths: {}, folded: { goals: true, choices: true, approvals: true, details: true, tray: true, document: true } }, id));
+    for (const id of ['goals', 'choices', 'approvals', 'details', 'document']) {
+      const opened = lib.layoutColumns(w, lib.openColumn({ widths: {}, folded: { goals: true, choices: true, approvals: true, details: true, document: true } }, id));
       const col = opened.columns.find((c) => c.id === id);
       assert.equal(col.folded, false, `${w}: ${id} opens`);
       assert.ok(opened.columns.find((c) => c.id === 'map').width >= 1200, `${w}: the map keeps 1200`);
@@ -169,16 +166,16 @@ test('a rail never ignores a click: the column opened gets its room, the others 
   assert.equal(lay.document.folded, true);
 });
 
-test('the tray and Choices give way after Document and Details, before Goals and Approvals', () => {
-  // Choices open (a choice waits), nothing opened by hand: Document folds first, then Details, the tray, Choices
+test('Choices gives way after Document and Details, before Goals and Approvals', () => {
+  // Choices open (a choice waits), nothing opened by hand: Document folds first, then Details, then Choices
   const folded = (w) => lib.layoutColumns(w, { widths: {}, folded: { choices: false } }).columns.filter((c) => c.folded).map((c) => c.id);
   const order = [];
   for (let w = 5120; w >= lib.WIDE; w -= 8) for (const id of folded(w)) if (!order.includes(id)) order.push(id);
-  assert.deepEqual(order.slice(0, 4), ['document', 'details', 'tray', 'choices']);
+  assert.deepEqual(order.slice(0, 3), ['document', 'details', 'choices']);
   // opened last, it keeps its room longest
-  const st = lib.openColumn(s0, 'tray');
+  const st = lib.openColumn(s0, 'choices');
   const at = Object.fromEntries(lib.layoutColumns(lib.WIDE, st).columns.map((c) => [c.id, c]));
-  assert.equal(at.tray.folded, false);
+  assert.equal(at.choices.folded, false);
   assert.ok(at.map.width >= 1200);
 });
 
@@ -240,15 +237,14 @@ test('the page has one pane per column, the slots later parts fill, and the map 
   const { win, calls } = page({ payload: { ...PAYLOAD, plan: { goals: [], steps: [], rulings: [] }, progress: {}, approvals: [] } });
   await tick();
   const slots = win.FloorplanHub.slots;
-  assert.deepEqual(Object.keys(slots).sort(), ['approvals', 'choices', 'details', 'document', 'goalRow', 'goals', 'strip', 'tray']);
+  assert.deepEqual(Object.keys(slots).sort(), ['approvals', 'choices', 'details', 'document', 'goalRow', 'goals', 'strip']);
   const nodes = all(win.document.body);
   const panes = nodes.filter((n) => n.classList?.contains('hub-pane') || n.classList?.contains('hub-mapcol'));
-  assert.deepEqual(plain(panes.map((n) => n.dataset.col)), ['goals', 'choices', 'approvals', 'map', 'details', 'document', 'tray']);
+  assert.deepEqual(plain(panes.map((n) => n.dataset.col)), ['goals', 'choices', 'approvals', 'map', 'details', 'document']);
   // empty columns say what will appear there
   assert.match(textOf(slots.goals), /Goals will appear here when the plan has some\./);
   assert.match(textOf(slots.approvals), /Nothing waits for your approval\./);
   assert.match(textOf(slots.choices), /No choice is open\. When Claude Code asks you to pick between options, they show here\./);
-  assert.match(textOf(slots.tray), /Things you stage for Claude Code wait here\./);
   assert.match(textOf(slots.document), /Open a report or document to read it here\./);
   // with goals and approvals in the plan, the line says how many until their column is drawn
   const full = page();
@@ -260,11 +256,11 @@ test('the page has one pane per column, the slots later parts fill, and the map 
   // the map is placed in its column, between the goal row and the strip
   const box = calls.stage.at(-1);
   assert.equal(box.left, 16 + 660 + 16 + 44 + 16 + 480 + 16, 'Goals, the Choices rail, Approvals');
-  assert.equal(box.width, 2208);
+  assert.equal(box.width, 2704);
   assert.ok(box.top > 64 + 16 && box.height > 600 && box.top + box.height < 1440 - 16, JSON.stringify(box));
   // five gaps that resize, each a focusable separator named for its column
   const seps = nodes.filter((n) => n.getAttribute?.('role') === 'separator');
-  assert.deepEqual(plain(seps.map((n) => n.getAttribute('aria-label'))), ['Resize Goals', 'Resize Choices', 'Resize Approvals', 'Resize Details', 'Resize Document', 'Resize Claude Code', 'Resize the timeline']);
+  assert.deepEqual(plain(seps.map((n) => n.getAttribute('aria-label'))), ['Resize Goals', 'Resize Choices', 'Resize Approvals', 'Resize Details', 'Resize Document', 'Resize the timeline']);
   for (const s of seps) assert.equal(s.getAttribute('tabindex'), '0');
   assert.ok(seps.every((s) => s.children.some((k) => k.textContent === s.getAttribute('aria-label'))), 'each gap carries its "Resize" mark');
 });
@@ -276,10 +272,10 @@ test('a gap answers the keyboard and a double-click, and the layout is remembere
   const saved = () => JSON.parse(win.localStorage.getItem('floorplan-hub:layout:shop'));
   sep.dispatch('keydown', { key: 'ArrowLeft' });
   assert.equal(saved().widths.details, 376);
-  assert.equal(calls.stage.at(-1).width, 2208 - 16, 'the map gave the 16px');
+  assert.equal(calls.stage.at(-1).width, 2704 - 16, 'the map gave the 16px');
   sep.dispatch('keydown', { key: 'Home' });
   assert.equal(saved().widths.details, undefined);
-  assert.equal(calls.stage.at(-1).width, 2208);
+  assert.equal(calls.stage.at(-1).width, 2704);
   sep.dispatch('keydown', { key: 'ArrowLeft' });
   sep.dispatch('dblclick');
   assert.equal(saved().widths.details, undefined);
@@ -296,12 +292,13 @@ test('a page opened again reads the saved layout, and ignores a saved layout it 
   for (const bad of ['{not json', '[1,2]', JSON.stringify({ widths: { goals: 'wide', nope: 5 }, folded: { goals: 'yes' } })]) {
     const p = page({ storage: { [key]: bad } });
     await tick();
-    assert.equal(p.calls.stage.at(-1).width, 2208, bad);
+    assert.equal(p.calls.stage.at(-1).width, 2704, bad);
   }
-  // a width saved for the old chat column is not the tray's: the tray opens at its 480px
-  const old = page({ storage: { [key]: JSON.stringify({ widths: { session: 1548, goals: 800 }, folded: {} }) } });
+  // widths and folds saved for the old chat column and the old Claude Code column are ignored: neither is a column
+  const old = page({ storage: { [key]: JSON.stringify({ widths: { session: 1548, tray: 600, goals: 800 }, folded: { tray: false }, opened: ['tray', 'goals'] }) } });
   await tick();
-  assert.equal(old.calls.stage.at(-1).width, 2208 - 140, 'Goals keeps its saved 800px; the old session width is ignored');
+  assert.equal(old.calls.stage.at(-1).width, 2704 - 140, 'Goals keeps its saved 800px; the old widths are ignored');
+  assert.ok(!all(old.win.document.body).some((n) => n.dataset?.col === 'tray'), 'no pane or rail for the old Claude Code column');
 });
 
 test('a folded column is a rail: "open", its count, its name; clicking it reopens the column', async () => {
@@ -322,15 +319,10 @@ test('a folded column is a rail: "open", its count, its name; clicking it reopen
   nodes().find((n) => n.getAttribute?.('aria-label') === 'Fold Approvals').dispatch('click');
   const arail = nodes().find((n) => n.classList?.contains('hub-rail') && n.dataset.col === 'approvals' && !n.hidden);
   assert.equal(arail.children[1].textContent, '2');
-  assert.equal(calls.stage.at(-1).width, 2208 + 660 - 44 + 480 - 44);
+  assert.equal(calls.stage.at(-1).width, 2704 + 660 - 44 + 480 - 44);
   rail.dispatch('click');
   assert.equal(JSON.parse(win.localStorage.getItem('floorplan-hub:layout:shop')).folded.goals, false);
   assert.ok(rail.hidden, 'the rail is gone once the column is open');
-  // the tray folds too, to a rail named as its header is
-  nodes().find((n) => n.getAttribute?.('aria-label') === 'Fold Claude Code').dispatch('click');
-  const trail = nodes().find((n) => n.classList?.contains('hub-rail') && n.dataset.col === 'tray' && !n.hidden);
-  assert.ok(trail, 'a rail for the tray');
-  assert.equal(trail.children.at(-1).textContent, 'Claude Code');
 });
 
 test('opening a rail records the order, so the column last opened is the last to give way', async () => {
@@ -387,10 +379,10 @@ test('on a laptop the Fold buttons that would do nothing are hidden; Details kee
   const laptop = page({ width: 1800 });
   await tick();
   assert.ok(laptop.win.document.body.classList.contains('hub-laptop'));
-  assert.deepEqual(folds(laptop.win), { 'Fold Goals': true, 'Fold Choices': true, 'Fold Approvals': true, 'Fold Details': false, 'Fold Document': true, 'Fold Claude Code': true });
+  assert.deepEqual(folds(laptop.win), { 'Fold Goals': true, 'Fold Choices': true, 'Fold Approvals': true, 'Fold Details': false, 'Fold Document': true });
   const wide = page();
   await tick();
-  assert.deepEqual(folds(wide.win), { 'Fold Goals': false, 'Fold Choices': false, 'Fold Approvals': false, 'Fold Details': false, 'Fold Document': false, 'Fold Claude Code': false });
+  assert.deepEqual(folds(wide.win), { 'Fold Goals': false, 'Fold Choices': false, 'Fold Approvals': false, 'Fold Details': false, 'Fold Document': false });
 });
 
 test('on a narrow laptop Details starts as its rail, so the map keeps its room; opened, it shows', async () => {
@@ -508,10 +500,10 @@ test('a key that cannot change the strip keeps the saved height', async () => {
 test('the strip spans the map, so folding a column makes the timeline longer', async () => {
   const { win, calls } = page();
   await tick();
-  assert.equal(stripOf(win).style.width, '2208px');
+  assert.equal(stripOf(win).style.width, '2704px');
   all(win.document.body).find((n) => n.getAttribute?.('aria-label') === 'Fold Goals').dispatch('click');
-  assert.equal(calls.stage.at(-1).width, 2208 + 660 - 44);
-  assert.equal(stripOf(win).style.width, `${2208 + 660 - 44}px`);
+  assert.equal(calls.stage.at(-1).width, 2704 + 660 - 44);
+  assert.equal(stripOf(win).style.width, `${2704 + 660 - 44}px`);
   assert.equal(stripOf(win).style.left, `${calls.stage.at(-1).left}px`);
 });
 
