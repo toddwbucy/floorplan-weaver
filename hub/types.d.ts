@@ -272,6 +272,22 @@ export interface Pr {
   cross: boolean;
 }
 
+/** A CodeRabbit review of a pull request (step t21): when, of which commit, its state, and the comments it counts (null: none named). */
+export interface CrReview { at: Moment; commit: string; state: string; count: number | null }
+/** CodeRabbit's summary comment: the commit it last covered, and whether that pass found nothing. */
+export interface CrSummary { commit: string; clean: boolean }
+/** One pull request as gh pr view gives it, with CodeRabbit's reviews and summary. */
+export interface PrView {
+  repo: RepoName; number: number; state: PrState; draft: boolean; opened: Moment | null; closed: Moment | null; merged: boolean;
+  /** Its latest commit (headRefOid). */
+  head: string;
+  reviews: CrReview[];
+  summary: CrSummary | null;
+}
+export type PrViewFetch = { ok: true; view: PrView } | { ok: false; message: string };
+/** What CodeRabbit last said; a clean summary's time is null (the rules time it by the read that first saw it). */
+export type Verdict = { kind: 'clean'; commit: string; at: Moment | null } | { kind: 'comments'; count: number | null; at: Moment } | { kind: 'none' };
+
 /** How the last read of a repository's pull requests went; 'reading' until the hub has read it once. */
 export type PrStatus = 'ok' | 'missing' | 'signed-out' | 'error' | 'reading';
 

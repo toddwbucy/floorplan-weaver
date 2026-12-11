@@ -23,7 +23,7 @@ try {
   mods = await Promise.all(['programs.mjs', 'github.mjs', 'computed.mjs', 'plan.mjs', 'state.mjs'].map(lib));
   assertFakePrograms(mods[0].PROGRAMS, fakes.dir);
 } catch (e) { fakes.cleanup(); throw e; }
-const [, { fetchPrs, stacks, runGh, repoNames }, { computeProject, stripRange, stripDays, stripBars, rangeProblem }, { validatePlan }, { defaultSettings, writeJsonAtomic, projectDir }] = mods;
+const [, { fetchPrs, stacks, runGh, repoNames, fetchPrView, verdictOf }, { computeProject, stripRange, stripDays, stripBars, rangeProblem }, { validatePlan }, { defaultSettings, writeJsonAtomic, projectDir }] = mods;
 
 const TODAY = '2026-12-04';
 const HOSTILE = '<img src=x onerror=alert(1)>';
@@ -924,4 +924,58 @@ test('stopping the hub stops a gh still reading', { skip: POSIX_ONLY }, async ()
     for (let i = 0; i < 40 && alive(pid); i++) await new Promise((r) => setTimeout(r, 50));
     assert.equal(alive(pid), false, 'the hub stopped its gh');
   } finally { programs.cleanup(); }
+});
+
+// ---------- one pull request, and CodeRabbit's verdict on it (step t21) ----------
+const VIEW_FIELDS = 'number,state,isDraft,createdAt,mergedAt,closedAt,headRefOid,reviews,comments';
+const cr = (body, o = {}) => ({ author: { login: 'coderabbitai' }, state: 'COMMENTED', body, submittedAt: '2026-12-10T10:00:00Z', commit: { oid: 'a1' }, ...o });
+const summary = (commit, clean) => ({ author: { login: 'coderabbitai' }, body: `<!-- walkthrough -->${clean ? 'No actionable comments were generated in the recent review.' : 'Actionable comments posted: 2'}\n<!-- {"coveredCommitId":"${commit}"} -->`, createdAt: '2026-12-09T10:00:00Z' });
+const view = (o = {}) => ({ number: 12, state: 'OPEN', isDraft: false, createdAt: '2026-12-09T09:00:00Z', mergedAt: null, closedAt: null, headRefOid: 'a1', reviews: [], comments: [], ...o });
+const viewOf = async (v) => { fakes.setViews({ 'acme/shop#12': v }); const r = await fetchPrView('acme/shop', 12); assert.ok(r.ok, JSON.stringify(r)); return r.view; };
+
+test('a pull request is read with one read-only gh pr view', async () => {
+  const before = ghCalls().length;
+  const v = await viewOf(view({ state: 'MERGED', mergedAt: '2026-12-10T12:00:00Z', closedAt: '2026-12-10T12:00:00Z', isDraft: false }));
+  assert.deepEqual(ghCalls().slice(before), [['pr', 'view', '12', '-R', 'acme/shop', '--json', VIEW_FIELDS]]);
+  assert.equal(v.state, 'merged');
+  assert.equal(v.merged, true);
+  assert.equal(v.closed, '2026-12-10T12:00:00Z');
+  assert.equal(v.opened, '2026-12-09T09:00:00Z');
+  assert.equal((await viewOf(view({ isDraft: true }))).draft, true);
+});
+
+test('CodeRabbit\'s count is read from either summary form', async () => {
+  for (const [body, n] of [['Actionable comments posted: 3', 3], ['**1 actionable comment inline** ·', 1], ['**2 actionable comments inline**', 2]]) {
+    const v = await viewOf(view({ reviews: [cr(body)] }));
+    assert.deepEqual(verdictOf(v), { kind: 'comments', count: n, at: '2026-12-10T10:00:00Z' }, body);
+  }
+  assert.deepEqual(verdictOf(await viewOf(view({ reviews: [cr('Actionable comments posted: 0')] }))), { kind: 'clean', commit: 'a1', at: '2026-12-10T10:00:00Z' });
+  assert.deepEqual(verdictOf(await viewOf(view({ reviews: [cr('', { state: 'CHANGES_REQUESTED' })] }))), { kind: 'comments', count: null, at: '2026-12-10T10:00:00Z' });
+});
+
+test('a CodeRabbit review with no count is a thread reply, not a verdict', async () => {
+  const v = await viewOf(view({ reviews: [cr('Actionable comments posted: 2'), cr('', { submittedAt: '2026-12-10T11:00:00Z', author: { login: 'coderabbitai[bot]' } })] }));
+  assert.deepEqual(verdictOf(v), { kind: 'comments', count: 2, at: '2026-12-10T10:00:00Z' });
+});
+
+test('another bot\'s review is ignored', async () => {
+  const v = await viewOf(view({ reviews: [cr('Actionable comments posted: 5', { author: { login: 'someone-else[bot]' } })] }));
+  assert.deepEqual(verdictOf(v), { kind: 'none' });
+});
+
+test('a clean summary on the latest commit wins over comments on an older one', async () => {
+  const reviews = [cr('Actionable comments posted: 2', { commit: { oid: 'a1' } })];
+  assert.deepEqual(verdictOf(await viewOf(view({ headRefOid: 'b2', reviews, comments: [summary('b2', true)] }))), { kind: 'clean', commit: 'b2', at: null });
+  assert.deepEqual(verdictOf(await viewOf(view({ headRefOid: 'c3', reviews, comments: [summary('b2', true)] }))), { kind: 'comments', count: 2, at: '2026-12-10T10:00:00Z' });
+  // a summary by someone else, or one that is not clean, gives nothing of its own
+  const other = { ...summary('b2', true), author: { login: 'someone' } };
+  assert.deepEqual(verdictOf(await viewOf(view({ headRefOid: 'b2', comments: [other] }))), { kind: 'none' });
+});
+
+test('a pull request that cannot be read says why', async () => {
+  fakes.setViews({});
+  const r = await fetchPrView('acme/shop', 99);
+  assert.equal(r.ok, false);
+  assert.match(r.message, /99/);
+  assert.equal((await fetchPrView('not a repo', 1)).ok, false);
 });
