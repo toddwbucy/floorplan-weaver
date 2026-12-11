@@ -210,12 +210,17 @@
   /** Writes one order at a time, always the latest, so the last move is the one the hub keeps. */
   function writeNext() {
     const goals = queuedOrder;
-    if (!goals) { writing = false; return; }
+    if (!goals) {
+      writing = false;
+      // every move written: once the plan shows the last, it is the base again
+      if (pending && planOrder().join('\n') === pending.join('\n')) pending = null;
+      return;
+    }
     queuedOrder = null;
     writing = true;
     H.write('order', { goals }).then((r) => {
-      // an answer to an older move, with a newer one made since, changes nothing on the page
-      if (r && r.ok === false && !queuedOrder && pending === goals) {
+      // writes go one at a time, so with nothing queued this answers the latest move; an older one changes nothing
+      if (r && r.ok === false && !queuedOrder) {
         // refused: the next move works from the plan again, and no draw takes the focus
         pending = null;
         refocus = null;
@@ -368,7 +373,8 @@
     }
     body.replaceChildren(...els, orderNote);
     // the goal just moved keeps the focus on its grip, through the draws until the order sent is shown
-    if (pending && planOrder().join('\n') === pending.join('\n')) pending = null;
+    // only once its write is done: a plan drawn meanwhile may still show an older order that happens to match
+    if (pending && !writing && planOrder().join('\n') === pending.join('\n')) pending = null;
     if (refocus) {
       // only while the focus is still on a grip, or was lost with the old column: never out of a box being typed in
       const was = /** @type {HTMLElement | null} */ (document.activeElement);

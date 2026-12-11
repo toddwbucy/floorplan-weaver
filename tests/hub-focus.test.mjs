@@ -508,3 +508,28 @@ test('a refusal for another reason says the hub\'s reason (CodeRabbit, PR 36)', 
   await tick();
   assert.equal(note().textContent, 'The order could not be saved: plan.json could not be read');
 });
+
+test('a redraw while a move is being written keeps the newest move as the base for the next (CodeRabbit, PR 36)', async () => {
+  let settle1, settle2;
+  const first = new Promise((r) => { settle1 = r; });
+  const second = new Promise((r) => { settle2 = r; });
+  const { win, sent, grip } = await orderPage({ answers: [first, second, { ok: true }] });
+  const O = PLAN.goals.map((g) => g.id);
+  grip('g4').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  const X = sent[0];
+  assert.deepEqual(X, ['g1', 'g2', 'g3', 'g5', 'g4']);
+  grip('g4').dispatch('keydown', { key: 'ArrowUp', altKey: true }); // back where it was: queued behind X
+  // a redraw that still shows the old order (a status changed, say)
+  win.__events[0].emit('plan', { ...ORDER_PAYLOAD, plan: { ...PLAN, steps: PLAN.steps.map((x) => (x.id === 's1' ? { ...x, history: { '2026-12-01': 'in review' } } : x)) } });
+  await tick();
+  settle1({ ok: true });
+  await tick();
+  assert.deepEqual(sent[1], O, 'the move back is written next');
+  // X's plan arrives while the move back is still being written
+  win.__events[0].emit('plan', { ...ORDER_PAYLOAD, plan: { ...PLAN, goals: X.map((id) => PLAN.goals.find((g) => g.id === id)) } });
+  await tick();
+  grip('g4').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  settle2({ ok: true });
+  await tick();
+  assert.deepEqual(sent[2], X, 'moved from the order last asked for, not from the plan in between');
+});
