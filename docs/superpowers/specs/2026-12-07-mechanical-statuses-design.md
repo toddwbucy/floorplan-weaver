@@ -1,6 +1,7 @@
 # Statuses change by themselves from the pull requests (step t21)
 
-Written 2026-12-07 from a design session with the owner. Full design: a project.
+Written 2026-12-07 from a design session with the owner. Full design: a project. Updated 2026-12-11, before it went
+to approval, for what changed in the four days since (see "Changed on 2026-12-11" at the end).
 
 ## Why
 
@@ -8,7 +9,7 @@ A step's status changes only when someone remembers to change it, and t17 went s
 
 On 2026-12-07 a WeaverTools planning session, which tracks its work on the hub, asked for the same thing. Most of what moves a step can be seen by a machine: a pull request opened as a draft, taken out of draft, reviewed by CodeRabbit, or merged. That session offered two layers. The first is a watcher of its own that writes statuses through `propose.mjs`. The second, this design, is the hub working the statuses out itself.
 
-The owner chose an on-demand button over anything that runs all the time: "no need to keep something running always checking". The button does the mechanical part. The owner and Claude Code (in the hub's chat, through `propose.mjs status`) do the rest: a release installed on VM 125, an Executor's report in its outbox, "brief sent".
+The owner chose an on-demand button over anything that runs all the time: "no need to keep something running always checking". The button does the mechanical part. The owner and the paired Claude Code session (through `propose.mjs status`) do the rest: a release installed on VM 125, an Executor's report in its outbox, "brief sent".
 
 ## Goals
 
@@ -20,7 +21,6 @@ The owner chose an on-demand button over anything that runs all the time: "no ne
 ## Non-goals
 
 - Signals from outside GitHub (VM 125's record, outboxes). They stay with the owner and Claude Code. A general "file signal" was considered and left for later (see Approaches).
-- Setting "waiting on you" from a pull request. That status shows a Blocked badge that Approve cannot clear (step t20 is about that wording). The button never sets it.
 - Exact times for leaving draft from GitHub's timeline (see Approaches).
 - Statuses that move without the button: opening the page reads the pull requests for the strip, but only the button writes statuses.
 
@@ -29,6 +29,7 @@ The owner chose an on-demand button over anything that runs all the time: "no ne
 - **A status that flips back and forth on its own**, or a hand-set status quietly overwritten by an older pull-request event. Either of these would make the owner stop trusting the column.
 - **A machine-set status that looks hand-set.** Every status the button writes says which pull request set it.
 - **A wider reach into GitHub.** The hub stays read-only, with the same three `gh` commands it runs today (`pr list`, `pr view`, `auth status`).
+- **"Ready to merge" from a review of an older commit.** A clean review counts only when it covers the pull request's latest commit.
 
 ## Constraints
 
@@ -62,6 +63,7 @@ Which signals belong in the hub:
 - Newest wins, as ruled on 2026-12-05.
 - Newest is judged by a full date-time stamp kept on each step.
 - Draft → in work. Out of draft → in review. CodeRabbit comments → in work, with how many. Merged → done.
+- (2026-12-11, offered for approval with this update) CodeRabbit clean on the latest commit → waiting on you, "PR #12 ready to merge".
 
 ## The design
 
@@ -81,9 +83,17 @@ A step gains one optional field, `set`:
 - **A step with no `set` counts as set by hand at 00:00**, in the project's time zone, on the day of its last history entry. A step with no history counts as never set, so any pull-request event wins. This covers every step written before this change and any hand edit of `plan.json`.
 - The field is optional, so `schemaVersion` stays 1. The validator checks the field's shape when it is there.
 
+### Which pull requests are a step's
+
+A step's pull requests are those in its `prs`, and **every link whose address is a pull request on GitHub**
+(`https://github.com/<owner>/<repo>/pull/<number>`), which is how `propose.mjs link` puts one on a step today. One
+helper in `hub/lib/plan.mjs` gives them, and everything that reads a step's pull requests uses it: the button, the
+strip's step names on a bar, the blockers (an open pull request with failing checks) and the conflicts. Today only
+`prs` counts, so a pull request linked with `propose.mjs link` is missing from all four.
+
 ### What a step's pull requests say
 
-The button reads the step's pull requests, as listed in `prs`. For each open pull request it also reads CodeRabbit's reviews with `gh pr view <n> -R <repo> --json reviews`, one read per open linked pull request, only on the press.
+The button reads the step's pull requests, as given above. For each open pull request it also reads CodeRabbit's verdict with `gh pr view <n> -R <repo> --json reviews,comments,headRefOid`, one read per open linked pull request, only on the press.
 
 **A linked pull request the strip's read did not return** (merged or closed before the strip's window, or in a repository not in `hub.json`) is read on the press with `gh pr view <n> -R <repo> --json state,isDraft,createdAt,mergedAt,closedAt,reviews`, still one of the three read-only commands. So the button can catch up a step that went stale weeks ago. A linked pull request that cannot be read (gone, no access, `gh` failing) leaves its step alone, and the page names it in what the press reports.
 
@@ -94,7 +104,8 @@ One pull request gives a status and the time of the event that gave it:
 | Open, draft | in work | PR #12 open as a draft | opened (`createdAt`) |
 | Open, out of draft, CodeRabbit not yet reviewed | in review | PR #12 out of draft | when it left draft (below) |
 | Open, CodeRabbit's latest review has comments | in work | PR #12: CodeRabbit left 3 comments | that review's `submittedAt` |
-| Open, CodeRabbit's latest review is clean | in review | PR #12: CodeRabbit clean, ready to merge | that review's `submittedAt` |
+| Open, CodeRabbit clean on the latest commit | waiting on you | PR #12 ready to merge (headline); "CodeRabbit found nothing on <commit>" (note) | when CodeRabbit gave it |
+| Open, CodeRabbit clean on an older commit | in review | PR #12 out of draft | as for out of draft |
 | Merged | done | PR #12 merged | `mergedAt` |
 | Closed without merging | (none: the step is left alone) | | |
 
@@ -103,13 +114,19 @@ One pull request gives a status and the time of the event that gave it:
 - **A change the hub saw** (draft to out of draft, or back) is timed by the read that first saw it. So a pull request turned back into a draft moves its step back to in work, and out again to in review.
 - **A pull request the hub has never seen as a draft** counts as opened out of draft: its time is its opening time (`createdAt`). The hub cannot tell "opened ready" from "left draft before the hub looked", and the opening time is the older of the two, so an unknown time never beats a status set by hand. In particular, the first press after this change ships moves no step on an out-of-draft time alone.
 
-**CodeRabbit's verdict** comes from its latest review, the newest review whose author is `coderabbitai`. The count of comments is the number in its summary line ("Actionable comments posted: 3"). A latest review that asks for changes but has no number reads as comments with no count ("CodeRabbit asked for changes"). A review with 0, or one that approves, reads as clean. Any other review is not counted, and the pull request stays as out of draft.
+**CodeRabbit's verdict** comes from the newer of two places, both by `coderabbitai`:
+
+- **Its latest review.** The count of comments is the number in its summary line ("Actionable comments posted: 3"). A review that asks for changes but has no number reads as comments with no count ("CodeRabbit asked for changes"). A review with 0, or one that approves, reads as clean. The review's commit says which commit it covers.
+- **Its summary comment**, which it edits after each pass. When a pass finds nothing it often posts no review at all, only "No actionable comments were generated in the recent review" there. The comment carries the commit it covered (`coveredCommitId`), and its edit time is the verdict's time.
+
+A clean verdict counts as **ready to merge** only when the commit it covers is the pull request's latest commit (`headRefOid`). Any other review is not counted, and the pull request stays as out of draft. A verdict the hub cannot read stays as out of draft too.
 
 **A step with several pull requests** takes, from the ones that are not closed without merging, the first of these that holds:
 
 1. Any open one in work (a draft, or CodeRabbit comments): **in work**.
-2. Any open one: **in review**.
-3. All merged: **done**.
+2. Any open one in review: **in review**.
+3. Every open one ready to merge: **waiting on you**.
+4. All merged: **done**.
 
 The event time is the newest event among the pull requests that gave that status. The note names that pull request, and adds "and N more" when several did.
 
@@ -120,7 +137,7 @@ On a press, for each step with pull requests, the hub:
 1. Works out the status, note and event time as above.
 2. Leaves the step alone if the status and note equal its current ones.
 3. Leaves the step alone unless the event time is strictly later than the step's `set.at`, or the 00:00 rule for a step with no `set`.
-4. Otherwise writes the status and note into the history, under **the event's date** in the project's time zone (so a merge seen two days late still shows on the strip on the day it happened), and writes `set`.
+4. Otherwise writes the status, its headline (such as "PR #12 out of draft") and its note into the history, under **the event's date** in the project's time zone (so a merge seen two days late still shows on the strip on the day it happened), and writes `set`. A status the button moves restarts the clock of the "same status for N days" check, like any status.
 
 It does this through the same record path as `setStatus`, in one queued write per press, so a pending hand edit stays flagged as it does today. Statuses are not rulings.
 
@@ -148,3 +165,19 @@ Then the page says what happened, beside the button: "3 steps moved: t3 to In re
 - **Linking stays as it is:** a step's `prs`, set through a ruling or by hand. Matching a step to a pull request by the step id in its branch name or title was suggested on 2026-12-05, with no objection, but it is not part of this change.
 - **Tests:** the status rules as pure functions over the read pull requests, with a look-alike for each (a closed-unmerged pull request left alone, a hand status after the event kept, a same-event second press that writes nothing, a review by another bot ignored). Also the endpoint, the page's words, the types, and `docs/hub.md`.
 - **A line under `## Unreleased` in `CHANGELOG.md`.**
+
+## Changed on 2026-12-11
+
+The design waited four days before going to approval. In that time:
+
+- **Pull requests are linked to steps with `propose.mjs link`**, which writes the address into the step's `links`.
+  The hub counted only `prs`, so the button would have seen none of the pull requests sessions link today. A step's
+  pull requests are now both, through one helper, and the strip, the blockers and the conflicts use it too.
+- **Step t20 landed:** "Waiting on you" says what it waits for and is not listed under Blocked. So the button can
+  set it when CodeRabbit is clean on the latest commit, with "PR #12 ready to merge" as what the owner is to do. This
+  is what sessions log by hand now. This is the one new rule, and approving this design approves it.
+- **CodeRabbit's verdict is also read from its summary comment.** Its clean passes often post no review, only that
+  comment, with the commit it covered.
+- **A status has a headline** (step of 2026-12-08). The button writes one with each status it sets.
+- **The hub's chat column became the paired session** (goal m3), so "the rest" of the statuses comes from the owner
+  and the paired session through `propose.mjs status`.
