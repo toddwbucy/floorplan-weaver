@@ -289,7 +289,10 @@
       li.appendChild(make('span', '', String(a.question || '')));
       if (a.recommendation) li.appendChild(make('span', 'hub-sub', `Recommended: ${String(a.recommendation)}`));
       const row = make('div', 'hub-acts');
-      row.appendChild(button('Review on map', 'btn soft', () => H.select({ kind: 'approval', id: a.id, label: String(a.question || a.id) })));
+      const sel = { kind: /** @type {const} */ ('approval'), id: a.id, label: String(a.question || a.id) };
+      const review = button('Review on map', 'btn soft', () => H.lib.pressShow(sel));
+      H.lib.workButton(review, sel, 'Review on map');
+      row.appendChild(review);
       li.appendChild(row);
       return li;
     }) : [make('li', 'hub-sub', 'No approval is open on this.')]));

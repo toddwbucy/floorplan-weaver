@@ -289,7 +289,9 @@
     const acts = make('div', 'hub-acts');
     const approve = button('Approve', 'primary', () => { st.noting = true; st.error = ''; draw(true); });
     approve.disabled = problems.length > 0;
-    const review = button('Review on map', 'soft', () => H.select(selected ? null : { kind: 'approval', id: a.id, label: String(a.question || a.id) }));
+    const reviewSel = { kind: /** @type {const} */ ('approval'), id: a.id, label: String(a.question || a.id) };
+    const review = button('Review on map', 'soft', () => H.lib.pressShow(reviewSel));
+    H.lib.workButton(review, reviewSel, 'Review on map');
     review.setAttribute('aria-pressed', String(selected));
     const decline = button('Decline', '', async () => {
       if (st.busy) return;
@@ -365,7 +367,9 @@
       link.setAttribute('rel', 'noopener noreferrer');
       acts.appendChild(link);
     }
-    const review2 = button('Review on map', 'soft', () => H.select(selected ? null : { kind: 'pr', id: a.id, label: String(a.title || a.id) }));
+    const prSel = { kind: /** @type {const} */ ('pr'), id: a.id, label: String(a.title || a.id) };
+    const review2 = button('Review on map', 'soft', () => H.lib.pressShow(prSel));
+    H.lib.workButton(review2, prSel, 'Review on map');
     review2.setAttribute('aria-pressed', String(selected));
     acts.appendChild(review2);
     card.appendChild(acts);

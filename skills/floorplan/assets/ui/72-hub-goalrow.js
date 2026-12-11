@@ -7,6 +7,7 @@
 (() => {
   /** @typedef {import('../../../../hub/types.js').HubLib} HubLib */
   /** @typedef {import('../../../../hub/types.js').Payload} Payload */
+  /** @typedef {import('../../../../hub/types.js').MapView} MapView */
   /** @typedef {import('../../../../hub/types.js').Plan} Plan */
   /** @typedef {import('../../../../hub/types.js').Goal} Goal */
   /** @typedef {import('../../../../hub/types.js').Step} Step */
@@ -494,7 +495,7 @@
       chips.appendChild(absent);
       el.append(make('span', 'hub-gt', c.title), progressLine(c), chips);
       el.title = c.title;
-      el.addEventListener('click', () => H.select(picked === c.id ? null : { kind: 'goal', id: c.id, label: c.title }));
+      el.addEventListener('click', () => H.lib.pressShow({ kind: 'goal', id: c.id, label: c.title }, { button: false }));
       return { id: c.id, el, blocked: c.blocked, absent };
     });
     scroller.replaceChildren(...cardEls.map((c) => c.el));
@@ -561,11 +562,7 @@
     const marks = cardMarks(p, reviewed(p, H.selection));
     const sel = H.selection;
     if (sel && (sel.kind === 'goal' || sel.kind === 'step' || sel.kind === 'pr')) {
-      // a pull request lights the cards of the steps that name it
-      const refs = sel.kind === 'pr' ? [...new Set(stepsForPr(p, sel.id).flatMap((id) => touchesOf(p.plan, 'step', id)))] : touchesOf(p.plan, sel.kind, sel.id);
-      for (const ref of refs) {
-        const id = cardIdOf(p, ref);
-        if (!id) continue;
+      for (const id of selectionCards(p, sel)) {
         if (!has(marks, id)) marks[id] = [];
         if (!marks[id].includes('hub-lit')) marks[id].push('hub-lit');
       }
@@ -582,14 +579,92 @@
     SC.markCards(marks);
   }
 
+  /**
+   * The selection's own cards on the map: what a goal's, step's or pull request's steps touch (a pull request lights
+   * the cards of the steps that name it), or what a reviewed approval or choice option adds, changes, removes or
+   * conflicts with.
+   * @param {Payload | null} p
+   * @param {Selection | null} sel
+   * @returns {string[]}
+   */
+  function selectionCards(p, sel) {
+    if (!p || !sel) return [];
+    if (sel.kind === 'goal' || sel.kind === 'step' || sel.kind === 'pr') {
+      const refs = sel.kind === 'pr' ? [...new Set(stepsForPr(p, sel.id).flatMap((id) => touchesOf(p.plan, 'step', id)))] : touchesOf(p.plan, sel.kind, sel.id);
+      return [...new Set(refs.map((r) => cardIdOf(p, r)).filter(/** @returns {id is string} */ (id) => !!id))];
+    }
+    const a = reviewed(p, sel);
+    if (!a) return [];
+    const m = cardMarks(p, a);
+    return Object.keys(m).filter((id) => m[id].some((c) => c !== 'hub-blocked'));
+  }
+
+  // ---- the map goes to the work (t47): a selection opens the board holding its cards and fits them, clearing puts
+  // the map back (unless you moved it since), and after a pan a Review on map button moves it back to the work ----
+  // false: a selection only lights its cards, and the buttons still move the map (t49's setting sets it)
+  H.lib.follow = true;
+  /** @type {MapView | null} the view before a selection first moved the map */
+  let before = null;
+  /** @type {MapView | null} the view the hub left the map in */
+  let placed = null;
+  let moving = false;
+  const canMove = () => typeof SC.showCards === 'function' && typeof SC.mapView === 'function';
+  /** @param {MapView | null} a @param {MapView | null} b */
+  const sameView = (a, b) => !!a && !!b && a.container === b.container
+    && Math.abs(a.t.x - b.t.x) < 0.5 && Math.abs(a.t.y - b.t.y) < 0.5 && Math.abs(a.t.k - b.t.k) < 1e-3;
+  /** Whether you moved the map since the hub took it to the selection's work. */
+  const awayFromWork = () => !moving && !!placed && canMove() && !sameView(/** @type {MapView} */ (SC.mapView && SC.mapView()), placed);
+  /** @type {Array<{ btn: HTMLButtonElement, sel: Selection, word: string }>} */
+  let workButtons = [];
+  const isSel = (/** @type {Selection} */ s) => !!H.selection && H.selection.kind === s.kind && H.selection.id === s.id;
+  const labelButtons = () => {
+    workButtons = workButtons.filter((b) => b.btn.isConnected !== false).slice(-200);
+    const away = awayFromWork();
+    for (const b of workButtons) b.btn.textContent = isSel(b.sel) && away ? 'Back to the work' : b.word;
+  };
+  /** Takes the map to the selection's cards; false when none is on the map. */
+  function toWork() {
+    const ids = selectionCards(H.payload, H.selection);
+    if (!ids.length || !canMove() || !SC.showCards || !SC.mapView) return false;
+    const was = SC.mapView();
+    moving = true;
+    const moved = SC.showCards(ids, { after: () => { moving = false; placed = SC.mapView ? SC.mapView() : null; labelButtons(); } });
+    if (!moved) { moving = false; return false; }
+    if (!before) before = was;
+    return true;
+  }
+  H.lib.selectionCards = selectionCards;
+  H.lib.awayFromWork = awayFromWork;
+  /**
+   * A Review on map or Show on map press, or a click on a goal: selects sel (and moves the map, for a button, even
+   * with follow off); when sel is selected, takes the map back to the work if you moved it, and otherwise clears.
+   */
+  H.lib.pressShow = (sel, { button = true } = {}) => {
+    if (isSel(sel)) {
+      if (awayFromWork()) toWork();
+      else H.select(null);
+    } else {
+      H.select(sel);
+      if (button && !H.lib.follow) toWork();
+    }
+  };
+  /** Keeps a button's label in step: "Back to the work" while its item is selected and you moved the map. */
+  H.lib.workButton = (btn, sel, word) => { workButtons.push({ btn, sel, word }); btn.textContent = isSel(sel) && awayFromWork() ? 'Back to the work' : word; };
+  const follow = () => {
+    if (!H.selection) {
+      if (before && placed && canMove() && SC.restoreView && !awayFromWork()) SC.restoreView(before);
+      before = null; placed = null;
+    } else if (H.lib.follow) toWork();
+  };
+
   /** @type {number | null} */
   let frame = null;
   const soon = () => { if (frame === null) frame = window.requestAnimationFrame(() => { frame = null; drawLines(); }); };
   H.on('payload', () => { drawRow(); markMap(); });
-  H.on('select', () => { drawRow(); markMap(); });
+  H.on('select', () => { drawRow(); markMap(); follow(); labelButtons(); });
   H.on('layout', soon);
-  SC.on('render', soon);
-  SC.on('transform', soon);
+  SC.on('render', () => { soon(); labelButtons(); });
+  SC.on('transform', () => { soon(); labelButtons(); });
   window.addEventListener('resize', soon);
   scroller.addEventListener('scroll', soon);
   if (H.payload) { drawRow(); markMap(); }
