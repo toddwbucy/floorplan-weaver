@@ -29,19 +29,22 @@ const later = (a, b) => (!a ? b || null : !b ? a : Date.parse(a) >= Date.parse(b
  * event could have been, so an unknown time never beats a status set by hand after it: a pull request seen for the
  * first time is in its draft state since it opened; a change of draft state happened after the read before this
  * one (checked); and a press that reads its latest commit not yet clean (look) bounds when CodeRabbit's clean
- * summary of that commit came.
+ * summary of that commit came. With began (when the read that gave prs began), a pull request the hub noted after
+ * that is left as noted: the read is older than what the hub knows.
  * @param {Seen} seen
  * @param {SeenInput[]} prs
  * @param {Moment} now
+ * @param {Moment} [began]
  * @returns {Seen}
  */
-export function noteSeen(seen, prs, now) {
+export function noteSeen(seen, prs, now, began) {
   /** @type {Seen} */
   const out = { ...seen };
   for (const p of prs) {
     if (p.state !== 'open') continue;
     const key = seenKey(p);
     const had = out[key];
+    if (began && isNewer(had, began)) continue;
     /** @type {SeenEntry} */
     const next = !had ? { draft: p.draft, at: p.opened || now } : had.draft !== p.draft ? { ...had, draft: p.draft, at: had.checked || had.at } : { ...had };
     delete next.clean; // kept by builds before the review of PR 33; never read
@@ -51,6 +54,16 @@ export function noteSeen(seen, prs, now) {
     out[key] = next;
   }
   return out;
+}
+
+/**
+ * isNewer(entry, began) -> whether the hub noted a pull request after a read that began then.
+ * @param {SeenEntry | undefined} entry
+ * @param {Moment} began
+ * @returns {boolean}
+ */
+export function isNewer(entry, began) {
+  return !!(entry && entry.checked && Date.parse(entry.checked) > Date.parse(began));
 }
 
 /**

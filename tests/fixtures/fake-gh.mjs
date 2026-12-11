@@ -11,6 +11,7 @@
 //               ({ "owner/name#12": { ...gh's JSON... } }), or, when it is not there, says GitHub could not
 //               resolve the pull request and exits 1; gh-view-delay.json ({ "owner/name#12": 1500 }) makes that
 //               answer wait so many milliseconds
+//               gh-list-delay.json ({ "owner/name": 1500 }) makes a list answer wait so many milliseconds.
 //               A repository named in gh-list-fail.json (["owner/name"]) fails its list as in "fail"
 //   signed-out  says to run gh auth login, as gh does when no one is signed in, and exits 4
 //   fail        prints a GitHub error on two lines and exits 1
@@ -70,7 +71,10 @@ if (mode === 'sleep') {
     const se = args.indexOf('--search');
     const day = se < 0 ? null : /^updated:>=(\d{4}-\d{2}-\d{2})$/.exec(args[se + 1] || '')?.[1];
     if (day) items = items.filter((x) => !x || typeof x.updatedAt !== 'string' || x.updatedAt.slice(0, 10) >= day);
-    process.stdout.write(JSON.stringify(items.slice(0, limit)) + '\n');
-    process.exit(0);
+    let delays = {};
+    try { delays = JSON.parse(read(path.join(dir, 'gh-list-delay.json'), '{}')); } catch { delays = {}; }
+    const answer = () => { process.stdout.write(JSON.stringify(items.slice(0, limit)) + '\n'); process.exit(0); };
+    if (Object.hasOwn(delays, repo)) setTimeout(answer, Number(delays[repo]));
+    else answer();
   }
 }

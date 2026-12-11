@@ -795,11 +795,15 @@ test('a pull request read before a refresh noted it newer is left out of that ch
     // once the check has read #12, the refresh lands while it waits on #13
     for (let i = 0; i < 100 && !programs.calls('gh').some((c) => c[1] === 'view' && c[2] === '12'); i++) await new Promise((r) => setTimeout(r, 20));
     await new Promise((r) => setTimeout(r, 50));
+    programs.setViews({ 'acme/shop#12': prView(12), 'acme/shop#13': prView(13) });
     assert.equal((await hub.post('/hub/api/projects/shop/refresh', {}, { page: true })).status, 200);
+    programs.setViewDelays({});
     const got = await (await press).json();
-    assert.deepEqual(got, { ok: true, moved: [], unread: [] }, 'the older draft read does not move the step');
-    assert.equal(seenOf()['acme/shop#12'].draft, false, 'nor does it undo what the refresh noted');
-    assert.equal(Object.values(planOfHub(hub).steps[0].history).at(-1), 'not started');
+    // the older draft read is read once more, and what GitHub says now moves the step: both out of draft
+    assert.deepEqual(got, { ok: true, moved: [{ step: 's1', status: 'in review' }], unread: [] });
+    assert.equal(programs.calls('gh').filter((c) => c[1] === 'view' && c[2] === '12').length, 2, '#12 was read again');
+    assert.equal(seenOf()['acme/shop#12'].draft, false, 'the older read does not undo what the refresh noted');
+    assert.equal(Object.values(planOfHub(hub).steps[0].history).at(-1), 'in review (PR #12 out of draft and 1 more)');
   });
 });
 
@@ -817,10 +821,11 @@ test('a closed state from a list read older than the hub\'s latest note does not
     for (let i = 0; i < 100 && !programs.calls('gh').some((c) => c[1] === 'view' && c[2] === '13'); i++) await new Promise((r) => setTimeout(r, 20));
     // meanwhile #12 is reopened, and a refresh notes it (its list leaves out #13, so only #12's note is newer)
     programs.setPrs({ 'acme/shop': [prItem(12)] });
+    programs.setViews({ 'acme/shop#12': prView(12), 'acme/shop#13': prView(13, { state: 'MERGED', mergedAt: '2026-12-10T12:00:00Z', closedAt: '2026-12-10T12:00:00Z' }) });
     await new Promise((r) => setTimeout(r, 50));
     assert.equal((await hub.post('/hub/api/projects/shop/refresh', {}, { page: true })).status, 200);
-    assert.deepEqual(await (await press).json(), { ok: true, moved: [], unread: [] }, 'not Done while #12 is open again');
-    assert.equal(Object.values(planOfHub(hub).steps[0].history).at(-1), 'not started');
+    // #12 is read again on its own, open: the step is in review, not Done
+    assert.deepEqual(await (await press).json(), { ok: true, moved: [{ step: 's1', status: 'in review' }], unread: [] }, 'not Done while #12 is open again');
   });
 });
 
@@ -836,6 +841,25 @@ test('when every listed repository fails, a linked pull request elsewhere is sti
     const none = await (await hub.post('/hub/api/projects/shop/check', {}, { page: true })).json();
     assert.equal(none.ok, false);
     assert.match(none.error, /Could not resolve to a Repository/);
+  });
+});
+
+test('a list read that began before a newer note does not overwrite it (CodeRabbit, PR 33)', { skip: POSIX_ONLY }, async () => {
+  await withCheckHub([12], async (hub, programs) => {
+    const seenOf = () => JSON.parse(fs.readFileSync(path.join(stateLib.projectDir('shop', hub.env), '.seen.json'), 'utf8'));
+    // a check reads the list (#12 a draft), then reads #12 on its own, slowly: it is out of draft by then
+    programs.setPrs({ 'acme/shop': [{ ...prItem(12), isDraft: true }] });
+    programs.setViews({ 'acme/shop#12': prView(12) });
+    programs.setViewDelays({ 'acme/shop#12': 2000 });
+    const press = hub.post('/hub/api/projects/shop/check', {}, { page: true });
+    for (let i = 0; i < 100 && !programs.calls('gh').some((c) => c[1] === 'view' && c[2] === '12'); i++) await new Promise((r) => setTimeout(r, 20));
+    // a refresh starts reading the list, slowly, before the check notes #12 out of draft; its list is older
+    programs.setListDelays({ 'acme/shop': 4000 });
+    const refresh = hub.post('/hub/api/projects/shop/refresh', {}, { page: true });
+    await press;
+    assert.equal(seenOf()['acme/shop#12'].draft, false, 'the check noted it out of draft');
+    await refresh;
+    assert.equal(seenOf()['acme/shop#12'].draft, false, 'the older list does not put the draft back');
   });
 });
 

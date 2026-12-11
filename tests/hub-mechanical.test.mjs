@@ -185,3 +185,11 @@ test('another pull request\'s newer event never times a move of a step set by ha
   const clean = view({ reviews: [review(0, { at: '2026-12-11T09:00:00Z' })] });
   assert.deepEqual(planMoves({ plan: plan(step({ ...both, history: { '2026-12-11': 'in work' } })), views: [clean, merged13], seen: {}, timeZone: TZ }), []);
 });
+
+test('noteSeen leaves a pull request the hub noted after the read began as noted (CodeRabbit, PR 33)', () => {
+  const seen = { 'o/shop#12': { draft: false, at: '2026-12-09T09:00:00Z', checked: '2026-12-11T12:00:05Z' } };
+  const item = { repo: 'o/shop', number: 12, draft: true, opened: '2026-12-09T09:00:00Z', state: 'open' };
+  assert.deepEqual(noteSeen(seen, [item], '2026-12-11T12:00:09Z', '2026-12-11T12:00:01Z'), seen, 'an older read');
+  assert.equal(noteSeen(seen, [item], '2026-12-11T12:00:09Z', '2026-12-11T12:00:06Z')['o/shop#12'].draft, true, 'a newer read');
+  assert.equal(noteSeen(seen, [item], '2026-12-11T12:00:09Z')['o/shop#12'].draft, true, 'no began: as before');
+});

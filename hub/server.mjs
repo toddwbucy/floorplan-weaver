@@ -21,7 +21,7 @@ import { MAP_DIR, oldMapDir, oldMapLineFor } from '../skills/floorplan/scripts/l
 import { renderPage, emptyGraph, pageStamp } from '../skills/floorplan/scripts/lib/page.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
 import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setLink, withdraw as withdrawQuestion, choose, pick, noneOfThese, withdrawChoice, offerDocument, applyMoves, readSeen, writeSeen } from './lib/record.mjs';
-import { noteSeen, planMoves, seenKey } from './lib/mechanical.mjs';
+import { isNewer, noteSeen, planMoves, seenKey } from './lib/mechanical.mjs';
 import { decisionViews } from './lib/decisions.mjs';
 import { today as dateIn, stepPrs } from './lib/plan.mjs';
 import { loadMap } from './lib/maplookup.mjs';
@@ -293,7 +293,7 @@ function refreshPrs(name) {
     entry.repos = next;
     entry.began = began;
     entry.at = Date.now();
-    noteDrafts(name, next);
+    noteDrafts(name, next, began);
     // shared copies whose pull request now reads merged or closed go; the payload sent below no longer lists them
     try {
       const gone = settleShares(path.join(projectDir(name, env), 'shared'), next);
@@ -372,18 +372,20 @@ function refreshAll() {
 }
 
 /**
- * noteDrafts(name, held): what a read of the strip saw of each open pull request's draft state, kept in .seen.json
+ * noteDrafts(name, held, began): what a read of the strip saw of each open pull request's draft state, kept in .seen.json
  * (step t21), so Check the PRs can time a change of draft state by the read that first saw it.
  * @param {string} name
  * @param {PrsHeld} held
+ * @param {string} began when the read began
  * @returns {void}
  */
-function noteDrafts(name, held) {
+function noteDrafts(name, held, began) {
   try {
     const items = Object.values(held).filter((r) => r.status === 'ok').flatMap((r) => r.items)
       .map((p) => ({ repo: p.repo, number: p.number, draft: p.draft, opened: p.opened, state: p.state }));
     const had = readSeen(name, env);
-    const seen = noteSeen(had, items, new Date().toISOString());
+    // a pull request a press noted after this list read began keeps that note
+    const seen = noteSeen(had, items, new Date().toISOString(), began);
     if (JSON.stringify(seen) !== JSON.stringify(had)) writeSeen(name, seen, env);
   } catch (e) { console.error(`What the hub saw of ${name}'s pull requests could not be kept: ${messageOf(e)}`); }
 }
@@ -430,6 +432,16 @@ async function checkOnce(name) {
   const unread = [];
   /** @type {Map<string, string>} when each pull request's own read began */
   const readAt = new Map();
+  /** reads one pull request on its own, noting when the read began; null when it could not be read
+   * @param {{ repo: string, number: number }} p
+   * @returns {Promise<import('./types.js').PrView | null>} */
+  const readOne = async (p) => {
+    const began = new Date().toISOString();
+    const got = await fetchPrView(p.repo, p.number).catch((e) => ({ ok: /** @type {const} */ (false), message: messageOf(e) }));
+    if (!got.ok) return null;
+    readAt.set(seenKey(p), began);
+    return got.view;
+  };
   await Promise.all([...wanted].map(async ([key, p]) => {
     const item = listed.get(key);
     // one the read lists as merged or closed needs no more: its state and time are in the list
@@ -438,23 +450,33 @@ async function checkOnce(name) {
       if (listBegan) readAt.set(key, listBegan);
       return;
     }
-    const began = new Date().toISOString();
-    const got = await fetchPrView(p.repo, p.number).catch((e) => ({ ok: /** @type {const} */ (false), message: messageOf(e) }));
-    if (got.ok) { views.push(got.view); readAt.set(key, began); } else unread.push(`${p.repo}#${p.number}`);
+    const got = await readOne(p);
+    if (got) views.push(got); else unread.push(`${p.repo}#${p.number}`);
   }));
-  unread.sort();
   // GitHub could not be read at all (signed out, gh missing): nothing moves, and the answer says why. A pull request
   // read on its own (one in a repository the project does not list, say) still counts
   if (noList && !views.length) return { ok: false, error: repos.find((r) => r.message)?.message || 'GitHub could not be read.' };
-  const had = readSeen(name, env);
   // a pull request read before the hub last noted it (a refresh landed while this check read GitHub) is older than
-  // what the hub knows: it is left out, and its step waits for the next press. One merged or closed in the list is
-  // timed by when that list read began
-  const fresh = views.filter((v) => {
-    const began = readAt.get(seenKey(v));
-    const was = had[seenKey(v)];
-    return !(began && was && was.checked && Date.parse(was.checked) > Date.parse(began));
-  });
+  // what the hub knows: it is read once more on its own. One merged or closed in the list is timed by when that list
+  // read began. Still older after that, it is left out and named, and its step waits for the next press
+  /** @param {import('./types.js').PrView} v @param {import('./types.js').Seen} had */
+  const stale = (v, had) => { const b = readAt.get(seenKey(v)); return !!b && isNewer(had[seenKey(v)], b); };
+  let had = readSeen(name, env);
+  const again = views.filter((v) => stale(v, had));
+  if (again.length) {
+    const reread = await Promise.all(again.map(async (v) => {
+      const got = await readOne({ repo: v.repo, number: v.number });
+      if (!got) unread.push(`${v.repo}#${v.number}`);
+      return got;
+    }));
+    const done = new Set(again);
+    views.splice(0, views.length, ...views.filter((v) => !done.has(v)), ...reread.filter((v) => v !== null));
+    had = readSeen(name, env);
+  }
+  /** @type {import('./types.js').PrView[]} */
+  const fresh = [];
+  for (const v of views) if (stale(v, had)) unread.push(`${v.repo}#${v.number}`); else fresh.push(v);
+  unread.sort();
   const seen = noteSeen(had, fresh, new Date().toISOString());
   writeSeen(name, seen, env);
   // worked out on the plan as it is at the write, so a status logged while GitHub was being read is weighed too
