@@ -415,7 +415,7 @@ export interface ChoiceCard extends Omit<Choice, 'options' | 'source'> {
   source?: { document: string; block: string; title: string; state: 'same' | 'changed' | 'gone' };
   overlaps: { question: string; ids: ItemId[] }[];
 }
-/** An open pull request into another one's branch, riding inside its stack's merge approval. */
+/** A pull request in a stack, open, merged or closed, riding inside its stack's merge approval. */
 export interface StackedPr {
   number: number;
   title: string;
@@ -425,6 +425,7 @@ export interface StackedPr {
   draft: boolean;
   stackedOn: number | null;
   steps: ItemId[];
+  state: 'open' | 'merged' | 'closed';
 }
 /** A stack whose root is open, not a draft, and based on main. Shown, not merged: stage one never writes to GitHub. */
 export interface MergeApproval {
