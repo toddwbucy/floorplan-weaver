@@ -235,3 +235,31 @@ test('rename corrects a title with no approval; a bad id fails with the reason; 
     assert.equal(planOf(hub).goals[0].title, 'New title');
   }, { projects: projects() });
 });
+
+test('hold holds a step on an open approval; show prints it; off ends it; a bad card fails with the reason; no --on or --off fails with usage (step t58)', async () => {
+  await withHub(async (hub) => {
+    const STEP = [...GOAL, { op: 'add', kind: 'step', id: 't1', value: { goal: 'g1', title: 'A step', touches: ['a.mjs'] } }];
+    assert.equal(propose(hub, root, 'ask', '--question', 'Q', '--recommendation', 'R', '--changes', JSON.stringify(STEP)).status, 0);
+    const id = (await (await hub.get('/hub/api/projects/shop')).json()).approvals[0].id;
+    assert.equal((await hub.post('/hub/api/projects/shop/approve', { id }, { page: true })).status, 200);
+    assert.equal(propose(hub, root, 'ask', '--question', 'Which layout?', '--recommendation', 'R', '--changes', JSON.stringify([{ op: 'add', kind: 'goal', id: 'g2', value: { title: 'Other' } }])).status, 0);
+    const open = (await (await hub.get('/hub/api/projects/shop')).json()).approvals[0].id;
+    const ok = propose(hub, root, 'hold', 't1', '--on', open, '--reason', 'Waits on the layout pick');
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /t1/);
+    assert.match(ok.stdout, new RegExp(open));
+    assert.equal(planOf(hub).steps[0].held.on, open);
+    const show = propose(hub, root, 'show');
+    assert.match(show.stdout, new RegExp(`held on ${open}: Waits on the layout pick`));
+    const offed = propose(hub, root, 'hold', 't1', '--off');
+    assert.equal(offed.status, 0, offed.stderr);
+    assert.match(offed.stdout, /t1/);
+    assert.equal(planOf(hub).steps[0].held, undefined);
+    const bad = propose(hub, root, 'hold', 't1', '--on', 'q-nothing', '--reason', 'r');
+    assert.notEqual(bad.status, 0);
+    assert.match(bad.stderr, /q-nothing/);
+    const neither = propose(hub, root, 'hold', 't1');
+    assert.notEqual(neither.status, 0);
+    assert.match(neither.stderr, /Usage/);
+  }, { projects: projects() });
+});

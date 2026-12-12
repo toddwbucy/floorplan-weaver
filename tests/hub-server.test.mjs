@@ -912,3 +912,20 @@ test('a session renames a goal or step with no page key; only the page undoes it
     assert.equal(title(), 'Old');
   }, { projects: [{ name: 'shop', root: fs.mkdtempSync(path.join(os.tmpdir(), 'hub-rename-root-')), settings: {} }] });
 });
+
+test('a session holds a step with no page key; a refusal answers with the problems (step t58)', async () => {
+  await withHub(async (hub) => {
+    const q = await recordLib.askQuestion('shop', { question: 'Q?', recommendation: 'Yes', changes: [{ op: 'add', kind: 'goal', id: 'g1', value: { title: 'G' } }, { op: 'add', kind: 'step', id: 's1', value: { goal: 'g1', title: 'S', touches: ['a.mjs'] } }] }, hub.env);
+    await recordLib.approve('shop', { id: q.id }, undefined, hub.env);
+    const open = await recordLib.askQuestion('shop', { question: 'Which layout?', recommendation: 'Yes', changes: [{ op: 'add', kind: 'goal', id: 'g2', value: { title: 'H' } }] }, hub.env);
+    const held = () => JSON.parse(fs.readFileSync(path.join(stateLib.projectDir('shop', hub.env), 'plan.json'), 'utf8')).steps[0].held;
+    const r = await hub.post('/hub/api/projects/shop/hold', { step: 's1', on: open.id, reason: 'Waits on the layout pick' });
+    assert.equal(r.status, 200);
+    assert.equal(held().on, open.id);
+    const bad = await hub.post('/hub/api/projects/shop/hold', { step: 's1', on: 'q-nothing', reason: 'r' });
+    assert.ok(bad.status >= 400 && bad.status < 500, String(bad.status));
+    assert.match(JSON.stringify(await bad.json()), /q-nothing/);
+    assert.equal((await hub.post('/hub/api/projects/shop/hold', { step: 's1', off: true })).status, 200);
+    assert.equal(held(), undefined);
+  }, { projects: [{ name: 'shop', root: fs.mkdtempSync(path.join(os.tmpdir(), 'hub-hold-root-')), settings: {} }] });
+});

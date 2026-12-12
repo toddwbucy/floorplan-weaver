@@ -87,6 +87,9 @@ export interface PrLink { repo: RepoName; number: number }
 /** When, and by what, a step's current status was set (step t21): by hand, or by a pull request's event. */
 export type StatusSet = { at: Moment; by: 'hand' } | { at: Moment; by: 'pr'; pr: PrLink };
 
+/** The mark a hold (propose.mjs hold, step t58) leaves on a step: the open approval or choice it waits on, and why. Not a blocker; it goes when the owner rules on that card. */
+export interface Held { on: string; reason: string; at: Moment; by: 'Claude Code' }
+
 /** The mark a rename (propose.mjs rename, step t57) leaves on a goal or step; shown until a ruling is made after `at`. */
 export interface Renamed { from: string; to: string; at: Moment; by: 'Claude Code' }
 
@@ -123,13 +126,15 @@ export type Step = {
   prs?: PrLink[];
   waitsOn?: ItemId[];
   block?: Block;
+  /** Set by hold, never by a change; shown only while its card is open (step t58). */
+  held?: Held;
 };
 
 /** What a change sets on a goal: any of its fields but the id. `block: null` in an update clears the block. */
 export type GoalValue = Partial<Omit<Goal, 'id' | 'block' | 'renamed'>> & { block?: Block | null };
 /** What a change sets on a step: any of its fields but the id. `block: null` in an update clears the block. */
 // a step's headline and daily log come only from status, never from a change
-export type StepValue = Partial<Omit<Step, 'id' | 'block' | 'headline' | 'history' | 'renamed'>> & { block?: Block | null };
+export type StepValue = Partial<Omit<Step, 'id' | 'block' | 'headline' | 'history' | 'renamed' | 'held'>> & { block?: Block | null };
 export type ChangeOp = 'add' | 'update' | 'remove';
 
 /** A change to a goal. A ruling's record of an Undo names the fields it changed instead of a value. */
@@ -683,6 +688,8 @@ export interface StatusBody { step: ItemId; status: Status; note?: string; /** O
 export interface OrderBody { goals: ItemId[] }
 /** POST rename: a goal's or step's title corrected, with no approval (step t57). */
 export interface RenameBody { id: ItemId; title: string }
+/** hold (step t58, session, no page key): hold a step on an open approval or choice with a reason, or off: true to end its hold. */
+export interface HoldBody { step: ItemId; on?: string; reason?: string; off?: boolean }
 /** POST rename-undo (page only): a rename taken back. */
 export interface RenameUndoBody { id: ItemId }
 /** .renames-undone.json in the project's state folder: a rename the owner undid (the title is `from` again, not `to`), kept a day (at most 20, newest first) so the paired session is told once. */

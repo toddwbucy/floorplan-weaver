@@ -155,6 +155,7 @@ export function planSummary(p, opts = {}) {
       const head = typeof s.headline === 'string' && s.headline ? s.headline : '';
       out.push(`    ${s.id}: ${s.title || s.id}: ${word}${head ? `: ${head}` : st.note ? ` (${st.note})` : ''}`);
       if (head && st.note && opts.notes) out.push(`      ${st.note}`);
+      if (s.held && typeof s.held.on === 'string' && known !== 'done') out.push(`      held on ${s.held.on}: ${s.held.reason}`);
       if (opts.links && Array.isArray(s.links)) for (const l of s.links) out.push(`      ${l.label}: ${l.url}`);
     }
   }

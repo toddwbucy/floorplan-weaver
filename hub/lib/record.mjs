@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { projectDir, readJson, readSettings, settingsProblem, writeJsonAtomic, snapshot, messageOf } from './state.mjs';
-import { emptyPlan, validatePlan, applyChanges, diffPlans, today, stampBlock, STATUSES, SCHEMA_VERSION, MAX_TITLE, renameShown, webAddress, linkLabel, MAX_LINKS } from './plan.mjs';
+import { emptyPlan, validatePlan, applyChanges, diffPlans, today, stampBlock, STATUSES, SCHEMA_VERSION, MAX_TITLE, MAX_REASON, renameShown, statusOf, webAddress, linkLabel, MAX_LINKS } from './plan.mjs';
 import { findConflicts } from './conflicts.mjs';
 import { parseDecisions, MAX_NOTE } from './decisions.mjs';
 
@@ -20,6 +20,8 @@ import { parseDecisions, MAX_NOTE } from './decisions.mjs';
 /** @typedef {import('../types.js').OrderBody} OrderBody */
 /** @typedef {import('../types.js').RenameBody} RenameBody */
 /** @typedef {import('../types.js').RenameUndoBody} RenameUndoBody */
+/** @typedef {import('../types.js').HoldBody} HoldBody */
+/** @typedef {import('../types.js').Held} Held */
 /** @typedef {import('../types.js').RenameUndone} RenameUndone */
 /** @typedef {import('../types.js').LinkBody} LinkBody */
 /** @typedef {import('../types.js').LinkResult} LinkResult */
@@ -451,7 +453,9 @@ export function approve(name, { id, note } = {}, ctx, env = process.env) {
       ...(typeof q.noTouches === 'string' ? { noTouches: q.noTouches } : {}),
       answer: (typeof note === 'string' && note.trim()) || 'Approved', changes: stampedChanges(q.changes, { by: person, at }), warnings, outside,
     };
-    const next = { ...applied.plan, rulings: [...applied.plan.rulings, ruling] };
+    // the holds on this question go in the same write (step t58)
+    const steps = applied.plan.steps.map((s) => { if (!s.held || s.held.on !== q.id) return s; const { held, ...rest } = s; return rest; });
+    const next = { ...applied.plan, steps, rulings: [...applied.plan.rulings, ruling] };
     const bad = validatePlan(next);
     if (bad.length) return { ok: false, problems: bad };
     if (!exists(f.plan)) writePlan(f, emptyPlan());
@@ -482,6 +486,7 @@ export function decline(name, { id } = {}, env = process.env) {
     const { problems: planProblems } = loadPlan(f);
     if (planProblems.length) return { ok: false, problems: planProblems };
     writeJsonAtomic(f.questions, read.entries.filter((x) => x !== q));
+    dropHolds(f, q.id);
     return { ok: true };
   });
 }
@@ -507,6 +512,7 @@ export function withdraw(name, { id } = {}, env = process.env) {
     // a question still listed beside its ruling (the hub stopped between the two writes) was approved: not withdrawn
     if (plan.rulings.some((r) => r.questionId === q.id)) return { ok: false, error: `Question ${q.id} was approved already.` };
     writeJsonAtomic(f.questions, read.entries.filter((x) => x !== q));
+    dropHolds(f, q.id);
     return { ok: true, question: String(q.question || '') };
   });
 }
@@ -869,7 +875,9 @@ export function pick(name, { id, option, note } = {}, env = process.env, docs) {
     // a question left by an earlier pick of another option (the hub stopped) gives way to this pick
     const dropped = dropLeftApprovals(f, choice.id, approval);
     if (!dropped.ok) return dropped;
-    return settle(f, settings, open, option, approval, at, { note: words.note, read: read.read });
+    const r = settle(f, settings, open, option, approval, at, { note: words.note, read: read.read });
+    if (r.ok) dropHolds(f, choice.id);
+    return r;
   });
 }
 
@@ -895,7 +903,9 @@ export function noneOfThese(name, { id, note } = {}, env = process.env, docs) {
     if (!read.ok) return read;
     const dropped = dropLeftApprovals(f, open.choice.id, null);
     if (!dropped.ok) return dropped;
-    return settle(f, settings, open, null, null, new Date().toISOString(), { note: words.note, read: read.read });
+    const r = settle(f, settings, open, null, null, new Date().toISOString(), { note: words.note, read: read.read });
+    if (r.ok) dropHolds(f, open.choice.id);
+    return r;
   });
 }
 
@@ -917,6 +927,7 @@ export function withdrawChoice(name, { id } = {}, env = process.env) {
     const dropped = dropLeftApprovals(f, open.choice.id, null);
     if (!dropped.ok) return dropped;
     writeJsonAtomic(f.choices, open.entries.filter((x) => x !== open.choice));
+    dropHolds(f, open.choice.id);
     return { ok: true, question: String(open.choice.question || '') };
   });
 }
@@ -1089,6 +1100,61 @@ export function setOrder(name, { goals } = {}, env = process.env) {
     writeJsonAtomic(path.join(f.dir, '.order.json'), { at });
     return { ...r, at };
   });
+}
+
+/**
+ * holdStep(name, { step, on, reason } | { step, off: true }, env) -> { ok, held } or the problems: a session holds
+ * a step on an approval or choice it waits on, with its reason (step t58), as a status is written: no ruling. The
+ * step keeps its status; a hold is not a blocker. A new hold replaces the old; off ends it. Only a step that is not
+ * done, and only on a question or choice open now. The hold goes when the owner rules on that card (dropHolds).
+ * @param {string} name
+ * @param {Partial<HoldBody> & { now?: Date }} [body]
+ * @param {Env} [env]
+ * @returns {Promise<{ ok: true, held: Held | null } | { ok: false, problems: string[] }>}
+ */
+export function holdStep(name, { step, on, reason, off, now = new Date() } = {}, env = process.env) {
+  return queued(name, () => {
+    const f = files(name, env);
+    const { problem } = settingsFor(f);
+    if (problem) return { ok: false, problems: [problem] };
+    const { plan, problems } = loadPlan(f);
+    if (problems.length) return { ok: false, problems };
+    const item = plan.steps.find((s) => s.id === step);
+    if (!item) {
+      if (plan.goals.some((g) => g.id === step)) return { ok: false, problems: [`${step} is a goal: only a step can be held`] };
+      return { ok: false, problems: [`There is no step ${typeof step === 'string' ? step : ''}`] };
+    }
+    if (off === true) {
+      if (!item.held) return { ok: false, problems: [`Step ${step} is not held`] };
+      const r = writeStatuses(f, plan, (p) => { const x = p.steps.find((s) => s.id === step); if (x) delete x.held; });
+      return r.ok ? { ok: true, held: null } : r;
+    }
+    if (statusOf(item).status === 'done') return { ok: false, problems: [`Step ${step} is done: there is nothing to hold`] };
+    if (typeof on !== 'string' || !on) return { ok: false, problems: ['A hold names the approval or choice it waits on: --on <question or choice id>'] };
+    const open = readQuestionFile(f).questions.some((q) => q.id === on) || readChoiceFile(f).items.some((c) => c.id === on);
+    if (!open) return { ok: false, problems: [`There is no open approval or choice ${on} to hold step ${step} on`] };
+    if (typeof reason !== 'string') return { ok: false, problems: [`A reason is words, one line of 1 to ${MAX_REASON} characters`] };
+    const why = reason.trim();
+    if (/[\r\n\u2028\u2029]/.test(why)) return { ok: false, problems: ['A reason is one line: no line breaks'] };
+    if (!why || why.length > MAX_REASON) return { ok: false, problems: [`A reason is 1 to ${MAX_REASON} characters (this has ${why.length})`] };
+    /** @type {Held} */
+    const held = { on, reason: why, at: now.toISOString(), by: 'Claude Code' };
+    const r = writeStatuses(f, plan, (p) => { const x = p.steps.find((s) => s.id === step); if (x) x.held = { ...held }; });
+    return r.ok ? { ok: true, held } : r;
+  });
+}
+
+/**
+ * dropHolds(f, on): removes every hold on a card the owner ruled on or its session withdrew (step t58), as a
+ * status is written. Called inside the queued write that settles the card; a plan it cannot read is left as it is
+ * (the page shows a hold only while its card is open).
+ * @param {ReturnType<typeof files>} f
+ * @param {string} on
+ */
+function dropHolds(f, on) {
+  const { plan, problems } = loadPlan(f);
+  if (problems.length || !plan.steps.some((s) => s.held && s.held.on === on)) return;
+  writeStatuses(f, plan, (p) => { for (const s of p.steps) if (s.held && s.held.on === on) delete s.held; });
 }
 
 /**

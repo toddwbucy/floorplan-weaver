@@ -20,7 +20,7 @@ import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/pa
 import { MAP_DIR, oldMapDir, oldMapLineFor } from '../skills/floorplan/scripts/lib/common.mjs';
 import { renderPage, emptyGraph, pageStamp } from '../skills/floorplan/scripts/lib/page.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
-import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setLink, setOrder, renameItem, undoRename, renamesUndoneAfter, orderSetAt, withdraw as withdrawQuestion, choose, pick, noneOfThese, withdrawChoice, offerDocument, applyMoves, readSeen, writeSeen } from './lib/record.mjs';
+import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setLink, setOrder, renameItem, undoRename, holdStep, renamesUndoneAfter, orderSetAt, withdraw as withdrawQuestion, choose, pick, noneOfThese, withdrawChoice, offerDocument, applyMoves, readSeen, writeSeen } from './lib/record.mjs';
 import { isNewer, noteSeen, planMoves, seenKey } from './lib/mechanical.mjs';
 import { decisionViews } from './lib/decisions.mjs';
 import { today as dateIn, stepPrs } from './lib/plan.mjs';
@@ -52,6 +52,7 @@ import { toldLines } from './lib/client.mjs';
 /** @typedef {import('./types.js').LinkBody} LinkBody */
 /** @typedef {import('./types.js').OrderBody} OrderBody */
 /** @typedef {import('./types.js').RenameBody} RenameBody */
+/** @typedef {import('./types.js').HoldBody} HoldBody */
 /** @typedef {import('./types.js').RenameUndoBody} RenameUndoBody */
 /** @typedef {import('./types.js').StatusBody} StatusBody */
 /** @typedef {import('./types.js').DocReader} DocReader */
@@ -960,6 +961,7 @@ const WRITES = {
   order: { page: true, run: (name, b) => setOrder(name, /** @type {Partial<OrderBody>} */ ({ goals: b.goals }), env) },
   // a title corrected with no approval (step t57); the owner's Undo is the page's alone
   rename: { page: false, run: (name, b) => renameItem(name, /** @type {Partial<RenameBody>} */ ({ id: b.id, title: b.title }), env) },
+  hold: { page: false, run: (name, b) => holdStep(name, /** @type {Partial<HoldBody>} */ ({ step: b.step, on: b.on, reason: b.reason, off: b.off === true }), env) },
   'rename-undo': { page: true, run: (name, b) => undoRename(name, /** @type {Partial<RenameUndoBody>} */ ({ id: b.id }), env) },
   links: { page: false, run: (name, b) => setLink(name, /** @type {Partial<LinkBody>} */ ({ step: b.step, url: b.url, label: b.label, remove: b.remove === true }), env) },
   approve: { page: true, run: async (name, b, settings) => {

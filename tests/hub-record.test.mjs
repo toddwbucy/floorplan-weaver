@@ -937,3 +937,146 @@ test('a ruling with no date, or one that does not parse, counts as made after a 
     assert.equal(planOf(dir).steps[0].title, 'Fixed');
   });
 });
+
+// ---------- step t58: hold a step on an approval or choice ----------
+const twoSteps = async (env, name) => { const q = await ask(env, name, [addGoal('g1', 'Plan on the map'), addStep('s1'), addStep('s2'), addStep('s3')]); await rec.approve(name, { id: q.id }, undefined, env); };
+const OPTS = [{ name: 'A', tradeoff: 'first' }, { name: 'B', tradeoff: 'second' }];
+
+test('holdStep holds a step on an open question or choice, with no ruling', async () => {
+  await withProject(async (env, name, dir) => {
+    await twoSteps(env, name);
+    const rulings = planOf(dir).rulings.length;
+    const q = await ask(env, name, [addGoal('g7')], 'Which layout?');
+    const r = await rec.holdStep(name, { step: 's1', on: q.id, reason: '  Waits on the layout pick ', now: NOW }, env);
+    const held = { on: q.id, reason: 'Waits on the layout pick', at: NOW.toISOString(), by: 'Claude Code' };
+    assert.deepEqual(r, { ok: true, held });
+    assert.deepEqual(planOf(dir).steps[0].held, held);
+    const c = await rec.choose(name, { question: 'Which?', options: OPTS }, env);
+    assert.equal((await rec.holdStep(name, { step: 's2', on: c.id, reason: 'Needs the pick', now: NOW }, env)).ok, true);
+    assert.equal(planOf(dir).steps[1].held.on, c.id);
+    assert.equal(planOf(dir).rulings.length, rulings);
+  });
+});
+
+test('a new hold replaces the old; off removes it; off with none is refused', async () => {
+  await withProject(async (env, name, dir) => {
+    await twoSteps(env, name);
+    const a = await ask(env, name, [addGoal('g7')], 'A?');
+    const b = await ask(env, name, [addGoal('g8')], 'B?');
+    await rec.holdStep(name, { step: 's1', on: a.id, reason: 'one' }, env);
+    await rec.holdStep(name, { step: 's1', on: b.id, reason: 'two' }, env);
+    assert.equal(planOf(dir).steps[0].held.on, b.id);
+    assert.equal(planOf(dir).steps[0].held.reason, 'two');
+    assert.deepEqual(await rec.holdStep(name, { step: 's1', off: true }, env), { ok: true, held: null });
+    assert.equal(planOf(dir).steps[0].held, undefined);
+    const again = await rec.holdStep(name, { step: 's1', off: true }, env);
+    assert.equal(again.ok, false);
+    assert.match(again.problems.join(' '), /s1 is not held/);
+  });
+});
+
+test('a hold is refused with the reason and writes nothing', async () => {
+  await withProject(async (env, name, dir) => {
+    await twoSteps(env, name);
+    const q = await ask(env, name, [addGoal('g7')], 'A?');
+    await rec.setStatus(name, { step: 's3', status: 'done' }, env);
+    const decided = await ask(env, name, [addGoal('g8')], 'B?');
+    await rec.approve(name, { id: decided.id }, undefined, env);
+    const before = fs.readFileSync(path.join(dir, 'plan.json'), 'utf8');
+    const cases = [
+      [{ step: 'x9', on: q.id, reason: 'r' }, /There is no step x9/],
+      [{ step: 'g1', on: q.id, reason: 'r' }, /g1 is a goal: only a step can be held/],
+      [{ step: 's3', on: q.id, reason: 'r' }, /s3 is done/],
+      [{ step: 's1', on: 'q-nothing', reason: 'r' }, /no open approval or choice q-nothing/],
+      [{ step: 's1', on: decided.id, reason: 'r' }, new RegExp(`no open approval or choice ${decided.id}`)],
+      [{ step: 's1', on: q.id, reason: '   ' }, /1 to 200 characters/],
+      [{ step: 's1', on: q.id, reason: 'x'.repeat(201) }, /1 to 200 characters/],
+      [{ step: 's1', on: q.id, reason: 'one\ntwo' }, /one line/],
+      [{ step: 's1', on: q.id, reason: 'one two' }, /one line/],
+      [{ step: 's1', reason: 'r' }, /names the approval or choice/],
+    ];
+    for (const [body, why] of cases) {
+      const r = await rec.holdStep(name, body, env);
+      assert.equal(r.ok, false, JSON.stringify(body));
+      assert.match(r.problems.join(' '), why);
+    }
+    assert.equal(fs.readFileSync(path.join(dir, 'plan.json'), 'utf8'), before);
+  });
+});
+
+test('approving, declining, picking or none of these drops every hold on that card in the same write', async () => {
+  await withProject(async (env, name, dir) => {
+    await twoSteps(env, name);
+    const held = (id) => planOf(dir).steps.find((s) => s.id === id).held;
+    // approve: two steps on one card, a third on another keeps its hold
+    const a = await ask(env, name, [addGoal('g7')], 'A?');
+    const other = await ask(env, name, [addGoal('g8')], 'B?');
+    await rec.holdStep(name, { step: 's1', on: a.id, reason: 'r' }, env);
+    await rec.holdStep(name, { step: 's2', on: a.id, reason: 'r' }, env);
+    await rec.holdStep(name, { step: 's3', on: other.id, reason: 'r' }, env);
+    assert.equal((await rec.approve(name, { id: a.id }, undefined, env)).ok, true);
+    assert.equal(held('s1'), undefined);
+    assert.equal(held('s2'), undefined);
+    assert.equal(held('s3').on, other.id);
+    // decline
+    assert.equal((await rec.decline(name, { id: other.id }, env)).ok, true);
+    assert.equal(held('s3'), undefined);
+    // pick, and none of these
+    const c1 = await rec.choose(name, { question: 'One?', options: OPTS }, env);
+    const c2 = await rec.choose(name, { question: 'Two?', options: OPTS }, env);
+    await rec.holdStep(name, { step: 's1', on: c1.id, reason: 'r' }, env);
+    await rec.holdStep(name, { step: 's2', on: c2.id, reason: 'r' }, env);
+    assert.equal((await rec.pick(name, { id: c1.id, option: 0 }, env)).ok, true);
+    assert.equal(held('s1'), undefined);
+    assert.equal(held('s2').on, c2.id);
+    assert.equal((await rec.noneOfThese(name, { id: c2.id }, env)).ok, true);
+    assert.equal(held('s2'), undefined);
+  });
+});
+
+test('a withdrawn question or choice drops its holds', async () => {
+  await withProject(async (env, name, dir) => {
+    await twoSteps(env, name);
+    const q = await ask(env, name, [addGoal('g7')], 'A?');
+    const c = await rec.choose(name, { question: 'One?', options: OPTS }, env);
+    await rec.holdStep(name, { step: 's1', on: q.id, reason: 'r' }, env);
+    await rec.holdStep(name, { step: 's2', on: c.id, reason: 'r' }, env);
+    assert.equal((await rec.withdraw(name, { id: q.id }, env)).ok, true);
+    assert.equal((await rec.withdrawChoice(name, { id: c.id }, env)).ok, true);
+    assert.equal(planOf(dir).steps[0].held, undefined);
+    assert.equal(planOf(dir).steps[1].held, undefined);
+  });
+});
+
+test('a question\'s change cannot set held', async () => {
+  const { applyChanges } = await hubLib('plan.mjs');
+  const plan = { goals: [{ id: 'g1', title: 'G' }], steps: [{ id: 's1', goal: 'g1', title: 'S', history: {} }], rulings: [] };
+  const mark = { on: 'q-1', reason: 'r', at: NOW.toISOString(), by: 'Claude Code' };
+  for (const c of [{ op: 'update', kind: 'step', id: 's1', value: { held: mark } }, { op: 'add', kind: 'step', id: 's2', value: { goal: 'g1', title: 'T', held: mark } }]) {
+    const r = applyChanges(plan, [c], { by: 'Todd', at: NOW.toISOString() });
+    assert.match(r.problems.join(' '), /"held" is written by the hub/);
+  }
+});
+
+test('validatePlan refuses a held that is not the mark\'s shape, or on a goal', async () => {
+  const { validatePlan } = await hubLib('plan.mjs');
+  const plan = (held, onGoal = false) => ({ goals: [{ id: 'g1', title: 'A', ...(onGoal ? { held } : {}) }], steps: [{ id: 's1', goal: 'g1', title: 'S', ...(onGoal ? {} : { held }) }], rulings: [] });
+  const good = { on: 'q-1', reason: 'Waits', at: NOW.toISOString(), by: 'Claude Code' };
+  assert.deepEqual(validatePlan(plan(good)), []);
+  for (const bad of [{ ...good, by: 'Todd' }, { ...good, on: '' }, { ...good, reason: '' }, { ...good, reason: 'a\nb' }, { ...good, at: 'nope' }, 'held']) {
+    assert.ok(validatePlan(plan(bad)).length, JSON.stringify(bad));
+  }
+  assert.ok(validatePlan(plan(good, true)).length, 'a goal cannot be held');
+});
+
+test('a hold made while a hand edit waits for a ruling keeps the hand edit flagged', async () => {
+  await withProject(async (env, name, dir) => {
+    await twoSteps(env, name);
+    const q = await ask(env, name, [addGoal('g7')], 'A?');
+    hand(dir, (p) => p.goals.push({ id: 'g9', title: 'By hand' }));
+    assert.equal((await rec.holdStep(name, { step: 's1', on: q.id, reason: 'r' }, env)).ok, true);
+    const out = (await rec.readRecord(name, env)).outside;
+    assert.match(out.summary, /g9/);
+    assert.doesNotMatch(out.summary, /s1/, 'the hold itself is not a hand edit');
+  });
+});
