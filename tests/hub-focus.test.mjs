@@ -701,3 +701,10 @@ test('a ruling made after the rename ends its line (t57)', async () => {
   const before = renamedPayload({ rulings: [{ id: 'r0', at: '2026-12-11T11:00:00.000Z' }] });
   assert.equal((await renamePage({ data: before })).lines().length, 2, 'a ruling before the rename leaves the line');
 });
+
+test('a ruling with no date, or one that does not parse, ends a rename\'s line, as the hub refuses its Undo (t57)', async () => {
+  for (const at of ['nope', undefined]) {
+    const { lines } = await renamePage({ data: renamedPayload({ rulings: [{ id: 'r0', at: '2026-12-11T11:00:00.000Z' }, { id: 'r1', at }] }) });
+    assert.equal(lines().length, 0, JSON.stringify(at));
+  }
+});

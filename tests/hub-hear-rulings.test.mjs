@@ -35,6 +35,8 @@ const ask = (hub, changes = GOAL, question = 'Add the first goal?') => {
   return { id: /Proposed as (q-[a-z0-9]+)/.exec(r.stdout)[1], stdout: r.stdout };
 };
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+// waits until the clock is past a moment, so what is made next is stamped after it (no fixed sleep)
+const clockPast = async (at) => { const t = Date.parse(at); while (Date.now() <= t) await new Promise((r) => setImmediate(r)); };
 
 test('ask says how to wait for the ruling', async () => {
   await withHub(async (hub) => {
@@ -649,15 +651,17 @@ test('the paired session hears once that the owner undid its rename, even past a
   await withHub(async (hub) => {
     const first = ask(hub, [...GOAL, { op: 'add', kind: 'step', id: 's1', value: { goal: 'g1', title: 'Old words', touches: ['shop-api/server.js'] } }], 'Add a step to rename?');
     await hub.post(`${API}/approve`, { id: first.id }, { page: true });
-    await pause(20);
+    const dir = path.join(hub.stateDir, 'projects', 'shop');
+    const planNow = () => JSON.parse(fs.readFileSync(path.join(dir, 'plan.json'), 'utf8'));
+    await clockPast(planNow().rulings.at(-1).at);
     await start(hub);
     assert.equal((await hub.post(`${API}/rename`, { id: 's1', title: 'New words' })).status, 200);
     assert.deepEqual((await collect(hub, 'hello')).heard, [], 'its own rename is not told back');
     // a question it waits on, ruled after the undo: wait printing that ruling must not move heard past the undo
     const later = ask(hub, [{ op: 'add', kind: 'goal', id: 'g2', value: { title: 'Second' } }], 'Add a second goal?');
-    await pause(5);
+    await clockPast(planNow().steps.find((x) => x.id === 's1').renamed.at);
     assert.equal((await hub.post(`${API}/rename-undo`, { id: 's1' }, { page: true })).status, 200);
-    await pause(5);
+    await clockPast(JSON.parse(fs.readFileSync(path.join(dir, '.renames-undone.json'), 'utf8'))[0].at);
     await hub.post(`${API}/approve`, { id: later.id }, { page: true });
     assert.equal((await hub.post(`${API}/pair/waited`, { sessionId: 's-1', question: later.id })).status, 200);
     const told = await collect(hub, 'what now?');
@@ -676,4 +680,19 @@ test('an undone rename is told in plain words, cut to a sane length, and the not
   assert.equal(t.upTo, '2026-12-07T11:00:00.000Z');
   assert.deepEqual(toldLines([], [], '2026-12-07T11:00:00.000Z', 3000, undone).lines, [], 'only after since');
   assert.equal(toldNote([t.lines[0]]), 'The planner told this session: the owner undid a rename.');
+});
+
+test('a briefing cut at its full length still leaves the rulings room inside the hook\'s 10,000 characters', async () => {
+  await withHub(async (hub) => {
+    await start(hub);
+    const steps = Array.from({ length: 150 }, (_, i) => ({ op: 'add', kind: 'step', id: `s${i + 1}`, value: { goal: 'g1', title: `Step ${i + 1}: a piece of the work, said in a sentence of ordinary length`, touches: ['shop-api/server.js'] } }));
+    const a = ask(hub, [...GOAL, ...steps], `A long plan? ${'Words of the question. '.repeat(80)}`);
+    await hub.post(`${API}/approve`, { id: a.id }, { page: true });
+    const r = await (await hub.post(`${API}/pair/start`, { sessionId: 's-1', source: 'compact', pid: process.pid })).json();
+    const { MAX_BRIEFING } = await importFile(path.join(REPO, 'hub', 'lib', 'briefing.mjs'));
+    const cut = r.briefing.indexOf('\n\nSince the planner last told this session, the owner ruled:\n');
+    assert.ok(cut > MAX_BRIEFING - 200, `the briefing is cut near its full length (${cut})`);
+    assert.match(r.briefing.slice(cut), new RegExp(`Approved ${a.id} at `), 'the ruling is told');
+    assert.ok(r.briefing.length <= 10000, `${r.briefing.length} characters in all`);
+  }, { projects: projects() });
 });

@@ -7,7 +7,9 @@ import { MAP_DIR } from '../../skills/floorplan/scripts/lib/common.mjs';
 import { planSummary } from './client.mjs';
 /** @typedef {import('../types.js').Payload} Payload */
 
-export const MAX_BRIEFING = 6000;
+// Claude Code takes at most 10,000 characters of a hook's context; the head alone, with a long clone path, is near
+// 6,000, so the plan keeps at least 2,000 here (pair/start fits what the session is told after it into the rest)
+export const MAX_BRIEFING = 9000;
 
 /**
  * @param {Payload} p

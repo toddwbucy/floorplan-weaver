@@ -86,12 +86,17 @@ export const MAX_TITLE = 200;
 const goodRenamed = (v) => isObj(v) && typeof v.from === 'string' && typeof v.to === 'string' && v.by === 'Claude Code'
   && typeof v.at === 'string' && !Number.isNaN(Date.parse(v.at));
 /**
- * Whether a rename's mark is still shown: no ruling was made after it.
+ * Whether a rename's mark is still shown: no ruling was made after it. A ruling whose moment is missing or does not
+ * parse counts as made after it (the safe side: the line hides and Undo is refused), with no rule in validatePlan,
+ * so an older plan stays valid.
  * @param {Pick<Plan, 'rulings'>} plan
  * @param {{ at: string }} mark
  * @returns {boolean}
  */
-export const renameShown = (plan, mark) => !plan.rulings.some((r) => Date.parse(r.at) > Date.parse(mark.at));
+export const renameShown = (plan, mark) => {
+  const at = Date.parse(mark.at);
+  return !plan.rulings.some((r) => { const t = typeof r.at === 'string' ? Date.parse(r.at) : NaN; return !(t <= at); });
+};
 /**
  * @param {unknown} v
  * @returns {boolean}

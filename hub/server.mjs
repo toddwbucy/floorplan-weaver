@@ -1018,12 +1018,15 @@ const WRITES = {
   'pair/start': { page: false, run: async (name, b) => {
     const started = await pairing.sessionStarted(name, /** @type {PairStartBody} */ ({ id: b.sessionId, source: b.source, pid: b.pid, remoteId: b.remoteId }), env);
     if (!started.ok) return { ...started, status: 400 };
-    // kept short: Claude Code shows a hook's context whole only up to 10,000 characters, and the briefing is up to 6,000
+    const brief = briefing(await payloadFor(name), CLONE, { reports: path.join(projectDir(name, env), 'reports') });
+    const said = '\n\nSince the planner last told this session, the owner ruled:\n';
+    // kept short: Claude Code shows a hook's context whole only up to 10,000 characters, and the briefing is up to
+    // 9,000 (MAX_BRIEFING), so the rulings get what is left, at most 3,000; those left out come with the next message
     // the briefing gives the goals in the owner's order, so a reorder before it is not told again
-    const told = await toldSince(name, started.since, 3000);
-    const heard = told.lines.length ? `\n\nSince the planner last told this session, the owner ruled:\n${told.lines.join('\n\n')}` : '';
+    const told = await toldSince(name, started.since, Math.min(3000, 9900 - brief.length - said.length));
+    const heard = told.lines.length ? `${said}${told.lines.join('\n\n')}` : '';
     // heard moves once the hook says it printed this (pair/heard)
-    return { ok: true, briefing: briefing(await payloadFor(name), CLONE, { reports: path.join(projectDir(name, env), 'reports') }) + heard, heardUpTo: told.upTo };
+    return { ok: true, briefing: brief + heard, heardUpTo: told.upTo };
   } },
   'pair/collect': { page: false, run: async (name, b) => {
     const c = await pairing.collect(name, { id: String(b.sessionId ?? ''), prompt: String(b.prompt ?? ''), pid: typeof b.pid === 'number' ? b.pid : null }, env);

@@ -1169,8 +1169,11 @@ export function undoRename(name, { id, now = new Date() } = {}, env = process.en
     // not rename it again; kept a day, at most MAX_UNDONE, as declines are. The title is undone whatever happens to
     // the note
     try {
-      const at = afterRulings(plan, now);
-      const kept = readUndone(f).filter((u) => at.getTime() - Date.parse(u.at) < DAY);
+      // later than every note kept too: with the latest ruling ahead of the clock, two undos would share a moment,
+      // and the session, told up to the first, would never hear the second
+      const notes = readUndone(f);
+      const at = new Date(notes.reduce((t, u) => Math.max(t, Date.parse(u.at) + 1), afterRulings(plan, now).getTime()));
+      const kept = notes.filter((u) => at.getTime() - Date.parse(u.at) < DAY);
       writeJsonAtomic(path.join(f.dir, UNDONE_FILE), [{ at: at.toISOString(), id: String(id), from: title, to: mark.to }, ...kept].slice(0, MAX_UNDONE));
     } catch (e) { console.error(`The undo of the rename of ${id} in ${name} could not be noted for the paired session: ${e instanceof Error ? e.message : String(e)}`); }
     return { ok: true, title };

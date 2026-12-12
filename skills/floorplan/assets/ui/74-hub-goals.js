@@ -143,7 +143,8 @@
     const m = item.renamed;
     if (!m || typeof m.from !== 'string') return null;
     const at = Date.parse(m.at);
-    if (!(at >= 0) || list(payload.plan && payload.plan.rulings).some((r) => Date.parse(r.at) > at)) return null;
+    // a ruling with no moment, or one that does not parse, counts as made after it, as the hub counts it
+    if (!(at >= 0) || list(payload.plan && payload.plan.rulings).some((r) => !(typeof r.at === 'string' && Date.parse(r.at) <= at))) return null;
     const line = make('p', 'hub-renamed');
     line.dataset.hubFor = item.id;
     const words = make('span', '', `renamed by ${String(m.by || 'Claude Code')} from "${m.from}"`);
