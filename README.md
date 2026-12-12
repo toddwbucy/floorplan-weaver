@@ -31,7 +31,7 @@ One page per project, with:
   - **Your order:** drag a goal by its grip (≡), or use Alt+Up and Alt+Down. That order is the priority everywhere, including what Claude Code is told. **Open**, **Finished** and **All** choose which goals are in focus.
   - **Steps name their files.** Every step lists what it touches, so the map shows where its work is.
 - **Choices**: a decision between two to four options, each with its trade-off, **Show on map** and **Pick**, or **None of these**. A report can carry its decisions inside it, and you pick them in the document itself.
-- **Approvals**: plan changes waiting for you, with Approve, Review on map and Decline, and every open pull request into main. While the page is open the hub reads each pull request every minute: its review, its checks, CodeRabbit's latest round ("CodeRabbit round 3: 2 Major, 1 Minor") and the stack of pull requests built on it. Every ruling records who decided it and when, and is never edited or removed.
+- **Approvals**: plan changes waiting for you, with Approve, Review on map and Decline, and every pull request into main once it is out of draft. While the page is open the hub reads each pull request every minute: its review, its checks, CodeRabbit's latest round ("CodeRabbit round 3: 2 Major, 1 Minor") and the stack of pull requests built on it. Every ruling records who decided it and when, and is never edited or removed.
 - **Small corrections with no approval round:** a session can fix a goal's or step's title (you can **Undo** it) or hold a step on a card it waits on. Both show on the page.
 - **The strip** under the map: pull requests as bars by day, and rulings and reports as dots, over 1, 2 or 4 weeks or a range you choose.
 - **Documents**: the project's reports and its own `docs/`, searchable, one open at a time. Sessions file their reports here with the hub-report skill. A spec still on a pull request's branch shows under **Proposed** until the pull request is merged or closed.
@@ -69,7 +69,7 @@ node /path/to/clone/hub/pair.mjs status    # say what is installed, and warn abo
 node /path/to/clone/hub/pair.mjs remove    # take out exactly what install added
 ```
 
-**What `install` changes** is Claude Code's user settings file, `~/.claude/settings.json` (or `settings.json` in `CLAUDE_CONFIG_DIR` when that is set). Before it writes, it keeps a copy of the file as it was, beside it, ending in `.before-hub`. It adds three entries, each running this clone's `hub/pair.mjs`:
+**What `install` changes** is Claude Code's user settings file, `~/.claude/settings.json` (or `settings.json` in `CLAUDE_CONFIG_DIR` when that is set). When it changes an existing file, it keeps a copy of the file as it was, beside it, ending in `.before-hub`. It adds three entries, each running this clone's `hub/pair.mjs`:
 
 | Entry | Claude Code runs it | What it does |
 |---|---|---|
@@ -77,11 +77,11 @@ node /path/to/clone/hub/pair.mjs remove    # take out exactly what install added
 | `UserPromptSubmit` hook, `pair.mjs hook prompt` | each time you send a message | Adds what you armed in the Staged tray, and any ruling the session has not heard yet, to that message. |
 | Status line, `pair.mjs statusline` | every few seconds | Says whether the session is paired and what is armed ("Planner: 2 items go with your next message"). |
 
-Each hook entry has a 5 second timeout, and the hooks give up on the hub after 2 seconds. Outside a hub project, while the hub is not running, or when it is slow, they print nothing and Claude Code goes on as usual. Under very heavy load Claude Code may report a hook timeout. That is harmless: that one message simply goes without the hub's text.
+Each hook entry has a 5 second timeout, and they give up on the hub quickly: the hooks after 2 seconds, the status line after 1. Outside a hub project, while the hub is not running, or when it is slow, they print nothing and Claude Code goes on as usual. Under very heavy load Claude Code may report a hook timeout. That is harmless: that one message simply goes without the hub's text.
 
-**It leaves your own settings alone.** It keeps everything else in the file (written back with its own spacing), adds nothing twice, and refuses a file it cannot read. If you already have a status line, it keeps yours and says how to add the planner's line to it. A hook group of yours that has a matcher is never counted as the hub's. Run `install` again after updating the clone: it repairs its own entries and updates the skill.
+**It leaves your own settings alone.** It keeps everything else in the file (written back with its own spacing), adds nothing twice, and refuses a file it cannot read. If you already have a status line, it keeps yours and says how to add the planner's line to it. A hook of yours that is limited to certain tools or events is never mistaken for the hub's: the hub adds its own beside it. Run `install` again after updating the clone: it repairs its own entries and updates the skill.
 
-**The hub-report skill.** `install` also copies `hub/skills/hub-report/` into Claude Code's skills folder (`~/.claude/skills/hub-report/`). A session uses it to write reports and file them in the project's reports folder. Your own rules go in `local.md` in that folder: they win where they differ, and `install` and `remove` never touch that file.
+**The hub-report skill.** `install` also copies `hub/skills/hub-report/` into Claude Code's skills folder (`~/.claude/skills/hub-report/`). A session uses it to write reports and file them in the project's reports folder. Your own rules go in `local.md` in that folder: they win where they differ, and `install` and `remove` never touch that file. If you already had a hub-report skill of your own there, `install` moves it aside once, to `~/.claude/hub-report.before-hub` (see [the hub guide](docs/hub.md#the-hub-report-skill)).
 
 **Which session is paired.** The latest session to start in the project's folder is the paired one, and `/clear` or a compaction keeps it. The page's **Settings** menu names the paired session and lists other recent sessions in the folder, each with **Pair this one**.
 
