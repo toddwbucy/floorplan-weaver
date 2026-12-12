@@ -11,7 +11,7 @@ import { withHub } from './hub-helpers.mjs';
 
 const PROPOSE = path.join(REPO, 'hub', 'propose.mjs');
 const plan = await importFile(path.join(REPO, 'hub', 'lib', 'plan.mjs'));
-const { briefing } = await importFile(path.join(REPO, 'hub', 'lib', 'briefing.mjs'));
+const { briefing, MAX_BRIEFING } = await importFile(path.join(REPO, 'hub', 'lib', 'briefing.mjs'));
 
 let root, outside;
 before(() => { root = shopApp(); outside = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-outside-')); });
@@ -106,6 +106,22 @@ test('the briefing gives the change shape and points to ask --help', () => {
   assert.match(b, /ask --help shows an example of each kind/);
 });
 
+test('the briefing\'s fixed head leaves the plan room, even from a long clone path', () => {
+  // CI's clone path is 51 characters, and the head names the clone many times: the plan must not be cut to nothing
+  const clone = '/home/' + 'c'.repeat(70 - '/home/'.length);
+  const reports = '/home/' + 'r'.repeat(80 - '/home/'.length);
+  assert.equal(clone.length, 70);
+  assert.equal(reports.length, 80);
+  const p = { project: { name: 'shop', root: '/home/someone/git/shop' }, plan: base(), progress: { g1: { done: 0, total: 1 } }, approvals: [], blockers: [], choices: [], prs: [], strip: null };
+  const b = briefing(p, clone, { reports });
+  const mark = 'Where the plan stands now:';
+  const at = b.indexOf(mark);
+  assert.ok(at >= 0, `the head was cut before "${mark}" (${b.length} characters in all)`);
+  const head = b.slice(0, at + mark.length);
+  assert.ok(MAX_BRIEFING - head.length >= 2000, `the head is ${head.length} characters, leaving ${MAX_BRIEFING - head.length} for the plan`);
+  assert.ok(MAX_BRIEFING <= 10000, 'Claude Code takes at most 10,000 characters of a hook\'s context');
+});
+
 test('a briefing cut for length keeps what waits on the owner: it comes before the goals', () => {
   const goals = ['g1', 'g2', 'g3'].map((id) => ({ id, title: `The ${id} goal, said in a few plain words` }));
   const steps = Array.from({ length: 30 }, (_, i) => ({ id: `s${i + 1}`, goal: goals[i % 3].id, title: `Step ${i + 1}: a piece of the work, said in a sentence of ordinary length`, history: { '2026-12-01': 'in work (Under way; the tests come next)' } }));
@@ -119,7 +135,7 @@ test('a briefing cut for length keeps what waits on the owner: it comes before t
     choices: [], prs: [], strip: null,
   };
   const b = briefing(p, REPO);
-  assert.ok(b.length <= 6000, `${b.length}`);
+  assert.ok(b.length <= MAX_BRIEFING, `${b.length}`);
   assert.ok(b.includes('… (more:'), 'the sample is long enough to be cut');
   assert.match(b, /q-open1: Add a step for the checkout\?/);
   assert.match(b, /s30: .*: PR 9 ready to merge/);

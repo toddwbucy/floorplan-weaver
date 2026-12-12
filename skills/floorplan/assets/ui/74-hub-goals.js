@@ -56,6 +56,10 @@
     .hub-gcard.hub-drop-before { box-shadow: 0 -3px 0 0 var(--ring); }
     .hub-gcard.hub-drop-after { box-shadow: 0 3px 0 0 var(--ring); }
     .hub-order-note { margin: 8px 0 0; font-size: 15px; color: var(--text-2); }
+    .hub-renamed { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; font-size: 15px; line-height: 1.35; color: var(--text-2); }
+    .hub-renamed .btn { padding: 2px 10px; font-size: 15px; }
+    .hub-gcard > .hub-renamed { margin: -2px 0 0; }
+    .hub-steps > li > .hub-renamed { padding: 0 10px 4px 48px; }
     .hub-gcard .hub-waits { margin: 0; font-size: 15px; color: var(--text-2); }
     .hub-details .hub-dt { margin: 0 0 6px; font-size: 19px; font-weight: 600; line-height: 1.35; color: var(--text); }
     .hub-details .hub-dl { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
@@ -129,6 +133,35 @@
   }
 
   /**
+   * The line under a renamed goal's or step's title, with Undo (step t57). It shows while no ruling has been made
+   * after the rename, the hub's own rule for the mark (plan.mjs). Words from the plan go in as text.
+   * @param {{ id: string, renamed?: import('../../../../hub/types.js').Renamed }} item
+   * @param {Payload} payload
+   * @returns {HTMLElement | null}
+   */
+  function renamedLine(item, payload) {
+    const m = item.renamed;
+    if (!m || typeof m.from !== 'string') return null;
+    const at = Date.parse(m.at);
+    // a ruling with no moment, or one that does not parse, counts as made after it, as the hub counts it
+    if (!(at >= 0) || list(payload.plan && payload.plan.rulings).some((r) => !(typeof r.at === 'string' && Date.parse(r.at) <= at))) return null;
+    const line = make('p', 'hub-renamed');
+    line.dataset.hubFor = item.id;
+    const words = make('span', '', `renamed by ${String(m.by || 'Claude Code')} from "${m.from}"`);
+    const undo = button('Undo', 'btn', () => {
+      undo.disabled = true;
+      H.write('rename-undo', { id: item.id }).then((r) => {
+        if (r && r.ok !== false) return; // the hub's next plan takes the line away
+        const problems = r && 'problems' in r && Array.isArray(r.problems) ? r.problems.map(String) : [];
+        const why = problems.join(' ') || (r && 'error' in r && r.error ? String(r.error) : 'the hub could not be reached');
+        line.replaceChildren(make('span', '', `Undo was refused: ${why}`));
+      });
+    });
+    line.append(words, undo);
+    return line;
+  }
+
+  /**
    * @param {Step} step
    * @param {number} n
    * @param {Payload} payload
@@ -155,6 +188,9 @@
     b.addEventListener('click', () => pick('step', step.id, String(step.title || step.id)));
     Object.assign(b.dataset, { hubKind: 'step', hubId: step.id, hubLabel: String(step.title || step.id) });
     row.appendChild(b);
+    // the rename line goes outside the button too: Undo inside a button could not be pressed
+    const renamed = renamedLine(step, payload);
+    if (renamed) row.appendChild(renamed);
     // its links under it, outside the button: a link inside a button would never open
     const links = linkList(step);
     if (links) row.appendChild(links);
@@ -351,6 +387,8 @@
       const toggle = steps.length ? button(open ? 'Hide steps' : `Show ${steps.length === 1 ? 'the step' : `${steps.length} steps`}`, 'btn', () => { toggled.set(c.id, !open); draw(true); }) : null;
       if (toggle) toggle.setAttribute('aria-expanded', String(open));
       card.appendChild(head);
+      const renamed = renamedLine({ id: c.id, renamed: list(p.plan && p.plan.goals).find((g) => g.id === c.id)?.renamed }, p);
+      if (renamed) card.appendChild(renamed);
       if (!open) {
         // one line: the title, its status word, done/total and the control that shows its steps
         card.classList.add('hub-one');
