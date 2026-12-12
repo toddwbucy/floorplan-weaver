@@ -614,14 +614,15 @@ function openChoice(f, id) {
  * @param {Files} f
  * @param {string} choiceId
  * @param {string | null} keep
- * @returns {{ ok: true } | { ok: false, problems: string[] }}
+ * @returns {{ ok: true, dropped: string[] } | { ok: false, problems: string[] }} dropped: the ids of the approvals it
+ * dropped, whose holds (step t58) go too
  */
 function dropLeftApprovals(f, choiceId, keep) {
   const read = readQuestionFile(f);
   if (read.notList) return { ok: false, problems: read.problems };
   const left = read.questions.filter((q) => q.fromChoice === choiceId && q.id !== keep);
   if (left.length) writeJsonAtomic(f.questions, read.entries.filter((x) => !left.includes(/** @type {Question} */ (x))));
-  return { ok: true };
+  return { ok: true, dropped: left.map((q) => q.id) };
 }
 
 /**
@@ -632,10 +633,10 @@ function dropLeftApprovals(f, choiceId, keep) {
  * @param {number | null} picked
  * @param {string | null} approval
  * @param {string} at
- * @param {{ note: string | null, read: { text: string, docDigest: string } | null }} [extra] the owner's note, and for a document's choice the document as read for the pick
+ * @param {{ note: string | null, read: { text: string, docDigest: string } | null, alsoOn?: string[] }} [extra] the owner's note, and for a document's choice the document as read for the pick, and the approvals a stopped pick left, dropped beside it, whose holds go too
  * @returns {PickResult}
  */
-function settle(f, settings, { choice, entries, plan }, picked, approval, at, { note, read } = { note: null, read: null }) {
+function settle(f, settings, { choice, entries, plan }, picked, approval, at, { note, read, alsoOn = [] } = { note: null, read: null }) {
   const id = uniqueId('r', new Set(plan.rulings.map((r) => r.id)));
   /** @type {Ruling} */
   const ruling = {
@@ -651,7 +652,8 @@ function settle(f, settings, { choice, entries, plan }, picked, approval, at, { 
     ruling.choice.source = { document: choice.source.document, block: choice.source.block, digest: choice.source.digest, docDigest: read.docDigest, copy };
   }
   // its holds (step t58) go in the ruling's own write, so a stop before the choice file is written leaves none
-  const steps = plan.steps.map((s) => { if (!s.held || s.held.on !== choice.id) return s; const { held, ...rest } = s; return rest; });
+  const cards = new Set([choice.id, ...alsoOn]);
+  const steps = plan.steps.map((s) => { if (!s.held || !cards.has(s.held.on)) return s; const { held, ...rest } = s; return rest; });
   const next = { ...plan, steps, rulings: [...plan.rulings, ruling] };
   const bad = validatePlan(next);
   if (bad.length) return { ok: false, problems: bad };
@@ -758,11 +760,15 @@ export function offerDocument(name, { document, by } = {}, docs, env = process.e
       // gone (renamed or removed): its open choices are withdrawn, so no card is left that nothing can pick
       const left = read.items.filter((c) => c.source && c.source.document === document);
       if (!left.length) return { ok: false, problems: [`There is no such document as ${document} here, or it is too large to offer.`] };
+      /** @type {string[]} */
+      const gone = [];
       for (const c of left) {
         const dropped = dropLeftApprovals(f, c.id, null);
         if (!dropped.ok) return dropped;
+        gone.push(c.id, ...dropped.dropped);
       }
       writeJsonAtomic(f.choices, read.entries.filter((x) => !left.includes(/** @type {Choice} */ (x))));
+      dropHolds(f, gone);
       return { ok: true, title: document, lines: left.map((c) => ({ block: c.source ? c.source.block : null, outcome: /** @type {const} */ ('withdrawn'), id: c.id, problem: `${c.source ? c.source.block : 'its block'}: its document is gone` })) };
     }
     const { blocks, bad } = parseDecisions(got.text);
@@ -817,12 +823,17 @@ export function offerDocument(name, { document, by } = {}, docs, env = process.e
       if (open) withdrawOne(open, `${p.id} is no longer a well-formed decision in the document`);
     }
     for (const c of fromHere) if (!handled.has(c)) withdrawOne(c, `${c.source ? c.source.block : 'its block'} is no longer in the document`);
+    /** @type {string[]} */
+    const gone = [];
     for (const c of handled) {
       if (entries.includes(c)) continue;
       const dropped = dropLeftApprovals(f, c.id, null);
       if (!dropped.ok) return dropped;
+      gone.push(c.id, ...dropped.dropped);
     }
     writeJsonAtomic(f.choices, entries);
+    // the choices that left the list take their holds (step t58)
+    if (gone.length) dropHolds(f, gone);
     return { ok: true, title: got.title, lines };
   });
 }
@@ -877,7 +888,7 @@ export function pick(name, { id, option, note } = {}, env = process.env, docs) {
     // a question left by an earlier pick of another option (the hub stopped) gives way to this pick
     const dropped = dropLeftApprovals(f, choice.id, approval);
     if (!dropped.ok) return dropped;
-    return settle(f, settings, open, option, approval, at, { note: words.note, read: read.read });
+    return settle(f, settings, open, option, approval, at, { note: words.note, read: read.read, alsoOn: dropped.dropped });
   });
 }
 
@@ -903,7 +914,7 @@ export function noneOfThese(name, { id, note } = {}, env = process.env, docs) {
     if (!read.ok) return read;
     const dropped = dropLeftApprovals(f, open.choice.id, null);
     if (!dropped.ok) return dropped;
-    return settle(f, settings, open, null, null, new Date().toISOString(), { note: words.note, read: read.read });
+    return settle(f, settings, open, null, null, new Date().toISOString(), { note: words.note, read: read.read, alsoOn: dropped.dropped });
   });
 }
 
@@ -925,7 +936,7 @@ export function withdrawChoice(name, { id } = {}, env = process.env) {
     const dropped = dropLeftApprovals(f, open.choice.id, null);
     if (!dropped.ok) return dropped;
     writeJsonAtomic(f.choices, open.entries.filter((x) => x !== open.choice));
-    dropHolds(f, open.choice.id);
+    dropHolds(f, [open.choice.id, ...dropped.dropped]);
     return { ok: true, question: String(open.choice.question || '') };
   });
 }
@@ -1151,12 +1162,15 @@ export function holdStep(name, { step, on, reason, off, now = new Date() } = {},
  * status is written. Called inside the queued write that settles the card; a plan it cannot read is left as it is
  * (the page shows a hold only while its card is open).
  * @param {ReturnType<typeof files>} f
- * @param {string} on
+ * @param {string | string[]} on one card, or several (a choice and the approvals a stopped pick left for it)
  */
 function dropHolds(f, on) {
+  const cards = new Set(Array.isArray(on) ? on : [on]);
+  /** @param {StepItem} s */
+  const heldHere = (s) => !!s.held && cards.has(s.held.on);
   const { plan, problems } = loadPlan(f);
-  if (problems.length || !plan.steps.some((s) => s.held && s.held.on === on)) return;
-  writeStatuses(f, plan, (p) => { for (const s of p.steps) if (s.held && s.held.on === on) delete s.held; });
+  if (problems.length || !plan.steps.some(heldHere)) return;
+  writeStatuses(f, plan, (p) => { for (const s of p.steps) if (heldHere(s)) delete s.held; });
 }
 
 /**

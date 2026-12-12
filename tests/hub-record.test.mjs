@@ -1133,3 +1133,25 @@ test('undo brings back a step an approval removed without the hold that approval
     assert.equal(s1.held, undefined, 'without its old hold');
   });
 });
+
+test('None of these after a stopped pick drops holds on the approval that pick left, and keeps holds on other cards (t58, CodeRabbit)', async () => {
+  await withProject(async (env, name, dir) => {
+    await twoSteps(env, name);
+    const c = await rec.choose(name, { question: 'Which?', options: [{ name: 'A', tradeoff: 'first', changes: [addGoal('g9')] }, { name: 'B', tradeoff: 'second' }] }, env);
+    const other = await ask(env, name, [addGoal('g8')], 'Other?');
+    const jam = path.join(dir, `plan.json.tmp-${process.pid}`);
+    fs.mkdirSync(jam);
+    let stopped = false;
+    try { const r = await rec.pick(name, { id: c.id, option: 0 }, env); stopped = !r || r.ok === false; } catch { stopped = true; }
+    fs.rmSync(jam, { recursive: true, force: true });
+    assert.ok(stopped, 'the jam stopped the ruling\'s write');
+    const left = readJson(path.join(dir, 'questions.json')).find((q) => q.fromChoice === c.id);
+    assert.ok(left, 'the stopped pick left its approval');
+    assert.equal((await rec.holdStep(name, { step: 's1', on: left.id, reason: 'Waits on the pick', now: NOW }, env)).ok, true);
+    assert.equal((await rec.holdStep(name, { step: 's2', on: other.id, reason: 'Waits on other', now: NOW }, env)).ok, true);
+    assert.equal((await rec.noneOfThese(name, { id: c.id }, env)).ok, true);
+    assert.equal(readJson(path.join(dir, 'questions.json')).some((q) => q.id === left.id), false, 'the left approval is gone');
+    assert.equal(planOf(dir).steps[0].held, undefined, 'and so is the hold on it');
+    assert.equal(planOf(dir).steps[1].held?.on, other.id, 'a hold on another card stays');
+  });
+});
