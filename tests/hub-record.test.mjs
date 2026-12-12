@@ -1,6 +1,7 @@
 // The record's operations (hub/lib/record.mjs): questions, Approve, Undo and status.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -703,7 +704,8 @@ test('a second rename keeps the first from; renaming back to it removes the mark
 test('a ruling after a rename ends the mark: the next rename starts from the new title', async () => {
   await withProject(async (env, name, dir) => {
     await titled(env, name);
-    await rec.renameItem(name, { id: 's1', title: 'One', now: new Date('2020-01-01T00:00:00Z') }, env);
+    await rec.renameItem(name, { id: 's1', title: 'One' }, env);
+    await new Promise((r) => setTimeout(r, 5));
     const q = await ask(env, name, [addGoal('g2')]);
     await rec.approve(name, { id: q.id }, undefined, env);
     await rec.renameItem(name, { id: 's1', title: 'Two' }, env);
@@ -786,7 +788,10 @@ test('a rename is refused over a title edited by hand and waiting for a ruling; 
 test('undoRename is refused once a ruling was made after the rename', async () => {
   await withProject(async (env, name, dir) => {
     await titled(env, name);
-    await rec.renameItem(name, { id: 's1', title: 'One', now: new Date('2020-01-01T00:00:00Z') }, env);
+    await rec.renameItem(name, { id: 's1', title: 'One' }, env);
+    await new Promise((r) => setTimeout(r, 5));
+    const q = await ask(env, name, [addGoal('g2')]);
+    await rec.approve(name, { id: q.id }, undefined, env);
     const r = await rec.undoRename(name, { id: 's1' }, env);
     assert.equal(r.ok, false);
     assert.match(r.problems.join(' '), /ruling/);
@@ -803,4 +808,91 @@ test('a question cannot set a renamed mark, and a mark must be by Claude Code', 
   const add = applyChanges(p, [{ op: 'add', kind: 'goal', id: 'g2', value: { title: 'X', renamed: mark } }]);
   assert.match(add.problems.join(' '), /renamed.*by the hub/);
   assert.match(validatePlan({ ...p, goals: [{ id: 'g1', title: 'B', renamed: { ...mark, by: 'Mallory' } }] }).join(' '), /renamed/);
+});
+
+// ---------- the whole-branch review of step t57 ----------
+// the plan as the hub writes it (plan, baseline and hash), so nothing reads as a hand edit
+const asHub = (dir, fn) => {
+  const p = planOf(dir);
+  fn(p);
+  const text = JSON.stringify(p, null, 2) + '\n';
+  fs.writeFileSync(path.join(dir, 'plan.json'), text);
+  fs.writeFileSync(path.join(dir, '.written.json'), text);
+  fs.writeFileSync(path.join(dir, '.written'), crypto.createHash('sha256').update(text).digest('hex') + '\n');
+};
+
+test('an undo of another ruling keeps a rename made since', async () => {
+  await withProject(async (env, name, dir) => {
+    await titled(env, name);
+    const q = await ask(env, name, [addGoal('g9')]);
+    await rec.approve(name, { id: q.id }, undefined, env);
+    await new Promise((r) => setTimeout(r, 5));
+    await rec.renameItem(name, { id: 's1', title: 'Fixed' }, env);
+    await rec.renameItem(name, { id: 'g1', title: 'Goal fixed' }, env);
+    const marks = { s1: planOf(dir).steps[0].renamed, g1: planOf(dir).goals[0].renamed };
+    assert.equal((await rec.undoLast(name, {}, env)).ok, true);
+    const p = planOf(dir);
+    assert.deepEqual(p.goals.map((g) => g.id), ['g1'], 'the ruling undone is undone');
+    assert.equal(p.steps[0].title, 'Fixed');
+    assert.deepEqual(p.steps[0].renamed, marks.s1);
+    assert.equal(p.goals[0].title, 'Goal fixed');
+    assert.deepEqual(p.goals[0].renamed, marks.g1);
+  });
+});
+
+test('an undo of a ruling that set the title itself takes the rename away too', async () => {
+  await withProject(async (env, name, dir) => {
+    await titled(env, name);
+    const q = await ask(env, name, [{ op: 'update', kind: 'step', id: 's1', value: { title: 'Ruled' } }, { op: 'update', kind: 'goal', id: 'g1', value: { title: 'Goal ruled' } }]);
+    await rec.approve(name, { id: q.id }, undefined, env);
+    await new Promise((r) => setTimeout(r, 5));
+    await rec.renameItem(name, { id: 's1', title: 'Fixed' }, env);
+    await rec.renameItem(name, { id: 'g1', title: 'Goal fixed' }, env);
+    assert.equal((await rec.undoLast(name, {}, env)).ok, true);
+    const p = planOf(dir);
+    assert.equal(p.steps[0].title, 'Step s1');
+    assert.equal(p.steps[0].renamed, undefined);
+    assert.equal(p.goals[0].title, 'Plan on the map');
+    assert.equal(p.goals[0].renamed, undefined);
+  });
+});
+
+test('a rename is stamped after the latest ruling, even when the clock stepped back', async () => {
+  await withProject(async (env, name, dir) => {
+    await titled(env, name);
+    const ahead = new Date(Date.now() + 3600000).toISOString();
+    asHub(dir, (p) => { p.rulings[p.rulings.length - 1].at = ahead; });
+    assert.equal((await rec.renameItem(name, { id: 's1', title: 'Fixed' }, env)).ok, true);
+    const mark = planOf(dir).steps[0].renamed;
+    assert.ok(mark.at > ahead, `${mark.at} after ${ahead}`);
+    assert.deepEqual(await rec.undoRename(name, { id: 's1' }, env), { ok: true, title: 'Step s1' }, 'the mark is still shown, so Undo works');
+  });
+});
+
+test('a title with a line or paragraph separator is refused as more than one line', async () => {
+  await withProject(async (env, name, dir) => {
+    await titled(env, name);
+    for (const title of ['one\u2028two', 'one\u2029two']) {
+      const r = await rec.renameItem(name, { id: 's1', title }, env);
+      assert.equal(r.ok, false, JSON.stringify(title));
+      assert.match(r.problems.join(' '), /one line/);
+    }
+    assert.equal(planOf(dir).steps[0].title, 'Step s1');
+  });
+});
+
+test('undoRename keeps a note of the undo, for the paired session to hear', async () => {
+  await withProject(async (env, name, dir) => {
+    await titled(env, name);
+    const before = new Date(Date.now() - 1000).toISOString();
+    assert.deepEqual(rec.renamesUndoneAfter(name, before, env), []);
+    await rec.renameItem(name, { id: 's1', title: 'Fixed' }, env);
+    assert.equal((await rec.undoRename(name, { id: 's1' }, env)).ok, true);
+    const undone = rec.renamesUndoneAfter(name, before, env);
+    assert.equal(undone.length, 1);
+    assert.deepEqual({ ...undone[0], at: 'x' }, { id: 's1', from: 'Step s1', to: 'Fixed', at: 'x' });
+    assert.deepEqual(rec.renamesUndoneAfter(name, undone[0].at, env), [], 'only those after the moment given');
+    assert.equal((await rec.undoRename(name, { id: 's1' }, env)).ok, false);
+    assert.equal(rec.renamesUndoneAfter(name, before, env).length, 1, 'a refused undo notes nothing');
+  });
 });

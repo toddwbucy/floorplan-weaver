@@ -88,7 +88,7 @@ export interface PrLink { repo: RepoName; number: number }
 export type StatusSet = { at: Moment; by: 'hand' } | { at: Moment; by: 'pr'; pr: PrLink };
 
 /** The mark a rename (propose.mjs rename, step t57) leaves on a goal or step; shown until a ruling is made after `at`. */
-export interface Renamed { from: string; to: string; at: Moment; by: string }
+export interface Renamed { from: string; to: string; at: Moment; by: 'Claude Code' }
 
 export type Goal = {
   id: ItemId;
@@ -684,6 +684,8 @@ export interface OrderBody { goals: ItemId[] }
 export interface RenameBody { id: ItemId; title: string }
 /** POST rename-undo (page only): a rename taken back. */
 export interface RenameUndoBody { id: ItemId }
+/** .renames-undone.json in the project's state folder: a rename the owner undid (the title is `from` again, not `to`), kept a day (at most 20, newest first) so the paired session is told once. */
+export interface RenameUndone { at: Moment; id: ItemId; from: string; to: string }
 /** POST links: a link added to a step (or relabelled, for an address it has), or with remove, taken off. */
 export interface LinkBody { step: ItemId; url: string; label?: string; remove?: boolean }
 /** What links answers: ok with the link's label, or the problems. */

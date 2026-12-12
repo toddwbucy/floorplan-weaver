@@ -20,6 +20,7 @@ import { parseDecisions, MAX_NOTE } from './decisions.mjs';
 /** @typedef {import('../types.js').OrderBody} OrderBody */
 /** @typedef {import('../types.js').RenameBody} RenameBody */
 /** @typedef {import('../types.js').RenameUndoBody} RenameUndoBody */
+/** @typedef {import('../types.js').RenameUndone} RenameUndone */
 /** @typedef {import('../types.js').LinkBody} LinkBody */
 /** @typedef {import('../types.js').LinkResult} LinkResult */
 /** @typedef {import('../types.js').Step} StepItem */
@@ -959,8 +960,17 @@ export function undoLast(name, opts = {}, env = process.env) {
     // goals and steps come back; each step still present keeps its daily log, and what is logged without a ruling
     // (its links and its headline) unless the ruling undone set that field itself
     const now = new Map(current.steps.map((s) => [s.id, s]));
-    /** @param {string} id @param {string} field */
-    const setBy = (id, field) => (target.changes || []).some((c) => c && c.kind === 'step' && c.id === id && (c.op === 'add' || (c.value !== undefined && c.value !== null && Object.hasOwn(c.value, field)) || (target.undoes && Array.isArray(c.fields) && c.fields.includes(field))));
+    /** @param {'goal' | 'step'} kind @param {string} id @param {string} field */
+    const setBy = (kind, id, field) => (target.changes || []).some((c) => c && c.kind === kind && c.id === id && (c.op === 'add' || (c.value !== undefined && c.value !== null && Object.hasOwn(c.value, field)) || (target.undoes && Array.isArray(c.fields) && c.fields.includes(field))));
+    /**
+     * A goal or step renamed since (step t57) keeps its title and mark, unless the ruling undone set its title itself.
+     * @template {GoalItem | StepItem} T
+     * @param {'goal' | 'step'} kind
+     * @param {T} out
+     * @param {T} kept
+     * @returns {T}
+     */
+    const keepRename = (kind, out, kept) => (kept.renamed && !setBy(kind, kept.id, 'title') ? { ...out, title: kept.title, renamed: kept.renamed } : out);
     const steps = snap.steps.map((s) => {
       const kept = now.get(s.id);
       if (!kept) return s;
@@ -970,13 +980,15 @@ export function undoLast(name, opts = {}, env = process.env) {
       const now1 = kept;
       for (const field of ['links', 'headline', 'set']) {
         // a change can set links, never a headline (only a status does), so the step's latest headline always stays
-        if (field === 'links' && setBy(s.id, field)) continue;
+        if (field === 'links' && setBy('step', s.id, field)) continue;
         if (now1[field] !== undefined) out[field] = now1[field]; else delete out[field];
       }
-      return /** @type {StepItem} */ (out);
+      return keepRename('step', /** @type {StepItem} */ (out), kept);
     });
+    const goalsNow = new Map(current.goals.map((g) => [g.id, g]));
+    const goals = snap.goals.map((g) => { const kept = goalsNow.get(g.id); return kept ? keepRename('goal', g, kept) : g; });
     // the goals keep the owner's order (step t53): a reorder is not undone, and a goal brought back goes to the end
-    const restored = { goals: inOrder(snap.goals, current.goals.map((g) => g.id)), steps };
+    const restored = { goals: inOrder(goals, current.goals.map((g) => g.id)), steps };
     const d = diffPlans(current, restored);
     /** @type {Change[]} */
     const changes = [
@@ -1100,7 +1112,7 @@ export function renameItem(name, { id, title, now = new Date() } = {}, env = pro
     if (!kind) return { ok: false, problems: [`There is no goal or step ${id}`] };
     if (typeof title !== 'string') return { ok: false, problems: ['A title is words, one line of 1 to 200 characters'] };
     const to = title.trim();
-    if (/[\r\n]/.test(to)) return { ok: false, problems: ['A title is one line: no line breaks'] };
+    if (/[\r\n\u2028\u2029]/.test(to)) return { ok: false, problems: ['A title is one line: no line breaks'] };
     if (!to || to.length > MAX_TITLE) return { ok: false, problems: [`A title is 1 to ${MAX_TITLE} characters (this has ${to.length})`] };
     const item = /** @type {GoalItem | StepItem} */ ((kind === 'goal' ? plan.goals : plan.steps).find((x) => x.id === id));
     const was = item.title || '';
@@ -1118,7 +1130,7 @@ export function renameItem(name, { id, title, now = new Date() } = {}, env = pro
       const x = /** @type {GoalItem | StepItem | undefined} */ ((kind === 'goal' ? p.goals : p.steps).find((y) => y.id === id));
       if (!x) return;
       x.title = to;
-      if (to === from) delete x.renamed; else x.renamed = { from, to, at: now.toISOString(), by: 'Claude Code' };
+      if (to === from) delete x.renamed; else x.renamed = { from, to, at: afterRulings(p, now).toISOString(), by: 'Claude Code' };
     });
     return r.ok ? { ok: true, kind, from: was, to } : r;
   });
@@ -1128,11 +1140,11 @@ export function renameItem(name, { id, title, now = new Date() } = {}, env = pro
  * undoRename(name, { id }, env) -> { ok, title } or the problems: puts a renamed goal's or step's earlier title back
  * and removes the mark. Refused, with the reason, when it has no mark or its title is not the renamed one any more.
  * @param {string} name
- * @param {Partial<RenameUndoBody>} [body]
+ * @param {Partial<RenameUndoBody> & { now?: Date }} [body]
  * @param {Env} [env]
  * @returns {Promise<{ ok: true, title: string } | { ok: false, problems: string[] }>}
  */
-export function undoRename(name, { id } = {}, env = process.env) {
+export function undoRename(name, { id, now = new Date() } = {}, env = process.env) {
   return queued(name, () => {
     const f = files(name, env);
     const { problem } = settingsFor(f);
@@ -1152,8 +1164,61 @@ export function undoRename(name, { id } = {}, env = process.env) {
       x.title = title;
       delete x.renamed;
     });
-    return r.ok ? { ok: true, title } : r;
+    if (!r.ok) return r;
+    // the session that renamed it hears of the undo with the owner's next message, as a ruling is told, so it does
+    // not rename it again; kept a day, at most MAX_UNDONE, as declines are. The title is undone whatever happens to
+    // the note
+    try {
+      const at = afterRulings(plan, now);
+      const kept = readUndone(f).filter((u) => at.getTime() - Date.parse(u.at) < DAY);
+      writeJsonAtomic(path.join(f.dir, UNDONE_FILE), [{ at: at.toISOString(), id: String(id), from: title, to: mark.to }, ...kept].slice(0, MAX_UNDONE));
+    } catch (e) { console.error(`The undo of the rename of ${id} in ${name} could not be noted for the paired session: ${e instanceof Error ? e.message : String(e)}`); }
+    return { ok: true, title };
   });
+}
+
+/** The renames the owner undid lately (step t57), newest first, for the paired session to hear. */
+const UNDONE_FILE = '.renames-undone.json';
+const MAX_UNDONE = 20;
+const DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * A moment no earlier than now and after the plan's latest ruling, even if the clock stepped back: a rename shown
+ * (renameShown) and an undo told (heard moves past the rulings told) compare it with the rulings' moments.
+ * @param {Pick<Plan, 'rulings'>} plan
+ * @param {Date} now
+ * @returns {Date}
+ */
+const afterRulings = (plan, now) => new Date(plan.rulings.reduce((t, r) => { const at = Date.parse(r.at) + 1; return at > t ? at : t; }, now.getTime()));
+
+/**
+ * The undo notes on disk, the well-formed ones; a missing or broken file reads as none.
+ * @param {Files} f
+ * @returns {RenameUndone[]}
+ */
+function readUndone(f) {
+  /** @type {unknown} */
+  let raw = null;
+  try { raw = readJson(path.join(f.dir, UNDONE_FILE)); } catch { raw = null; }
+  if (!Array.isArray(raw)) return [];
+  /** @type {RenameUndone[]} */
+  const out = [];
+  for (const u of raw) {
+    if (u && typeof u === 'object' && typeof u.at === 'string' && !Number.isNaN(Date.parse(u.at)) && typeof u.id === 'string' && typeof u.from === 'string' && typeof u.to === 'string') out.push({ at: u.at, id: u.id, from: u.from, to: u.to });
+  }
+  return out;
+}
+
+/**
+ * renamesUndoneAfter(name, since, env) -> the renames the owner undid after since, in the last day (step t57).
+ * @param {string} name
+ * @param {string} since
+ * @param {Env} [env]
+ * @returns {RenameUndone[]}
+ */
+export function renamesUndoneAfter(name, since, env = process.env) {
+  const now = Date.now();
+  return readUndone(files(name, env)).filter((u) => u.at > since && now - Date.parse(u.at) < DAY);
 }
 
 /**

@@ -643,3 +643,37 @@ test('a reorder stamped ahead of the clock is told once, not with every message 
     assert.deepEqual((await collect(hub, 'again')).heard, [], 'told once, though its stamp is ahead of the clock');
   }, { projects: projects() });
 });
+
+// ---------- a rename the owner undid (step t57) ----------
+test('the paired session hears once that the owner undid its rename, even past a ruling wait printed', async () => {
+  await withHub(async (hub) => {
+    const first = ask(hub, [...GOAL, { op: 'add', kind: 'step', id: 's1', value: { goal: 'g1', title: 'Old words', touches: ['shop-api/server.js'] } }], 'Add a step to rename?');
+    await hub.post(`${API}/approve`, { id: first.id }, { page: true });
+    await pause(20);
+    await start(hub);
+    assert.equal((await hub.post(`${API}/rename`, { id: 's1', title: 'New words' })).status, 200);
+    assert.deepEqual((await collect(hub, 'hello')).heard, [], 'its own rename is not told back');
+    // a question it waits on, ruled after the undo: wait printing that ruling must not move heard past the undo
+    const later = ask(hub, [{ op: 'add', kind: 'goal', id: 'g2', value: { title: 'Second' } }], 'Add a second goal?');
+    await pause(5);
+    assert.equal((await hub.post(`${API}/rename-undo`, { id: 's1' }, { page: true })).status, 200);
+    await pause(5);
+    await hub.post(`${API}/approve`, { id: later.id }, { page: true });
+    assert.equal((await hub.post(`${API}/pair/waited`, { sessionId: 's-1', question: later.id })).status, 200);
+    const told = await collect(hub, 'what now?');
+    assert.deepEqual(told.heard, ['The owner undid the rename of s1: its title is "Old words" again (not "New words").'], told.heard.join('\n---\n'));
+    assert.deepEqual((await collect(hub, 'and?')).heard, [], 'told once');
+  }, { projects: projects() });
+});
+
+test('an undone rename is told in plain words, cut to a sane length, and the note says so', async () => {
+  const { toldLines, toldNote } = await importFile(path.join(REPO, 'hub', 'lib', 'client.mjs'));
+  const undone = [{ at: '2026-12-07T11:00:00.000Z', id: 's1', from: 'A'.repeat(200), to: 'B'.repeat(200) }];
+  const t = toldLines([], [], '2026-12-07T00:00:00.000Z', 3000, undone);
+  assert.equal(t.lines.length, 1);
+  assert.match(t.lines[0], /^The owner undid the rename of s1: its title is "A+…" again \(not "B+…"\)\.$/);
+  assert.ok(t.lines[0].length <= 300, `${t.lines[0].length} characters`);
+  assert.equal(t.upTo, '2026-12-07T11:00:00.000Z');
+  assert.deepEqual(toldLines([], [], '2026-12-07T11:00:00.000Z', 3000, undone).lines, [], 'only after since');
+  assert.equal(toldNote([t.lines[0]]), 'The planner told this session: the owner undid a rename.');
+});

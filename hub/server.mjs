@@ -20,7 +20,7 @@ import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/pa
 import { MAP_DIR, oldMapDir, oldMapLineFor } from '../skills/floorplan/scripts/lib/common.mjs';
 import { renderPage, emptyGraph, pageStamp } from '../skills/floorplan/scripts/lib/page.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
-import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setLink, setOrder, renameItem, undoRename, orderSetAt, withdraw as withdrawQuestion, choose, pick, noneOfThese, withdrawChoice, offerDocument, applyMoves, readSeen, writeSeen } from './lib/record.mjs';
+import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setLink, setOrder, renameItem, undoRename, renamesUndoneAfter, orderSetAt, withdraw as withdrawQuestion, choose, pick, noneOfThese, withdrawChoice, offerDocument, applyMoves, readSeen, writeSeen } from './lib/record.mjs';
 import { isNewer, noteSeen, planMoves, seenKey } from './lib/mechanical.mjs';
 import { decisionViews } from './lib/decisions.mjs';
 import { today as dateIn, stepPrs } from './lib/plan.mjs';
@@ -1259,7 +1259,8 @@ async function toldSince(name, since, budget, orderSince = null) {
   // a ruling or decline wait already printed to the session is left out; the others are told
   const waited = pairing.waitedIds(name, env);
   const rulings = rec.plan.rulings.filter((r) => !(r.questionId && waited.has(r.questionId)));
-  const t = toldLines(rulings, pairing.declinedAfter(name, since, env).filter((d) => !waited.has(d.id)), since, budget - 80);
+  // the renames the owner undid (step t57) are told with them, read after the record as the declines are
+  const t = toldLines(rulings, pairing.declinedAfter(name, since, env).filter((d) => !waited.has(d.id)), since, budget - 80, renamesUndoneAfter(name, since, env));
   const more = t.more ? [`(${t.more} more ${t.more === 1 ? 'ruling comes' : 'rulings come'} with the owner's next message.)`] : [];
   // the owner set the goals' order since the session was last told it (step t53): one line with the order as it is
   // now, marked apart from the rulings (orderAt), so neither can move the other past what was not told
@@ -1277,7 +1278,8 @@ async function skipWaitedIn(name) {
   let rec;
   try { rec = await readRecord(name, env); } catch { return; }
   if (rec.planBad) return;
-  await pairing.skipWaited(name, rec.plan.rulings.map((r) => ({ id: r.questionId || '', at: r.at })), env);
+  // an undone rename (step t57) is never waited on: heard stops before one not told yet
+  await pairing.skipWaited(name, [...rec.plan.rulings.map((r) => ({ id: r.questionId || '', at: r.at })), ...renamesUndoneAfter(name, '', env).map((u) => ({ id: '', at: u.at }))], env);
 }
 
 // A new project from a folder the page names: { dir } -> { ok, name }.
