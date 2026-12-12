@@ -811,12 +811,12 @@ test('a merge card: its title leads with repository and number, review and check
   assert.equal(first.getAttribute('href'), 'https://github.com/acme/shop/pull/12');
   assert.equal(first.getAttribute('rel'), 'noopener noreferrer');
   assert.equal(acts.children[1].textContent, 'Review on map');
-  // the stacked child: inside, with its words and no button
-  const child = byClass(card, 'hub-child')[0];
-  assert.ok(child);
-  assert.match(textOf(child), /#13 Refund export/);
-  assert.match(textOf(child), /Stacked: merges into its base, not into main/);
-  assert.equal(all(child).filter((x) => x.tagName === 'BUTTON').length, 0);
+  // the stacked child: in the stack list, with its state and no button
+  const rows = all(byClass(card, 'hub-stack')[0]).filter((x) => x.tagName === 'LI');
+  assert.equal(rows.length, 1);
+  assert.match(textOf(rows[0]), /#13 Refund export/);
+  assert.equal(all(byClass(card, 'hub-stack')[0]).filter((x) => x.tagName === 'BUTTON').length, 0);
+  assert.equal(byClass(card, 'hub-child').length, 0, 'the old child block is gone');
   // the failing one says so
   const c14 = cards.find((c) => c.dataset.approval === 'acme/shop#14');
   assert.ok(byClass(c14, 'hub-mk').some((x) => x.textContent === 'failing' && x.classList.contains('hub-fail')));
@@ -828,9 +828,44 @@ test('a merge card: its title leads with repository and number, review and check
   assert.ok(again.classList.contains('hub-sel'));
 });
 
+test('a merge card shows its stack: Stack of N under the title, each pull request linked with its state, one note', { skip: POSIX_ONLY }, async () => {
+  const data = await stripPayload();
+  data.approvals = data.approvals.map((a) => (a.id === 'acme/shop#12'
+    ? { ...a, stacked: [...a.stacked,
+      { number: 15, title: `Merged part ${HOSTILE}`, url: 'https://github.com/acme/shop/pull/15', checks: 'passing', review: 'approved', draft: false, stackedOn: 13, steps: [], state: 'merged' },
+      { number: 16, title: 'x'.repeat(80), url: 'https://evil.example/16', checks: 'none', review: 'none', draft: false, stackedOn: 15, steps: [], state: 'closed' }] }
+    : a));
+  const { H } = await page(data);
+  const cards = all(H.lib.body('approvals')).filter((x) => x.dataset && x.dataset.approval);
+  const card = cards.find((c) => c.dataset.approval === 'acme/shop#12');
+  assert.match(textOf(card), /Stack of 3/);
+  const ul = byClass(card, 'hub-stack')[0];
+  const rows = all(ul).filter((x) => x.tagName === 'LI');
+  assert.equal(rows.length, 3);
+  const links = (r) => all(r).filter((x) => x.tagName === 'A');
+  const r13 = rows.find((r) => /#13/.test(textOf(r)));
+  const r15 = rows.find((r) => /#15/.test(textOf(r)));
+  const r16 = rows.find((r) => /#16/.test(textOf(r)));
+  assert.equal(links(r15).length, 1);
+  assert.equal(links(r15)[0].getAttribute('href'), 'https://github.com/acme/shop/pull/15');
+  assert.equal(links(r15)[0].getAttribute('target'), '_blank');
+  assert.equal(links(r15)[0].getAttribute('rel'), 'noopener noreferrer');
+  assert.ok(byClass(r15, 'hub-mk').some((x) => x.textContent === 'merged'));
+  assert.equal(links(r16).length, 0, 'not a GitHub address: no link');
+  assert.ok(byClass(r16, 'hub-mk').some((x) => x.textContent === 'closed'));
+  assert.ok(textOf(r16).includes('x'.repeat(59) + '\u2026') && !textOf(r16).includes('x'.repeat(61)), 'a long title is cut');
+  const m13 = byClass(r13, 'hub-mk').map((x) => x.textContent);
+  assert.ok(m13.includes('open') && m13.includes('waiting') && m13.includes('pending'), m13.join(', '));
+  assert.equal(all(ul).filter((x) => x.tagName === 'BUTTON').length, 0);
+  assert.match(textOf(card), /These merge into its branch, not into main\. No merge button: they land with #12\./);
+  const c14 = cards.find((c) => c.dataset.approval === 'acme/shop#14');
+  assert.equal(byClass(c14, 'hub-stack').length, 0, 'no stack, none of it');
+  assert.doesNotMatch(textOf(c14), /Stack of/);
+});
+
 test('an address that is not GitHub\'s gets no link', { skip: POSIX_ONLY }, async () => {
   const data = await stripPayload();
-  data.approvals = data.approvals.map((a) => (a.kind === 'merge' ? { ...a, url: 'https://example.com/x' } : a));
+  data.approvals = data.approvals.map((a) => (a.kind === 'merge' ? { ...a, url: 'https://example.com/x', stacked: a.stacked.map((c) => ({ ...c, url: 'https://example.com/y' })) } : a));
   const { H } = await page(data);
   const body = H.lib.body('approvals');
   assert.equal(all(body).filter((x) => x.tagName === 'A').length, 0);

@@ -59,8 +59,9 @@
     .hub-appr a.btn { text-decoration: none; display: inline-flex; align-items: center; }
     .hub-appr a.btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
     .hub-appr dd > .hub-mk { align-self: flex-start; }
-    .hub-appr .hub-child .hub-mk { white-space: normal; height: auto; min-height: 28px; max-width: 100%; }
-    .hub-appr .hub-child { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 0; padding: 10px 12px; border-left: 2px solid var(--hair-2); background: var(--surface); border-radius: var(--r-ctl); }
+    .hub-appr .hub-stack { list-style: none; margin: 2px 0 0; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; border-left: 2px solid var(--hair-2); background: var(--surface); border-radius: var(--r-ctl); }
+    .hub-appr .hub-stack li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+    .hub-appr .hub-stack .hub-stack-name { flex: 1 1 14em; min-width: 0; overflow-wrap: anywhere; color: var(--accent, var(--text)); }
     .hub-appr .hub-asked { margin-left: auto; font-size: 14px; color: var(--text-2); }
     .hub-appr label { font-size: 15px; color: var(--text-2); }
     .hub-appr textarea { width: 100%; min-height: 72px; box-sizing: border-box; resize: vertical; padding: 10px 12px; border-radius: var(--r-ctl); border: 1px solid var(--hair-2); background: var(--surface); color: var(--text); font: inherit; font-size: 17px; }
@@ -387,6 +388,10 @@
     const steps = list(a.steps).map((id) => L.itemOf(payload && payload.plan, 'step', id)).filter(/** @returns {s is Step} */ (s) => !!s);
     if (steps.length) card.appendChild(make('p', 'hub-what', `For ${steps.length === 1 ? 'step' : 'steps'}: ${steps.map((s) => String(s.title || s.id)).join('; ')}.`));
 
+    // the stack's count sits under the title (and the steps line); its list and note follow the card's actions
+    const stack = list(a.stacked);
+    if (stack.length) card.appendChild(make('p', 'hub-what', `Stack of ${stack.length}`));
+
     const dl = make('dl');
     const review = make('dd'); review.appendChild(statusMark(a.review, REVIEW_MARK));
     const cr = crLine(a);
@@ -413,17 +418,26 @@
     card.appendChild(acts);
     card.appendChild(make('p', 'hub-note', MERGE_THERE));
 
-    for (const c of list(a.stacked)) {
-      const child = make('div', 'hub-child');
-      const row = make('div', 'hub-row');
-      row.append(make('span', 'hub-mono', `#${String(c.number)} ${String(c.title || '')}`), make('span', 'hub-mk hub-hold', 'Stacked: merges into its base, not into main'));
-      child.appendChild(row);
-      const marks = make('div', 'hub-row');
-      marks.append(statusMark(c.review, REVIEW_MARK), statusMark(c.checks, CHECK_MARK));
-      if (c.draft) marks.appendChild(make('span', 'hub-mk', 'draft'));
-      child.appendChild(marks);
-      child.appendChild(make('p', 'hub-note', `No merge button. It lands with #${String(a.number)}.`));
-      card.appendChild(child);
+    if (stack.length) {
+      const ul = make('ul', 'hub-stack');
+      for (const c of stack) {
+        const li = make('li');
+        const title = String(c.title || '');
+        const words = `#${String(c.number)} ${title.length > 60 ? title.slice(0, 59) + '\u2026' : title}`.trim();
+        const href = githubUrl(c.url);
+        if (href) {
+          const link = make('a', 'hub-stack-name', words);
+          link.setAttribute('href', href);
+          link.setAttribute('target', '_blank');
+          link.setAttribute('rel', 'noopener noreferrer');
+          li.appendChild(link);
+        } else li.appendChild(make('span', 'hub-stack-name', words));
+        const open = c.state !== 'merged' && c.state !== 'closed';
+        li.appendChild(make('span', 'hub-mk', open && c.draft ? 'draft' : open ? 'open' : String(c.state)));
+        if (open) li.append(statusMark(c.review, REVIEW_MARK), statusMark(c.checks, CHECK_MARK));
+        ul.appendChild(li);
+      }
+      card.append(ul, make('p', 'hub-note', `These merge into its branch, not into main. No merge button: they land with #${String(a.number)}.`));
     }
     return card;
   }
