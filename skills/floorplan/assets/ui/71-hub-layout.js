@@ -330,6 +330,8 @@
   const style = make('style');
   style.textContent = `
     body.hub-cockpit #btn-panel, body.hub-cockpit #panel-resize { display: none; }
+    /* step t60: the map's details read as large as Goals: its smallest text (14px) reads at 17px in the Details column; the standalone map is unchanged */
+    body.panel-moved #panel { zoom: 1.22; }
     #hub-cockpit [hidden] { display: none !important; }
     .hub-pane, .hub-band, .hub-rail, .hub-gap, .hub-switch { position: fixed; box-sizing: border-box; }
     .hub-pane { z-index: 4; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border: 1px solid var(--hair-2); border-radius: var(--r-panel); color: var(--text); }
