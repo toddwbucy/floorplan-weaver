@@ -794,9 +794,11 @@ test('on a laptop, the held link in Details brings up the Work view, where the c
   const { win, H, detailsLine } = await heldPage(heldPayload(), { width: 1800, storage: { [key]: JSON.stringify({ widths: {}, folded: {}, view: 'map' }) } });
   const pane = () => all(win.document.body).find((e) => e.classList?.contains('hub-pane') && e.dataset.col === 'approvals');
   assert.ok(pane().hidden, 'the map view hides Approvals');
+  H.lib.showColumn('approvals');
+  await tick();
+  assert.ok(pane().hidden, 'an arrival with no reveal leaves the view as it is');
   const d = detailsLine();
   all(d).find((x) => x.tagName === 'BUTTON').dispatch('click');
   await tick();
   assert.ok(!pane().hidden, 'the Work view shows Approvals');
-  assert.ok(H);
 });

@@ -1106,8 +1106,11 @@ test('a pick drops the choice\'s holds in the ruling\'s own write, so a stop bef
     await rec.holdStep(name, { step: 's1', on: c.id, reason: 'Needs the pick', now: NOW }, env);
     const jam = path.join(dir, `choices.json.tmp-${process.pid}`);
     fs.mkdirSync(jam);
-    try { await rec.pick(name, { id: c.id, option: 0 }, env); } catch { /* the choice file could not be written */ }
+    let stopped = false;
+    try { const r = await rec.pick(name, { id: c.id, option: 0 }, env); stopped = !r || r.ok === false; } catch { stopped = true; }
     fs.rmSync(jam, { recursive: true, force: true });
+    assert.ok(stopped, 'the jam stopped the choice file\'s write');
+    assert.ok(readJson(path.join(dir, 'choices.json')).some((x) => x.id === c.id), 'the choice is still listed');
     assert.ok(planOf(dir).rulings.some((r) => r.questionId === c.id), 'the ruling was written');
     assert.equal(planOf(dir).steps[0].held, undefined, 'and the hold went with it');
     // the choice is still listed beside its ruling: a new hold on it is refused
