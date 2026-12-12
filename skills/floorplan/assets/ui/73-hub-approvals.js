@@ -61,7 +61,8 @@
     .hub-appr dd > .hub-mk { align-self: flex-start; }
     .hub-appr .hub-stack { list-style: none; margin: 2px 0 0; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; border-left: 2px solid var(--hair-2); background: var(--surface); border-radius: var(--r-ctl); }
     .hub-appr .hub-stack li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
-    .hub-appr .hub-stack .hub-stack-name { flex: 1 1 14em; min-width: 0; overflow-wrap: anywhere; color: var(--accent, var(--text)); }
+    .hub-appr .hub-stack .hub-stack-name { flex: 1 1 14em; min-width: 0; overflow-wrap: anywhere; }
+    .hub-appr .hub-stack a.hub-stack-name { color: var(--accent, var(--text)); text-decoration: underline; text-underline-offset: 3px; }
     .hub-appr .hub-asked { margin-left: auto; font-size: 14px; color: var(--text-2); }
     .hub-appr label { font-size: 15px; color: var(--text-2); }
     .hub-appr textarea { width: 100%; min-height: 72px; box-sizing: border-box; resize: vertical; padding: 10px 12px; border-radius: var(--r-ctl); border: 1px solid var(--hair-2); background: var(--surface); color: var(--text); font: inherit; font-size: 17px; }
@@ -390,7 +391,7 @@
 
     // the stack's count sits under the title (and the steps line); its list and note follow the card's actions
     const stack = list(a.stacked);
-    if (stack.length) card.appendChild(make('p', 'hub-what', `Stack of ${stack.length}`));
+    if (stack.length) card.appendChild(make('p', 'hub-what', `Stack of ${stack.length}.`));
 
     const dl = make('dl');
     const review = make('dd'); review.appendChild(statusMark(a.review, REVIEW_MARK));
@@ -422,8 +423,8 @@
       const ul = make('ul', 'hub-stack');
       for (const c of stack) {
         const li = make('li');
-        const title = String(c.title || '');
-        const words = `#${String(c.number)} ${title.length > 60 ? title.slice(0, 59) + '\u2026' : title}`.trim();
+        const title = Array.from(String(c.title || ''));
+        const words = `#${String(c.number)} ${title.length > 60 ? title.slice(0, 59).join('') + '\u2026' : title.join('')}`.trim();
         const href = githubUrl(c.url);
         if (href) {
           const link = make('a', 'hub-stack-name', words);

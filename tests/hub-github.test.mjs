@@ -833,15 +833,17 @@ test('a merge card shows its stack: Stack of N under the title, each pull reques
   data.approvals = data.approvals.map((a) => (a.id === 'acme/shop#12'
     ? { ...a, stacked: [...a.stacked,
       { number: 15, title: `Merged part ${HOSTILE}`, url: 'https://github.com/acme/shop/pull/15', checks: 'passing', review: 'approved', draft: false, stackedOn: 13, steps: [], state: 'merged' },
-      { number: 16, title: 'x'.repeat(80), url: 'https://evil.example/16', checks: 'none', review: 'none', draft: false, stackedOn: 15, steps: [], state: 'closed' }] }
+      { number: 16, title: 'x'.repeat(80), url: 'https://evil.example/16', checks: 'none', review: 'none', draft: false, stackedOn: 15, steps: [], state: 'closed' },
+      { number: 17, title: `${'y'.repeat(58)}\u{1F600}tail and more words to pass the cut`, url: 'https://github.com/acme/shop/pull/17', checks: 'passing', review: 'approved', draft: true, stackedOn: 16, steps: [], state: 'open' },
+      { number: 18, title: 'No state', url: 'https://github.com/acme/shop/pull/18', checks: 'passing', review: 'approved', draft: false, stackedOn: 17, steps: [] }] }
     : a));
   const { H } = await page(data);
   const cards = all(H.lib.body('approvals')).filter((x) => x.dataset && x.dataset.approval);
   const card = cards.find((c) => c.dataset.approval === 'acme/shop#12');
-  assert.match(textOf(card), /Stack of 3/);
+  assert.match(textOf(card), /Stack of 5\./);
   const ul = byClass(card, 'hub-stack')[0];
   const rows = all(ul).filter((x) => x.tagName === 'LI');
-  assert.equal(rows.length, 3);
+  assert.equal(rows.length, 5);
   const links = (r) => all(r).filter((x) => x.tagName === 'A');
   const r13 = rows.find((r) => /#13/.test(textOf(r)));
   const r15 = rows.find((r) => /#15/.test(textOf(r)));
@@ -854,6 +856,15 @@ test('a merge card shows its stack: Stack of N under the title, each pull reques
   assert.equal(links(r16).length, 0, 'not a GitHub address: no link');
   assert.ok(byClass(r16, 'hub-mk').some((x) => x.textContent === 'closed'));
   assert.ok(textOf(r16).includes('x'.repeat(59) + '\u2026') && !textOf(r16).includes('x'.repeat(61)), 'a long title is cut');
+  const marks = (r) => byClass(r, 'hub-mk').map((x) => x.textContent);
+  const r17 = rows.find((r) => /#17/.test(textOf(r)));
+  const r18 = rows.find((r) => /#18/.test(textOf(r)));
+  assert.ok(marks(r17).includes('draft') && !marks(r17).includes('open'), 'an open draft shows draft, not open');
+  assert.ok(textOf(r17).includes('y'.repeat(58) + '\u{1F600}\u2026'), 'cut by characters');
+  assert.ok(!/[\ud800-\udbff](?![\udc00-\udfff])/.test(textOf(r17)), 'no half of an emoji');
+  assert.ok(marks(r18).includes('open'), 'no state is drawn as open');
+  assert.ok(marks(r18).length > 1, 'with its review and checks');
+  for (const r of [r15, r16]) assert.equal(marks(r).length, 1, 'merged and closed: state only, no review or checks');
   const m13 = byClass(r13, 'hub-mk').map((x) => x.textContent);
   assert.ok(m13.includes('open') && m13.includes('waiting') && m13.includes('pending'), m13.join(', '));
   assert.equal(all(ul).filter((x) => x.tagName === 'BUTTON').length, 0);
