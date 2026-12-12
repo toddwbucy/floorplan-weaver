@@ -620,3 +620,84 @@ test('another page\'s order, shown after this page\'s write, is where the next m
   await tick();
   assert.equal(sent[1][0], 'g5', 'the other page\'s move stays');
 });
+
+// ---------- a rename shows under the title, with Undo (step t57) ----------
+const AFTER = '2026-12-11T12:00:00.000Z';
+const mark = (from, to, at = AFTER) => ({ from, to, at, by: 'Claude Code' });
+function renamedPayload({ rulings = [] } = {}) {
+  return {
+    ...PAYLOAD,
+    plan: {
+      ...PLAN,
+      goals: PLAN.goals.map((g) => (g.id === 'g1' ? { ...g, title: 'Refunds', renamed: mark('Old <i>goal</i>', 'Refunds') } : g)),
+      steps: PLAN.steps.map((s) => (s.id === 's5' ? { ...s, renamed: mark('Old <b>', 'Send invoices') } : s)),
+      rulings,
+    },
+  };
+}
+async function renamePage({ data = renamedPayload(), answer = { ok: true, title: 'x' } } = {}) {
+  const sent = [];
+  const stage = element('div');
+  stage.getBoundingClientRect = () => ({ left: 0, top: 200, width: 2000, height: 800, right: 2000, bottom: 1000 });
+  let release;
+  const win = loadUi(FILES, {
+    hub: HUB,
+    elements: { stage },
+    floorplan: { markCards: () => {}, cardRect: () => null },
+    fetch: (url, opts) => {
+      if (/\/rename-undo$/.test(url)) {
+        sent.push(JSON.parse(opts.body));
+        return new Promise((r) => { release = () => r({ ok: answer.ok !== false, status: answer.ok === false ? 409 : 200, json: async () => answer }); });
+      }
+      return { ok: true, status: 200, json: async () => data, text: async () => JSON.stringify(data) };
+    },
+  });
+  await tick();
+  win.__events[0].emit('plan', data);
+  await tick();
+  const lines = () => all(win.FloorplanHub.slots.goals).filter((x) => x.classList?.contains('hub-renamed'));
+  const lineIn = (id) => lines().find((l) => l.dataset.hubFor === id);
+  return { win, sent, lines, lineIn, release: () => release() };
+}
+
+test('a renamed step says so under its title, with Undo that asks the hub (t57)', async () => {
+  const { lineIn, sent, release } = await renamePage();
+  const line = lineIn('s5');
+  assert.ok(line, 'a line for the step');
+  assert.equal(line.children.find((x) => x.tagName !== 'BUTTON')?.textContent ?? line.textContent.replace('Undo', '').trim(), 'renamed by Claude Code from "Old <b>"');
+  assert.ok(!all(line).some((x) => x.tagName === 'B'), 'the title is text, never an element');
+  const undo = all(line).find((x) => x.tagName === 'BUTTON');
+  assert.equal(undo.textContent, 'Undo');
+  undo.dispatch('click');
+  assert.deepEqual(sent, [{ id: 's5' }]);
+  assert.equal(undo.disabled, true, 'disabled while the write runs');
+  release();
+});
+
+test('a renamed goal says so under its title, with Undo (t57)', async () => {
+  const { lineIn, sent } = await renamePage();
+  const line = lineIn('g1');
+  assert.ok(line);
+  assert.ok(textOf(line).includes('renamed by Claude Code from "Old <i>goal</i>"'));
+  all(line).find((x) => x.tagName === 'BUTTON').dispatch('click');
+  assert.deepEqual(sent, [{ id: 'g1' }]);
+});
+
+test('a refused Undo shows the hub\'s reason in the line\'s place (t57)', async () => {
+  const { lineIn, release, win } = await renamePage({ answer: { ok: false, problems: ['The title changed since.'] } });
+  all(lineIn('s5')).find((x) => x.tagName === 'BUTTON').dispatch('click');
+  release();
+  await tick();
+  const line = lineIn('s5');
+  assert.ok(textOf(line).includes('The title changed since.'));
+  assert.ok(!textOf(line).includes('renamed by'));
+  assert.ok(win);
+});
+
+test('a ruling made after the rename ends its line (t57)', async () => {
+  const ruled = renamedPayload({ rulings: [{ id: 'r1', at: '2026-12-11T13:00:00.000Z' }] });
+  const { lines } = await renamePage({ data: ruled });
+  assert.equal(lines().length, 0);
+  const before = renamedPayload({ rulings: [{ id: 'r0', at: '2026-12-11T11:00:00.000Z' }] });
+  assert.equal((await renamePage({ data: before })).lines().length, 2, 'a ruling before the rename leaves the line');
+});
