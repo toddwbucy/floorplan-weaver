@@ -145,7 +145,7 @@ function mergeApprovals(pulls) {
       };
       out.push({
         kind: 'merge', id: prKey(repo, root.number), repo, number: root.number, title: root.title, url: root.url,
-        checks: root.checks, review: root.review, stackedOn: null, opened: root.opened, steps: st.steps,
+        checks: root.checks, review: root.review, stackedOn: null, opened: root.opened, steps: st.steps, cr: root.cr || null,
         stacked: children.map((p) => ({
           number: p.number, title: p.title, url: p.url, checks: p.checks, review: p.review, draft: p.draft, stackedOn: parentOf(p),
           steps: p.steps,

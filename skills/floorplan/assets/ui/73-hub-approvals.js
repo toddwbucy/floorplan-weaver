@@ -35,6 +35,8 @@
     .hub-appr { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; margin: 0 0 12px; background: var(--raise); border: 1px solid var(--hair-2); border-radius: var(--r-panel); max-width: 760px; }
     .hub-appr.hub-sel { outline: 2px solid var(--ring); outline-offset: 2px; }
     .hub-appr h3 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.35; }
+    .hub-appr .hub-cr { margin-left: 10px; font-size: 16px; color: var(--text-2); line-height: 1.5; }
+    .hub-appr .hub-cr a { color: var(--accent, var(--text)); text-decoration: underline; text-underline-offset: 3px; }
     .hub-appr .hub-what { margin: 0; font-size: 16px; color: var(--text-2); line-height: 1.5; }
     .hub-appr .hub-notouch { margin: 0; padding: 6px 12px; border-radius: 10px; background: var(--warn-bg); color: var(--warn-text); font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
     .hub-appr .hub-overlap { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--raise-2); box-shadow: inset 3px 0 0 var(--ring); color: var(--text); font-size: 16px; line-height: 1.5; }
@@ -330,6 +332,40 @@
   // only an address on GitHub becomes a link
   /** @param {unknown} u */
   const githubUrl = (u) => (typeof u === 'string' && /^https:\/\/github\.com\/[^\s"'<>]+$/.test(u) ? u : null);
+  // CodeRabbit's verdict on a pull request into main (step t55): its round, then its latest round's comments by
+  // severity, or nothing found, or not yet on the latest commit; the details are on GitHub
+  const SEVERITY_WORDS = /** @type {const} */ ([['critical', 'Critical'], ['major', 'Major'], ['minor', 'Minor'], ['trivial', 'Trivial'], ['other', 'other']]);
+  /**
+   * @param {MergeApproval} a
+   * @returns {HTMLElement | null}
+   */
+  function crLine(a) {
+    const cr = a && a.cr;
+    if (!cr || !(Number(cr.round) > 0)) return null;
+    let what = '';
+    if (cr.reviewing) what = `: reviewing ${String(cr.commit || '').slice(0, 7)}`;
+    else if (cr.behind) what = ': not yet on the latest commit';
+    else if (cr.clean) what = `: nothing found on ${String(cr.commit || '').slice(0, 7)}`;
+    else if (cr.counts) {
+      const counts = cr.counts;
+      const named = SEVERITY_WORDS.filter(([k]) => Number(counts[k]) > 0);
+      // only comments that name no severity: plain words
+      if (named.length === 1 && named[0][0] === 'other') what = `: ${counts.other} ${counts.other === 1 ? 'comment' : 'comments'}`;
+      else if (named.length) what = `: ${named.map(([k, w]) => `${Number(counts[k])} ${w}`).join(', ')}`;
+    }
+    const line = make('span', 'hub-cr');
+    line.appendChild(make('span', '', `CodeRabbit round ${Number(cr.round)}${what}`));
+    const url = githubUrl(a.url);
+    if (url) {
+      line.appendChild(make('span', '', ' · '));
+      const link = make('a', '', 'details on GitHub');
+      link.setAttribute('href', url);
+      link.setAttribute('target', '_blank');
+      link.setAttribute('rel', 'noopener noreferrer');
+      line.appendChild(link);
+    }
+    return line;
+  }
   /**
    * @param {MergeApproval} a
    * @param {Payload} payload
@@ -353,6 +389,8 @@
 
     const dl = make('dl');
     const review = make('dd'); review.appendChild(statusMark(a.review, REVIEW_MARK));
+    const cr = crLine(a);
+    if (cr) review.appendChild(cr);
     const checks = make('dd'); checks.appendChild(statusMark(a.checks, CHECK_MARK));
     dl.append(make('dt', '', 'Review'), review, make('dt', '', 'Checks'), checks);
     card.appendChild(dl);
