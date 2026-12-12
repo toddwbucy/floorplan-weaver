@@ -536,7 +536,12 @@
   // there is no room it stays folded and its rail's count says what arrived.
   H.lib.showColumn = (id, opts) => {
     const lay = layoutNow();
-    if (lay.mode === 'laptop') { if (id === 'document' && state.view !== 'documents') setState({ ...copy(state), view: 'documents' }, true); return; }
+    if (lay.mode === 'laptop') {
+      if (id === 'document' && state.view !== 'documents') setState({ ...copy(state), view: 'documents' }, true);
+      // a link to a card (a held step's, step t58) brings up the Work view, where Approvals and Choices are
+      else if (opts && opts.reveal && (id === 'approvals' || id === 'choices') && state.view !== 'work') setState({ ...copy(state), view: 'work' }, true);
+      return;
+    }
     const c = lay.columns.find((x) => x.id === id);
     if (!c || !c.folded) return;
     const next = openColumn(state, id);

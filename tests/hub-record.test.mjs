@@ -1098,3 +1098,35 @@ test('undo keeps the holds as they are now: it neither ends a live hold nor brin
     assert.ok(!undo.changes.some((c) => (c.fields || []).includes('held')), 'a hold is not part of the undo ruling');
   });
 });
+
+test('a pick drops the choice\'s holds in the ruling\'s own write, so a stop before the choice file is written leaves none (t58, CodeRabbit)', async () => {
+  await withProject(async (env, name, dir) => {
+    await twoSteps(env, name);
+    const c = await rec.choose(name, { question: 'Which?', options: OPTS }, env);
+    await rec.holdStep(name, { step: 's1', on: c.id, reason: 'Needs the pick', now: NOW }, env);
+    const jam = path.join(dir, `choices.json.tmp-${process.pid}`);
+    fs.mkdirSync(jam);
+    try { await rec.pick(name, { id: c.id, option: 0 }, env); } catch { /* the choice file could not be written */ }
+    fs.rmSync(jam, { recursive: true, force: true });
+    assert.ok(planOf(dir).rulings.some((r) => r.questionId === c.id), 'the ruling was written');
+    assert.equal(planOf(dir).steps[0].held, undefined, 'and the hold went with it');
+    // the choice is still listed beside its ruling: a new hold on it is refused
+    const again = await rec.holdStep(name, { step: 's2', on: c.id, reason: 'Late', now: NOW }, env);
+    assert.equal(again.ok, false);
+    assert.equal(planOf(dir).steps[1].held, undefined);
+  });
+});
+
+test('undo brings back a step an approval removed without the hold that approval ended (t58, CodeRabbit)', async () => {
+  await withProject(async (env, name, dir) => {
+    await twoSteps(env, name);
+    const q = await ask(env, name, [{ op: 'remove', kind: 'step', id: 's1' }], 'Drop s1?');
+    await rec.holdStep(name, { step: 's1', on: q.id, reason: 'Waits on the drop', now: NOW }, env);
+    await rec.approve(name, { id: q.id }, undefined, env);
+    assert.equal(planOf(dir).steps.some((s) => s.id === 's1'), false);
+    assert.equal((await rec.undoLast(name, {}, env)).ok, true);
+    const s1 = planOf(dir).steps.find((s) => s.id === 's1');
+    assert.ok(s1, 'the step is back');
+    assert.equal(s1.held, undefined, 'without its old hold');
+  });
+});

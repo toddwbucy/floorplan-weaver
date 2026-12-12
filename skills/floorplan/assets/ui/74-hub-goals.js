@@ -193,7 +193,7 @@
    */
   function showCard(kind, id) {
     const column = kind === 'choice' ? 'choices' : 'approvals';
-    if (typeof L.showColumn === 'function') L.showColumn(column);
+    if (typeof L.showColumn === 'function') L.showColumn(column, { reveal: true });
     const key = kind === 'choice' ? 'choice' : 'approval';
     /** @param {Element | null | undefined} el @returns {HTMLElement | null} */
     const find = (el) => {

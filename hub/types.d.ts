@@ -943,7 +943,7 @@ export interface HubLib {
   /** Opens an HTML report in the sheet over the map; back gives focus to what opened it when the sheet closes (ui/79-hub-report-sheet.js). */
   openReportSheet?: (id: string, back?: () => void) => void;
   // ui/71-hub-layout.js: opens a folded column (on a laptop, the Documents view for the document column)
-  showColumn?: (id: ColumnId, opts?: { ifRoom?: boolean }) => void;
+  showColumn?: (id: ColumnId, opts?: { ifRoom?: boolean; reveal?: boolean }) => void;
   // ui/76-hub-documents.js
   searchDocs?: <D extends DocMeta & { text?: string }>(docs: D[], query: string) => D[];
   /** A listed document as the session reads it in a passage chip: docs/<path>, or "hub report <file> <full path>". */

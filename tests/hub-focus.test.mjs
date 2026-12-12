@@ -719,12 +719,14 @@ function heldPayload({ on = 'q-1', open = true, status = 'in work', choice = fal
     choices: open && choice ? [{ id: 'c-1', question: 'Which pick?', options: [], overlaps: [], about: [] }] : [],
   };
 }
-async function heldPage(data) {
+async function heldPage(data, { width = 5120, storage = {} } = {}) {
   const sections = { overview: [], item: [] };
   const stage = element('div');
   stage.getBoundingClientRect = () => ({ left: 0, top: 200, width: 2000, height: 800, right: 2000, bottom: 1000 });
   const win = loadUi(FILES, {
     hub: HUB,
+    width,
+    storage,
     elements: { stage },
     floorplan: { markCards: () => {}, cardRect: () => null, addPanelSection: (where, fn) => sections[where].push(fn) },
     fetch: () => ({ ok: true, status: 200, json: async () => data, text: async () => JSON.stringify(data) }),
@@ -785,4 +787,16 @@ test('a hold on an open choice works the same (t58)', async () => {
   const step = data.plan.steps.find((s) => s.id === 's1');
   assert.ok(H.lib.stepChips(step, data.blockers, data).includes('Held'));
   assert.equal(textOf(line()).replace(/\s+/g, " ").replace(/ :/g, ":").trim(), 'held on "Which pick?": Needs <b>the</b> pick');
+});
+
+test('on a laptop, the held link in Details brings up the Work view, where the card is (t58, CodeRabbit)', async () => {
+  const key = 'floorplan-hub:layout:shop';
+  const { win, H, detailsLine } = await heldPage(heldPayload(), { width: 1800, storage: { [key]: JSON.stringify({ widths: {}, folded: {}, view: 'map' }) } });
+  const pane = () => all(win.document.body).find((e) => e.classList?.contains('hub-pane') && e.dataset.col === 'approvals');
+  assert.ok(pane().hidden, 'the map view hides Approvals');
+  const d = detailsLine();
+  all(d).find((x) => x.tagName === 'BUTTON').dispatch('click');
+  await tick();
+  assert.ok(!pane().hidden, 'the Work view shows Approvals');
+  assert.ok(H);
 });

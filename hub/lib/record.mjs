@@ -650,7 +650,9 @@ function settle(f, settings, { choice, entries, plan }, picked, approval, at, { 
     const copy = `decided/${id}.md`;
     ruling.choice.source = { document: choice.source.document, block: choice.source.block, digest: choice.source.digest, docDigest: read.docDigest, copy };
   }
-  const next = { ...plan, rulings: [...plan.rulings, ruling] };
+  // its holds (step t58) go in the ruling's own write, so a stop before the choice file is written leaves none
+  const steps = plan.steps.map((s) => { if (!s.held || s.held.on !== choice.id) return s; const { held, ...rest } = s; return rest; });
+  const next = { ...plan, steps, rulings: [...plan.rulings, ruling] };
   const bad = validatePlan(next);
   if (bad.length) return { ok: false, problems: bad };
   // the copy of what was ruled on goes first: a hub that stops before the ruling leaves only a copy no ruling names
@@ -875,9 +877,7 @@ export function pick(name, { id, option, note } = {}, env = process.env, docs) {
     // a question left by an earlier pick of another option (the hub stopped) gives way to this pick
     const dropped = dropLeftApprovals(f, choice.id, approval);
     if (!dropped.ok) return dropped;
-    const r = settle(f, settings, open, option, approval, at, { note: words.note, read: read.read });
-    if (r.ok) dropHolds(f, choice.id);
-    return r;
+    return settle(f, settings, open, option, approval, at, { note: words.note, read: read.read });
   });
 }
 
@@ -903,9 +903,7 @@ export function noneOfThese(name, { id, note } = {}, env = process.env, docs) {
     if (!read.ok) return read;
     const dropped = dropLeftApprovals(f, open.choice.id, null);
     if (!dropped.ok) return dropped;
-    const r = settle(f, settings, open, null, null, new Date().toISOString(), { note: words.note, read: read.read });
-    if (r.ok) dropHolds(f, open.choice.id);
-    return r;
+    return settle(f, settings, open, null, null, new Date().toISOString(), { note: words.note, read: read.read });
   });
 }
 
@@ -984,7 +982,8 @@ export function undoLast(name, opts = {}, env = process.env) {
     const keepRename = (kind, out, kept) => (kept.renamed && !setBy(kind, kept.id, 'title') ? { ...out, title: kept.title, renamed: kept.renamed } : out);
     const steps = snap.steps.map((s) => {
       const kept = now.get(s.id);
-      if (!kept) return s;
+      // a step brought back comes without a hold: undo never reopens the card it waited on (step t58)
+      if (!kept) { if (!s.held) return s; const { held, ...rest } = s; return rest; }
       /** @type {Record<string, unknown>} */
       const out = { ...s, history: kept.history || {} };
       /** @type {Record<string, unknown>} */
@@ -1132,7 +1131,9 @@ export function holdStep(name, { step, on, reason, off, now = new Date() } = {},
     }
     if (statusOf(item).status === 'done') return { ok: false, problems: [`Step ${step} is done: there is nothing to hold`] };
     if (typeof on !== 'string' || !on) return { ok: false, problems: ['A hold names the approval or choice it waits on: --on <question or choice id>'] };
-    const open = readQuestionFile(f).questions.some((q) => q.id === on) || readChoiceFile(f).items.some((c) => c.id === on);
+    // a card with a ruling is settled, even while a stopped write leaves it listed
+    const ruled = plan.rulings.some((r) => r && r.questionId === on);
+    const open = !ruled && (readQuestionFile(f).questions.some((q) => q.id === on) || readChoiceFile(f).items.some((c) => c.id === on));
     if (!open) return { ok: false, problems: [`There is no open approval or choice ${on} to hold step ${step} on`] };
     if (typeof reason !== 'string') return { ok: false, problems: [`A reason is words, one line of 1 to ${MAX_REASON} characters`] };
     const why = reason.trim();
