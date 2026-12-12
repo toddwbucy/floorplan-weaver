@@ -875,6 +875,8 @@ export interface HubLib {
   progressOf: (plan: Partial<Plan> | null | undefined) => Record<ItemId, Progress>;
   goalCards: (payload: Payload | null, draft?: Plan | DecisionApproval | null) => GoalCard[];
   stepChips: (step: Step, blockers: Blocker[], payload?: Payload | null) => string[];
+  /** The open card a held step waits on (step t58), or null: a hold shows only while its card is open, never on a done step. */
+  heldOn: (step: Step, payload?: Payload | null) => { kind: 'approval' | 'choice'; id: string; question: string } | null;
   goalStatus: (payload: Payload | null, goalId: ItemId) => string;
   cardMarks: (payload: Payload | null, approval?: DecisionApproval | null, keep?: (goalId: string) => boolean) => Record<string, string[]>;
   /** The goals that have steps, every one done. */

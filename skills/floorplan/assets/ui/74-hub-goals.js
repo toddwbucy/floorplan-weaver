@@ -60,6 +60,11 @@
     .hub-renamed .btn { padding: 2px 10px; font-size: 15px; }
     .hub-gcard > .hub-renamed { margin: -2px 0 0; }
     .hub-steps > li > .hub-renamed { padding: 0 10px 4px 48px; }
+    .hub-held { margin: 0; font-size: 15px; line-height: 1.35; color: var(--text-2); }
+    .hub-held .hub-hlink { padding: 0; border: 0; background: none; font: inherit; color: var(--text); text-decoration: underline; cursor: pointer; }
+    .hub-held .hub-hlink:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+    .hub-steps > li > .hub-held { padding: 0 10px 4px 48px; }
+    .hub-flash { outline: 2px solid var(--ring); outline-offset: 2px; }
     .hub-gcard .hub-waits { margin: 0; font-size: 15px; color: var(--text-2); }
     .hub-details .hub-dt { margin: 0 0 6px; font-size: 19px; font-weight: 600; line-height: 1.35; color: var(--text); }
     .hub-details .hub-dl { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
@@ -162,6 +167,50 @@
   }
 
   /**
+   * The line under a held step (step t58): the card it waits on, as a link that brings that card into view, and the
+   * session's reason. Shown while the card is open (L.heldOn); words from the plan and the card go in as text.
+   * @param {Step} step
+   * @param {Payload} payload
+   * @returns {HTMLElement | null}
+   */
+  function heldLine(step, payload) {
+    const card = L.heldOn(step, payload);
+    if (!card || !step.held) return null;
+    const chars = Array.from(card.question);
+    const question = chars.length > 80 ? chars.slice(0, 79).join('') + '…' : card.question;
+    const line = make('p', 'hub-held');
+    line.dataset.hubFor = step.id;
+    const link = button(`"${question}"`, 'hub-hlink', () => showCard(card.kind, card.id));
+    line.append(make('span', '', 'held on '), link, make('span', '', `: ${String(step.held.reason || '')}`));
+    return line;
+  }
+
+  /**
+   * Brings an approval's or choice's card into view: its column unfolds, the card scrolls into view and is marked
+   * for a moment.
+   * @param {'approval' | 'choice'} kind
+   * @param {string} id
+   */
+  function showCard(kind, id) {
+    const column = kind === 'choice' ? 'choices' : 'approvals';
+    if (typeof L.showColumn === 'function') L.showColumn(column);
+    const key = kind === 'choice' ? 'choice' : 'approval';
+    /** @param {Element | null | undefined} el @returns {HTMLElement | null} */
+    const find = (el) => {
+      if (!el) return null;
+      const h = /** @type {HTMLElement} */ (el);
+      if (h.dataset && h.dataset[key] === id) return h;
+      for (const c of Array.from(el.children || [])) { const f = find(c); if (f) return f; }
+      return null;
+    };
+    const card = H.slots ? find(H.slots[column]) : null;
+    if (!card) return;
+    if (typeof card.scrollIntoView === 'function') card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    card.classList.add('hub-flash');
+    setTimeout(() => card.classList.remove('hub-flash'), 1600);
+  }
+
+  /**
    * @param {Step} step
    * @param {number} n
    * @param {Payload} payload
@@ -191,6 +240,9 @@
     // the rename line goes outside the button too: Undo inside a button could not be pressed
     const renamed = renamedLine(step, payload);
     if (renamed) row.appendChild(renamed);
+    // and what a held step waits on (step t58)
+    const held = heldLine(step, payload);
+    if (held) row.appendChild(held);
     // its links under it, outside the button: a link inside a button would never open
     const links = linkList(step);
     if (links) row.appendChild(links);
@@ -479,6 +531,8 @@
     } else {
       const goal = stepItem ? L.itemOf(plan, 'goal', stepItem.goal) : null;
       if (goal) head.appendChild(make('p', 'hub-sub', `Part of the goal: ${String(goal.title || goal.id)}`));
+      const held = stepItem ? heldLine(stepItem, p) : null;
+      if (held) head.appendChild(held);
     }
     const acts = make('div', 'hub-acts');
     acts.appendChild(button('Close', 'btn', () => H.select(null)));
