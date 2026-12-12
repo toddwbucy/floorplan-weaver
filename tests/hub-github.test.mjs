@@ -247,7 +247,7 @@ test('the payload: pull requests per repository with their stacks, and merge app
     kind: 'merge', id: 'acme/shop#12', repo: 'acme/shop', number: 12, title: `Refund list ${HOSTILE}`, url: 'https://github.com/acme/shop/pull/12',
     checks: 'passing', review: 'approved', stackedOn: null, opened: '2026-11-28T15:00:00Z', steps: ['s1', 's2'], cr: null,
   });
-  assert.deepEqual(plain(m12.stacked), [{ number: 13, title: 'Refund export', url: 'https://github.com/acme/shop/pull/13', checks: 'pending', review: 'waiting', draft: false, stackedOn: 12, steps: ['s2'] }]);
+  assert.deepEqual(plain(m12.stacked), [{ number: 13, title: 'Refund export', url: 'https://github.com/acme/shop/pull/13', checks: 'pending', review: 'waiting', draft: false, stackedOn: 12, steps: ['s2'], state: 'open' }]);
 
   // a linked open pull request with failing checks blocks its step
   assert.deepEqual(payload.blockers.filter((b) => b.kind === 'checks').map((b) => b.step), ['s3']);
@@ -328,7 +328,16 @@ test('a stacked pull request is shown on the open one of two that share its base
   const items = [pr(1, 'base1', 'main'), pr(2, 'feature', 'base1', 'closed'), pr(3, 'feature', 'base1'), pr(4, 'more', 'feature')];
   const payload = await computeProject('shop', { prs: { 'acme/shop': { status: 'ok', items } } }, env);
   const m1 = payload.approvals.find((a) => a.kind === 'merge' && a.number === 1);
-  assert.deepEqual(m1.stacked.map((c) => [c.number, c.stackedOn]), [[3, 1], [4, 3]]);
+  assert.deepEqual(m1.stacked.map((c) => [c.number, c.stackedOn]), [[2, 1], [3, 1], [4, 3]]);
+});
+
+test('a merge card\'s stack lists every pull request aimed at its branch: open, merged and closed, in the stack\'s order', async () => {
+  const env = await record(['acme/shop']);
+  const pr = (number, head, base, state = 'open') => ({ repo: 'acme/shop', number, title: `PR ${number}`, url: `https://github.com/acme/shop/pull/${number}`, state, draft: false, opened: '2026-12-01T15:00:00Z', closed: state === 'open' ? null : '2026-12-02T15:00:00Z', merged: state === 'merged', head, base, checks: 'passing', review: 'none', cross: false });
+  const items = [pr(1, 'a', 'main'), pr(2, 'b', 'a', 'merged'), pr(3, 'c', 'b', 'closed'), pr(4, 'd', 'b')];
+  const payload = await computeProject('shop', { prs: { 'acme/shop': { status: 'ok', items } } }, env);
+  const m1 = payload.approvals.find((a) => a.kind === 'merge' && a.number === 1);
+  assert.deepEqual(m1.stacked.map((c) => [c.number, c.state, c.stackedOn]), [[2, 'merged', 1], [3, 'closed', 2], [4, 'open', 2]]);
 });
 
 test('repository names match whatever their capitals', { skip: POSIX_ONLY }, async () => {
