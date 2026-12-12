@@ -438,7 +438,7 @@
         if (open) li.append(statusMark(c.review, REVIEW_MARK), statusMark(c.checks, CHECK_MARK));
         ul.appendChild(li);
       }
-      card.append(ul, make('p', 'hub-note', `These merge into its branch, not into main. No merge button: once merged into it, they reach main with #${String(a.number)}.`));
+      card.append(ul, make('p', 'hub-note', `These merge into its stack, not into main. No merge button: once merged all the way into its branch, they reach main with #${String(a.number)}.`));
     }
     return card;
   }

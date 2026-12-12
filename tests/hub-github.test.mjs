@@ -868,7 +868,7 @@ test('a merge card shows its stack: Stack of N under the title, each pull reques
   const m13 = byClass(r13, 'hub-mk').map((x) => x.textContent);
   assert.ok(m13.includes('open') && m13.includes('waiting') && m13.includes('pending'), m13.join(', '));
   assert.equal(all(ul).filter((x) => x.tagName === 'BUTTON').length, 0);
-  assert.match(textOf(card), /These merge into its branch, not into main\. No merge button: once merged into it, they reach main with #12\./);
+  assert.match(textOf(card), /These merge into its stack, not into main\. No merge button: once merged all the way into its branch, they reach main with #12\./);
   const c14 = cards.find((c) => c.dataset.approval === 'acme/shop#14');
   assert.equal(byClass(c14, 'hub-stack').length, 0, 'no stack, none of it');
   assert.doesNotMatch(textOf(c14), /Stack of/);
