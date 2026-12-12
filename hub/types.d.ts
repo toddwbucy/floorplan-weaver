@@ -467,6 +467,8 @@ export interface Progress { done: number; total: number }
 
 /** Everything a project's page shows: the record as read, and what the hub works out from it. */
 export interface Payload {
+  /** When the owner last set the goals' order (step t53), read before the plan; null when never. */
+  orderAt?: Moment | null;
   project: ProjectInfo;
   today: Day;
   plan: Plan;
@@ -593,7 +595,7 @@ export interface FolderList { root: string | null; folders: string[]; error?: st
 export type SessionSource = 'startup' | 'resume' | 'clear' | 'compact';
 /** A Claude Code session seen in a project's folder. pid is its terminal's Claude Code process, when known. */
 /** heard: rulings and declines up to this moment have been told to the session (its briefing, or a message that carried them); null reads as started. */
-export interface SessionSeen { id: string; pid: number | null; started: Moment; source: SessionSource; lastPrompt: Moment | null; remoteId: string | null; heard: Moment | null }
+export interface SessionSeen { id: string; pid: number | null; started: Moment; source: SessionSource; lastPrompt: Moment | null; remoteId: string | null; heard: Moment | null; /** the last reorder of the goals it was told (step t53); with none, when it started (its briefing gave the order) */ orderHeard?: Moment | null }
 /** A question the page declined, kept a day so the paired session is told (the plan records nothing for a decline). */
 export interface DeclinedQuestion { id: string; question: string; at: Moment }
 /** session.json: the paired session, whether the owner picked it by hand, the last day's sessions (newest first, at most 10) and the last day's declined questions (at most 20). */
@@ -627,7 +629,7 @@ export type PreferencesResult = WriteResult<{ preferences: Preferences }>;
 /** What the page is told about pairing (Payload.pairing). */
 export interface PairingView { paired: SessionSeen | null; recent: SessionSeen[]; items: StagedItem[]; armed: string[] }
 /** What pairing's collect gives the hub: the refs to attach, the ticket to confirm them with (null when none), and for the paired session's typed message the moment it last heard rulings up to (null otherwise) with the declines since. */
-export interface CollectResult { items: string[]; ticket: string | null; since: Moment | null; declined: DeclinedQuestion[] }
+export interface CollectResult { items: string[]; ticket: string | null; since: Moment | null; declined: DeclinedQuestion[]; /** a reorder of the goals after this is told (step t53) */ orderSince?: Moment | null }
 /** staged/add */
 export type StageResult = WriteResult<{ ref: string }>;
 /** pair/start, from the SessionStart hook: the session's id, how it started, its terminal's Claude Code process and its Remote Control id. */
@@ -669,6 +671,8 @@ export interface StreamEvents { plan: PlanEvent; problem: ProblemEvent }
 export interface QuestionBody { question: string; recommendation?: string; changes?: Change[]; by?: string; /** Why a step it adds names no touches (t46). */ noTouches?: string }
 /** status: a step's status for today. */
 export interface StatusBody { step: ItemId; status: Status; note?: string; /** One line, at most 120 characters, shown before the note. */ headline?: string }
+/** POST order (page only, step t53): every goal's id once, in the owner's order, the first the priority. */
+export interface OrderBody { goals: ItemId[] }
 /** POST links: a link added to a step (or relabelled, for an address it has), or with remove, taken off. */
 export interface LinkBody { step: ItemId; url: string; label?: string; remove?: boolean }
 /** What links answers: ok with the link's label, or the problems. */
@@ -857,6 +861,8 @@ export interface HubLib {
   /** The goal row's focus on this page (step t51), and whether a goal is in it. */
   focus?: () => 'open' | 'finished' | 'all';
   inFocus?: (goalId: string) => boolean;
+  /** The goals' order with one moved just before or after another (step t53); every goal still once. */
+  moveGoal: (order: ItemId[], id: ItemId, target: ItemId, place: 'before' | 'after') => ItemId[];
   cardIdOf: (payload: Payload | null, ref: string) => string | null;
   goalTouches: (plan: Partial<Plan> | null | undefined, goalId: ItemId) => string[];
   touchesOf: (plan: Partial<Plan> | null | undefined, kind: string, id: ItemId) => string[];

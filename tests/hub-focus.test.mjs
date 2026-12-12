@@ -323,3 +323,300 @@ test('with nothing in focus, a card kept by a pick still sits beside the line th
   assert.deepEqual(order(), ['g1']);
   assert.match(textOf(row), /No finished goals yet/);
 });
+
+// ---------- the goals' order (step t53): drag a goal by its grip, or Alt+Arrow keys ----------
+const ORDER_PAYLOAD = PAYLOAD;
+async function orderPage({ answer = { ok: true, at: '2026-12-11T12:00:00.000Z' }, answers = null } = {}) {
+  const sent = [];
+  const stage = element('div');
+  stage.getBoundingClientRect = () => ({ left: 0, top: 200, width: 2000, height: 800, right: 2000, bottom: 1000 });
+  const win = loadUi(FILES, {
+    hub: HUB,
+    elements: { stage },
+    floorplan: { markCards: () => {}, cardRect: () => null },
+    fetch: (url, opts) => {
+      if (/\/order$/.test(url)) {
+        sent.push(JSON.parse(opts.body).goals);
+        // answers: one per write, each a value or a promise the test settles
+        const got = answers ? answers.shift() : answer;
+        return Promise.resolve(got).then((v) => ({ ok: v.ok !== false, status: v.ok === false ? 409 : 200, json: async () => v }));
+      }
+      return { ok: true, status: 200, json: async () => ORDER_PAYLOAD, text: async () => JSON.stringify(ORDER_PAYLOAD) };
+    },
+  });
+  await tick();
+  const H = win.FloorplanHub;
+  win.__events[0].emit('plan', ORDER_PAYLOAD);
+  await tick();
+  const column = () => all(H.slots.goals).filter((x) => x.classList?.contains('hub-gcard'));
+  const card = (id) => column().find((c) => c.dataset.goal === id);
+  const grip = (id) => all(card(id)).find((x) => x.classList?.contains('hub-grip'));
+  const note = () => all(H.slots.goals).find((x) => x.classList?.contains('hub-order-note'));
+  return { win, H, lib: H.lib, sent, column, card, grip, note };
+}
+
+test('moveGoal moves a goal before or after another, keeping every goal once', async () => {
+  const { lib } = await orderPage();
+  const plainList = (x) => JSON.parse(JSON.stringify(x));
+  assert.deepEqual(plainList(lib.moveGoal(['a', 'b', 'c'], 'a', 'c', 'after')), ['b', 'c', 'a']);
+  assert.deepEqual(plainList(lib.moveGoal(['a', 'b', 'c'], 'c', 'a', 'before')), ['c', 'a', 'b']);
+  assert.deepEqual(plainList(lib.moveGoal(['a', 'b', 'c'], 'b', 'a', 'after')), ['a', 'b', 'c']);
+  assert.deepEqual(plainList(lib.moveGoal(['a', 'b', 'c'], 'zz', 'a', 'before')), ['a', 'b', 'c'], 'an unknown goal: unchanged');
+  assert.deepEqual(plainList(lib.moveGoal(['a', 'b', 'c'], 'a', 'a', 'after')), ['a', 'b', 'c'], 'onto itself: unchanged');
+});
+
+test('each goal in Goals has a grip; Alt+ArrowDown and Alt+ArrowUp send the new order and say where it went', async () => {
+  const { win, H, sent, grip, note } = await orderPage();
+  // the column shows the open goals first, in the plan's order: g1, g4, g5; then g2, g3
+  const g = grip('g1');
+  assert.ok(g, 'a grip on each goal');
+  assert.equal(g.tagName, 'BUTTON');
+  assert.match(g.getAttribute('aria-label'), /^Move Refunds/);
+  assert.equal(g.getAttribute('draggable'), 'true');
+  assert.equal(note().getAttribute('role'), 'status');
+  g.dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  await tick();
+  // after g4 in the whole order
+  assert.deepEqual(sent, [['g2', 'g3', 'g4', 'g1', 'g5']]);
+  assert.equal(note().textContent, 'Moved Refunds to place 2 of 5.');
+  // the new order comes back on the stream; the grip of the goal moved has the focus again
+  win.__events[0].emit('plan', { ...ORDER_PAYLOAD, plan: { ...PLAN, goals: ['g2', 'g3', 'g4', 'g1', 'g5'].map((id) => PLAN.goals.find((x) => x.id === id)) } });
+  await tick();
+  assert.equal(win.document.activeElement, grip('g1'));
+  grip('g1').dispatch('keydown', { key: 'ArrowUp', altKey: true });
+  await tick();
+  assert.deepEqual(sent[1], ['g2', 'g3', 'g1', 'g4', 'g5']);
+  // an arrow without Alt moves nothing
+  grip('g4').dispatch('keydown', { key: 'ArrowDown' });
+  await tick();
+  assert.equal(sent.length, 2);
+  void H;
+});
+
+test('a move keeps to its focus group: the first and last of a group go no further', async () => {
+  const { sent, grip } = await orderPage();
+  grip('g1').dispatch('keydown', { key: 'ArrowUp', altKey: true });
+  grip('g5').dispatch('keydown', { key: 'ArrowDown', altKey: true }, 'the last open goal');
+  grip('g2').dispatch('keydown', { key: 'ArrowUp', altKey: true }, 'the first finished goal');
+  await tick();
+  assert.deepEqual(sent, []);
+  grip('g2').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  await tick();
+  assert.deepEqual(sent, [['g1', 'g3', 'g2', 'g4', 'g5']]);
+});
+
+test('dragging a goal\'s grip onto another goal of its group sends the order; onto the other group, nothing', async () => {
+  const { sent, grip, card } = await orderPage();
+  const dt = { data: {}, setData(k, v) { this.data[k] = v; }, getData(k) { return this.data[k] || ''; }, effectAllowed: '', dropEffect: '' };
+  for (const id of ['g1', 'g2', 'g4', 'g5']) card(id).getBoundingClientRect = () => ({ left: 0, top: 0, width: 700, height: 100, right: 700, bottom: 100 });
+  grip('g5').dispatch('dragstart', { dataTransfer: dt });
+  let prevented = false;
+  card('g1').dispatch('dragover', { dataTransfer: dt, clientY: 80, preventDefault() { prevented = true; } });
+  assert.ok(prevented, 'a goal of the same group takes the drop');
+  assert.ok(card('g1').classList.contains('hub-drop-after'), 'the line shows it lands after');
+  card('g1').dispatch('drop', { dataTransfer: dt, clientY: 80 });
+  await tick();
+  assert.deepEqual(sent, [['g1', 'g5', 'g2', 'g3', 'g4']]);
+  assert.ok(!card('g1').classList.contains('hub-drop-after'), 'the line goes');
+  // a finished goal dragged onto an open one: no drop
+  grip('g2').dispatch('dragstart', { dataTransfer: dt });
+  prevented = false;
+  card('g1').dispatch('dragover', { dataTransfer: dt, clientY: 20, preventDefault() { prevented = true; } });
+  assert.ok(!prevented);
+  card('g1').dispatch('drop', { dataTransfer: dt, clientY: 20 });
+  await tick();
+  assert.equal(sent.length, 1);
+});
+
+test('two quick presses move the goal two places, before the new order comes back (review of t53)', async () => {
+  const { sent, grip, note } = await orderPage();
+  grip('g1').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  grip('g1').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  await tick();
+  assert.deepEqual(sent, [['g2', 'g3', 'g4', 'g1', 'g5'], ['g2', 'g3', 'g4', 'g5', 'g1']]);
+  assert.equal(note().textContent, 'Moved Refunds to place 3 of 5.');
+});
+
+test('a refused order says so in plain words, and later draws leave the focus where it is (review of t53)', async () => {
+  const { win, sent, grip, note } = await orderPage({ answer: { ok: false, problems: ['The order names every goal once: g1, g2'] } });
+  grip('g1').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  await tick();
+  assert.equal(sent.length, 1);
+  assert.equal(note().textContent, 'The order could not be saved: the goals changed while you moved this one. Try again.');
+  // the owner goes on to type somewhere else; a plan change redraws Goals
+  const box = element('textarea');
+  box.focus();
+  win.__events[0].emit('plan', { ...ORDER_PAYLOAD, plan: { ...PLAN, steps: PLAN.steps.map((x) => (x.id === 's1' ? { ...x, history: { '2026-12-01': 'in review' } } : x)) } });
+  await tick();
+  assert.equal(win.document.activeElement, box, 'the focus stays in the box');
+  // and the next move works from the plan's order again
+  grip('g1').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  await tick();
+  assert.deepEqual(sent[1], ['g2', 'g3', 'g4', 'g1', 'g5']);
+});
+
+test('a drag carries the hub\'s own kind of data, never plain text; a drop without it moves nothing (review of t53)', async () => {
+  const { sent, grip, card } = await orderPage();
+  const dt = { data: {}, types: [], setData(k, v) { this.data[k] = v; this.types.push(k); }, getData(k) { return this.data[k] || ''; }, effectAllowed: '', dropEffect: '' };
+  for (const id of ['g1', 'g4', 'g5']) card(id).getBoundingClientRect = () => ({ left: 0, top: 0, width: 700, height: 100, right: 700, bottom: 100 });
+  grip('g5').dispatch('dragstart', { dataTransfer: dt });
+  assert.deepEqual(Object.keys(dt.data), ['application/x-hub-goal'], 'a text box would type plain text in');
+  assert.equal(dt.data['application/x-hub-goal'], 'g5');
+  // something else dragged over a goal (a file, some text) while the hub still thinks a goal is dragged
+  const other = { data: { 'text/plain': 'hello' }, types: ['text/plain'], getData(k) { return this.data[k] || ''; }, dropEffect: '' };
+  let prevented = false;
+  card('g1').dispatch('dragover', { dataTransfer: other, clientY: 80, preventDefault() { prevented = true; } });
+  assert.ok(!prevented, 'not a goal: no drop');
+  card('g1').dispatch('drop', { dataTransfer: other, clientY: 80 });
+  await tick();
+  assert.deepEqual(sent, []);
+});
+
+test('order writes go one at a time, the latest order last, so the last move is the one saved (CodeRabbit, PR 36)', async () => {
+  let settle;
+  const first = new Promise((r) => { settle = r; });
+  const { sent, grip } = await orderPage({ answers: [first, { ok: true }, { ok: true }] });
+  grip('g1').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  grip('g1').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  grip('g5').dispatch('keydown', { key: 'ArrowUp', altKey: true });
+  await tick();
+  assert.equal(sent.length, 1, 'the next waits for the first answer');
+  settle({ ok: true });
+  await tick();
+  // only the latest order goes next: the moves made meanwhile are in it
+  assert.deepEqual(sent, [['g2', 'g3', 'g4', 'g1', 'g5'], ['g2', 'g3', 'g5', 'g4', 'g1']]);
+});
+
+test('a refusal of an older move leaves the newer move\'s words and focus (CodeRabbit, PR 36)', async () => {
+  let settle;
+  const first = new Promise((r) => { settle = r; });
+  const { win, sent, grip, note } = await orderPage({ answers: [first, { ok: true }] });
+  grip('g1').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  grip('g1').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  settle({ ok: false, problems: ['The order names every goal once: g1, g2, g3, g4, g5'] });
+  await tick();
+  assert.equal(sent.length, 2, 'the newer order still goes');
+  assert.equal(note().textContent, 'Moved Refunds to place 3 of 5.');
+  win.__events[0].emit('plan', { ...ORDER_PAYLOAD, plan: { ...PLAN, goals: ['g2', 'g3', 'g4', 'g5', 'g1'].map((id) => PLAN.goals.find((x) => x.id === id)) } });
+  await tick();
+  assert.equal(win.document.activeElement, grip('g1'));
+});
+
+test('a refusal for another reason says the hub\'s reason (CodeRabbit, PR 36)', async () => {
+  const { grip, note } = await orderPage({ answer: { ok: false, problems: ['plan.json could not be read'] } });
+  grip('g1').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  await tick();
+  assert.equal(note().textContent, 'The order could not be saved: plan.json could not be read');
+});
+
+test('a redraw while a move is being written keeps the newest move as the base for the next (CodeRabbit, PR 36)', async () => {
+  let settle1, settle2;
+  const first = new Promise((r) => { settle1 = r; });
+  const second = new Promise((r) => { settle2 = r; });
+  const { win, sent, grip } = await orderPage({ answers: [first, second, { ok: true }] });
+  const O = PLAN.goals.map((g) => g.id);
+  grip('g4').focus();
+  grip('g4').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  const X = sent[0];
+  assert.deepEqual(X, ['g1', 'g2', 'g3', 'g5', 'g4']);
+  grip('g4').dispatch('keydown', { key: 'ArrowUp', altKey: true }); // back where it was: queued behind X
+  // a redraw that still shows the old order (a status changed, say)
+  win.__events[0].emit('plan', { ...ORDER_PAYLOAD, plan: { ...PLAN, steps: PLAN.steps.map((x) => (x.id === 's1' ? { ...x, history: { '2026-12-01': 'in review' } } : x)) } });
+  await tick();
+  settle1({ ok: true });
+  await tick();
+  assert.deepEqual(sent[1], O, 'the move back is written next');
+  // X's plan arrives while the move back is still being written
+  win.__events[0].emit('plan', { ...ORDER_PAYLOAD, plan: { ...PLAN, goals: X.map((id) => PLAN.goals.find((g) => g.id === id)) } });
+  await tick();
+  assert.equal(win.document.activeElement, grip('g4'), 'the focus follows the moved goal through each redraw');
+  grip('g4').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  settle2({ ok: true });
+  await tick();
+  assert.deepEqual(sent[2], X, 'moved from the order last asked for, not from the plan in between');
+});
+
+test('a move and its reverse, both saved before their plans come back, keep the focus through the plan in between (CodeRabbit, PR 36)', async () => {
+  const { win, sent, grip } = await orderPage();
+  const O = PLAN.goals.map((g) => g.id);
+  grip('g4').focus();
+  grip('g4').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  grip('g4').dispatch('keydown', { key: 'ArrowUp', altKey: true });
+  await tick(); await tick();
+  assert.deepEqual(sent, [['g1', 'g2', 'g3', 'g5', 'g4'], O], 'both written; the page still shows the old order');
+  // each plan says when the order was last set: the first write's plan is older than the answer this page last got
+  const drawn = (ids, orderAt = '2026-12-11T12:00:00.000Z') => ({ ...ORDER_PAYLOAD, orderAt, plan: { ...PLAN, goals: ids.map((id) => PLAN.goals.find((g) => g.id === id)) } });
+  // the first write's plan comes back late, then the second's
+  win.__events[0].emit('plan', drawn(sent[0], '2026-12-11T11:59:59.000Z'));
+  await tick();
+  assert.equal(win.document.activeElement, grip('g4'), 'the focus follows the goal through the plan in between');
+  win.__events[0].emit('plan', drawn(O));
+  await tick();
+  assert.equal(win.document.activeElement, grip('g4'));
+  // done: an unrelated redraw with the focus gone to the page leaves it there
+  win.document.body.focus();
+  win.__events[0].emit('plan', { ...drawn(O), plan: { ...drawn(O).plan, steps: PLAN.steps.map((x) => (x.id === 's1' ? { ...x, history: { '2026-12-01': 'in review' } } : x)) } });
+  await tick();
+  assert.notEqual(win.document.activeElement, grip('g4'), 'the move is over: no grip takes the focus');
+});
+
+test('a move and its reverse whose plans come back as one, unchanged, are let go of (review of PR 36)', async () => {
+  const { win, sent, grip } = await orderPage();
+  grip('g4').focus();
+  grip('g4').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  grip('g4').dispatch('keydown', { key: 'ArrowUp', altKey: true });
+  await tick(); await tick();
+  assert.equal(sent.length, 2);
+  // the hub's debounce sends one plan for both writes: the order as it was, so nothing is redrawn
+  win.__events[0].emit('plan', { ...ORDER_PAYLOAD, orderAt: '2026-12-11T12:00:00.000Z' });
+  await tick();
+  // the order then changes from outside (g5 first); the next move starts from it, not from the move let go of
+  const outside = ['g5', 'g1', 'g2', 'g3', 'g4'];
+  win.document.body.focus();
+  win.__events[0].emit('plan', { ...ORDER_PAYLOAD, orderAt: '2026-12-11T12:00:09.000Z', plan: { ...PLAN, goals: outside.map((id) => PLAN.goals.find((g) => g.id === id)) } });
+  await tick();
+  assert.notEqual(win.document.activeElement, grip('g4'), 'no grip takes the focus from the page');
+  grip('g4').dispatch('keydown', { key: 'ArrowUp', altKey: true });
+  await tick();
+  assert.deepEqual(sent[2], ['g5', 'g4', 'g1', 'g2', 'g3'], 'moved within the outside order (g4 above g1, its neighbour in focus)');
+});
+
+const AT = '2026-12-11T12:00:00.000Z';
+const withOrder = (ids, orderAt) => ({ ...ORDER_PAYLOAD, orderAt, plan: { ...PLAN, goals: ids.map((id) => PLAN.goals.find((g) => g.id === id)) } });
+
+test('a redraw from the old plan never lets go of a move the hub has not shown yet (CodeRabbit, PR 36)', async () => {
+  const { win, H, sent, grip } = await orderPage({ answers: [{ ok: true, at: AT }, { ok: true, at: AT }] });
+  const O = PLAN.goals.map((g) => g.id);
+  grip('g4').focus();
+  grip('g4').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  grip('g4').dispatch('keydown', { key: 'ArrowUp', altKey: true });
+  await tick(); await tick();
+  assert.equal(sent.length, 2);
+  // a redraw of Goals from the plan the page has (Show steps, say): it matches the move by chance, and is older
+  H.emit('focus', 'all');
+  await tick();
+  // the first write's plan, then the second's
+  win.__events[0].emit('plan', withOrder(sent[0], '2026-12-11T11:59:59.000Z'));
+  await tick();
+  assert.equal(win.document.activeElement, grip('g4'), 'still held: the focus follows the goal');
+  win.__events[0].emit('plan', withOrder(O, AT));
+  await tick();
+  win.document.body.focus();
+  win.__events[0].emit('plan', { ...withOrder(O, AT), blockers: [] });
+  await tick();
+  assert.notEqual(win.document.activeElement, grip('g4'), 'let go once the hub showed it');
+});
+
+test('another page\'s order, shown after this page\'s write, is where the next move starts (CodeRabbit, PR 36)', async () => {
+  const { win, sent, grip } = await orderPage({ answers: [{ ok: true, at: AT }, { ok: true, at: '2026-12-11T12:00:05.000Z' }] });
+  grip('g4').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  await tick(); await tick();
+  assert.deepEqual(sent[0], ['g1', 'g2', 'g3', 'g5', 'g4']);
+  // another page put g5 first after this write: the hub's debounce sends only that
+  const B = ['g5', 'g1', 'g2', 'g3', 'g4'];
+  win.__events[0].emit('plan', withOrder(B, '2026-12-11T12:00:02.000Z'));
+  await tick();
+  grip('g1').dispatch('keydown', { key: 'ArrowDown', altKey: true });
+  await tick();
+  assert.equal(sent[1][0], 'g5', 'the other page\'s move stays');
+});

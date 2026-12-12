@@ -128,7 +128,7 @@ function seenOf(v) {
   const source = SOURCES.includes(/** @type {SessionSource} */ (v.source)) ? /** @type {SessionSource} */ (v.source) : 'startup';
   return {
     id: v.id, pid: typeof v.pid === 'number' ? v.pid : null, started: v.started, source,
-    lastPrompt: strOrNull(v.lastPrompt), remoteId: strOrNull(v.remoteId), heard: strOrNull(v.heard),
+    lastPrompt: strOrNull(v.lastPrompt), remoteId: strOrNull(v.remoteId), heard: strOrNull(v.heard), orderHeard: strOrNull(v.orderHeard),
   };
 }
 
@@ -267,6 +267,8 @@ export function sessionStarted(name, { id, source, pid = null, remoteId = null, 
     const declined = since ? s.declined.filter((d) => d.at > since) : [];
     // heard moves on only when the hook says it printed what it was told (pair/heard → markHeard); a first session has nothing to hear
     if (takes) seen.heard = since || at;
+    // its briefing gives the goals in the owner's order (step t53)
+    if (takes) seen.orderHeard = at;
     s.recent = withRecent(s.recent, seen, now.getTime());
     if (takes) { s.paired = seen; if (source === 'startup' || source === 'resume') s.picked = false; }
     writeJsonAtomic(files(name, env).session, s);
@@ -409,7 +411,7 @@ function recordFound(s, { id, pid, at, alive }) {
   // the paired terminal gone, or this is that terminal (a clear made while the hub was down: same pid, new id)
   const gone = !!s.paired && s.paired.pid !== null && (pid === s.paired.pid || !alive(s.paired.pid));
   // it carries on from what the paired session had heard, as a start would
-  if (gone && s.paired) seen.heard = heardSince(s.paired);
+  if (gone && s.paired) { seen.heard = heardSince(s.paired); seen.orderHeard = s.paired.orderHeard || s.paired.started; }
   if (!s.paired || gone) { s.paired = seen; s.picked = false; }
   return true;
 }
@@ -455,6 +457,8 @@ export function collect(name, { id, prompt, pid = null, now = new Date(), alive 
     // the paired session's typed message hears what was ruled since it last heard; markHeard moves heard on
     const since = typed && s.paired ? heardSince(s.paired) : null;
     const declined = since ? s.declined.filter((d) => d.at > since) : [];
+    // a reorder of the goals has its own mark, so a ruling wait printed never moves heard past one not told
+    const orderSince = typed && s.paired ? (s.paired.orderHeard || s.paired.started) : null;
     if (seen) {
       seen.lastPrompt = at;
       if (s.paired && s.paired.id === id) s.paired.lastPrompt = at;
@@ -463,11 +467,11 @@ export function collect(name, { id, prompt, pid = null, now = new Date(), alive 
     if (!typed) return none;
     const t = readStaged(name, env);
     const refs = t.armed;
-    if (!refs.length) return { ...none, since, declined };
+    if (!refs.length) return { ...none, since, declined, orderSince };
     const ticket = crypto.randomUUID();
     t.pending = { ticket, refs: [...refs], at };
     writeJsonAtomic(files(name, env).staged, t);
-    return { items: [...refs], ticket, since, declined };
+    return { items: [...refs], ticket, since, declined, orderSince };
   });
 }
 
@@ -615,18 +619,20 @@ export function declinedOf(name, id, env = process.env, now = Date.now()) {
 }
 
 /**
- * A session's hook printed the rulings and declines up to upTo (pair/heard): it has heard up to there. Never moves heard back.
+ * A session's hook printed the rulings and declines up to upTo (pair/heard): it has heard up to there; and the
+ * reorder of the goals made at orderAt (step t53). Never moves either back.
  * @param {string} name
- * @param {{ id: string, upTo: string }} body
+ * @param {{ id: string, upTo?: string | null, orderAt?: string | null }} body
  * @param {Env} [env]
  * @returns {Promise<WriteResult>}
  */
-export function markHeard(name, { id, upTo }, env = process.env) {
+export function markHeard(name, { id, upTo, orderAt }, env = process.env) {
   return queued(name, () => {
     const s = readSession(name, env);
     let changed = false;
     for (const x of [s.paired, ...s.recent]) {
-      if (x && x.id === id && heardSince(x) < upTo) { x.heard = upTo; changed = true; }
+      if (x && x.id === id && upTo && heardSince(x) < upTo) { x.heard = upTo; changed = true; }
+      if (x && x.id === id && orderAt && (x.orderHeard || x.started) < orderAt) { x.orderHeard = orderAt; changed = true; }
     }
     if (changed) writeJsonAtomic(files(name, env).session, s);
     return /** @type {WriteResult} */ ({ ok: true });

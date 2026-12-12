@@ -4,8 +4,9 @@
 // blocker names it; the rest are one line with their status and progress. Selecting a goal or a step shows in
 // Details its steps with today's status, its blockers, the approvals open on it and the rulings that shaped it,
 // each "Decided by <person>, <date>". The goal row's focus (step t51) orders the column too: the goals in focus
-// first, then the rest under a line such as "Finished, 6", one dimmed line each. Every word from the payload goes in
-// as text.
+// first, then the rest under a line such as "Finished, 6", one dimmed line each. Each goal's grip sets its place in
+// the owner's order (step t53): dragged onto another goal of its group, or Alt+ArrowUp / Alt+ArrowDown. Every word
+// from the payload goes in as text.
 (() => {
   /** @typedef {import('../../../../hub/types.js').Payload} Payload */
   /** @typedef {import('../../../../hub/types.js').Plan} Plan */
@@ -50,6 +51,11 @@
     .hub-aside-h { margin: 18px 0 10px; font-size: 15px; font-weight: 600; color: var(--text-2); }
     .hub-gcard .hub-gh .hub-num { font-family: var(--mono); font-size: 15px; white-space: nowrap; }
     .hub-gcard.hub-one .hub-gname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hub-gcard .hub-grip { flex: none; padding: 2px 6px; border: 0; border-radius: var(--r-ctl); background: transparent; color: var(--text-2); font: inherit; font-size: 20px; line-height: 1; cursor: grab; }
+    .hub-gcard .hub-grip:hover { background: var(--raise); color: var(--text); }
+    .hub-gcard.hub-drop-before { box-shadow: 0 -3px 0 0 var(--ring); }
+    .hub-gcard.hub-drop-after { box-shadow: 0 3px 0 0 var(--ring); }
+    .hub-order-note { margin: 8px 0 0; font-size: 15px; color: var(--text-2); }
     .hub-gcard .hub-waits { margin: 0; font-size: 15px; color: var(--text-2); }
     .hub-details .hub-dt { margin: 0 0 6px; font-size: 19px; font-weight: 600; line-height: 1.35; color: var(--text); }
     .hub-details .hub-dl { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
@@ -155,6 +161,153 @@
     return row;
   }
 
+  // ---------- the goals' order (step t53) ----------
+  /**
+   * The order with id moved just before or after target; unchanged for an unknown goal or a goal onto itself.
+   * @param {string[]} order @param {string} id @param {string} target @param {'before' | 'after'} place
+   * @returns {string[]}
+   */
+  L.moveGoal = (order, id, target, place) => {
+    if (id === target || !order.includes(id) || !order.includes(target)) return [...order];
+    const rest = order.filter((x) => x !== id);
+    const at = rest.indexOf(target) + (place === 'after' ? 1 : 0);
+    return [...rest.slice(0, at), id, ...rest.slice(at)];
+  };
+  // says where a goal went, for a screen reader too; kept across draws so it is announced
+  const orderNote = make('p', 'hub-order-note');
+  orderNote.setAttribute('role', 'status');
+  /** the goal being dragged, and whether it is aside (out of focus) @type {{ id: string, aside: boolean } | null} */
+  let dragging = null;
+  /** the goal just moved, whose grip takes the focus back once the column shows the order sent @type {{ id: string, want: string } | null} */
+  let refocus = null;
+  /** @type {Map<string, HTMLButtonElement>} */
+  const grips = new Map();
+  /** the cards drawn, each a place to drop a goal @type {Set<HTMLElement>} */
+  const dropCards = new Set();
+  const inFocusNow = (/** @type {string} */ id) => !L.inFocus || L.inFocus(id);
+  const planOrder = () => list(H.payload && H.payload.plan && H.payload.plan.goals).map((g) => String(g.id));
+  /** the last order sent, until the plan shows it: a second move made before then works from it @type {string[] | null} */
+  let pending = null;
+  /** when the hub set the order for this page's last answered write (its answer's at) @type {string | null} */
+  let savedAt = null;
+  const currentOrder = () => pending || planOrder();
+  // the hub's own kind of drag data: a text box a grip is dropped on types nothing in
+  const DRAG_TYPE = 'application/x-hub-goal';
+  /**
+   * Sends the new order; says where the goal went, or why it could not be saved.
+   * @param {string[]} next @param {string} id @param {string} title
+   */
+  function sendOrder(next, id, title) {
+    if (next.join('\n') === currentOrder().join('\n')) return;
+    const shown = [...next.filter(inFocusNow), ...next.filter((x) => !inFocusNow(x))];
+    pending = next;
+    refocus = { id, want: next.join('\n') };
+    orderNote.textContent = `Moved ${title} to place ${shown.indexOf(id) + 1} of ${next.length}.`;
+    queuedOrder = next;
+    if (!writing) writeNext();
+  }
+  /** the order waiting to be written, the latest only @type {string[] | null} */
+  let queuedOrder = null;
+  let writing = false;
+  /** Writes one order at a time, always the latest, so the last move is the one the hub keeps. */
+  function writeNext() {
+    const goals = queuedOrder;
+    if (!goals) {
+      // every move written. The hub answers a write before it sends that write's plan, so the plan the page has now
+      // is older than the last write: draw lets go of the move once a plan drawn from here on shows it
+      writing = false;
+      return;
+    }
+    queuedOrder = null;
+    writing = true;
+    H.write('order', { goals }).then((r) => {
+      if (r && r.ok !== false && 'at' in r && typeof r.at === 'string') savedAt = r.at;
+      // writes go one at a time, so with nothing queued this answers the latest move; an older one changes nothing
+      if (r && r.ok === false && !queuedOrder) {
+        // refused: the next move works from the plan again, and no draw takes the focus
+        pending = null;
+        refocus = null;
+        const problems = 'problems' in r && Array.isArray(r.problems) ? r.problems.map(String) : [];
+        const why = problems.join(' ') || ('error' in r && r.error ? String(r.error) : 'the hub could not be reached');
+        orderNote.textContent = problems.some((x) => x.startsWith('The order names every goal once'))
+          ? 'The order could not be saved: the goals changed while you moved this one. Try again.'
+          : `The order could not be saved: ${why}`;
+      }
+      writeNext();
+    });
+  }
+  /**
+   * Alt+ArrowUp / Alt+ArrowDown: one place among the goals of its group, as the column shows them.
+   * @param {string} id @param {string} title @param {-1 | 1} by
+   */
+  function moveBy(id, title, by) {
+    const order = currentOrder();
+    const group = order.filter((x) => inFocusNow(x) === inFocusNow(id));
+    const next = group[group.indexOf(id) + by];
+    if (!next) return;
+    sendOrder(L.moveGoal(order, id, next, by > 0 ? 'after' : 'before'), id, title);
+  }
+  /**
+   * Where a dragged goal would land on this card: before or after it, or null when it cannot (itself, or a goal of
+   * the other group).
+   * @param {{ clientY?: number }} e @param {HTMLElement} card @param {string} id @param {boolean} aside
+   * @returns {'before' | 'after' | null}
+   */
+  function dropPlace(e, card, id, aside) {
+    if (!dragging || dragging.id === id || dragging.aside !== aside) return null;
+    // something else dragged (a file, some text) is never a goal, even while the hub thinks one is dragged
+    const types = /** @type {{ dataTransfer?: { types?: ArrayLike<string> } }} */ (e).dataTransfer?.types;
+    if (types && !Array.from(types).includes(DRAG_TYPE)) return null;
+    const r = card.getBoundingClientRect();
+    return (typeof e.clientY === 'number' ? e.clientY : 0) > r.top + r.height / 2 ? 'after' : 'before';
+  }
+  const clearDrop = (/** @type {HTMLElement} */ card) => { card.classList.remove('hub-drop-before'); card.classList.remove('hub-drop-after'); };
+  /**
+   * The grip of one goal, and its card as a place to drop another goal of its group.
+   * @param {HTMLElement} card @param {string} id @param {string} title @param {boolean} aside
+   * @returns {HTMLButtonElement}
+   */
+  function gripFor(card, id, title, aside) {
+    const g = make('button', 'hub-grip', '\u2261');
+    g.type = 'button';
+    g.setAttribute('aria-label', `Move ${title}: drag it, or press Alt+Up or Alt+Down`);
+    g.title = 'Drag to set this goal\'s place, or press Alt+Up or Alt+Down';
+    g.setAttribute('draggable', 'true');
+    g.dataset.goal = id;
+    g.addEventListener('keydown', (/** @type {KeyboardEvent} */ e) => {
+      if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+      e.preventDefault();
+      moveBy(id, title, e.key === 'ArrowUp' ? -1 : 1);
+    });
+    g.addEventListener('dragstart', (/** @type {DragEvent} */ e) => {
+      dragging = { id, aside };
+      if (e.dataTransfer) { e.dataTransfer.setData(DRAG_TYPE, id); e.dataTransfer.effectAllowed = 'move'; }
+    });
+    g.addEventListener('dragend', () => { dragging = null; for (const c of dropCards) clearDrop(c); });
+    card.addEventListener('dragover', (/** @type {DragEvent} */ e) => {
+      const where = dropPlace(e, card, id, aside);
+      if (!where) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      card.classList.toggle('hub-drop-before', where === 'before');
+      card.classList.toggle('hub-drop-after', where === 'after');
+    });
+    card.addEventListener('dragleave', () => clearDrop(card));
+    card.addEventListener('drop', (/** @type {DragEvent} */ e) => {
+      const where = dropPlace(e, card, id, aside);
+      clearDrop(card);
+      if (!where || !dragging) return;
+      e.preventDefault();
+      const moved = dragging.id;
+      const movedTitle = String((list(H.payload && H.payload.plan && H.payload.plan.goals).find((x) => x.id === moved) || {}).title || moved);
+      dragging = null;
+      sendOrder(L.moveGoal(currentOrder(), moved, id, where), moved, movedTitle);
+    });
+    grips.set(id, g);
+    dropCards.add(card);
+    return g;
+  }
+
   // ---------- the Goals column ----------
   /** @type {string | null} */
   let drawn = null;
@@ -165,9 +318,11 @@
     // the open choices' ids and what each is about: a step's Your pick chip follows them
     const choicesAbout = p && Array.isArray(p.choices) ? p.choices.map((c) => [c && c.id, c && c.about]) : [];
     const key = JSON.stringify([p && p.plan && { goals: p.plan.goals, steps: p.plan.steps }, p && p.blockers, p && p.approvals && p.approvals.map((a) => [a.id, 'changes' in a ? a.changes : undefined]), H.selection, [...toggled], p && [...prSteps(p)], choicesAbout, L.focus ? L.focus() : 'all']);
-    if (!force && key === drawn) return;
+    if (!force && key === drawn) { letGo(); return; }
     drawn = key;
     const cards = p ? L.goalCards(p) : [];
+    grips.clear();
+    dropCards.clear();
     if (!p || !cards.length) { body.replaceChildren(...(emptyLine ? [emptyLine] : [])); return; }
     const selStep = H.selection && H.selection.kind === 'step' ? L.itemOf(p.plan, 'step', H.selection.id) : null;
     const lit = prSteps(p);
@@ -192,7 +347,7 @@
       const name = button(c.title, 'hub-gname', () => pick('goal', c.id, c.title));
       Object.assign(name.dataset, { hubKind: 'goal', hubId: c.id, hubLabel: c.title });
       name.setAttribute('aria-pressed', String(isSel('goal', c.id)));
-      head.append(name, chip(L.goalStatus(p, c.id)));
+      head.append(gripFor(card, c.id, c.title, aside), name, chip(L.goalStatus(p, c.id)));
       const toggle = steps.length ? button(open ? 'Hide steps' : `Show ${steps.length === 1 ? 'the step' : `${steps.length} steps`}`, 'btn', () => { toggled.set(c.id, !open); draw(true); }) : null;
       if (toggle) toggle.setAttribute('aria-expanded', String(open));
       card.appendChild(head);
@@ -219,7 +374,31 @@
       const focus = L.focus ? L.focus() : 'all';
       els.splice(firstAside, 0, make('h3', 'hub-aside-h', `${focus === 'finished' ? 'Open' : 'Finished'}, ${ordered.length - firstAside}`));
     }
-    body.replaceChildren(...els);
+    body.replaceChildren(...els, orderNote);
+    // the goal just moved keeps the focus on its grip, through the draws until the order sent is shown
+    if (refocus) {
+      // only while the focus is still on a grip, or was lost with the old column: never out of a box being typed in
+      const was = /** @type {HTMLElement | null} */ (document.activeElement);
+      const lost = !was || was === document.body || was.isConnected === false || (was.classList && was.classList.contains('hub-grip'));
+      const g = grips.get(refocus.id);
+      if (g && lost) g.focus();
+    }
+    letGo();
+  }
+  /**
+   * Lets go of the move once its writes are done and the plan shows it: the next move starts from the plan, and no draw
+   * moves the focus. Run on every plan, redrawn or not: a move and its reverse can come back as one unchanged plan.
+   * Only once its write is done: a plan drawn meanwhile may still show an older order that happens to match.
+   */
+  function letGo() {
+    if (writing || (!pending && !refocus)) return;
+    // only a plan the hub made after this page's last write: every payload says when the order was last set. An older
+    // one (a redraw, a plan from before the write) may match the move by chance, or show an order the write replaced
+    const at = H.payload && typeof H.payload.orderAt === 'string' ? H.payload.orderAt : null;
+    if (!savedAt || !at || at < savedAt) return;
+    // it has the write, or a later order (another page's): either way the next move starts from the plan
+    pending = null;
+    refocus = null;
   }
 
   // ---------- Details: the selected goal or step ----------

@@ -382,3 +382,18 @@ test('a decline is noted at the moment it is written, not when it was asked for,
   const note = JSON.parse(fs.readFileSync(path.join(env.FLOORPLAN_HUB_STATE, 'projects', 'shop', 'session.json'), 'utf8')).declined;
   assert.ok(note[0].at >= after, `the moment ${note[0].at} was taken before the queue reached it (${after})`);
 });
+
+test('a session that takes over without a briefing carries on from what the last one was told of the goals\' order (step t53)', async (t) => {
+  const env = setup(t);
+  await start(env, 'A', 'startup', 10);
+  const a = P.readPairing('shop', env).paired;
+  assert.ok(a.orderHeard, 'a start marks the order told: the briefing gives it');
+  await P.markHeard('shop', { id: 'A', orderAt: '2099-01-01T00:00:00.000Z' }, env);
+  assert.equal(P.readPairing('shop', env).paired.orderHeard, '2099-01-01T00:00:00.000Z');
+  // A's terminal is gone; B, started while the hub was down, takes over with A's mark
+  await P.noteSeen('shop', { id: 'B', pid: 20, alive: () => false }, env);
+  const v = P.readPairing('shop', env);
+  assert.equal(v.paired.id, 'B');
+  assert.equal(v.paired.orderHeard, '2099-01-01T00:00:00.000Z');
+  assert.equal((await P.collect('shop', { id: 'B', prompt: 'hi', pid: 20 }, env)).orderSince, '2099-01-01T00:00:00.000Z');
+});

@@ -20,7 +20,7 @@ import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/pa
 import { MAP_DIR, oldMapDir, oldMapLineFor } from '../skills/floorplan/scripts/lib/common.mjs';
 import { renderPage, emptyGraph, pageStamp } from '../skills/floorplan/scripts/lib/page.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
-import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setLink, withdraw as withdrawQuestion, choose, pick, noneOfThese, withdrawChoice, offerDocument, applyMoves, readSeen, writeSeen } from './lib/record.mjs';
+import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setLink, setOrder, orderSetAt, withdraw as withdrawQuestion, choose, pick, noneOfThese, withdrawChoice, offerDocument, applyMoves, readSeen, writeSeen } from './lib/record.mjs';
 import { isNewer, noteSeen, planMoves, seenKey } from './lib/mechanical.mjs';
 import { decisionViews } from './lib/decisions.mjs';
 import { today as dateIn, stepPrs } from './lib/plan.mjs';
@@ -50,6 +50,7 @@ import { toldLines } from './lib/client.mjs';
 /** @typedef {import('./types.js').WriteRefusal} WriteRefusal */
 /** @typedef {import('./types.js').MapLookup} MapLookup */
 /** @typedef {import('./types.js').LinkBody} LinkBody */
+/** @typedef {import('./types.js').OrderBody} OrderBody */
 /** @typedef {import('./types.js').StatusBody} StatusBody */
 /** @typedef {import('./types.js').DocReader} DocReader */
 /** @typedef {import('./types.js').OfferResult} OfferResult */
@@ -566,9 +567,11 @@ async function checkOnce(name) {
  */
 const payloadFor = async (name) => {
   const settings = settingsOf(name);
+  // read before the plan: a reorder between the two reads makes it older than the plan, never newer (step t53)
+  const orderAt = orderSetAt(name, env);
   const computed = await computeProject(name, { map: mapFor(settings.root), prs: prsOf(name), documents: listDocuments(name, settings), docs: docReader(name, settings) }, env);
   // whether the map is there: the empty page reloads into the map page once it is
-  return { ...computed, map: hasMap(settings.root) };
+  return { ...computed, map: hasMap(settings.root), orderAt };
 };
 
 // ---------- documents: the project's reports (in its state folder) and its own docs (<root>/docs/**/*.md) ----------
@@ -951,6 +954,8 @@ const WRITES = {
   status: { page: false, run: (name, b) => setStatus(name, /** @type {Partial<StatusBody>} */ ({ step: b.step, status: b.status, note: b.note, headline: b.headline }), env) },
   // a reading copy of a document on a branch, until its pull request is merged or closed (or taken away: remove)
   shared: { page: false, limit: SHARE_BODY, run: (name, b, settings) => shareWrite(name, b, settings) },
+  // the goals' order (step t53): the owner's, so only the page sets it
+  order: { page: true, run: (name, b) => setOrder(name, /** @type {Partial<OrderBody>} */ ({ goals: b.goals }), env) },
   links: { page: false, run: (name, b) => setLink(name, /** @type {Partial<LinkBody>} */ ({ step: b.step, url: b.url, label: b.label, remove: b.remove === true }), env) },
   approve: { page: true, run: async (name, b, settings) => {
     const { plan } = await readRecord(name, env);
@@ -1009,6 +1014,7 @@ const WRITES = {
     const started = await pairing.sessionStarted(name, /** @type {PairStartBody} */ ({ id: b.sessionId, source: b.source, pid: b.pid, remoteId: b.remoteId }), env);
     if (!started.ok) return { ...started, status: 400 };
     // kept short: Claude Code shows a hook's context whole only up to 10,000 characters, and the briefing is up to 6,000
+    // the briefing gives the goals in the owner's order, so a reorder before it is not told again
     const told = await toldSince(name, started.since, 3000);
     const heard = told.lines.length ? `\n\nSince the planner last told this session, the owner ruled:\n${told.lines.join('\n\n')}` : '';
     // heard moves once the hook says it printed this (pair/heard)
@@ -1018,15 +1024,25 @@ const WRITES = {
     const c = await pairing.collect(name, { id: String(b.sessionId ?? ''), prompt: String(b.prompt ?? ''), pid: typeof b.pid === 'number' ? b.pid : null }, env);
     // the armed items share the hook's 10,000 characters with the rulings
     const room = 6000 - c.items.join('\n').length;
-    const told = room > 500 ? await toldSince(name, c.since, room) : { lines: [], upTo: null };
-    return { ok: true, items: c.items, ticket: c.ticket, heard: told.lines, heardUpTo: told.upTo };
+    const told = room > 500 ? await toldSince(name, c.since, room, c.orderSince || null) : { lines: [], upTo: null, orderAt: null };
+    return { ok: true, items: c.items, ticket: c.ticket, heard: told.lines, heardUpTo: told.upTo, heardOrderAt: told.orderAt };
   } },
   // the hook printed the rulings it was given: the session has heard up to there (never later than now)
   'pair/heard': { page: false, run: async (name, b) => {
-    const upTo = typeof b.upTo === 'string' ? b.upTo : '';
-    const t = Date.parse(upTo);
-    if (!upTo || Number.isNaN(t) || new Date(t).toISOString() !== upTo) return { ok: false, status: 400, problems: ['pair/heard needs the moment it was given (heardUpTo).'] };
-    const r = await pairing.markHeard(name, { id: String(b.sessionId ?? ''), upTo: new Date(Math.min(t, Date.now())).toISOString() }, env);
+    /** a moment the hub gave, never later than cap (now); null when not given
+     * @param {unknown} v @param {number} [cap] */
+    const moment = (v, cap = Date.now()) => {
+      if (typeof v !== 'string') return null;
+      const t = Date.parse(v);
+      return Number.isNaN(t) || new Date(t).toISOString() !== v ? undefined : new Date(Math.min(t, cap)).toISOString();
+    };
+    const upTo = moment(b.upTo);
+    // a reorder's stamp always moves forward, so after the clock steps back it can be ahead of now: the stamp the hub
+    // issued is the cap, never later
+    const issued = orderSetAt(name, env);
+    const orderAt = moment(b.orderAt, Math.max(Date.now(), issued ? Date.parse(issued) : 0));
+    if (upTo === undefined || orderAt === undefined || (!upTo && !orderAt)) return { ok: false, status: 400, problems: ['pair/heard needs the moment it was given (heardUpTo, or heardOrderAt).'] };
+    const r = await pairing.markHeard(name, { id: String(b.sessionId ?? ''), upTo, orderAt }, env);
     if (r.ok) await skipWaitedIn(name);
     return r;
   } },
@@ -1221,11 +1237,15 @@ async function rulingRoute(res, name, id) {
  * @param {string} name
  * @param {string | null} since
  * @param {number} budget
- * @returns {Promise<{ lines: string[], upTo: string | null }>}
+ * @param {string | null} [orderSince] a reorder of the goals after this is told too (null for the briefing, which gives the order itself)
+ * @returns {Promise<{ lines: string[], upTo: string | null, orderAt: string | null }>}
  */
-async function toldSince(name, since, budget) {
-  const none = { lines: [], upTo: null };
+async function toldSince(name, since, budget, orderSince = null) {
+  const none = { lines: [], upTo: null, orderAt: null };
   if (!since) return none;
+  // the order's stamp is read before the plan: a reorder between the two reads makes it older than the goals listed,
+  // so the new order is told next time, never marked told with the old goals
+  const at = orderSetAt(name, env);
   /** @type {import('./types.js').RecordRead} */
   let rec;
   try { rec = await readRecord(name, env); } catch { return none; }
@@ -1236,7 +1256,11 @@ async function toldSince(name, since, budget) {
   const rulings = rec.plan.rulings.filter((r) => !(r.questionId && waited.has(r.questionId)));
   const t = toldLines(rulings, pairing.declinedAfter(name, since, env).filter((d) => !waited.has(d.id)), since, budget - 80);
   const more = t.more ? [`(${t.more} more ${t.more === 1 ? 'ruling comes' : 'rulings come'} with the owner's next message.)`] : [];
-  return { lines: [...t.lines, ...more], upTo: t.upTo };
+  // the owner set the goals' order since the session was last told it (step t53): one line with the order as it is
+  // now, marked apart from the rulings (orderAt), so neither can move the other past what was not told
+  const told = !!(orderSince && at && at > orderSince);
+  const reorder = told ? [`The owner reordered the goals (the first comes first): ${rec.plan.goals.map((g) => `${g.id} ${String(g.title || g.id).slice(0, 60)}`).join(', ')}`.slice(0, 800)] : [];
+  return { lines: [...t.lines, ...more, ...reorder], upTo: t.upTo, orderAt: told ? at : null };
 }
 
 /**

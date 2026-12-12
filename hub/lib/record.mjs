@@ -17,9 +17,11 @@ import { parseDecisions, MAX_NOTE } from './decisions.mjs';
 /** @typedef {import('../types.js').QuestionBody} QuestionBody */
 /** @typedef {import('../types.js').ApproveBody} ApproveBody */
 /** @typedef {import('../types.js').StatusBody} StatusBody */
+/** @typedef {import('../types.js').OrderBody} OrderBody */
 /** @typedef {import('../types.js').LinkBody} LinkBody */
 /** @typedef {import('../types.js').LinkResult} LinkResult */
 /** @typedef {import('../types.js').Step} StepItem */
+/** @typedef {import('../types.js').Goal} GoalItem */
 /** @typedef {import('../types.js').Move} Move */
 /** @typedef {import('../types.js').Seen} Seen */
 /** @typedef {import('../types.js').StepLink} StepLink */
@@ -971,7 +973,8 @@ export function undoLast(name, opts = {}, env = process.env) {
       }
       return /** @type {StepItem} */ (out);
     });
-    const restored = { goals: snap.goals, steps };
+    // the goals keep the owner's order (step t53): a reorder is not undone, and a goal brought back goes to the end
+    const restored = { goals: inOrder(snap.goals, current.goals.map((g) => g.id)), steps };
     const d = diffPlans(current, restored);
     /** @type {Change[]} */
     const changes = [
@@ -1027,6 +1030,50 @@ export function setStatus(name, { step, status, note, headline, now = new Date()
       if (head) x.headline = head; else delete x.headline;
       x.set = { at: now.toISOString(), by: 'hand' };
     });
+  });
+}
+
+/**
+ * inOrder(goals, ids) -> the goals in the order of ids; any not named there follow, in their own order.
+ * @param {GoalItem[]} goals
+ * @param {string[]} ids
+ * @returns {GoalItem[]}
+ */
+function inOrder(goals, ids) {
+  const at = new Map(ids.map((id, i) => [id, i]));
+  const named = goals.filter((g) => at.has(g.id)).sort((a, b) => /** @type {number} */ (at.get(a.id)) - /** @type {number} */ (at.get(b.id)));
+  return [...named, ...goals.filter((g) => !at.has(g.id))];
+}
+
+/**
+ * setOrder(name, { goals }, env) -> { ok } or the problems: the goals in the owner's order (step t53), the first the
+ * priority. Set on the page like a status, so written with no ruling; a hand edit waiting for a ruling stays flagged.
+ * @param {string} name
+ * @param {Partial<OrderBody>} [body]
+ * @param {Env} [env]
+ * @returns {Promise<WriteResult>}
+ */
+export function setOrder(name, { goals } = {}, env = process.env) {
+  return queued(name, () => {
+    const f = files(name, env);
+    const { problem } = settingsFor(f);
+    if (problem) return { ok: false, problems: [problem] };
+    const { plan, problems } = loadPlan(f);
+    if (problems.length) return { ok: false, problems };
+    const have = plan.goals.map((g) => g.id);
+    const ids = Array.isArray(goals) ? goals : [];
+    const once = new Set(ids);
+    const whole = Array.isArray(goals) && ids.every((id) => typeof id === 'string' && have.includes(id)) && once.size === ids.length && ids.length === have.length;
+    if (!whole) return { ok: false, problems: [`The order names every goal once: ${have.join(', ')}`] };
+    const r = writeStatuses(f, plan, (p) => { p.goals = inOrder(p.goals, /** @type {string[]} */ (ids)); });
+    if (!r.ok) return r;
+    // when the owner last set it: a running paired session is told on its next message, and the page knows which
+    // plans have this write (every payload says it, as orderAt)
+    // always after the last one, even if the clock stepped back or two writes share a millisecond
+    const prev = orderSetAt(name, env);
+    const at = new Date(Math.max(Date.now(), prev ? Date.parse(prev) + 1 : 0)).toISOString();
+    writeJsonAtomic(path.join(f.dir, '.order.json'), { at });
+    return { ...r, at };
   });
 }
 
@@ -1095,6 +1142,18 @@ export function readSeen(name, env = process.env) {
     const v = readJson(path.join(files(name, env).dir, '.seen.json'));
     return v && typeof v === 'object' && !Array.isArray(v) ? /** @type {Seen} */ (v) : {};
   } catch { return {}; }
+}
+/**
+ * orderSetAt(name, env) -> when the owner last set the goals' order (step t53), or null when never (or unreadable).
+ * @param {string} name
+ * @param {Env} [env]
+ * @returns {string | null}
+ */
+export function orderSetAt(name, env = process.env) {
+  try {
+    const v = /** @type {{ at?: unknown } | null} */ (readJson(path.join(files(name, env).dir, '.order.json')));
+    return v && typeof v.at === 'string' && !Number.isNaN(Date.parse(v.at)) ? v.at : null;
+  } catch { return null; }
 }
 /**
  * writeSeen(name, seen, env): keeps what the hub saw, for the next read and after a restart.

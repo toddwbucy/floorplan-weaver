@@ -873,3 +873,25 @@ test('two presses at once share one check: each pull request is read once, and b
     assert.equal(programs.calls('gh').filter((c) => c[1] === 'view').length - before, 1);
   });
 });
+
+test('the page sets the goals\' order; a session cannot, and a wrong order is refused (step t53)', async () => {
+  await withHub(async (hub) => {
+    const q = await recordLib.askQuestion('shop', { question: 'Q?', recommendation: 'Yes', changes: [{ op: 'add', kind: 'goal', id: 'g1', value: { title: 'A' } }, { op: 'add', kind: 'goal', id: 'g2', value: { title: 'B' } }] }, hub.env);
+    await recordLib.approve('shop', { id: q.id }, undefined, hub.env);
+    const ids = () => JSON.parse(fs.readFileSync(path.join(stateLib.projectDir('shop', hub.env), 'plan.json'), 'utf8')).goals.map((g) => g.id);
+    assert.notEqual((await hub.post('/hub/api/projects/shop/order', { goals: ['g2', 'g1'] })).status, 200, 'a session has no page key');
+    assert.deepEqual(ids(), ['g1', 'g2']);
+    const bad = await hub.post('/hub/api/projects/shop/order', { goals: ['g2'] }, { page: true });
+    assert.equal(bad.status, 409, 'refused as the hub refuses any write');
+    assert.match(JSON.stringify(await bad.json()), /every goal/);
+    const before = (await (await hub.get('/hub/api/projects/shop')).json()).orderAt;
+    assert.equal(before, null, 'never set yet');
+    const r = await hub.post('/hub/api/projects/shop/order', { goals: ['g2', 'g1'] }, { page: true });
+    assert.equal(r.status, 200);
+    assert.deepEqual(ids(), ['g2', 'g1']);
+    // the answer says when the order was set, and every payload says when it last was: a page knows a plan has its write
+    const at = (await r.json()).at;
+    assert.match(at, /^\d{4}-\d{2}-\d{2}T/);
+    assert.equal((await (await hub.get('/hub/api/projects/shop')).json()).orderAt, at);
+  }, { projects: [{ name: 'shop', root: fs.mkdtempSync(path.join(os.tmpdir(), 'hub-order-root-')), settings: {} }] });
+});
