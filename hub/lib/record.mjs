@@ -989,7 +989,8 @@ export function undoLast(name, opts = {}, env = process.env) {
       const out = { ...s, history: kept.history || {} };
       /** @type {Record<string, unknown>} */
       const now1 = kept;
-      for (const field of ['links', 'headline', 'set']) {
+      // a hold (step t58) is kept as it is now too: undo never reopens its card, so an old one could never end
+      for (const field of ['links', 'headline', 'set', 'held']) {
         // a change can set links, never a headline (only a status does), so the step's latest headline always stays
         if (field === 'links' && setBy('step', s.id, field)) continue;
         if (now1[field] !== undefined) out[field] = now1[field]; else delete out[field];

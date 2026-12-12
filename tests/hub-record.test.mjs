@@ -1080,3 +1080,21 @@ test('a hold made while a hand edit waits for a ruling keeps the hand edit flagg
     assert.doesNotMatch(out.summary, /s1/, 'the hold itself is not a hand edit');
   });
 });
+
+test('undo keeps the holds as they are now: it neither ends a live hold nor brings back one whose card was settled (t58 review)', async () => {
+  await withProject(async (env, name, dir) => {
+    await twoSteps(env, name);
+    const qa = await ask(env, name, [addGoal('g7')], 'First?');
+    await rec.holdStep(name, { step: 's1', on: qa.id, reason: 'Waits on A', now: NOW }, env);
+    await rec.approve(name, { id: qa.id }, undefined, env);
+    const qc = await ask(env, name, [addGoal('g8')], 'Second?');
+    await rec.holdStep(name, { step: 's3', on: qc.id, reason: 'Waits on C', now: NOW }, env);
+    const u = await rec.undoLast(name, {}, env);
+    assert.equal(u.ok, true);
+    const steps = planOf(dir).steps;
+    assert.equal(steps.find((s) => s.id === 's1').held, undefined, 'the settled card\'s hold stays gone');
+    assert.equal(steps.find((s) => s.id === 's3').held?.on, qc.id, 'the live hold stays');
+    const undo = planOf(dir).rulings.at(-1);
+    assert.ok(!undo.changes.some((c) => (c.fields || []).includes('held')), 'a hold is not part of the undo ruling');
+  });
+});
