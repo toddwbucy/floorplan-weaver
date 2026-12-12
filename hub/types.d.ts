@@ -270,6 +270,8 @@ export interface Pr {
   review: Review;
   /** Its branch is in another repository (a fork). */
   cross: boolean;
+  /** CodeRabbit's verdict, from the minute read of an open card (step t55); not in a list read. */
+  cr?: CrVerdict | null;
 }
 
 /** A CodeRabbit review of a pull request (step t21): when, of which commit, its state, and the comments it counts (null: none named). */
@@ -285,7 +287,19 @@ export interface PrView {
   headAt: Moment | null;
   reviews: CrReview[];
   summary: CrSummary | null;
+  /** Its checks and GitHub's review decision, as in a list read (step t55). */
+  checks: Checks;
+  review: Review;
 }
+/** The severity a CodeRabbit line comment gives itself (step t55); 'other' when it names none. */
+export type CrSeverity = 'critical' | 'major' | 'minor' | 'trivial' | 'other';
+/** One CodeRabbit line comment that starts a thread: the commit it was made on, its severity, when. */
+export interface CrComment { commit: string; severity: CrSeverity; at: Moment }
+export type CrCommentsFetch = { ok: true; comments: CrComment[] } | { ok: false; message: string };
+/** What a pull request card says of CodeRabbit (step t55): its round, its latest verdict's commit, that round's comments by severity (null: not read), clean, and whether a newer commit waits for it. */
+export interface CrVerdict { round: number; commit: string; counts: Record<CrSeverity, number> | null; clean: boolean; behind: boolean; /** its summary is on a commit its review has not reached yet: the round is running */ reviewing: boolean }
+/** What the minute read of an open card last saw (step t55): when it began (ms), the pull request's state, checks and review, and CodeRabbit's verdict. */
+export interface WatchedPr { at: number; state: PrState; draft: boolean; closed: Moment | null; merged: boolean; checks: Checks; review: Review; cr: CrVerdict }
 export type PrViewFetch = { ok: true; view: PrView } | { ok: false; message: string };
 /**
  * What the hub saw of a pull request (step t21, kept in .seen.json): its draft state since when at the earliest, the
@@ -315,6 +329,8 @@ export interface PrFetch {
   /** On an answer that is ok: the limit asked for, and limited: true when GitHub gave that many. */
   limit?: number;
   limited?: boolean;
+  /** When the hub began the last read of this repository that succeeded: its items are from then (step t55). */
+  read?: string;
 }
 /** What the hub holds per repository: the last read, keeping the last good items when a read fails. */
 export type PrsHeld = Record<RepoName, PrFetch>;
@@ -418,6 +434,8 @@ export interface MergeApproval {
   opened: Moment | null;
   steps: ItemId[];
   stacked: StackedPr[];
+  /** CodeRabbit's verdict, once the minute read of an open page has read the card (step t55). */
+  cr: CrVerdict | null;
 }
 export type Approval = DecisionApproval | MergeApproval;
 

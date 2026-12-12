@@ -15,6 +15,10 @@ import { PROGRAMS } from './programs.mjs';
 /** @typedef {import('../types.js').PrViewFetch} PrViewFetch */
 /** @typedef {import('../types.js').CrReview} CrReview */
 /** @typedef {import('../types.js').CrSummary} CrSummary */
+/** @typedef {import('../types.js').CrComment} CrComment */
+/** @typedef {import('../types.js').CrSeverity} CrSeverity */
+/** @typedef {import('../types.js').CrVerdict} CrVerdict */
+/** @typedef {import('../types.js').CrCommentsFetch} CrCommentsFetch */
 /** @typedef {import('../types.js').Verdict} Verdict */
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -29,6 +33,17 @@ const MAX_OUTPUT = 32 * 1024 * 1024;
 export const DEFAULT_BRANCH = 'main';
 // the gh commands that only read; anything else is refused before gh starts
 const READ_ONLY = [['pr', 'list'], ['pr', 'view'], ['auth', 'status']];
+/**
+ * The one gh api call the hub makes (step t55, the owner's pick c-mxjgbgyo): a pull request's line comments, a GET
+ * with no fields, through this filter only. Each comment comes as one JSON line; the body is cut to its first lines.
+ */
+export const CR_COMMENTS_JQ = '.[] | {login: .user.login, body: ((.body // "")[0:400]), commit: .original_commit_id, inReplyTo: .in_reply_to_id, created: .created_at} | @json';
+/** @param {string[]} args @returns {boolean} exactly gh api repos/<owner>/<name>/pulls/<n>/comments --paginate --jq CR_COMMENTS_JQ */
+function isCommentsRead(args) {
+  if (args.length !== 5 || args[0] !== 'api' || args[2] !== '--paginate' || args[3] !== '--jq' || args[4] !== CR_COMMENTS_JQ) return false;
+  const m = /^repos\/([^/]+\/[^/]+)\/pulls\/([1-9]\d{0,9})\/comments$/.exec(args[1]);
+  return !!m && isRepoName(m[1]);
+}
 
 /**
  * isRepoName(repo): a GitHub owner/name, with neither part starting with "-" (gh would read it as an option).
@@ -81,8 +96,8 @@ export function stopGh() {
  * @returns {Promise<GhResult>}
  */
 export function runGh(args, { timeout = TIMEOUT } = {}) {
-  if (!Array.isArray(args) || !READ_ONLY.some(([a, b]) => args[0] === a && args[1] === b) || args.some((x) => typeof x !== 'string')) {
-    return Promise.resolve({ ok: false, error: 'The hub only reads from GitHub (gh pr list, gh pr view, gh auth status).' });
+  if (!Array.isArray(args) || args.some((x) => typeof x !== 'string') || !(READ_ONLY.some(([a, b]) => args[0] === a && args[1] === b) || isCommentsRead(args))) {
+    return Promise.resolve({ ok: false, error: 'The hub only reads from GitHub (gh pr list, gh pr view, gh auth status, and a pull request\'s line comments).' });
   }
   if (!PROGRAMS.gh) return Promise.resolve({ ok: false, missing: true, error: 'gh is not installed' });
   let child;
@@ -233,7 +248,7 @@ export async function fetchPrs(repo, { since, limit = DEFAULT_LIMIT, timeout = T
 
 /** @typedef {{ pr: Pr, updated: string }} Seen a pull request as one read saw it, and when it was last updated ('' unknown) */
 // ---------- one pull request, and CodeRabbit's verdict on it (step t21) ----------
-const VIEW_FIELDS = 'number,state,isDraft,createdAt,mergedAt,closedAt,headRefOid,reviews,comments,commits';
+const VIEW_FIELDS = 'number,state,isDraft,createdAt,mergedAt,closedAt,headRefOid,reviews,comments,commits,statusCheckRollup,reviewDecision';
 /** The reviewer whose verdict moves a step; GitHub names it with or without "[bot]". */
 export const REVIEWER = 'coderabbitai';
 /** @param {unknown} author */
@@ -294,7 +309,92 @@ export async function fetchPrView(repo, number, { timeout = TIMEOUT } = {}) {
   const commits = Array.isArray(x.commits) ? x.commits : [];
   const top = commits.find((c) => c && typeof c === 'object' && head && str(c.oid) === head);
   const headAt = top ? when(top.committedDate) : null;
-  return { ok: true, view: { repo: name, number: n, state: pr.state, draft: pr.draft, opened: pr.opened, closed: pr.closed, merged: pr.merged, head, headAt, reviews, summary } };
+  return { ok: true, view: { repo: name, number: n, state: pr.state, draft: pr.draft, opened: pr.opened, closed: pr.closed, merged: pr.merged, head, headAt, reviews, summary, checks: pr.checks, review: pr.review } };
+}
+
+/** The severities CodeRabbit gives a line comment, in the order the card names them. */
+export const SEVERITIES = /** @type {const} */ (['critical', 'major', 'minor', 'trivial', 'other']);
+/**
+ * severityOf(body) -> the severity a CodeRabbit line comment gives itself in its first lines ("Major", "🔴 Critical",
+ * "Nitpick" as trivial), or 'other' when it names none there.
+ * @param {string} body
+ * @returns {CrSeverity}
+ */
+export function severityOf(body) {
+  const head = String(body || '').slice(0, 400).replace(/<[^>]*>/g, ' ');
+  // a word on its own: "_🟠 Major_" (markdown underscores) counts, "Majority" does not
+  const m = /(?<![A-Za-z])(Critical|Major|Minor|Trivial|Nitpick)(?![A-Za-z])/i.exec(head);
+  if (!m) return 'other';
+  const w = m[1].toLowerCase();
+  return w === 'nitpick' ? 'trivial' : /** @type {CrSeverity} */ (w);
+}
+
+/**
+ * fetchCrComments(repo, number, { timeout }) -> CodeRabbit's line comments on a pull request (step t55): each one that
+ * starts a thread (a reply is not counted), with the commit it was made on and its severity; { ok: false, message }
+ * when they cannot be read.
+ * @param {unknown} repo
+ * @param {unknown} number
+ * @param {{ timeout?: number }} [opts]
+ * @returns {Promise<CrCommentsFetch>}
+ */
+export async function fetchCrComments(repo, number, { timeout = TIMEOUT } = {}) {
+  if (!isRepoName(repo)) return { ok: false, message: `"${String(repo)}" is not a GitHub repository name written as owner/name.` };
+  if (!Number.isInteger(number) || Number(number) < 1) return { ok: false, message: `"${String(number)}" is not a pull request number.` };
+  const name = /** @type {string} */ (repo), n = /** @type {number} */ (number);
+  const r = await runGh(['api', `repos/${name}/pulls/${n}/comments`, '--paginate', '--jq', CR_COMMENTS_JQ], { timeout });
+  if (!r.ok) {
+    if (r.missing) return { ok: false, message: 'GitHub\'s command line tool (gh) is not installed on this computer.' };
+    if (signedOut(r.stderr)) return { ok: false, message: 'GitHub is not signed in on this computer: run gh auth login' };
+    return { ok: false, message: `The comments on ${name}#${n} could not be read: ${r.error}` };
+  }
+  /** @type {CrComment[]} */
+  const comments = [];
+  for (const line of r.stdout.split('\n')) {
+    if (!line.trim()) continue;
+    /** @type {Record<string, unknown>} */
+    let c;
+    try { c = JSON.parse(line); } catch { continue; }
+    if (!c || typeof c !== 'object' || c.inReplyTo != null || !byReviewer({ login: c.login })) continue;
+    const at = when(c.created);
+    if (!at) continue;
+    comments.push({ commit: str(c.commit), severity: severityOf(str(c.body)), at });
+  }
+  return { ok: true, comments };
+}
+
+/**
+ * crVerdict(view, comments) -> what a pull request card says of CodeRabbit (step t55): its round (the commits it gave
+ * a verdict on), the commit of its latest verdict, that round's comments by severity (null when they could not be
+ * read; those its review counted that are not on a line count as other), whether it found nothing, whether the pull
+ * request has a newer commit than it reviewed, and whether it is still reviewing (its summary is on a commit its
+ * review has not reached yet).
+ * @param {PrView} view
+ * @param {CrComment[] | null} comments
+ * @returns {CrVerdict}
+ */
+export function crVerdict(view, comments) {
+  const counted = view.reviews.filter((r) => r.commit && (r.count !== null || r.state === 'APPROVED' || r.state === 'CHANGES_REQUESTED'))
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const commits = new Set(counted.map((r) => r.commit));
+  const last = counted.at(-1) || null;
+  const s = view.summary;
+  // the summary is read with the view: when it covers a commit no review names, it is the latest round
+  const bySummary = !!s && !!s.commit && !commits.has(s.commit);
+  if (s && s.commit) commits.add(s.commit);
+  const commit = bySummary && s ? s.commit : last ? last.commit : '';
+  /** @type {Record<CrSeverity, number>} */
+  const zero = { critical: 0, major: 0, minor: 0, trivial: 0, other: 0 };
+  const counts = comments === null ? null : comments.filter((c) => commit && c.commit === commit).reduce((acc, c) => { acc[c.severity] += 1; return acc; }, zero);
+  // the review counts comments that are not on a line (outside the diff, in its own text): those count as other
+  if (counts && !bySummary && last && last.count !== null) {
+    const lines = Object.values(counts).reduce((a, b) => a + b, 0);
+    if (last.count > lines) counts.other += last.count - lines;
+  }
+  const clean = !!commit && ((!!s && s.commit === commit && s.clean) || (!bySummary && !!last && last.count === 0));
+  // the summary moves to a new commit as a round starts, before the review and its comments: still reviewing
+  const reviewing = bySummary && !clean;
+  return { round: commits.size, commit, counts, clean, behind: !!commit && !!view.head && view.head !== commit, reviewing };
 }
 
 /**

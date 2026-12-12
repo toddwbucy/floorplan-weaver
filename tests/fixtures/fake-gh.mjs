@@ -11,6 +11,9 @@
 //               ({ "owner/name#12": { ...gh's JSON... } }), or, when it is not there, says GitHub could not
 //               resolve the pull request and exits 1; gh-view-delay.json ({ "owner/name#12": 1500 }) makes that
 //               answer wait so many milliseconds
+//               `api repos/<owner>/<name>/pulls/<n>/comments …` prints one JSON line per comment for "owner/name#n" in
+//               gh-comments.json ({ "owner/name#12": [{ login, body, commit, inReplyTo, created }] }), as the hub's
+//               --jq filter prints them, or says Not Found and exits 1
 //               gh-list-delay.json ({ "owner/name": 1500 }) makes a list answer wait so many milliseconds.
 //               A repository named in gh-list-fail.json (["owner/name"]) fails its list as in "fail"
 //   signed-out  says to run gh auth login, as gh does when no one is signed in, and exits 4
@@ -41,7 +44,17 @@ if (mode === 'sleep') {
 } else {
   const i = args.indexOf('-R');
   const repo = i < 0 ? '' : args[i + 1];
-  if (args[0] === 'pr' && args[1] === 'view') {
+  if (args[0] === 'api') {
+    // gh api repos/<owner>/<name>/pulls/<n>/comments --paginate --jq …: one JSON line per comment, as the filter
+    // prints them, from gh-comments.json ({ "owner/name#12": [{ login, body, commit, inReplyTo, created }] })
+    const m = /^repos\/(.+)\/pulls\/(\d+)\/comments$/.exec(args[1] || '');
+    let all = {};
+    try { all = JSON.parse(read(path.join(dir, 'gh-comments.json'), '{}')); } catch { all = {}; }
+    const key = m ? `${m[1]}#${m[2]}` : '';
+    if (!m || !Object.hasOwn(all, key)) { process.stderr.write('gh: Not Found (HTTP 404)\n'); process.exit(1); }
+    process.stdout.write(all[key].map((c) => JSON.stringify(c) + '\n').join(''));
+    process.exit(0);
+  } else if (args[0] === 'pr' && args[1] === 'view') {
     let views = {};
     try { views = JSON.parse(read(path.join(dir, 'gh-views.json'), '{}')); } catch { views = {}; }
     const key = `${repo}#${args[2]}`;

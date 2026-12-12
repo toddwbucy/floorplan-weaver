@@ -142,6 +142,8 @@ export function fakePrograms() {
     setListDelays: (byRepo) => fs.writeFileSync(path.join(dir, 'gh-list-delay.json'), JSON.stringify(byRepo)),
     // how long gh pr view waits before answering, in milliseconds, keyed as setViews
     setViewDelays: (byKey) => fs.writeFileSync(path.join(dir, 'gh-view-delay.json'), JSON.stringify(byKey)),
+    // gh api's answers for a pull request's line comments, keyed "owner/name#12": [{ login, body, commit, inReplyTo, created }]
+    setComments: (byKey) => fs.writeFileSync(path.join(dir, 'gh-comments.json'), JSON.stringify(byKey)),
     setGhMode: (mode) => fs.writeFileSync(path.join(dir, 'gh-mode'), String(mode)),
     cleanup,
   };
