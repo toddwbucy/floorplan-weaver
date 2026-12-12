@@ -129,3 +129,28 @@ test('callHub gives null when the answer starts but its body does not finish in 
   const r = await callHub({ url, token: 't' }, 'GET', '/hub/api/x', undefined, { timeout: 300 });
   assert.equal(r, null);
 });
+
+test('planSummary prints a hold only while its card is open, and never on a done step (t58 review)', () => {
+  const held = (on) => ({ on, reason: 'Waits on the pick', at: '2026-12-11T12:00:00.000Z', by: 'Claude Code' });
+  const p = {
+    project: { name: 'shop', root: '/tmp/shop' },
+    plan: {
+      goals: [{ id: 'g1', title: 'First' }],
+      steps: [
+        { id: 't1', goal: 'g1', title: 'Open q', history: { '2026-12-01': 'in work' }, held: held('q-open') },
+        { id: 't2', goal: 'g1', title: 'Open c', history: { '2026-12-01': 'in work' }, held: held('c-open') },
+        { id: 't3', goal: 'g1', title: 'Closed', history: { '2026-12-01': 'in work' }, held: held('q-gone') },
+        { id: 't4', goal: 'g1', title: 'Done', history: { '2026-12-01': 'done' }, held: held('q-open') },
+      ],
+    },
+    progress: { g1: { done: 1, total: 4 } },
+    approvals: [{ id: 'q-open', kind: 'decision', question: 'Which?', recommendation: 'A' }],
+    choices: [{ id: 'c-open', question: 'Pick?', options: [] }],
+    blockers: [],
+  };
+  const text = planSummary(p).join('\n');
+  assert.match(text, /held on q-open: Waits on the pick/);
+  assert.match(text, /held on c-open: Waits on the pick/);
+  assert.doesNotMatch(text, /q-gone/);
+  assert.equal(text.match(/held on q-open/g).length, 1, 'not on the done step');
+});

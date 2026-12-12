@@ -142,6 +142,11 @@ export function planSummary(p, opts = {}) {
   out.push(`Project: ${p.project.name} (${p.project.root})`);
   out.push('');
   const goalsAt = out.length;
+  // the approvals and choices open now: a step's hold is printed only while its card is one of them (step t58)
+  const openCards = new Set([
+    ...(Array.isArray(p.approvals) ? p.approvals : []).filter((a) => a && a.kind === 'decision').map((a) => a.id),
+    ...(Array.isArray(p.choices) ? p.choices : []).map((c) => c && c.id),
+  ]);
   out.push("Goals, in the owner's order of priority (the first comes first)");
   if (!p.plan.goals.length) out.push('  none yet');
   for (const g of p.plan.goals) {
@@ -155,6 +160,8 @@ export function planSummary(p, opts = {}) {
       const head = typeof s.headline === 'string' && s.headline ? s.headline : '';
       out.push(`    ${s.id}: ${s.title || s.id}: ${word}${head ? `: ${head}` : st.note ? ` (${st.note})` : ''}`);
       if (head && st.note && opts.notes) out.push(`      ${st.note}`);
+      // a hold shows only while its card is open, as on the page (a crash between writes can leave one behind)
+      if (s.held && typeof s.held.on === 'string' && known !== 'done' && openCards.has(s.held.on)) out.push(`      held on ${s.held.on}: ${s.held.reason}`);
       if (opts.links && Array.isArray(s.links)) for (const l of s.links) out.push(`      ${l.label}: ${l.url}`);
     }
   }

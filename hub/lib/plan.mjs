@@ -85,6 +85,16 @@ export const MAX_TITLE = 200;
  */
 const goodRenamed = (v) => isObj(v) && typeof v.from === 'string' && typeof v.to === 'string' && v.by === 'Claude Code'
   && typeof v.at === 'string' && !Number.isNaN(Date.parse(v.at));
+/** The longest a hold's reason may be (step t58), as a title. */
+export const MAX_REASON = 200;
+/**
+ * The mark a hold leaves on a step (step t58): { on, reason, at, by }, on the approval or choice it waits on.
+ * @param {unknown} v
+ * @returns {boolean}
+ */
+export const goodHeld = (v) => isObj(v) && typeof v.on === 'string' && !!v.on && typeof v.reason === 'string'
+  && !!v.reason.trim() && v.reason.length <= MAX_REASON && !/[\r\n\u2028\u2029]/.test(v.reason) && v.by === 'Claude Code'
+  && typeof v.at === 'string' && !Number.isNaN(Date.parse(v.at));
 /**
  * Whether a rename's mark is still shown: no ruling was made after it. A ruling whose moment is missing or does not
  * parse counts as made after it (the safe side: the line hides and Undo is refused), with no rule in validatePlan,
@@ -236,6 +246,8 @@ export function validatePlan(input) {
       }
     }
   }
+  for (const g of goals) if (isObj(g) && /** @type {Record<string, unknown>} */ (g).held !== undefined) problems.push(`${g.id}: only a step can be held, not a goal`);
+  for (const s of steps) if (isObj(s) && s.held !== undefined && !goodHeld(s.held)) problems.push(`${s.id}: "held" says what the step waits on and why: {"on": "<question or choice id>", "reason": "<one line>", "at": "<moment>", "by": "Claude Code"} (only the hub writes it)`);
   for (const it of [...goals, ...steps]) {
     if (isObj(it) && it.renamed !== undefined && !goodRenamed(it.renamed)) problems.push(`${it.id}: "renamed" says what the title was, is, and when and by whom it changed: {"from": "<title>", "to": "<title>", "at": "<moment>", "by": "Claude Code"} (only the hub writes it)`);
   }
@@ -401,6 +413,7 @@ export function applyChanges(plan, changes, { by, at } = {}) {
       if (value.headline !== undefined) { problems.push(`${label}: the headline belongs to a status: log it with propose.mjs status --headline`); continue; }
       if (value.set !== undefined) { problems.push(`${label}: "set" is written by the hub when a status changes, set by the hub alone`); continue; }
       if (value.renamed !== undefined) { problems.push(`${label}: "renamed" is written by the hub when a title is corrected with propose.mjs rename, set by the hub alone`); continue; }
+      if (value.held !== undefined) { problems.push(`${label}: "held" is written by the hub when a session holds a step with propose.mjs hold, set by the hub alone`); continue; }
       const item = /** @type {Goal | Step} */ ({ id: c.id, ...value });
       if (c.kind === 'step' && /** @type {Step} */ (item).history === undefined) /** @type {Step} */ (item).history = {};
       list.push(item);
@@ -410,6 +423,7 @@ export function applyChanges(plan, changes, { by, at } = {}) {
       if (value.headline !== undefined) { problems.push(`${label}: the headline belongs to a status: log it with propose.mjs status --headline`); continue; }
       if (value.set !== undefined) { problems.push(`${label}: "set" is written by the hub when a status changes, set by the hub alone`); continue; }
       if (value.renamed !== undefined) { problems.push(`${label}: "renamed" is written by the hub when a title is corrected with propose.mjs rename, set by the hub alone`); continue; }
+      if (value.held !== undefined) { problems.push(`${label}: "held" is written by the hub when a session holds a step with propose.mjs hold, set by the hub alone`); continue; }
       /** @type {Goal | Step} */
       const item = { ...list[at0], ...value, id: c.id };
       if (clear) delete item.block;

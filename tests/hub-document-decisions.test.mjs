@@ -399,3 +399,23 @@ test('show lists a document choice under Waiting on you on the steps it is about
     assert.match(shown, new RegExp(`\\nWaiting on you\\n(  .*\\n)*  s27: Batching: your pick on ${id}: May the agent batch its own requests\\?\\n`));
   }, { projects: projects() });
 });
+
+test('a document choice withdrawn because its block or its document went takes its holds with it (t58, CodeRabbit)', async () => {
+  await withProject(async (env, name, dir) => {
+    const q = await rec.askQuestion(name, { question: 'Steps?', recommendation: 'Yes', changes: [{ op: 'add', kind: 'goal', id: 'g1', value: { title: 'G' } }, { op: 'add', kind: 'step', id: 's1', value: { goal: 'g1', title: 'One' } }, { op: 'add', kind: 'step', id: 's2', value: { goal: 'g1', title: 'Two' } }] }, env);
+    await rec.approve(name, { id: q.id }, undefined, env);
+    const docs = reader({ [DOC]: docOf(block('d1', D1), block('d2', D2)) });
+    const first = await offer(env, name, docs);
+    const [c1, c2] = first.lines.map((l) => l.id);
+    const now = new Date('2026-12-11T12:00:00.000Z');
+    assert.equal((await rec.holdStep(name, { step: 's1', on: c1, reason: 'Waits on d1', now }, env)).ok, true);
+    assert.equal((await rec.holdStep(name, { step: 's2', on: c2, reason: 'Waits on d2', now }, env)).ok, true);
+    docs.set(DOC, docOf(block('d2', D2)));
+    assert.equal((await offer(env, name, docs)).ok, true);
+    assert.equal(planOf(dir).steps.find((s) => s.id === 's1').held, undefined, 'block d1 went: its hold went');
+    assert.equal(planOf(dir).steps.find((s) => s.id === 's2').held?.on, c2, 'd2 is still open');
+    docs.set(DOC, null);
+    assert.equal((await offer(env, name, docs)).ok, true);
+    assert.equal(planOf(dir).steps.find((s) => s.id === 's2').held, undefined, 'the document went: its holds went');
+  });
+});

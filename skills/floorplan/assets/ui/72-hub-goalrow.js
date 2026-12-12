@@ -175,7 +175,25 @@
     const out = [statusWord(step)];
     if (list(blockers).some((b) => b && b.step === step.id)) out.push('Blocked');
     if (list(payload && payload.choices).some((c) => c && list(c.about).includes(step.id))) out.push('Your pick');
+    if (heldOn(step, payload)) out.push('Held');
     return out;
+  }
+
+  /**
+   * heldOn(step, payload) -> the open card a held step waits on (step t58), or null: a hold shows only while its
+   * approval or choice is open, and never on a done step. It waits on the owner, so it is not Blocked.
+   * @param {Step} step
+   * @param {Payload | null} [payload]
+   * @returns {{ kind: 'approval' | 'choice', id: string, question: string } | null}
+   */
+  function heldOn(step, payload) {
+    const h = step && step.held;
+    if (!h || typeof h.on !== 'string' || statusOf(step).status === 'done') return null;
+    const a = list(payload && payload.approvals).find((x) => x && x.kind === 'decision' && x.id === h.on);
+    if (a) return { kind: 'approval', id: h.on, question: String(/** @type {{ question?: unknown }} */ (a).question || h.on) };
+    const c = list(payload && payload.choices).find((x) => x && x.id === h.on);
+    if (c) return { kind: 'choice', id: h.on, question: String(c.question || h.on) };
+    return null;
   }
 
   /**
@@ -392,7 +410,7 @@
   const personOf = (payload) => (payload && payload.project && typeof payload.project.person === 'string' && payload.project.person) || 'you';
 
   Object.assign(H.lib, {
-    STATUS_WORDS, statusOf, statusWord, progressOf, goalCards, stepChips, goalStatus, cardMarks, cardIdOf, goalTouches, touchesOf,
+    STATUS_WORDS, statusOf, statusWord, progressOf, goalCards, stepChips, heldOn, goalStatus, cardMarks, cardIdOf, goalTouches, touchesOf,
     blockedGoalIds, blockedStepIds, dateWords, setWords, decidedBy, rulingsFor, approvalsFor, reviewed, itemOf, stepsOf, timeZoneOf, personOf,
     prStack, stepsForPr, finishedGoalIds,
   });
@@ -407,7 +425,7 @@
   };
   /** A status chip: the word on its tint (Done, Blocked, the waiting words, or To do on raise). */
   /** @type {Record<string, string>} */
-  const CHIP = { Done: 'hub-done', Blocked: 'hub-blk', 'In progress': 'hub-wait', 'In review': 'hub-wait', 'Waiting on you': 'hub-wait', 'Your pick': 'hub-wait' };
+  const CHIP = { Done: 'hub-done', Blocked: 'hub-blk', 'In progress': 'hub-wait', 'In review': 'hub-wait', 'Waiting on you': 'hub-wait', 'Your pick': 'hub-wait', Held: 'hub-wait' };
   /** @param {string} word */
   const chip = (word) => make('span', 'hub-st ' + (CHIP[word] || ''), word);
   /** A progress line: the bar and "done/total", or "2/4 -> 2/6" when a draft changes the numbers. */

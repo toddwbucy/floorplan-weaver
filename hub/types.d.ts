@@ -87,6 +87,9 @@ export interface PrLink { repo: RepoName; number: number }
 /** When, and by what, a step's current status was set (step t21): by hand, or by a pull request's event. */
 export type StatusSet = { at: Moment; by: 'hand' } | { at: Moment; by: 'pr'; pr: PrLink };
 
+/** The mark a hold (propose.mjs hold, step t58) leaves on a step: the open approval or choice it waits on, and why. Not a blocker; it goes when the owner rules on that card. */
+export interface Held { on: string; reason: string; at: Moment; by: 'Claude Code' }
+
 /** The mark a rename (propose.mjs rename, step t57) leaves on a goal or step; shown until a ruling is made after `at`. */
 export interface Renamed { from: string; to: string; at: Moment; by: 'Claude Code' }
 
@@ -123,13 +126,15 @@ export type Step = {
   prs?: PrLink[];
   waitsOn?: ItemId[];
   block?: Block;
+  /** Set by hold, never by a change; shown only while its card is open (step t58). */
+  held?: Held;
 };
 
 /** What a change sets on a goal: any of its fields but the id. `block: null` in an update clears the block. */
 export type GoalValue = Partial<Omit<Goal, 'id' | 'block' | 'renamed'>> & { block?: Block | null };
 /** What a change sets on a step: any of its fields but the id. `block: null` in an update clears the block. */
 // a step's headline and daily log come only from status, never from a change
-export type StepValue = Partial<Omit<Step, 'id' | 'block' | 'headline' | 'history' | 'renamed'>> & { block?: Block | null };
+export type StepValue = Partial<Omit<Step, 'id' | 'block' | 'headline' | 'history' | 'renamed' | 'held'>> & { block?: Block | null };
 export type ChangeOp = 'add' | 'update' | 'remove';
 
 /** A change to a goal. A ruling's record of an Undo names the fields it changed instead of a value. */
@@ -683,6 +688,8 @@ export interface StatusBody { step: ItemId; status: Status; note?: string; /** O
 export interface OrderBody { goals: ItemId[] }
 /** POST rename: a goal's or step's title corrected, with no approval (step t57). */
 export interface RenameBody { id: ItemId; title: string }
+/** hold (step t58, session, no page key): hold a step on an open approval or choice with a reason, or off: true to end its hold. */
+export interface HoldBody { step: ItemId; on?: string; reason?: string; off?: boolean }
 /** POST rename-undo (page only): a rename taken back. */
 export interface RenameUndoBody { id: ItemId }
 /** .renames-undone.json in the project's state folder: a rename the owner undid (the title is `from` again, not `to`), kept a day (at most 20, newest first) so the paired session is told once. */
@@ -868,6 +875,8 @@ export interface HubLib {
   progressOf: (plan: Partial<Plan> | null | undefined) => Record<ItemId, Progress>;
   goalCards: (payload: Payload | null, draft?: Plan | DecisionApproval | null) => GoalCard[];
   stepChips: (step: Step, blockers: Blocker[], payload?: Payload | null) => string[];
+  /** The open card a held step waits on (step t58), or null: a hold shows only while its card is open, never on a done step. */
+  heldOn: (step: Step, payload?: Payload | null) => { kind: 'approval' | 'choice'; id: string; question: string } | null;
   goalStatus: (payload: Payload | null, goalId: ItemId) => string;
   cardMarks: (payload: Payload | null, approval?: DecisionApproval | null, keep?: (goalId: string) => boolean) => Record<string, string[]>;
   /** The goals that have steps, every one done. */
@@ -934,7 +943,7 @@ export interface HubLib {
   /** Opens an HTML report in the sheet over the map; back gives focus to what opened it when the sheet closes (ui/79-hub-report-sheet.js). */
   openReportSheet?: (id: string, back?: () => void) => void;
   // ui/71-hub-layout.js: opens a folded column (on a laptop, the Documents view for the document column)
-  showColumn?: (id: ColumnId, opts?: { ifRoom?: boolean }) => void;
+  showColumn?: (id: ColumnId, opts?: { ifRoom?: boolean; reveal?: boolean }) => void;
   // ui/76-hub-documents.js
   searchDocs?: <D extends DocMeta & { text?: string }>(docs: D[], query: string) => D[];
   /** A listed document as the session reads it in a passage chip: docs/<path>, or "hub report <file> <full path>". */

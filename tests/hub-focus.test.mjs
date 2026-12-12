@@ -708,3 +708,97 @@ test('a ruling with no date, or one that does not parse, ends a rename\'s line, 
     assert.equal(lines().length, 0, JSON.stringify(at));
   }
 });
+
+// ---------- a held step: Held, and what it waits on (step t58) ----------
+const HOLD = { on: 'q-1', reason: 'Needs <b>the</b> pick', at: AFTER, by: 'Claude Code' };
+function heldPayload({ on = 'q-1', open = true, status = 'in work', choice = false } = {}) {
+  return {
+    ...PAYLOAD,
+    plan: { ...PLAN, steps: PLAN.steps.map((s) => (s.id === 's1' ? { ...s, history: { '2026-12-01': status }, held: { ...HOLD, on } } : s)) },
+    approvals: open && !choice ? [{ kind: 'decision', id: 'q-1', asked: AFTER, by: 'Claude Code', question: 'Which layout?', recommendation: 'A', changes: [], diff: [], conflicts: [], problems: [] }] : [],
+    choices: open && choice ? [{ id: 'c-1', question: 'Which pick?', options: [], overlaps: [], about: [] }] : [],
+  };
+}
+async function heldPage(data, { width = 5120, storage = {} } = {}) {
+  const sections = { overview: [], item: [] };
+  const stage = element('div');
+  stage.getBoundingClientRect = () => ({ left: 0, top: 200, width: 2000, height: 800, right: 2000, bottom: 1000 });
+  const win = loadUi(FILES, {
+    hub: HUB,
+    width,
+    storage,
+    elements: { stage },
+    floorplan: { markCards: () => {}, cardRect: () => null, addPanelSection: (where, fn) => sections[where].push(fn) },
+    fetch: () => ({ ok: true, status: 200, json: async () => data, text: async () => JSON.stringify(data) }),
+  });
+  await tick();
+  win.__events[0].emit('plan', data);
+  await tick();
+  const H = win.FloorplanHub;
+  // the Refunds goal's steps shown (its card may start folded), so the step's row is drawn
+  const show = all(H.slots.goals).find((x) => x.tagName === 'BUTTON' && x.textContent === 'Show the step');
+  if (show) { show.dispatch('click'); await tick(); }
+  const line = () => all(H.slots.goals).find((x) => x.classList?.contains('hub-held'));
+  const detailsLine = () => {
+    H.select({ kind: 'step', id: 's1', label: 'List refunds' });
+    const s = sections.item.map((fn) => fn()).find((x) => x && x.bind);
+    if (!s) return null;
+    const holder = element('div');
+    s.bind(holder);
+    return all(holder).find((x) => x.classList?.contains('hub-held')) || null;
+  };
+  return { win, H, line, detailsLine };
+}
+
+test('a held step shows Held and what it waits on, while that card is open (t58)', async () => {
+  const data = heldPayload();
+  const { win, H, line, detailsLine } = await heldPage(data);
+  const step = data.plan.steps.find((s) => s.id === 's1');
+  assert.deepEqual([...H.lib.stepChips(step, data.blockers, data)], ['In progress', 'Held']);
+  const l = line();
+  assert.ok(l, 'a line under the step');
+  assert.equal(textOf(l).replace(/\s+/g, " ").replace(/ :/g, ":").trim(), 'held on "Which layout?": Needs <b>the</b> pick');
+  assert.ok(!all(l).some((x) => x.tagName === 'B'), 'the reason is text, never an element');
+  const link = all(l).find((x) => x.tagName === 'BUTTON');
+  assert.equal(link.textContent, '"Which layout?"');
+  const card = all(H.slots.approvals).find((x) => x.dataset?.approval === 'q-1');
+  assert.ok(card, 'the approval card is drawn');
+  link.dispatch('click');
+  assert.equal(card.scrolledTo, true, 'the card is brought into view');
+  assert.ok(card.classList.contains('hub-flash'), 'and marked');
+  const d = detailsLine();
+  assert.ok(d, 'the step\'s Details show the hold');
+  assert.ok(textOf(d).includes('Needs <b>the</b> pick'));
+  assert.ok(win);
+});
+
+test('a hold on a card that is no longer open shows nothing; a done step shows no hold (t58)', async () => {
+  for (const data of [heldPayload({ open: false }), heldPayload({ status: 'done' })]) {
+    const { H, line } = await heldPage(data);
+    const step = data.plan.steps.find((s) => s.id === 's1');
+    assert.ok(!H.lib.stepChips(step, data.blockers, data).includes('Held'));
+    assert.equal(line(), undefined);
+  }
+});
+
+test('a hold on an open choice works the same (t58)', async () => {
+  const data = heldPayload({ on: 'c-1', choice: true });
+  const { H, line } = await heldPage(data);
+  const step = data.plan.steps.find((s) => s.id === 's1');
+  assert.ok(H.lib.stepChips(step, data.blockers, data).includes('Held'));
+  assert.equal(textOf(line()).replace(/\s+/g, " ").replace(/ :/g, ":").trim(), 'held on "Which pick?": Needs <b>the</b> pick');
+});
+
+test('on a laptop, the held link in Details brings up the Work view, where the card is (t58, CodeRabbit)', async () => {
+  const key = 'floorplan-hub:layout:shop';
+  const { win, H, detailsLine } = await heldPage(heldPayload(), { width: 1800, storage: { [key]: JSON.stringify({ widths: {}, folded: {}, view: 'map' }) } });
+  const pane = () => all(win.document.body).find((e) => e.classList?.contains('hub-pane') && e.dataset.col === 'approvals');
+  assert.ok(pane().hidden, 'the map view hides Approvals');
+  H.lib.showColumn('approvals');
+  await tick();
+  assert.ok(pane().hidden, 'an arrival with no reveal leaves the view as it is');
+  const d = detailsLine();
+  all(d).find((x) => x.tagName === 'BUTTON').dispatch('click');
+  await tick();
+  assert.ok(!pane().hidden, 'the Work view shows Approvals');
+});
