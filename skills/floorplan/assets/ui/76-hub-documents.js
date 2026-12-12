@@ -80,19 +80,19 @@
     .hub-docs .hub-find { flex: none; display: flex; align-items: center; height: 40px; padding: 0 16px; max-width: 728px; border-radius: 999px; background: var(--bg); border: 1px solid var(--hair-2); }
     .hub-docs .hub-find input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 16px; outline: none; }
     .hub-docs .hub-find:focus-within { outline: 2px solid var(--ring); outline-offset: 2px; }
-    .hub-docs .hub-dnote { margin: 0; font-size: 15px; line-height: 1.45; color: var(--text-2); }
+    .hub-docs .hub-dnote { margin: 0; font-size: 16px; line-height: 1.45; color: var(--text-2); }
     .hub-docs .hub-dlist { flex: none; max-height: 34%; overflow: auto; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; max-width: 760px; }
     .hub-docs.hub-reading .hub-dlist { max-height: 26%; }
     .hub-latest { flex: none; max-width: 760px; }
     .hub-docs.hub-reading .hub-latest { display: none; }
-    .hub-latest .hub-lh { margin: 0 0 4px; padding: 0 10px; font-size: 15px; font-weight: 600; color: var(--text-2); }
+    .hub-latest .hub-lh { margin: 0 0 4px; padding: 0 10px; font-size: 16px; font-weight: 600; color: var(--text-2); }
     .hub-latest .hub-lrows { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
     .hub-lrow { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 6px 10px; border: 0; border-radius: var(--r-ctl); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
     .hub-lrow:hover { background: var(--raise); }
     .hub-lrow.hub-sel { background: var(--raise-2); }
     .hub-lrow:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
     .hub-lrow .hub-lt { flex: 1; min-width: 0; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .hub-lrow .hub-lm { flex: none; font-family: var(--mono); font-size: 14px; color: var(--text-2); }
+    .hub-lrow .hub-lm { flex: none; font-family: var(--mono); font-size: 16px; color: var(--text-2); }
     /* a copy's line (PR, step, a long path) gives way to its title and ends in an ellipsis; many copies scroll */
     .hub-proposed .hub-lrow .hub-lm { flex: 0 1 auto; min-width: 0; max-width: 60%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .hub-proposed .hub-lrows { max-height: 40vh; overflow-y: auto; }
@@ -102,14 +102,14 @@
     .hub-ditem:focus-visible, .hub-view button:focus-visible, .hub-dlink:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
     .hub-ditem .hub-dh { display: flex; align-items: center; gap: 8px; min-width: 0; }
     .hub-ditem .hub-dt { flex: 1; min-width: 0; font-size: 17px; font-weight: 500; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .hub-ditem .hub-src { flex: none; font-size: 14px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--hair-2); color: var(--text-2); white-space: nowrap; }
+    .hub-ditem .hub-src { flex: none; font-size: 16px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--hair-2); color: var(--text-2); white-space: nowrap; }
     .hub-ditem .hub-src.hub-report { border-color: var(--ring); color: var(--text); }
-    .hub-ditem .hub-dm { font-family: var(--mono); font-size: 14px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .hub-ditem .hub-ds { font-size: 15px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hub-ditem .hub-dm { font-family: var(--mono); font-size: 16px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hub-ditem .hub-ds { font-size: 17px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .hub-view { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--hair-2); }
     .hub-view .hub-vt { margin: 0; font-size: 21px; font-weight: 600; line-height: 1.3; max-width: 728px; }
     .hub-view .hub-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 728px; }
-    .hub-view .hub-why { font-size: 15px; color: var(--text-2); }
+    .hub-view .hub-why { font-size: 16px; color: var(--text-2); }
     .hub-view .hub-scroll { flex: 1; min-height: 0; overflow: auto; }
     .hub-view .hub-scroll.hub-framed { overflow: hidden; display: flex; }
     .hub-view iframe { flex: 1; width: 100%; min-height: 360px; border: 1px solid var(--hair-2); border-radius: 10px; background: #fff; }
@@ -119,7 +119,7 @@
     .hub-prose h4, .hub-prose h5, .hub-prose h6 { font-size: 18px; }
     .hub-prose p, .hub-prose ul, .hub-prose ol { margin: 0 0 12px; }
     .hub-prose code { font-family: var(--mono); font-size: 16px; }
-    .hub-prose pre { margin: 0 0 12px; padding: 12px 14px; background: var(--raise); border: 1px solid var(--hair-2); border-radius: 10px; font-family: var(--mono); font-size: 15px; line-height: 1.5; white-space: pre; overflow: auto; }
+    .hub-prose pre { margin: 0 0 12px; padding: 12px 14px; background: var(--raise); border: 1px solid var(--hair-2); border-radius: 10px; font-family: var(--mono); font-size: 16px; line-height: 1.5; white-space: pre; overflow: auto; }
     .hub-dlink { padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 16px; text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }`;
   document.head.appendChild(style);
 

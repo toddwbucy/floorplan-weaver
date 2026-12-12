@@ -883,3 +883,30 @@ test('an open shared copy says it is a reading copy of a file on a branch, with 
   assert.match(textOf(line), /reading copy of docs\/specs\/x-design\.md/);
   assert.match(textOf(line), /merged or closed/);
 });
+
+// step t60: Details and Document read as large as Goals (the owner reads in large type on a wide screen)
+const UI_DIR = path.join(REPO, 'skills', 'floorplan', 'assets', 'ui');
+const sizesIn = (text) => [...text.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)].map((m) => Number(m[1]));
+
+test('the Document column sets no text under 16px (step t60)', () => {
+  const sizes = sizesIn(fs.readFileSync(path.join(UI_DIR, '76-hub-documents.js'), 'utf8'));
+  assert.ok(sizes.length > 10, 'the column has its sizes');
+  assert.deepEqual(sizes.filter((s) => s < 16), [], 'every size is 16px or more');
+});
+
+test('in the hub, Details reads at 16px or more: the moved panel is zoomed past the map\'s smallest text (step t60)', () => {
+  const layout = fs.readFileSync(path.join(UI_DIR, '71-hub-layout.js'), 'utf8');
+  const rule = /body\.panel-moved #panel\s*\{[^}]*zoom:\s*(\d+(?:\.\d+)?)/.exec(layout);
+  assert.ok(rule, 'the hub zooms the map\'s panel where it moved into Details');
+  const zoom = Number(rule[1]);
+  // the map's own text: the viewer and its extensions (ui files before the hub's 7x); the standalone map is unchanged
+  const mapCss = [fs.readFileSync(path.join(REPO, 'skills', 'floorplan', 'assets', 'viewer.html'), 'utf8'),
+    ...fs.readdirSync(UI_DIR).filter((f) => /^[0-6]\d-.*\.js$/.test(f)).map((f) => fs.readFileSync(path.join(UI_DIR, f), 'utf8'))].join('\n');
+  const smallest = Math.min(...sizesIn(mapCss));
+  assert.ok(smallest * zoom >= 16, `the smallest map text, ${smallest}px, reads at ${(smallest * zoom).toFixed(1)}px`);
+  // the hub's own details (a goal, a step, a document) are drawn into the same panel
+  const goals = fs.readFileSync(path.join(UI_DIR, '74-hub-goals.js'), 'utf8');
+  const detailSizes = [...goals.matchAll(/\.hub-details[^{]*\{[^}]*font-size:\s*(\d+)px/g)].map((m) => Number(m[1]));
+  assert.ok(detailSizes.length > 0 && Math.min(...detailSizes) * zoom >= 16, `the hub's details read at 16px or more: ${detailSizes.join(', ')}`);
+  assert.ok(!/\bzoom:/.test(fs.readFileSync(path.join(REPO, 'skills', 'floorplan', 'assets', 'viewer.html'), 'utf8').match(/#panel[^{]*\{[^}]*/g).join('')), 'the standalone map\'s panel is not zoomed');
+});
