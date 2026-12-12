@@ -10,6 +10,7 @@ import { cleanup, REPO, importFile } from './helpers.mjs';
 import { withHub } from './hub-helpers.mjs';
 
 const stateLib = await importFile(path.join(REPO, 'hub', 'lib', 'state.mjs'));
+const { MAX_BRIEFING } = await importFile(path.join(REPO, 'hub', 'lib', 'briefing.mjs'));
 
 let root;
 before(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-pair-root-')); });
@@ -40,7 +41,7 @@ test('pair/start pairs and returns the briefing', async () => {
     assert.equal(r.status, 200);
     assert.match(r.data.briefing, /propose\.mjs/);
     assert.match(r.data.briefing, /Where the plan stands now:/);
-    assert.ok(r.data.briefing.length <= 6000);
+    assert.ok(r.data.briefing.length <= MAX_BRIEFING);
     const p = await payload(hub);
     assert.equal(p.pairing.paired.id, 's-1');
     assert.equal(p.pairing.paired.pid, 4242);
@@ -115,7 +116,7 @@ test("a long plan's briefing is cut with the show pointer", async () => {
   await withHub(async (hub) => {
     stateLib.writeJsonAtomic(path.join(hub.stateDir, 'projects', 'shop', 'plan.json'), { schemaVersion: 1, goals: [{ id: 'g1', title: 'Big' }], steps, rulings: [] });
     const r = await body(await hub.post(`${API}/pair/start`, { sessionId: 's-1', source: 'startup' }));
-    assert.ok(r.data.briefing.length <= 6000);
+    assert.ok(r.data.briefing.length <= MAX_BRIEFING);
     assert.match(r.data.briefing, /propose\.mjs'? show\)$/);
   }, { projects: projects() });
 });

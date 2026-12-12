@@ -20,7 +20,7 @@ import { scriptJson, withPolicy, policyFor } from '../skills/floorplan/assets/pa
 import { MAP_DIR, oldMapDir, oldMapLineFor } from '../skills/floorplan/scripts/lib/common.mjs';
 import { renderPage, emptyGraph, pageStamp } from '../skills/floorplan/scripts/lib/page.mjs';
 import { stateDir, projectDir, listProjects, readJson, readSettings, writeJsonAtomic, messageOf } from './lib/state.mjs';
-import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setLink, setOrder, orderSetAt, withdraw as withdrawQuestion, choose, pick, noneOfThese, withdrawChoice, offerDocument, applyMoves, readSeen, writeSeen } from './lib/record.mjs';
+import { readRecord, askQuestion, approve, decline, undoLast, setStatus, setLink, setOrder, renameItem, undoRename, renamesUndoneAfter, orderSetAt, withdraw as withdrawQuestion, choose, pick, noneOfThese, withdrawChoice, offerDocument, applyMoves, readSeen, writeSeen } from './lib/record.mjs';
 import { isNewer, noteSeen, planMoves, seenKey } from './lib/mechanical.mjs';
 import { decisionViews } from './lib/decisions.mjs';
 import { today as dateIn, stepPrs } from './lib/plan.mjs';
@@ -51,6 +51,8 @@ import { toldLines } from './lib/client.mjs';
 /** @typedef {import('./types.js').MapLookup} MapLookup */
 /** @typedef {import('./types.js').LinkBody} LinkBody */
 /** @typedef {import('./types.js').OrderBody} OrderBody */
+/** @typedef {import('./types.js').RenameBody} RenameBody */
+/** @typedef {import('./types.js').RenameUndoBody} RenameUndoBody */
 /** @typedef {import('./types.js').StatusBody} StatusBody */
 /** @typedef {import('./types.js').DocReader} DocReader */
 /** @typedef {import('./types.js').OfferResult} OfferResult */
@@ -956,6 +958,9 @@ const WRITES = {
   shared: { page: false, limit: SHARE_BODY, run: (name, b, settings) => shareWrite(name, b, settings) },
   // the goals' order (step t53): the owner's, so only the page sets it
   order: { page: true, run: (name, b) => setOrder(name, /** @type {Partial<OrderBody>} */ ({ goals: b.goals }), env) },
+  // a title corrected with no approval (step t57); the owner's Undo is the page's alone
+  rename: { page: false, run: (name, b) => renameItem(name, /** @type {Partial<RenameBody>} */ ({ id: b.id, title: b.title }), env) },
+  'rename-undo': { page: true, run: (name, b) => undoRename(name, /** @type {Partial<RenameUndoBody>} */ ({ id: b.id }), env) },
   links: { page: false, run: (name, b) => setLink(name, /** @type {Partial<LinkBody>} */ ({ step: b.step, url: b.url, label: b.label, remove: b.remove === true }), env) },
   approve: { page: true, run: async (name, b, settings) => {
     const { plan } = await readRecord(name, env);
@@ -1013,12 +1018,15 @@ const WRITES = {
   'pair/start': { page: false, run: async (name, b) => {
     const started = await pairing.sessionStarted(name, /** @type {PairStartBody} */ ({ id: b.sessionId, source: b.source, pid: b.pid, remoteId: b.remoteId }), env);
     if (!started.ok) return { ...started, status: 400 };
-    // kept short: Claude Code shows a hook's context whole only up to 10,000 characters, and the briefing is up to 6,000
+    const brief = briefing(await payloadFor(name), CLONE, { reports: path.join(projectDir(name, env), 'reports') });
+    const said = '\n\nSince the planner last told this session, the owner ruled:\n';
+    // kept short: Claude Code shows a hook's context whole only up to 10,000 characters, and the briefing is up to
+    // 9,000 (MAX_BRIEFING), so the rulings get what is left, at most 3,000; those left out come with the next message
     // the briefing gives the goals in the owner's order, so a reorder before it is not told again
-    const told = await toldSince(name, started.since, 3000);
-    const heard = told.lines.length ? `\n\nSince the planner last told this session, the owner ruled:\n${told.lines.join('\n\n')}` : '';
+    const told = await toldSince(name, started.since, Math.min(3000, 9900 - brief.length - said.length));
+    const heard = told.lines.length ? `${said}${told.lines.join('\n\n')}` : '';
     // heard moves once the hook says it printed this (pair/heard)
-    return { ok: true, briefing: briefing(await payloadFor(name), CLONE, { reports: path.join(projectDir(name, env), 'reports') }) + heard, heardUpTo: told.upTo };
+    return { ok: true, briefing: brief + heard, heardUpTo: told.upTo };
   } },
   'pair/collect': { page: false, run: async (name, b) => {
     const c = await pairing.collect(name, { id: String(b.sessionId ?? ''), prompt: String(b.prompt ?? ''), pid: typeof b.pid === 'number' ? b.pid : null }, env);
@@ -1254,7 +1262,8 @@ async function toldSince(name, since, budget, orderSince = null) {
   // a ruling or decline wait already printed to the session is left out; the others are told
   const waited = pairing.waitedIds(name, env);
   const rulings = rec.plan.rulings.filter((r) => !(r.questionId && waited.has(r.questionId)));
-  const t = toldLines(rulings, pairing.declinedAfter(name, since, env).filter((d) => !waited.has(d.id)), since, budget - 80);
+  // the renames the owner undid (step t57) are told with them, read after the record as the declines are
+  const t = toldLines(rulings, pairing.declinedAfter(name, since, env).filter((d) => !waited.has(d.id)), since, budget - 80, renamesUndoneAfter(name, since, env));
   const more = t.more ? [`(${t.more} more ${t.more === 1 ? 'ruling comes' : 'rulings come'} with the owner's next message.)`] : [];
   // the owner set the goals' order since the session was last told it (step t53): one line with the order as it is
   // now, marked apart from the rulings (orderAt), so neither can move the other past what was not told
@@ -1272,7 +1281,8 @@ async function skipWaitedIn(name) {
   let rec;
   try { rec = await readRecord(name, env); } catch { return; }
   if (rec.planBad) return;
-  await pairing.skipWaited(name, rec.plan.rulings.map((r) => ({ id: r.questionId || '', at: r.at })), env);
+  // an undone rename (step t57) is never waited on: heard stops before one not told yet
+  await pairing.skipWaited(name, [...rec.plan.rulings.map((r) => ({ id: r.questionId || '', at: r.at })), ...renamesUndoneAfter(name, '', env).map((u) => ({ id: '', at: u.at }))], env);
 }
 
 // A new project from a folder the page names: { dir } -> { ok, name }.
@@ -1307,7 +1317,7 @@ async function handle(req, res) {
   const p = url.pathname;
 
   if (p.startsWith('/hub/api/')) {
-    const m = /^\/hub\/api\/projects(?:\/([^/]+)(?:\/([a-z]+(?:\/[a-z]+)?))?)?$/.exec(p);
+    const m = /^\/hub\/api\/projects(?:\/([^/]+)(?:\/([a-z-]+(?:\/[a-z-]+)?))?)?$/.exec(p);
     const dm = /^\/hub\/api\/projects\/([^/]+)\/documents(?:\/([^/]+))?$/.exec(p);
     // the page's event stream (EventSource sends no headers) carries the token in the address. One document
     // (an HTML report in the page's frame) is opened by its own key in the address instead, and never by the token

@@ -76,6 +76,27 @@ export function webAddress(url) {
   if (typeof url !== 'string' || url.length > 2000 || !/^https?:\/\/[^\s]+$/i.test(url)) return false;
   try { const u = new URL(url); return u.protocol === 'http:' || u.protocol === 'https:'; } catch { return false; }
 }
+/** The longest a title may be once renamed (step t57). */
+export const MAX_TITLE = 200;
+/**
+ * The mark a rename leaves on a goal or step: { from, to, at, by }.
+ * @param {unknown} v
+ * @returns {boolean}
+ */
+const goodRenamed = (v) => isObj(v) && typeof v.from === 'string' && typeof v.to === 'string' && v.by === 'Claude Code'
+  && typeof v.at === 'string' && !Number.isNaN(Date.parse(v.at));
+/**
+ * Whether a rename's mark is still shown: no ruling was made after it. A ruling whose moment is missing or does not
+ * parse counts as made after it (the safe side: the line hides and Undo is refused), with no rule in validatePlan,
+ * so an older plan stays valid.
+ * @param {Pick<Plan, 'rulings'>} plan
+ * @param {{ at: string }} mark
+ * @returns {boolean}
+ */
+export const renameShown = (plan, mark) => {
+  const at = Date.parse(mark.at);
+  return !plan.rulings.some((r) => { const t = typeof r.at === 'string' ? Date.parse(r.at) : NaN; return !(t <= at); });
+};
 /**
  * @param {unknown} v
  * @returns {boolean}
@@ -214,6 +235,9 @@ export function validatePlan(input) {
         if (!parseEntry(v)) problems.push(`Step ${s.id}: "${v}" on ${d} is not a status (use ${STATUSES.join(', ')})`);
       }
     }
+  }
+  for (const it of [...goals, ...steps]) {
+    if (isObj(it) && it.renamed !== undefined && !goodRenamed(it.renamed)) problems.push(`${it.id}: "renamed" says what the title was, is, and when and by whom it changed: {"from": "<title>", "to": "<title>", "at": "<moment>", "by": "Claude Code"} (only the hub writes it)`);
   }
   for (const it of [...goals, ...steps]) {
     if (it && it.block !== undefined && !(isObj(it.block) && typeof it.block.by === 'string' && it.block.by.trim())) {
@@ -376,6 +400,7 @@ export function applyChanges(plan, changes, { by, at } = {}) {
       if (value.history !== undefined && c.kind === 'goal') { problems.push(`${label}: a goal has no status history`); continue; }
       if (value.headline !== undefined) { problems.push(`${label}: the headline belongs to a status: log it with propose.mjs status --headline`); continue; }
       if (value.set !== undefined) { problems.push(`${label}: "set" is written by the hub when a status changes, set by the hub alone`); continue; }
+      if (value.renamed !== undefined) { problems.push(`${label}: "renamed" is written by the hub when a title is corrected with propose.mjs rename, set by the hub alone`); continue; }
       const item = /** @type {Goal | Step} */ ({ id: c.id, ...value });
       if (c.kind === 'step' && /** @type {Step} */ (item).history === undefined) /** @type {Step} */ (item).history = {};
       list.push(item);
@@ -384,6 +409,7 @@ export function applyChanges(plan, changes, { by, at } = {}) {
       if (value.history !== undefined) { problems.push(`${label}: the status history cannot be changed here; change the status through its own action`); continue; }
       if (value.headline !== undefined) { problems.push(`${label}: the headline belongs to a status: log it with propose.mjs status --headline`); continue; }
       if (value.set !== undefined) { problems.push(`${label}: "set" is written by the hub when a status changes, set by the hub alone`); continue; }
+      if (value.renamed !== undefined) { problems.push(`${label}: "renamed" is written by the hub when a title is corrected with propose.mjs rename, set by the hub alone`); continue; }
       /** @type {Goal | Step} */
       const item = { ...list[at0], ...value, id: c.id };
       if (clear) delete item.block;
