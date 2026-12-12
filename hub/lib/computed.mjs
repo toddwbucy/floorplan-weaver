@@ -121,8 +121,8 @@ export function prsByStep(plan, pulls) {
 }
 
 /**
- * A merge approval for each stack whose root is open, not a draft, and based on main; the stack's other open
- * pull requests ride inside it, since they merge into their base, not into main.
+ * A merge approval for each stack whose root is open, not a draft, and based on main; every other pull request in the
+ * stack (open, merged or closed, each with its state) rides inside it, since they merge into their base, not into main.
  * @param {Record<string, RepoPrs>} pulls
  * @returns {MergeApproval[]}
  */
@@ -134,7 +134,7 @@ function mergeApprovals(pulls) {
     for (const st of got.stacks) {
       const root = byNumber.get(st.root);
       if (!root || root.state !== 'open' || root.draft || root.base !== DEFAULT_BRANCH) continue;
-      const children = st.members.slice(1).map((n) => byNumber.get(n)).filter(/** @returns {p is PrItem} */ (p) => !!p && p.state === 'open');
+      const children = st.members.slice(1).map((n) => byNumber.get(n)).filter(/** @returns {p is PrItem} */ (p) => !!p);
       /** @param {PrItem} p */
       // among the members on its base branch, the open one, else the newest, as stacks() picks; as there, a fork's
       // branch, or main, is never a base
@@ -148,7 +148,7 @@ function mergeApprovals(pulls) {
         checks: root.checks, review: root.review, stackedOn: null, opened: root.opened, steps: st.steps, cr: root.cr || null,
         stacked: children.map((p) => ({
           number: p.number, title: p.title, url: p.url, checks: p.checks, review: p.review, draft: p.draft, stackedOn: parentOf(p),
-          steps: p.steps,
+          steps: p.steps, state: p.state,
         })),
       });
     }
@@ -359,7 +359,7 @@ function mapIdsOf(plans, map, more = []) {
  * that no longer apply to the current plan, or what they would break in it, or why the question cannot be drawn;
  * Approve would refuse them), then { kind: 'merge', id: 'owner/name#12',
  * repo, number, title, url, checks, review, stackedOn: null, opened, steps, stacked: [{ number, title, url, checks,
- * review, draft, stackedOn, steps }] }.
+ * review, draft, stackedOn, steps, state }] }, state being 'open', 'merged' or 'closed'.
  * @param {string} name
  * @param {{ map?: MapLookup | null, prs?: PrsHeld, documents?: DocListed[], docs?: DocReader | null }} [inputs] docs reads a document's choice's passage again, to say whether it changed
  * @param {Env} [env]
