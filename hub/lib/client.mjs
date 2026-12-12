@@ -238,6 +238,20 @@ function changeLine(c) {
 export const declinedLine = (d) => `Declined ${d.id} at ${momentWords(d.at)}: ${d.question}. Nothing in the plan changed.`;
 
 /**
+ * One title in a told line: one line, at most n characters, cut with an ellipsis.
+ * @param {string} t
+ * @param {number} n
+ */
+const cutTitle = (t, n) => { const one = String(t).replace(/\s+/g, ' ').trim(); return one.length > n ? `${one.slice(0, n - 1)}…` : one; };
+
+/**
+ * A rename the owner undid, as the paired session is told it (step t57), so it does not rename it again.
+ * @param {import('../types.js').RenameUndone} u
+ * @returns {string}
+ */
+export const undoneRenameLine = (u) => `The owner undid the rename of ${u.id}: its title is "${cutTitle(u.from, 100)}" again (not "${cutTitle(u.to, 100)}").`;
+
+/**
  * A document's name as a session knows it, from its id: a report's file name (r:<file>), or docs/<path> (d:<path>).
  * @param {unknown} id
  * @returns {string}
@@ -289,13 +303,15 @@ const TOLD_CHANGES = 10; // the most change lines a ruling carries when a sessio
  * @param {{ id: string, question: string, at: string }[]} declined
  * @param {string | null} since
  * @param {number} budget
+ * @param {import('../types.js').RenameUndone[]} [undone] the renames the owner undid (step t57), told among them
  * @returns {{ lines: string[], upTo: string | null, more: number }}
  */
-export function toldLines(rulings, declined, since, budget) {
+export function toldLines(rulings, declined, since, budget, undone = []) {
   if (!since) return { lines: [], upTo: null, more: 0 };
   const all = [
     ...rulings.filter((r) => r.at > since).map((r) => ({ at: r.at, text: rulingLines(r, TOLD_CHANGES).join('\n'), id: r.questionId || '' })),
     ...declined.filter((d) => d.at > since).map((d) => ({ at: d.at, text: declinedLine(d), id: d.id })),
+    ...undone.filter((u) => u.at > since).map((u) => ({ at: u.at, text: undoneRenameLine(u), id: '' })),
   ].sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0));
   // taken a moment at a time, so the limit never falls between two of the same moment: heard moves to a moment,
   // and one left out of it would never be told
@@ -340,12 +356,14 @@ export function toldNote(lines) {
   const ids = lines.map((l) => (/^(?:Approved|Declined) (q-\S+)/.exec(l) || /^(?:Picked|No option picked for) (c-\S+)/.exec(l) || [])[1]).filter(Boolean);
   const undos = lines.filter((l) => l.startsWith('Undid ruling ')).length;
   const reorders = lines.filter((l) => l.startsWith('The owner reordered the goals')).length;
-  const others = lines.length - ids.length - undos - reorders;
+  const renames = lines.filter((l) => l.startsWith('The owner undid the rename of ')).length;
+  const others = lines.length - ids.length - undos - reorders - renames;
   /** @type {string[]} */
   const parts = [];
   if (ids.length) parts.push(`ruled on ${ids.length > 1 ? `${ids.slice(0, -1).join(', ')} and ${ids.at(-1)}` : ids[0]}`);
   if (undos) parts.push(undos === 1 ? 'undid an earlier ruling' : `undid ${undos} earlier rulings`);
   if (others) parts.push(others === 1 ? 'made a ruling' : `made ${others} rulings`);
+  if (renames) parts.push(renames === 1 ? 'undid a rename' : `undid ${renames} renames`);
   if (reorders) parts.push('reordered the goals');
   return `The planner told this session: the owner ${parts.join(', and ')}.`;
 }

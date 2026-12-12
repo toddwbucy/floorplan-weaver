@@ -895,3 +895,20 @@ test('the page sets the goals\' order; a session cannot, and a wrong order is re
     assert.equal((await (await hub.get('/hub/api/projects/shop')).json()).orderAt, at);
   }, { projects: [{ name: 'shop', root: fs.mkdtempSync(path.join(os.tmpdir(), 'hub-order-root-')), settings: {} }] });
 });
+
+test('a session renames a goal or step with no page key; only the page undoes it (step t57)', async () => {
+  await withHub(async (hub) => {
+    const q = await recordLib.askQuestion('shop', { question: 'Q?', recommendation: 'Yes', changes: [{ op: 'add', kind: 'goal', id: 'g1', value: { title: 'Old' } }] }, hub.env);
+    await recordLib.approve('shop', { id: q.id }, undefined, hub.env);
+    const title = () => JSON.parse(fs.readFileSync(path.join(stateLib.projectDir('shop', hub.env), 'plan.json'), 'utf8')).goals[0].title;
+    const r = await hub.post('/hub/api/projects/shop/rename', { id: 'g1', title: 'New' });
+    assert.equal(r.status, 200);
+    assert.equal(title(), 'New');
+    assert.equal((await hub.post('/hub/api/projects/shop/rename', { id: 'g9', title: 'New' })).status, 409);
+    assert.equal((await hub.post('/hub/api/projects/shop/rename-undo', { id: 'g1' })).status, 403, 'a session has no page key');
+    assert.equal(title(), 'New');
+    const u = await hub.post('/hub/api/projects/shop/rename-undo', { id: 'g1' }, { page: true });
+    assert.equal(u.status, 200);
+    assert.equal(title(), 'Old');
+  }, { projects: [{ name: 'shop', root: fs.mkdtempSync(path.join(os.tmpdir(), 'hub-rename-root-')), settings: {} }] });
+});
