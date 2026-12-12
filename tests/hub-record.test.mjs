@@ -768,3 +768,39 @@ test('validatePlan refuses a renamed that is not the mark\'s shape', async () =>
     assert.match(validatePlan(plan(bad)).join(' '), /renamed/);
   }
 });
+
+test('a rename is refused over a title edited by hand and waiting for a ruling; another item may still be renamed', async () => {
+  await withProject(async (env, name, dir) => {
+    await titled(env, name);
+    hand(dir, (p) => { p.goals[0].title = 'Hand title'; });
+    const before = fs.readFileSync(path.join(dir, 'plan.json'), 'utf8');
+    const r = await rec.renameItem(name, { id: 'g1', title: 'Fixed' }, env);
+    assert.equal(r.ok, false);
+    assert.match(r.problems.join(' '), /g1.*changed by hand.*ruling/);
+    assert.equal(fs.readFileSync(path.join(dir, 'plan.json'), 'utf8'), before);
+    assert.match((await rec.readRecord(name, env)).outside.summary, /g1/, 'the flag stays');
+    assert.equal((await rec.renameItem(name, { id: 's1', title: 'Other' }, env)).ok, true);
+  });
+});
+
+test('undoRename is refused once a ruling was made after the rename', async () => {
+  await withProject(async (env, name, dir) => {
+    await titled(env, name);
+    await rec.renameItem(name, { id: 's1', title: 'One', now: new Date('2020-01-01T00:00:00Z') }, env);
+    const r = await rec.undoRename(name, { id: 's1' }, env);
+    assert.equal(r.ok, false);
+    assert.match(r.problems.join(' '), /ruling/);
+    assert.equal(planOf(dir).steps[0].title, 'One');
+  });
+});
+
+test('a question cannot set a renamed mark, and a mark must be by Claude Code', async () => {
+  const { applyChanges, validatePlan } = await hubLib('plan.mjs');
+  const mark = { from: 'A', to: 'B', at: '2026-12-11T10:00:00.000Z', by: 'Claude Code' };
+  const p = { goals: [{ id: 'g1', title: 'A' }], steps: [], rulings: [] };
+  const up = applyChanges(p, [{ op: 'update', kind: 'goal', id: 'g1', value: { renamed: mark } }]);
+  assert.match(up.problems.join(' '), /renamed.*by the hub/);
+  const add = applyChanges(p, [{ op: 'add', kind: 'goal', id: 'g2', value: { title: 'X', renamed: mark } }]);
+  assert.match(add.problems.join(' '), /renamed.*by the hub/);
+  assert.match(validatePlan({ ...p, goals: [{ id: 'g1', title: 'B', renamed: { ...mark, by: 'Mallory' } }] }).join(' '), /renamed/);
+});

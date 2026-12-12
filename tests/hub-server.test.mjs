@@ -905,7 +905,7 @@ test('a session renames a goal or step with no page key; only the page undoes it
     assert.equal(r.status, 200);
     assert.equal(title(), 'New');
     assert.equal((await hub.post('/hub/api/projects/shop/rename', { id: 'g9', title: 'New' })).status, 409);
-    assert.notEqual((await hub.post('/hub/api/projects/shop/rename-undo', { id: 'g1' })).status, 200, 'a session has no page key');
+    assert.equal((await hub.post('/hub/api/projects/shop/rename-undo', { id: 'g1' })).status, 403, 'a session has no page key');
     assert.equal(title(), 'New');
     const u = await hub.post('/hub/api/projects/shop/rename-undo', { id: 'g1' }, { page: true });
     assert.equal(u.status, 200);

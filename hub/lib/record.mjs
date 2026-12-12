@@ -1104,6 +1104,13 @@ export function renameItem(name, { id, title, now = new Date() } = {}, env = pro
     if (!to || to.length > MAX_TITLE) return { ok: false, problems: [`A title is 1 to ${MAX_TITLE} characters (this has ${to.length})`] };
     const item = /** @type {GoalItem | StepItem} */ ((kind === 'goal' ? plan.goals : plan.steps).find((x) => x.id === id));
     const was = item.title || '';
+    // a title changed by hand and waiting for a ruling is not one the owner saw approved: renaming it would write
+    // the same words into the baseline too and hide the hand edit
+    const base = pendingOutside(f, plan) ? readBaseline(f) : null;
+    const approved = base && (kind === 'goal' ? base.goals : base.steps).find((x) => x.id === id);
+    if (base && (!approved || approved.title !== item.title)) {
+      return { ok: false, problems: [`${kind === 'goal' ? 'Goal' : 'Step'} ${id}'s title was changed by hand and waits for the owner's ruling: rename it after that ruling.`] };
+    }
     const mark = item.renamed;
     // the title the owner last saw approved: the first from of a mark still shown
     const from = mark && renameShown(plan, mark) ? mark.from : was;
@@ -1137,6 +1144,7 @@ export function undoRename(name, { id } = {}, env = process.env) {
     const mark = item.renamed;
     if (!mark) return { ok: false, problems: [`${id} has no rename to undo`] };
     if (item.title !== mark.to) return { ok: false, problems: [`The title of ${id} has changed since it was renamed, so there is nothing to undo`] };
+    if (!renameShown(plan, mark)) return { ok: false, problems: [`A ruling was made after ${id} was renamed, so the new title stands and there is nothing to undo`] };
     const title = mark.from;
     const r = writeStatuses(f, plan, (p) => {
       const x = /** @type {GoalItem | StepItem | undefined} */ ([...p.goals, ...p.steps].find((y) => y.id === id));
