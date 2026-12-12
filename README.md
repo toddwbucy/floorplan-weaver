@@ -16,7 +16,7 @@ A fork of [Floorplan](https://github.com/haydenschmitty/floorplan) that adds the
 [![Node 18+](https://img.shields.io/badge/node-%E2%89%A518-111?style=flat-square)](https://nodejs.org)
 [![Zero dependencies](https://img.shields.io/badge/dependencies-0-111?style=flat-square)](#how-it-works)
 
-[The hub](#the-hub) | [Start it](#start-the-hub) | [What differs from Floorplan](#what-differs-from-floorplan) | [The map](#the-map) | [Hub guide](docs/hub.md) | [Docs](docs/README.md)
+[The hub](#the-hub) | [Start it](#start-the-hub) | [Pair it with Claude Code](#pair-it-with-claude-code-the-hooks) | [What differs from Floorplan](#what-differs-from-floorplan) | [The map](#the-map) | [Hub guide](docs/hub.md) | [Docs](docs/README.md)
 
 </div>
 
@@ -24,14 +24,20 @@ A fork of [Floorplan](https://github.com/haydenschmitty/floorplan) that adds the
 
 One page per project, with:
 
-- **The map** in the middle: the project's code as an interactive map, with its goals as a row of cards above it.
-- **Goals and steps**, each with its status (To do, In progress, In review, Waiting on you, Done). Statuses are logged as the work moves; a step waiting on you says what it waits on, and a held-up step shows "Blocked".
-- **Approvals**: what waits for you, with Approve, Review on map and Decline. Every ruling records who decided it and when, and is never edited or removed.
+- **The map** in the middle: the project's code as an interactive map, with its goals as a row of cards above it. Picking a goal, a step, a pull request or an option lights the cards its work touches and takes the map to them.
+- **Goals and steps**, each with its status: To do, In progress, In review, Waiting on you, Done.
+  - **Statuses follow the work.** A pull request moves its step: a draft is In progress, out of draft In review, CodeRabbit's comments In progress again, CodeRabbit finding nothing Waiting on you ("ready to merge"), merged Done. A session logs the rest as it works. Each step says who set its status last and when.
+  - **Waiting on you** says what it waits for. A held-up step shows a **Blocked** chip, and a step a session holds on one of your approvals or choices shows **Held**, with a link to that card and the reason.
+  - **Your order:** drag a goal by its grip (≡), or use Alt+Up and Alt+Down. That order is the priority everywhere, including what Claude Code is told. **Open**, **Finished** and **All** choose which goals are in focus.
+  - **Steps name their files.** Every step lists what it touches, so the map shows where its work is.
+- **Choices**: a decision between two to four options, each with its trade-off, **Show on map** and **Pick**, or **None of these**. A report can carry its decisions inside it, and you pick them in the document itself.
+- **Approvals**: plan changes waiting for you, with Approve, Review on map and Decline, and every open pull request into main. While the page is open the hub reads each pull request every minute: its review, its checks, CodeRabbit's latest round ("CodeRabbit round 3: 2 Major, 1 Minor") and the stack of pull requests built on it. Every ruling records who decided it and when, and is never edited or removed.
+- **Small corrections with no approval round:** a session can fix a goal's or step's title (you can **Undo** it) or hold a step on a card it waits on. Both show on the page.
 - **The strip** under the map: pull requests as bars by day, and rulings and reports as dots, over 1, 2 or 4 weeks or a range you choose.
-- **Documents**: the project's reports and its own `docs/`, searchable, one open at a time.
-- **A tray for your Claude Code session**, optional: once you install the hub's hooks (`node hub/pair.mjs install`), the Claude Code you run in a project's folder is briefed from its plan, and what you stage on the page (a goal, step, pull request, map card, document or passage) and then send from the tray goes with the next message you type in that session.
+- **Documents**: the project's reports and its own `docs/`, searchable, one open at a time. Sessions file their reports here with the hub-report skill. A spec still on a pull request's branch shows under **Proposed** until the pull request is merged or closed.
+- **The Staged tray**: right-click a goal, step, pull request, map card, document or passage and choose **Stage for Claude Code**. What you send from the tray goes with the next message you type in your paired session (see below).
 
-A front page lists every project and adds new ones.
+A front page lists every project and adds new ones. The [hub guide](docs/hub.md) covers every part in detail.
 
 ## Start the hub
 
@@ -48,6 +54,40 @@ To run it every day as a systemd user service, see [the hub guide](docs/hub.md#e
 **Your first project:** on the front page choose **New project** and pick a folder. The project's page opens straight away, with an empty map. Install the hub's hooks once (`node hub/pair.mjs install`), then open Claude Code in the project's folder and ask it to draw the map, or build it by hand with the commands the empty map shows. The page turns into the map by itself once the map is written.
 
 **What it does on your machine:** it listens on `127.0.0.1` only. It starts no Claude Code of its own: its only outside traffic is read-only `gh` calls for pull requests, and the Claude Code sessions you run yourself talk to Anthropic as they always do. Its record lives in `~/.local/state/floorplan-weaver/` by default (`$XDG_STATE_HOME/floorplan-weaver/` when that is set, or the folder `FLOORPLAN_HUB_STATE` names), outside every repository unless you point it into one. `node hub/pair.mjs install` adds two hooks and a status line to Claude Code's own `settings.json` and keeps the file as it was beside it, ending in `.before-hub`; `remove` takes them out. The hub itself writes in your project's repository only through the map's own small server, and only inside `.floorplan_weaver/` (for example when you mark a Health issue as not a problem). Claude Code, which you run yourself, can change files as its own permission settings allow, and a map build writes only `.floorplan_weaver/` and the clone's private `.git/info/exclude`, except that a Claude Code build also keeps the Floorplan section of `CLAUDE.local.md` current (when you asked for it, or it is already there), moves an old one out of `CLAUDE.md` or `.claude/CLAUDE.md` (removing that file if the old section was all it held and git does not track it), and lists `CLAUDE.local.md` in that exclude file. Programs start with an argument list, never a shell, except that on Windows the browser is opened with `cmd /c start`. More in [the hub guide](docs/hub.md).
+
+## Pair it with Claude Code: the hooks
+
+The hub starts no Claude Code of its own. You run Claude Code yourself, in a terminal in the project's folder, and the hub pairs with that session through Claude Code's own hooks. Pairing is optional: it is on once you install the hooks and off once you remove them.
+
+**Before you install:** if upstream Floorplan's plugin is installed in Claude Code, uninstall it first (`claude plugin uninstall floorplan@floorplan`). It draws maps into its old folder, where the hub does not look. This fork's own plugin, installed from your clone, can stay.
+
+**Install, check, remove:**
+
+```bash
+node /path/to/clone/hub/pair.mjs install   # add the hooks, the status line and the hub-report skill
+node /path/to/clone/hub/pair.mjs status    # say what is installed, and warn about a Floorplan plugin
+node /path/to/clone/hub/pair.mjs remove    # take out exactly what install added
+```
+
+**What `install` changes** is Claude Code's user settings file, `~/.claude/settings.json` (or `settings.json` in `CLAUDE_CONFIG_DIR` when that is set). Before it writes, it keeps a copy of the file as it was, beside it, ending in `.before-hub`. It adds three entries, each running this clone's `hub/pair.mjs`:
+
+| Entry | Claude Code runs it | What it does |
+|---|---|---|
+| `SessionStart` hook, `pair.mjs hook session-start` | when a session starts, resumes, clears or compacts | Pairs the session with the hub and briefs it from the plan: how to work with the hub, how to use the map, how to propose changes and log statuses, where reports go, and where the plan stands now. |
+| `UserPromptSubmit` hook, `pair.mjs hook prompt` | each time you send a message | Adds what you armed in the Staged tray, and any ruling the session has not heard yet, to that message. |
+| Status line, `pair.mjs statusline` | every few seconds | Says whether the session is paired and what is armed ("Planner: 2 items go with your next message"). |
+
+Each hook entry has a 5 second timeout, and the hooks give up on the hub after 2 seconds. Outside a hub project, while the hub is not running, or when it is slow, they print nothing and Claude Code goes on as usual. Under very heavy load Claude Code may report a hook timeout. That is harmless: that one message simply goes without the hub's text.
+
+**It leaves your own settings alone.** It keeps everything else in the file (written back with its own spacing), adds nothing twice, and refuses a file it cannot read. If you already have a status line, it keeps yours and says how to add the planner's line to it. A hook group of yours that has a matcher is never counted as the hub's. Run `install` again after updating the clone: it repairs its own entries and updates the skill.
+
+**The hub-report skill.** `install` also copies `hub/skills/hub-report/` into Claude Code's skills folder (`~/.claude/skills/hub-report/`). A session uses it to write reports and file them in the project's reports folder. Your own rules go in `local.md` in that folder: they win where they differ, and `install` and `remove` never touch that file.
+
+**Which session is paired.** The latest session to start in the project's folder is the paired one, and `/clear` or a compaction keeps it. The page's **Settings** menu names the paired session and lists other recent sessions in the folder, each with **Pair this one**.
+
+**When you rule on the page.** A session that proposes a change runs `propose.mjs wait <id>` in the background, so it hears your approval or decline the moment you make it, with your note and what changed, and can start the work. A ruling it was not waiting for goes with your next message.
+
+More in [the hub guide](docs/hub.md#pairing-your-claude-code-session).
 
 ## What differs from Floorplan
 
