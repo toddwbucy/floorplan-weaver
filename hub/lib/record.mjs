@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { projectDir, readJson, readSettings, settingsProblem, writeJsonAtomic, snapshot, messageOf } from './state.mjs';
-import { emptyPlan, validatePlan, applyChanges, diffPlans, today, stampBlock, STATUSES, SCHEMA_VERSION, webAddress, linkLabel, MAX_LINKS } from './plan.mjs';
+import { emptyPlan, validatePlan, applyChanges, diffPlans, today, stampBlock, STATUSES, SCHEMA_VERSION, MAX_TITLE, renameShown, webAddress, linkLabel, MAX_LINKS } from './plan.mjs';
 import { findConflicts } from './conflicts.mjs';
 import { parseDecisions, MAX_NOTE } from './decisions.mjs';
 
@@ -18,6 +18,8 @@ import { parseDecisions, MAX_NOTE } from './decisions.mjs';
 /** @typedef {import('../types.js').ApproveBody} ApproveBody */
 /** @typedef {import('../types.js').StatusBody} StatusBody */
 /** @typedef {import('../types.js').OrderBody} OrderBody */
+/** @typedef {import('../types.js').RenameBody} RenameBody */
+/** @typedef {import('../types.js').RenameUndoBody} RenameUndoBody */
 /** @typedef {import('../types.js').LinkBody} LinkBody */
 /** @typedef {import('../types.js').LinkResult} LinkResult */
 /** @typedef {import('../types.js').Step} StepItem */
@@ -1074,6 +1076,75 @@ export function setOrder(name, { goals } = {}, env = process.env) {
     const at = new Date(Math.max(Date.now(), prev ? Date.parse(prev) + 1 : 0)).toISOString();
     writeJsonAtomic(path.join(f.dir, '.order.json'), { at });
     return { ...r, at };
+  });
+}
+
+/**
+ * renameItem(name, { id, title }, env) -> { ok, kind, from, to } or the problems: a goal's or step's title
+ * corrected with no ruling (step t57), as a status is. It keeps a mark ({ from, to, at, by }) so the owner sees it
+ * and can undo it; a second rename while the first is still shown keeps the first from, and renaming back to it
+ * removes the mark.
+ * @param {string} name
+ * @param {Partial<RenameBody> & { now?: Date }} [body]
+ * @param {Env} [env]
+ * @returns {Promise<{ ok: true, kind: 'goal' | 'step', from: string, to: string } | { ok: false, problems: string[] }>}
+ */
+export function renameItem(name, { id, title, now = new Date() } = {}, env = process.env) {
+  return queued(name, () => {
+    const f = files(name, env);
+    const { problem } = settingsFor(f);
+    if (problem) return { ok: false, problems: [problem] };
+    const { plan, problems } = loadPlan(f);
+    if (problems.length) return { ok: false, problems };
+    const kind = plan.goals.some((g) => g.id === id) ? 'goal' : plan.steps.some((x) => x.id === id) ? 'step' : null;
+    if (!kind) return { ok: false, problems: [`There is no goal or step ${id}`] };
+    if (typeof title !== 'string') return { ok: false, problems: ['A title is words, one line of 1 to 200 characters'] };
+    const to = title.trim();
+    if (/[\r\n]/.test(to)) return { ok: false, problems: ['A title is one line: no line breaks'] };
+    if (!to || to.length > MAX_TITLE) return { ok: false, problems: [`A title is 1 to ${MAX_TITLE} characters (this has ${to.length})`] };
+    const item = /** @type {GoalItem | StepItem} */ ((kind === 'goal' ? plan.goals : plan.steps).find((x) => x.id === id));
+    const was = item.title || '';
+    const mark = item.renamed;
+    // the title the owner last saw approved: the first from of a mark still shown
+    const from = mark && renameShown(plan, mark) ? mark.from : was;
+    const r = writeStatuses(f, plan, (p) => {
+      const x = /** @type {GoalItem | StepItem | undefined} */ ((kind === 'goal' ? p.goals : p.steps).find((y) => y.id === id));
+      if (!x) return;
+      x.title = to;
+      if (to === from) delete x.renamed; else x.renamed = { from, to, at: now.toISOString(), by: 'Claude Code' };
+    });
+    return r.ok ? { ok: true, kind, from: was, to } : r;
+  });
+}
+
+/**
+ * undoRename(name, { id }, env) -> { ok, title } or the problems: puts a renamed goal's or step's earlier title back
+ * and removes the mark. Refused, with the reason, when it has no mark or its title is not the renamed one any more.
+ * @param {string} name
+ * @param {Partial<RenameUndoBody>} [body]
+ * @param {Env} [env]
+ * @returns {Promise<{ ok: true, title: string } | { ok: false, problems: string[] }>}
+ */
+export function undoRename(name, { id } = {}, env = process.env) {
+  return queued(name, () => {
+    const f = files(name, env);
+    const { problem } = settingsFor(f);
+    if (problem) return { ok: false, problems: [problem] };
+    const { plan, problems } = loadPlan(f);
+    if (problems.length) return { ok: false, problems };
+    const item = /** @type {GoalItem | StepItem | undefined} */ ([...plan.goals, ...plan.steps].find((x) => x.id === id));
+    if (!item) return { ok: false, problems: [`There is no goal or step ${id}`] };
+    const mark = item.renamed;
+    if (!mark) return { ok: false, problems: [`${id} has no rename to undo`] };
+    if (item.title !== mark.to) return { ok: false, problems: [`The title of ${id} has changed since it was renamed, so there is nothing to undo`] };
+    const title = mark.from;
+    const r = writeStatuses(f, plan, (p) => {
+      const x = /** @type {GoalItem | StepItem | undefined} */ ([...p.goals, ...p.steps].find((y) => y.id === id));
+      if (!x) return;
+      x.title = title;
+      delete x.renamed;
+    });
+    return r.ok ? { ok: true, title } : r;
   });
 }
 

@@ -664,3 +664,107 @@ test('a goal added after a reorder goes to the end, and Undo keeps the owner\'s 
     assert.deepEqual(goalIds(dir), ['g1', 'g2', 'g3']);
   });
 });
+
+// ---------- a title corrected with no approval (step t57) ----------
+const titled = async (env, name) => { const q = await ask(env, name, [addGoal('g1', 'Plan on the map'), addStep('s1')]); await rec.approve(name, { id: q.id }, undefined, env); };
+const NOW = new Date(Date.now() + 3600000); // after any ruling the tests make
+
+test('renameItem corrects a step\'s or goal\'s title with no ruling, and keeps a mark', async () => {
+  await withProject(async (env, name, dir) => {
+    await titled(env, name);
+    const rulings = planOf(dir).rulings.length;
+    const r = await rec.renameItem(name, { id: 's1', title: '  Step one, fixed ', now: NOW }, env);
+    assert.deepEqual(r, { ok: true, kind: 'step', from: 'Step s1', to: 'Step one, fixed' });
+    const s = planOf(dir).steps[0];
+    assert.equal(s.title, 'Step one, fixed');
+    assert.deepEqual(s.renamed, { from: 'Step s1', to: 'Step one, fixed', at: NOW.toISOString(), by: 'Claude Code' });
+    assert.equal(planOf(dir).rulings.length, rulings);
+    const g = await rec.renameItem(name, { id: 'g1', title: 'Plan on the page', now: NOW }, env);
+    assert.deepEqual(g, { ok: true, kind: 'goal', from: 'Plan on the map', to: 'Plan on the page' });
+    assert.deepEqual(planOf(dir).goals[0].renamed, { from: 'Plan on the map', to: 'Plan on the page', at: NOW.toISOString(), by: 'Claude Code' });
+    assert.equal(planOf(dir).rulings.length, rulings);
+  });
+});
+
+test('a second rename keeps the first from; renaming back to it removes the mark', async () => {
+  await withProject(async (env, name, dir) => {
+    await titled(env, name);
+    await rec.renameItem(name, { id: 's1', title: 'One', now: NOW }, env);
+    const later = new Date(NOW.getTime() + 1000);
+    await rec.renameItem(name, { id: 's1', title: 'Two', now: later }, env);
+    assert.deepEqual(planOf(dir).steps[0].renamed, { from: 'Step s1', to: 'Two', at: later.toISOString(), by: 'Claude Code' });
+    const r = await rec.renameItem(name, { id: 's1', title: 'Step s1', now: later }, env);
+    assert.equal(r.ok, true);
+    assert.equal(planOf(dir).steps[0].renamed, undefined);
+    assert.equal(planOf(dir).steps[0].title, 'Step s1');
+  });
+});
+
+test('a ruling after a rename ends the mark: the next rename starts from the new title', async () => {
+  await withProject(async (env, name, dir) => {
+    await titled(env, name);
+    await rec.renameItem(name, { id: 's1', title: 'One', now: new Date('2020-01-01T00:00:00Z') }, env);
+    const q = await ask(env, name, [addGoal('g2')]);
+    await rec.approve(name, { id: q.id }, undefined, env);
+    await rec.renameItem(name, { id: 's1', title: 'Two' }, env);
+    assert.equal(planOf(dir).steps[0].renamed.from, 'One');
+  });
+});
+
+test('a rename is refused with the reason and writes nothing', async () => {
+  await withProject(async (env, name, dir) => {
+    await titled(env, name);
+    const before = fs.readFileSync(path.join(dir, 'plan.json'), 'utf8');
+    const cases = [['x9', 'Fine', /There is no goal or step x9/], ['s1', '', /title/], ['s1', '   ', /title/], ['s1', 'x'.repeat(201), /200/], ['s1', 'two\nlines', /one line/], ['s1', 5, /title/]];
+    for (const [id, title, re] of cases) {
+      const r = await rec.renameItem(name, { id, title }, env);
+      assert.equal(r.ok, false, String(id) + String(title));
+      assert.match(r.problems.join(' '), re);
+    }
+    assert.equal(fs.readFileSync(path.join(dir, 'plan.json'), 'utf8'), before);
+    assert.equal((await rec.renameItem(name, { id: 's1', title: 'x'.repeat(200) }, env)).ok, true, '200 is allowed');
+  });
+});
+
+test('undoRename puts the old title back and removes the mark; refused once the title changed since', async () => {
+  await withProject(async (env, name, dir) => {
+    await titled(env, name);
+    await rec.renameItem(name, { id: 's1', title: 'One' }, env);
+    const u = await rec.undoRename(name, { id: 's1' }, env);
+    assert.deepEqual(u, { ok: true, title: 'Step s1' });
+    assert.equal(planOf(dir).steps[0].title, 'Step s1');
+    assert.equal(planOf(dir).steps[0].renamed, undefined);
+    assert.equal((await rec.undoRename(name, { id: 's1' }, env)).ok, false, 'no mark, nothing to undo');
+    await rec.renameItem(name, { id: 's1', title: 'One' }, env);
+    const q = await ask(env, name, [{ op: 'update', kind: 'step', id: 's1', value: { title: 'Approved title' } }]);
+    await rec.approve(name, { id: q.id }, undefined, env);
+    const r = await rec.undoRename(name, { id: 's1' }, env);
+    assert.equal(r.ok, false);
+    assert.match(r.problems.join(' '), /changed since/);
+    assert.equal(planOf(dir).steps[0].title, 'Approved title');
+    assert.equal((await rec.undoRename(name, { id: 'zz' }, env)).ok, false);
+  });
+});
+
+test('a rename made while a hand edit waits for a ruling keeps the hand edit flagged', async () => {
+  await withProject(async (env, name, dir) => {
+    await titled(env, name);
+    hand(dir, (p) => p.goals.push({ id: 'g9', title: 'By hand' }));
+    assert.equal((await rec.renameItem(name, { id: 's1', title: 'One' }, env)).ok, true);
+    assert.equal((await rec.undoRename(name, { id: 's1' }, env)).ok, true);
+    await rec.renameItem(name, { id: 's1', title: 'Again' }, env);
+    const out = (await rec.readRecord(name, env)).outside;
+    assert.match(out.summary, /g9/);
+    assert.doesNotMatch(out.summary, /s1|Again/, 'the rename itself is not a hand edit');
+  });
+});
+
+test('validatePlan refuses a renamed that is not the mark\'s shape', async () => {
+  const { validatePlan } = await hubLib('plan.mjs');
+  const plan = (renamed) => ({ goals: [{ id: 'g1', title: 'A', renamed }], steps: [], rulings: [] });
+  assert.deepEqual(validatePlan(plan(undefined)), []);
+  assert.deepEqual(validatePlan(plan({ from: 'A', to: 'B', at: '2026-12-11T10:00:00.000Z', by: 'Claude Code' })), []);
+  for (const bad of [{ from: 'A' }, 'x', { from: 'A', to: 'B', at: 'nope', by: 'Claude Code' }, { from: 1, to: 'B', at: '2026-12-11T10:00:00.000Z', by: 'x' }]) {
+    assert.match(validatePlan(plan(bad)).join(' '), /renamed/);
+  }
+});

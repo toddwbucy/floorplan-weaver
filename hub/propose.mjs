@@ -8,6 +8,7 @@
 //   node <clone>/hub/propose.mjs choose --question <text> [--options <json> | --options-file <file>] [--by <name>]   (a choice between 2 to 4 options)
 //   node <clone>/hub/propose.mjs choose --document <file> [--by <name>]   (a document's decision blocks, each a choice)
 //   node <clone>/hub/propose.mjs status <step id> "<status>" [--note <text>]   (waiting on you needs --note)
+//   node <clone>/hub/propose.mjs rename <goal or step id> "<new title>"   (corrects a title with no approval; the owner can undo it)
 //   node <clone>/hub/propose.mjs wait <question or choice id>
 //   node <clone>/hub/propose.mjs withdraw <question or choice id>   (take back your own open question or choice, to ask a better one)
 //   node <clone>/hub/propose.mjs share <file> --pr <number> [--step <id>] [--repo <owner/name>]   (a reading copy, until the PR settles)
@@ -35,6 +36,7 @@ const USAGE = `Usage:
   node ${clone}/hub/propose.mjs choose --question <text> [--options <json> | --options-file <file>] [--no-touches <why>] [--by <name>]   (2 to 4 options, each { "name", "tradeoff", "changes" })
   node ${clone}/hub/propose.mjs choose --document <file> [--by <name>]   (each \`\`\`decision block in a report or docs/<path>, offered as a choice)
   node ${clone}/hub/propose.mjs status <step id> "<status>" [--headline <one line>] [--note <text>]   (waiting on you needs --note: what the owner is to do)
+  node ${clone}/hub/propose.mjs rename <goal or step id> "<new title>"   (corrects a title, one line of at most 200 characters; no approval needed, and the owner can undo it)
   node ${clone}/hub/propose.mjs link <step id> <address> [--label <text>]   (a pull request, report page or release on the step; no approval needed)
   node ${clone}/hub/propose.mjs unlink <step id> <address>
   node ${clone}/hub/propose.mjs share <file> --pr <number> [--step <id>] [--repo <owner/name>]   (a reading copy of a spec, PRD or report on a branch, under Proposed until the pull request is merged or closed)
@@ -66,7 +68,7 @@ const flags = {};
 const rest = [];
 // the flags each command takes: any other is refused, so a mistyped one never drops what it carried
 /** @type {Record<string, string[]>} */
-const FLAGS = { ask: ['question', 'recommendation', 'changes', 'changes-file', 'no-touches', 'by'], choose: ['question', 'options', 'options-file', 'no-touches', 'by', 'document'], status: ['note', 'headline'], link: ['label'], unlink: [], share: ['pr', 'step', 'repo'], unshare: ['pr', 'repo', 'source'], wait: [], withdraw: [], show: [] };
+const FLAGS = { ask: ['question', 'recommendation', 'changes', 'changes-file', 'no-touches', 'by'], choose: ['question', 'options', 'options-file', 'no-touches', 'by', 'document'], status: ['note', 'headline'], rename: [], link: ['label'], unlink: [], share: ['pr', 'step', 'repo'], unshare: ['pr', 'repo', 'source'], wait: [], withdraw: [], show: [] };
 for (let i = 0; i < args.length; i++) {
   if (args[i].startsWith('--')) {
     const k = args[i].slice(2);
@@ -171,9 +173,9 @@ async function heard(s, id) {
   if (s) await callHub(s, 'POST', `${base}/pair/waited`, { question: id }, { timeout: 5000 });
 }
 
-if (command !== 'ask' && command !== 'choose' && command !== 'status' && command !== 'link' && command !== 'unlink' && command !== 'share' && command !== 'unshare' && command !== 'wait' && command !== 'withdraw' && command !== 'show') fail(USAGE);
+if (command !== 'ask' && command !== 'choose' && command !== 'status' && command !== 'rename' && command !== 'link' && command !== 'unlink' && command !== 'share' && command !== 'unshare' && command !== 'wait' && command !== 'withdraw' && command !== 'show') fail(USAGE);
 // a word outside the flags (a changes file named without --changes-file, say) would be dropped without a word
-if (command !== 'status' && command !== 'link' && command !== 'unlink' && command !== 'share' && command !== 'unshare' && command !== 'wait' && command !== 'withdraw' && rest.length) fail(`${command} takes no words outside its flags: ${rest.join(' ')}\n${USAGE}`);
+if (command !== 'status' && command !== 'rename' && command !== 'link' && command !== 'unlink' && command !== 'share' && command !== 'unshare' && command !== 'wait' && command !== 'withdraw' && rest.length) fail(`${command} takes no words outside its flags: ${rest.join(' ')}\n${USAGE}`);
 if (command === 'wait' && rest.length !== 1) fail(`wait needs one question or choice id.\n${USAGE}`);
 if (command === 'withdraw' && rest.length !== 1) fail(`withdraw needs one question or choice id.\n${USAGE}`);
 if (command === 'unshare' && flags.source !== undefined && rest.length) fail(`unshare takes a file or --source, not both.\n${USAGE}`);
@@ -308,6 +310,13 @@ if (command === 'ask') {
   const r = await call(hub, 'POST', `${base}/status`, body);
   if (!r.ok) fail(words(r.data, r.status));
   console.log(`Logged ${rest[0]}: ${rest[1]}.`);
+} else if (command === 'rename') {
+  if (rest.length !== 2) fail(`rename needs a goal or step id and the new title in quotes.\n${USAGE}`);
+  /** @type {import('./types.js').RenameBody} */
+  const body = { id: rest[0], title: rest[1] };
+  const r = await call(hub, 'POST', `${base}/rename`, body);
+  if (!r.ok) fail(words(r.data, r.status));
+  console.log(`Renamed ${rest[0]} to "${/** @type {{ to: string }} */ (r.data).to}". The owner can undo it on the hub's page.`);
 } else if (command === 'link' || command === 'unlink') {
   if (rest.length !== 2) fail(`${command} needs a step id and an address.\n${USAGE}`);
   /** @type {import('./types.js').LinkBody} */

@@ -76,6 +76,22 @@ export function webAddress(url) {
   if (typeof url !== 'string' || url.length > 2000 || !/^https?:\/\/[^\s]+$/i.test(url)) return false;
   try { const u = new URL(url); return u.protocol === 'http:' || u.protocol === 'https:'; } catch { return false; }
 }
+/** The longest a title may be once renamed (step t57). */
+export const MAX_TITLE = 200;
+/**
+ * The mark a rename leaves on a goal or step: { from, to, at, by }.
+ * @param {unknown} v
+ * @returns {boolean}
+ */
+const goodRenamed = (v) => isObj(v) && typeof v.from === 'string' && typeof v.to === 'string' && typeof v.by === 'string' && !!v.by
+  && typeof v.at === 'string' && !Number.isNaN(Date.parse(v.at));
+/**
+ * Whether a rename's mark is still shown: no ruling was made after it.
+ * @param {Pick<Plan, 'rulings'>} plan
+ * @param {{ at: string }} mark
+ * @returns {boolean}
+ */
+export const renameShown = (plan, mark) => !plan.rulings.some((r) => Date.parse(r.at) > Date.parse(mark.at));
 /**
  * @param {unknown} v
  * @returns {boolean}
@@ -214,6 +230,9 @@ export function validatePlan(input) {
         if (!parseEntry(v)) problems.push(`Step ${s.id}: "${v}" on ${d} is not a status (use ${STATUSES.join(', ')})`);
       }
     }
+  }
+  for (const it of [...goals, ...steps]) {
+    if (isObj(it) && it.renamed !== undefined && !goodRenamed(it.renamed)) problems.push(`${it.id}: "renamed" says what the title was, is, and when and by whom it changed: {"from": "<title>", "to": "<title>", "at": "<moment>", "by": "Claude Code"}`);
   }
   for (const it of [...goals, ...steps]) {
     if (it && it.block !== undefined && !(isObj(it.block) && typeof it.block.by === 'string' && it.block.by.trim())) {

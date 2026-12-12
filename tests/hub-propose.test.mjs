@@ -214,3 +214,24 @@ test('a folder whose name starts with two dots is inside the project', async () 
     }, { projects: projects() });
   } finally { fs.rmSync(inner, { recursive: true, force: true }); }
 });
+
+test('rename corrects a title with no approval; a bad id fails with the reason; one word fails with usage (step t57)', async () => {
+  await withHub(async (hub) => {
+    assert.equal(propose(hub, root, 'ask', '--question', 'Q', '--recommendation', 'R', '--changes', JSON.stringify(GOAL)).status, 0);
+    const id = (await (await hub.get('/hub/api/projects/shop')).json()).approvals[0].id;
+    assert.equal((await hub.post('/hub/api/projects/shop/approve', { id }, { page: true })).status, 200);
+    const ok = propose(hub, root, 'rename', 'g1', 'New title');
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /g1/);
+    assert.match(ok.stdout, /New title/);
+    assert.equal(planOf(hub).goals[0].title, 'New title');
+    assert.equal(planOf(hub).rulings.length, 1, 'no ruling');
+    const bad = propose(hub, root, 'rename', 'g9', 'Fine');
+    assert.notEqual(bad.status, 0);
+    assert.match(bad.stderr, /g9/);
+    const one = propose(hub, root, 'rename', 'g1');
+    assert.notEqual(one.status, 0);
+    assert.match(one.stderr, /Usage/);
+    assert.equal(planOf(hub).goals[0].title, 'New title');
+  }, { projects: projects() });
+});
