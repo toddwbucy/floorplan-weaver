@@ -64,6 +64,8 @@ At the very top, **Proposed** lists the shared copies: reading copies of a spec,
 
 An HTML report reads best wide: **Open over the map**, in its header or beside it in Details, opens it in a sheet centred over the map, about 90% of the map's width and 88% of the window's height. **Minimise** drops the sheet to a bar at the bottom of the map that brings it back as it was; **Close** removes it. It is the same sealed frame as in the column, so the report cannot reach the hub. A report whose file changes is read again, and one that goes away closes the sheet.
 
+**Download PDF**, beside an HTML report in its header, in Details and in the sheet over the map, saves the report as a PDF, named after its file. The hub makes it with headless Chromium (or Chrome) on this computer, found as `chromium`, `chromium-browser`, `google-chrome-stable` or `google-chrome`, or named by `FLOORPLAN_CHROMIUM`. Each PDF is printed from the report as the hub serves it, with its policy, in a throwaway profile in a temporary folder that is removed afterwards, and with the network shut off, so nothing outside the report is loaded. One is made at a time, and one that takes over a minute is stopped. Without Chromium or Chrome the button says so. A Markdown document has no Download PDF. The same PDF comes from `/hub/api/projects/<project>/documents/<id>?as=pdf`, with the hub's token in the header or the report's own key in the address (`key=`), so a plain link opens it too.
+
 A Markdown document can carry decisions for you to rule on, each as a fenced block that reads as plain text anywhere else:
 
 ````

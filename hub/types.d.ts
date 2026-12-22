@@ -572,6 +572,8 @@ export interface DocListed extends DocMeta {
 export interface Doc extends DocMeta { text: string }
 /** GET /hub/api/projects/<name>/documents: every document with its text, for the page's search. */
 export interface DocumentsAnswer { documents: Doc[] }
+/** A report printed as a PDF (hub/lib/pdf.mjs), or why not, with the status the hub answers. */
+export type PdfResult = { ok: true; pdf: Buffer } | { ok: false; status: number; error: string };
 /** GET /hub/api/projects/<name>/documents/<id> for a Markdown document (an HTML report is served as its own page). */
 export interface MarkdownDocAnswer { title: string; markdown: string; decisions?: DocDecisionView[] }
 /** One decision block of a document as the page draws it (hub/lib/decisions.mjs decisionViews): its state, the open choice or the ruling, and why a malformed one is not a decision. */
@@ -942,6 +944,8 @@ export interface HubLib {
   wayTo?: (id: ColumnId) => HTMLButtonElement | null;
   /** Opens an HTML report in the sheet over the map; back gives focus to what opened it when the sheet closes (ui/79-hub-report-sheet.js). */
   openReportSheet?: (id: string, back?: () => void) => void;
+  /** Download PDF for an HTML report, with the line beside it saying what is happening (ui/76-hub-documents.js). */
+  pdfButton?: (doc: DocMeta) => { button: HTMLButtonElement; note: HTMLElement };
   // ui/71-hub-layout.js: opens a folded column (on a laptop, the Documents view for the document column)
   showColumn?: (id: ColumnId, opts?: { ifRoom?: boolean; reveal?: boolean }) => void;
   // ui/76-hub-documents.js

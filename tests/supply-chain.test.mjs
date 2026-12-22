@@ -107,7 +107,7 @@ test('it never reaches the internet: every request goes to the map\'s own local 
 
 test('it runs a fixed list of programs, and never through a shell', () => {
   const importers = find(/from\s+['"](?:node:)?child_process['"]/).map((x) => x.file).sort();
-  assert.deepEqual(importers, ['assets/serve.mjs', 'hub/lib/github.mjs', 'hub/lib/maps.mjs', 'hub/lib/programs.mjs', 'hub/lib/projects.mjs', 'hub/server.mjs', 'scripts/lib/common.mjs', 'scripts/open.mjs', 'scripts/refresh.mjs'], `files that start programs. ${UPDATE}`);
+  assert.deepEqual(importers, ['assets/serve.mjs', 'hub/lib/github.mjs', 'hub/lib/maps.mjs', 'hub/lib/pdf.mjs', 'hub/lib/programs.mjs', 'hub/lib/projects.mjs', 'hub/server.mjs', 'scripts/lib/common.mjs', 'scripts/open.mjs', 'scripts/refresh.mjs'], `files that start programs. ${UPDATE}`);
   // only spawn and execFileSync, which take a program and its arguments (regex .exec() is text matching)
   const names = find(/import\s*\{([^}]*)\}\s*from\s+['"](?:node:)?child_process['"]/).flatMap((x) => x.m[1].split(',').map((n) => n.trim()));
   assert.deepEqual([...new Set(names)].sort(), ['execFileSync', 'spawn'], `child_process functions used. ${UPDATE}`);
@@ -125,11 +125,11 @@ test('it runs a fixed list of programs, and never through a shell', () => {
   ]);
   const starts = find(/\b(spawn|execFileSync)\(\s*([^,]+),/).map((x) => ({ ...x, prog: x.m[2].trim() }));
   assert.ok(starts.length >= 7, 'found the calls');
-  const HUB_PROGRAM = /^PROGRAMS\.(gh|git)$/;
+  const HUB_PROGRAM = /^PROGRAMS\.(gh|git|chromium)$/;
   assert.deepEqual(starts.filter((s) => !ALLOWED.has(s.prog) && !(s.file.startsWith('hub/') && HUB_PROGRAM.test(s.prog))).map((s) => `${s.file}:${s.line} ${s.prog}`), [], `programs started. ${UPDATE}`);
-  // the hub's programs are the two named in programs.mjs, each overridable only by its own FLOORPLAN_ setting; tmux is not one
+  // the hub's programs are the three named in programs.mjs, each overridable only by its own FLOORPLAN_ setting; tmux is not one
   const programs = read(path.join(HUB, 'lib', 'programs.mjs'));
-  assert.deepEqual([...programs.matchAll(/^\s+(\w+): 'FLOORPLAN_(\w+)',$/gm)].map((m) => [m[1], m[2]]), [['gh', 'GH'], ['git', 'GIT']], `hub programs. ${UPDATE}`);
+  assert.deepEqual([...programs.matchAll(/^\s+(\w+): 'FLOORPLAN_(\w+)',$/gm)].map((m) => [m[1], m[2]]), [['gh', 'GH'], ['git', 'GIT'], ['chromium', 'CHROMIUM']], `hub programs. ${UPDATE}`);
   assert.deepEqual(find(/\btmux\b/i).map((x) => `${x.file}:${x.line}`), [], `nothing in the hub runs or names tmux. ${UPDATE}`);
   const uses = (prog) => [...new Set(find(new RegExp(`\\bPROGRAMS\\.${prog}\\b`)).map((x) => x.file))].sort();
   assert.deepEqual(find(/\bPROGRAMS\s*\[/).map((x) => `${x.file}:${x.line}`), [], `the hub's programs are named, never looked up by a computed key. ${UPDATE}`);
@@ -157,6 +157,17 @@ test('it runs a fixed list of programs, and never through a shell', () => {
   const ghRuns = [...github.matchAll(/\brunGh\(\s*\[([^\]]*)/g)].map((m) => m[1].split(',').slice(0, 2).map((x) => x.trim()).join(' '));
   assert.ok(ghRuns.length >= 1, 'found the gh commands');
   for (const r of ghRuns) assert.ok(["'pr' 'list'", "'pr' 'view'", "'auth' 'status'", "'api' `repos/${name}/pulls/${n}/comments`"].includes(r), `gh ${r}: only pr list, pr view, auth status or the line comments read. ${UPDATE}`);
+  // Chromium in the hub (step t64, the owner's pick c-mxz23kza): only from the module that prints a report as a PDF,
+  // once, headless, in a throwaway profile, kept off the network, the page given as a file
+  assert.deepEqual(uses('chromium'), ['hub/lib/pdf.mjs'], `Chromium is started only from hub/lib/pdf.mjs. ${UPDATE}`);
+  const chromiumCalls = starts.filter((s) => s.prog === 'PROGRAMS.chromium');
+  assert.equal(chromiumCalls.length, 1, `one Chromium call in the hub. ${UPDATE}`);
+  const pdf = read(path.join(HUB, 'lib', 'pdf.mjs'));
+  assert.match(pdf.split('\n')[chromiumCalls[0].line - 1], /spawn\(PROGRAMS\.chromium, argsFor\(work\), \{ stdio: 'ignore', windowsHide: true \}\)/, `Chromium gets the fixed argument list. ${UPDATE}`);
+  for (const a of ["'--headless'", "`--user-data-dir=${path.join(work, 'profile')}`", "'--proxy-server=127.0.0.1:9'", "'--proxy-bypass-list=<-loopback>'", "'--host-resolver-rules=MAP * ~NOTFOUND'", "'--disable-extensions'", "'--disable-background-networking'", "'--disable-component-update'"]) {
+    assert.ok(pdf.includes(a), `Chromium is given ${a}. ${UPDATE}`);
+  }
+  assert.match(pdf, /pathToFileURL\(path\.join\(work, 'report\.html'\)\)\.href,\n  \];/, `Chromium opens only the page the hub wrote. ${UPDATE}`);
   // the hub starts each map server with Node and the map's own server from this clone
   assert.match(read(path.join(HUB, 'lib', 'maps.mjs')), /spawn\(process\.execPath, \[SERVE, /);
   assert.match(read(path.join(SKILL, 'scripts', 'refresh.mjs')), /const node = process\.execPath;/);

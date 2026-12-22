@@ -30,6 +30,7 @@ import { fetchPrs, fetchPrView, fetchCrComments, crVerdict, repoNames, stopGh, D
 import { configureMaps, forward, hasMap, graphFile, stopAll, stopAllNow, FRAME_POLICY } from './lib/maps.mjs';
 import { newProject, listFolders } from './lib/projects.mjs';
 import { indexDocuments, resolveDocument, openMarkdown, readDocument, metaOf, SERVE_CAP } from './lib/documents.mjs';
+import { makePdf, pdfName } from './lib/pdf.mjs';
 import { putShare, dropShare, settleShares, readShares } from './lib/shared.mjs';
 import * as pairing from './lib/pairing.mjs';
 import { writePreferences } from './lib/preferences.mjs';
@@ -667,16 +668,17 @@ function reportPage(html) {
 }
 
 // GET .../documents: every document with its text, for the page's search. GET .../documents/<id>: one document,
-// Markdown as { title, markdown } (its header left out), an HTML report as its own page. An id that names nothing
-// inside the reports folder or <root>/docs/ is a 404.
+// Markdown as { title, markdown } (its header left out), an HTML report as its own page, or with as=pdf as a PDF to
+// download (hub/lib/pdf.mjs). An id that names nothing inside the reports folder or <root>/docs/ is a 404.
 /**
  * @param {ServerResponse} res
  * @param {string} name
  * @param {string | undefined} rawId
  * @param {string | null} key the document's key from the address, when the request had no token in its header
+ * @param {string | null} [as] 'pdf' for an HTML report printed as a PDF to download (as=pdf in the address)
  * @returns {Promise<void>}
  */
-async function documentsRoute(res, name, rawId, key) {
+async function documentsRoute(res, name, rawId, key, as = null) {
   /** @type {Settings} */
   let settings;
   try { settings = settingsOf(name); } catch (e) { return json(res, 500, { error: messageOf(e) }); }
@@ -692,6 +694,10 @@ async function documentsRoute(res, name, rawId, key) {
   const found = id === null ? null : resolveDocument(where, id);
   const missing = 'There is no document by that name here, or it is too large to show.';
   if (!found) return json(res, 404, { error: missing });
+  if (as !== null) {
+    if (as !== 'pdf') return json(res, 400, { error: 'A report can be had as its page or as a PDF (as=pdf), nothing else.' });
+    if (found.kind !== 'html' || id === null) return json(res, 400, { error: 'Only an HTML report can be downloaded as a PDF.' });
+  }
   if (found.kind === 'md') {
     // the title and the header's end as the index found them (cached), not parsed again here
     /** @type {MarkdownDocAnswer | null} */
@@ -710,6 +716,16 @@ async function documentsRoute(res, name, rawId, key) {
   const content = readDocument(found.file);
   if (content === null) return json(res, 404, { error: missing });
   const html = reportPage(content);
+  if (as === 'pdf' && id !== null) {
+    const made = await makePdf(html);
+    if (!made.ok) return json(res, made.status, { error: made.error });
+    res.writeHead(200, {
+      'Content-Type': 'application/pdf', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+      'Content-Disposition': `attachment; filename="${pdfName(id)}"`, 'Content-Length': made.pdf.length,
+    });
+    res.end(made.pdf);
+    return;
+  }
   // the policy as a header too, so it covers anything the report put before the place the page's own policy goes,
   // and seals the page (scripts, but no same-origin) even when it is opened outside the frame
   res.writeHead(200, {
@@ -1339,7 +1355,7 @@ async function handle(req, res) {
     if (dm) {
       if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });
       if (!projectExists(dm[1])) return json(res, 404, { error: noProject(dm[1]) });
-      return documentsRoute(res, dm[1], dm[2], oneDoc && header !== token ? inKey : null);
+      return documentsRoute(res, dm[1], dm[2], oneDoc && header !== token ? inKey : null, oneDoc ? url.searchParams.get('as') : null);
     }
     if (p === '/hub/api/folders') {
       if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });

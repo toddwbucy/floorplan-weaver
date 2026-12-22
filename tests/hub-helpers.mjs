@@ -111,11 +111,12 @@ export async function withHub(fn, { projects = [], settings = null, programs = n
 export const POSIX_ONLY = process.platform === 'win32' && 'the stand-in for gh is a /bin/sh script, which Windows cannot run';
 
 // each program's FLOORPLAN_ setting and the stand-in that plays it
-const FAKE = { gh: ['FLOORPLAN_GH', 'fake-gh.mjs'] };
+const FAKE = { gh: ['FLOORPLAN_GH', 'fake-gh.mjs'], chromium: ['FLOORPLAN_CHROMIUM', 'fake-chromium.mjs'] };
 const shellQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
 /**
- * Makes a temp folder with an executable stand-in for gh (tests/fixtures/fake-gh.mjs run by Node), recording what it
+ * Makes a temp folder with executable stand-ins for gh and Chromium (tests/fixtures/fake-gh.mjs and fake-chromium.mjs,
+ * run by Node), each recording what it
  * was given there. Returns { dir, env (the FLOORPLAN_ setting that points the hub at it), calls(program) -> [argv],
  * setPrs({ "owner/name": [gh's JSON items] }), setGhMode('ok'|'signed-out'|'fail'|'sleep'), cleanup() }.
  */
@@ -145,6 +146,10 @@ export function fakePrograms() {
     // gh api's answers for a pull request's line comments, keyed "owner/name#12": [{ login, body, commit, inReplyTo, created }]
     setComments: (byKey) => fs.writeFileSync(path.join(dir, 'gh-comments.json'), JSON.stringify(byKey)),
     setGhMode: (mode) => fs.writeFileSync(path.join(dir, 'gh-mode'), String(mode)),
+    // what the Chromium stand-in does: ok, fail, empty or sleep (tests/fixtures/fake-chromium.mjs)
+    setChromiumMode: (mode) => fs.writeFileSync(path.join(dir, 'chromium-mode'), String(mode)),
+    // the page the Chromium stand-in was given last, as it read it
+    chromiumPage: () => { try { return fs.readFileSync(path.join(dir, 'chromium-page.html'), 'utf8'); } catch { return null; } },
     cleanup,
   };
 }
@@ -200,6 +205,8 @@ export function element(tag) {
     querySelector: () => null, querySelectorAll: () => [],
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }),
     scrollIntoView: () => { el.scrolledTo = true; },
+    // a link's click (a download the page starts) is counted, never followed
+    click: () => { el.clicks = (el.clicks || 0) + 1; },
     // the element focused last is document.activeElement; contains walks the children
     focus: () => { if (focusedNow) focusedNow.focused = false; el.focused = true; focusedNow = el; }, closest: () => null,
     contains: (node) => node === el || el.children.some((k) => k && typeof k.contains === 'function' && k.contains(node)),

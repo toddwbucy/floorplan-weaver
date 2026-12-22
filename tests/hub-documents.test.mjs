@@ -422,7 +422,7 @@ const PAYLOAD = {
   documents: DOCS, mapIds: { 'GET /api/orders': 'r:GET /api/orders' },
 };
 
-async function column({ docs = DOCS, failTexts = false, width } = {}) {
+async function column({ docs = DOCS, failTexts = false, width, pdf = null } = {}) {
   const sections = { overview: [], item: [] };
   const revealed = [];
   const asked = [];
@@ -435,6 +435,10 @@ async function column({ docs = DOCS, failTexts = false, width } = {}) {
       asked.push(url);
       if (opts.method === 'POST') { posts.push({ url, body: JSON.parse(opts.body) }); const ok = { ok: true }; return { ok: true, status: 200, json: async () => ok, text: async () => '{"ok":true}' }; }
       let out = payload;
+      // a PDF: what the hub answers (pdf), or else a small one named after the report
+      if (/[?&]as=pdf$/.test(url)) {
+        return pdf || { ok: true, status: 200, headers: { get: (h) => (h.toLowerCase() === 'content-disposition' ? 'attachment; filename="2026-12-02-morning-review.pdf"' : 'application/pdf') }, blob: async () => new Blob(['%PDF-1.4'], { type: 'application/pdf' }) };
+      }
       if (/\/documents$/.test(url) && failTexts) return { ok: false, status: 500, json: async () => ({ error: 'no' }), text: async () => '' };
       if (/\/documents$/.test(url)) out = { documents: docs.map((d) => ({ ...d, text: TEXTS[d.id] || '' })) };
       else if (/\/documents\//.test(url)) out = { title: 'Refunds', markdown: `# Refunds\n\nThe list of refunds shipped.\n\n${HOSTILE}\n\n\`\`\`\n<b>code</b>\n\`\`\`` };
@@ -637,6 +641,53 @@ test('Open over the map is offered for an HTML report, not for a Markdown one', 
   assert.equal(buttons(col, 'Open over the map').length, 0, 'a Markdown document stays in the column');
   await openIn(col, HTML_ID);
   assert.equal(buttons(col, 'Open over the map').length, 1);
+});
+
+// ---------- a report as a PDF (t64) ----------
+
+test('Download PDF is offered beside an HTML report in the column, over the map and in Details, never for Markdown', async () => {
+  const docs = DOCS.map((d) => (d.id === HTML_ID ? { ...d, about: ['g1'] } : { ...d, about: ['g1'] }));
+  const { col, win, sections } = await column({ docs });
+  await openIn(col, 'r:2026-12-03-refunds.md');
+  assert.equal(buttons(col, 'Download PDF').length, 0, 'not for a Markdown document');
+  await openIn(col, HTML_ID);
+  assert.equal(buttons(col, 'Download PDF').length, 1, 'in the column\'s header');
+  buttons(col, 'Open over the map')[0].dispatch('click');
+  await pause();
+  assert.equal(buttons(sheetOf(win), 'Download PDF').length, 1, 'in the sheet over the map');
+  win.FloorplanHub.selection = { kind: 'goal', id: 'g1' };
+  const box = win.document.createElement('div');
+  sections.item[0](null).bind(box);
+  assert.equal(buttons(box, 'Download PDF').length, 1, 'in Details, beside the HTML report only');
+});
+
+test('Download PDF asks the hub with its token and saves the file under the name the hub gives', async () => {
+  const { col, win } = await column();
+  await openIn(col, HTML_ID);
+  const before = win.__fetches.length;
+  const btn = buttons(col, 'Download PDF')[0];
+  btn.dispatch('click');
+  btn.dispatch('click');
+  await pause();
+  const asked = win.__fetches.slice(before).filter((f) => /as=pdf/.test(f.url));
+  assert.equal(asked.length, 1, 'one request for a double click');
+  assert.equal(asked[0].url, '/hub/api/projects/shop/documents/' + encodeURIComponent(HTML_ID) + '?as=pdf');
+  assert.equal(asked[0].headers['x-hub-token'], 'tok', 'the token goes in the header, never the address');
+  const link = all(win.document.body).find((x) => x.tagName === 'A' && x.download);
+  assert.ok(link, 'a download link');
+  assert.equal(link.download, '2026-12-02-morning-review.pdf');
+  assert.match(String(link.href), /^blob:/);
+  assert.equal(link.clicks, 1, 'the download starts');
+  assert.equal(buttons(col, 'Download PDF')[0].disabled, false, 'ready again');
+});
+
+test('a PDF the hub cannot make says why beside the button', async () => {
+  const words = 'The hub found no Chromium or Chrome on this computer, so it cannot make a PDF.';
+  const { col } = await column({ pdf: { ok: false, status: 501, headers: { get: () => 'application/json' }, json: async () => ({ error: words }) } });
+  await openIn(col, HTML_ID);
+  buttons(col, 'Download PDF')[0].dispatch('click');
+  await pause();
+  assert.ok(textOf(col).includes(words), 'the hub\'s words are shown');
 });
 
 test('the sheet shows the report centred over the map, in the sealed frame opened by its own key', async () => {
