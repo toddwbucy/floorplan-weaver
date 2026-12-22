@@ -47,8 +47,11 @@
   /** @type {Set<string>} */
   const settled = new Set(); // choices settled here, hidden until a payload without them arrives
   /** The note a settled choice leaves for a while: its question and what happened. */
-  /** @type {{ id: string, question: string, text: string, timer: ReturnType<typeof setTimeout> | null } | null} */
+  /** It stands in the settled card's place, which the column brings to its top once, so the next choice is read from its start. */
+  /** @type {{ id: string, index: number, question: string, text: string, timer: ReturnType<typeof setTimeout> | null } | null} */
   let note = null;
+  /** @type {number | null} */
+  let landAt = null;
   /** The button to give the keyboard focus to after the next draw (a confirmation shown, or Cancel pressed). */
   /** @type {string | null} */
   let focusKey = null;
@@ -264,6 +267,8 @@
     const r = option === null ? await H.write('choices/none', { id: c.id, ...words }) : await H.write('choices/pick', { id: c.id, option, ...words });
     st.busy = false;
     if (!r || !r.ok) { st.error = refusal(r); draw(true); return; }
+    // its place among the cards this column shows (a document's choice is not one of them)
+    const index = list(H.payload && H.payload.choices).filter((x) => x && typeof x === 'object' && !settled.has(x.id)).findIndex((x) => x.id === c.id);
     ui.delete(c.id);
     settled.add(c.id);
     const o = option === null ? null : list(c.options)[option];
@@ -272,9 +277,10 @@
       : approval ? `Picked "${String(o.name)}". It waits in Approvals, to approve or decline.`
       : `Picked "${String(o.name)}". It is recorded; nothing in the plan changes.`;
     if (note && note.timer) clearTimeout(note.timer);
-    const mine = { id: c.id, question: String(c.question || ''), text, timer: /** @type {ReturnType<typeof setTimeout> | null} */ (null) };
+    const mine = { id: c.id, index: index < 0 ? 0 : index, question: String(c.question || ''), text, timer: /** @type {ReturnType<typeof setTimeout> | null} */ (null) };
     mine.timer = setTimeout(() => { if (note === mine) { note = null; draw(true); } }, NOTE_MS);
     note = mine;
+    landAt = index < 0 ? null : index;
     if (H.selection && H.selection.kind === 'option' && H.selection.id.startsWith(c.id + '/')) H.select(null);
     // the approval it became is where the owner goes next
     if (approval && L.showColumn) L.showColumn('approvals', { ifRoom: true });
@@ -300,13 +306,14 @@
       const n = make('article', 'hub-appr');
       n.appendChild(make('h3', '', note.question));
       n.appendChild(make('p', 'hub-what', note.text));
-      cards.unshift(n);
+      cards.splice(Math.min(note.index, cards.length), 0, n);
     }
     // a redraw for another reason (a payload, the selection) keeps the button that had the keyboard focus
     const active = /** @type {HTMLElement | null} */ (document.activeElement || null);
     if (!focusKey && active && active.dataset && active.dataset.focus && typeof body.contains === 'function' && body.contains(active)) focusKey = active.dataset.focus;
     if (!cards.length) body.replaceChildren(...(emptyLine ? [emptyLine] : []));
     else body.replaceChildren(...cards);
+    if (landAt !== null) { if (L.landOn) L.landOn(cards, landAt); landAt = null; }
     // the keyboard stays where the owner is: on the confirmation shown, or the button Cancel came back to
     if (focusKey) {
       const want = focusKey;

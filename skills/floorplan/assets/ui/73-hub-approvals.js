@@ -2,7 +2,8 @@
 // The Approvals column, for a map page opened through the hub: one card per open approval, saying what will
 // happen, what it changes and any conflicts, with Approve, Review on map and Decline. Approve asks for an
 // optional note (it becomes the ruling's answer) before it is sent; after it, Undo stays in the approval's place
-// for 30 seconds. Review on map selects the approval: a banner over the map names it a proposal and counts
+// for 30 seconds. After a ruling the column brings the card now in that place to its top, so the next one is
+// read from its start. Review on map selects the approval: a banner over the map names it a proposal and counts
 // what it changes, and the map marks the cards (ui/72-hub-goalrow.js). A standing banner says when the plan
 // file was changed outside a ruling or has a problem. Cards are built per kind: a decision, or a pull request into
 // main (shown, not merged: stage one reads GitHub and never writes to it, so its Approve is disabled with the reason).
@@ -87,7 +88,9 @@
   /** @type {UndoOffer | null} */
   let offer = null;
   /** @type {Set<string>} */
-  const approved = new Set(); // approvals approved here, hidden until a payload without them arrives
+  const ruled = new Set(); // approvals approved or declined here, hidden until a payload without them arrives
+  /** @type {number | null} */
+  let landAt = null; // after a ruling, the place in the column to bring to its top on the next draw
 
   /**
    * @param {string} word
@@ -301,9 +304,10 @@
       if (st.busy) return;
       st.busy = true; st.error = '';
       draw(true);
+      const index = placeOf(a.id);
       const r = await H.decline(a.id);
       st.busy = false;
-      if (r && r.ok) { ui.delete(a.id); if (selected) H.select(null); }
+      if (r && r.ok) { ui.delete(a.id); ruled.add(a.id); landAt = index < 0 ? null : index; if (selected) H.select(null); }
       else st.error = refusal(r);
       draw(true);
     });
@@ -459,12 +463,13 @@
     if (st.busy) return;
     st.busy = true; st.error = ''; st.note = String(note || '');
     draw(true);
-    const index = list(H.payload && H.payload.approvals).findIndex((x) => x.id === a.id);
+    const index = placeOf(a.id);
     const r = await H.approve(a.id, st.note);
     st.busy = false;
     if (!r || !r.ok) { st.error = refusal(r); draw(true); return; }
     ui.delete(a.id);
-    approved.add(a.id);
+    ruled.add(a.id);
+    landAt = index < 0 ? null : index;
     if (offer && offer.timer) clearTimeout(offer.timer);
     offer = null;
     // a ruling with no copy of the plan before it changed nothing, so there is nothing to undo
@@ -506,6 +511,15 @@
     return card;
   }
 
+  /**
+   * The approval's place among the cards the column shows.
+   * @param {string} id
+   * @returns {number}
+   */
+  const placeOf = (id) => list(H.payload && H.payload.approvals)
+    .filter((x) => x && typeof x === 'object' && Object.prototype.hasOwnProperty.call(BUILDERS, x.kind) && !ruled.has(x.id))
+    .findIndex((x) => x.id === id);
+
   // ---------- the column ----------
   /** @type {string | null} */
   let drawn = null;
@@ -513,8 +527,8 @@
   function draw(force) {
     const p = H.payload;
     const all = list(p && p.approvals);
-    for (const id of [...approved]) if (!all.some((a) => a && a.id === id)) approved.delete(id);
-    const items = all.filter((a) => a && typeof a === 'object' && Object.prototype.hasOwnProperty.call(BUILDERS, a.kind) && !approved.has(a.id));
+    for (const id of [...ruled]) if (!all.some((a) => a && a.id === id)) ruled.delete(id);
+    const items = all.filter((a) => a && typeof a === 'object' && Object.prototype.hasOwnProperty.call(BUILDERS, a.kind) && !ruled.has(a.id));
     // a fresh payload that changes nothing here keeps the column as it is (and a note being typed)
     const key = JSON.stringify([items, p && p.project, p && p.today, H.selection, !!offer]);
     // the banners follow every payload: the plan file's outside edit and problems are not in the key
@@ -526,6 +540,7 @@
     if (offer) cards.splice(Math.min(offer.index, cards.length), 0, undoCard(p));
     if (!cards.length) body.replaceChildren(...(emptyLine ? [emptyLine] : []));
     else body.replaceChildren(...cards);
+    if (landAt !== null) { if (L.landOn) L.landOn(cards, landAt); landAt = null; }
     drawBanners();
   }
 

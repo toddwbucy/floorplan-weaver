@@ -944,6 +944,8 @@ export interface HubLib {
   openReportSheet?: (id: string, back?: () => void) => void;
   // ui/71-hub-layout.js: opens a folded column (on a laptop, the Documents view for the document column)
   showColumn?: (id: ColumnId, opts?: { ifRoom?: boolean; reveal?: boolean }) => void;
+  /** After a ruling: bring the card at that place in the column (or its last card) to the column's top. */
+  landOn?: (cards: HTMLElement[], index: number) => void;
   // ui/76-hub-documents.js
   searchDocs?: <D extends DocMeta & { text?: string }>(docs: D[], query: string) => D[];
   /** A listed document as the session reads it in a passage chip: docs/<path>, or "hub report <file> <full path>". */

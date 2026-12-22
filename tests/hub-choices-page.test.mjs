@@ -107,6 +107,41 @@ test('Pick asks to confirm, then sends the pick with the page key and says where
   assert.ok(!choiceCard(H), 'the card gives way to the note');
 });
 
+// t62: after a ruling the owner reads the next card from its top
+const twoChoices = () => {
+  const c = payload.choices[0];
+  return { ...payload, choices: [c, { ...c, id: 'c-second', question: 'The second choice' }] };
+};
+const landed = (el) => el.scrolledTo === true && el.scrolledHow && el.scrolledHow.block === 'start';
+
+test('after a Pick, its note takes the card\'s place and comes to the top, with the next choice right under it', async () => {
+  const { H } = await page({ answers: { 'choices/pick': { ok: true, ruling: { id: 'r9' } } }, data: twoChoices() });
+  // the first card stays above: the owner settles the second
+  const second = all(H.slots.choices).find((e) => e.dataset && e.dataset.choice === 'c-second');
+  buttons(all(second).find((e) => e.dataset && e.dataset.option === '1'), 'Pick')[0].dispatch('click');
+  await tick();
+  buttons(all(H.slots.choices).find((e) => e.dataset && e.dataset.choice === 'c-second'), 'Confirm')[0].dispatch('click');
+  await tick();
+  const kids = H.lib.body('choices').children;
+  assert.equal(kids[0].dataset.choice, choiceId, 'the choice above stays where it was');
+  assert.match(textOf(kids[1]), /The second choice/);
+  assert.match(textOf(kids[1]), /Picked "Not now"/);
+  assert.ok(landed(kids[1]), 'the note is brought to the top of the column');
+  assert.ok(!kids[0].scrolledTo);
+});
+
+test('after None of these, the note comes to the top with the next choice right under it', async () => {
+  const { H } = await page({ data: twoChoices() });
+  buttons(choiceCard(H), 'None of these')[0].dispatch('click');
+  await tick();
+  buttons(choiceCard(H), 'Confirm')[0].dispatch('click');
+  await tick();
+  const kids = H.lib.body('choices').children;
+  assert.match(textOf(kids[0]), /None of these: recorded/);
+  assert.equal(kids[1].dataset.choice, 'c-second');
+  assert.ok(landed(kids[0]));
+});
+
 test('the confirmation takes the keyboard focus, and Cancel gives it back to the button pressed', async () => {
   const { H } = await page();
   buttons(optionOf(H, 0), 'Pick')[0].dispatch('click');

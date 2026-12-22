@@ -355,6 +355,52 @@ test('approving a question that changes nothing offers no Undo', async () => {
   assert.equal(win.__fetches.filter((f) => f.url.endsWith('/undo')).length, 0);
 });
 
+// t62: after a ruling the owner reads the next card from its top, not from wherever the column was scrolled to
+const twoApprovals = () => {
+  const first = payload.approvals[0];
+  return { ...payload, approvals: [first, { ...first, id: 'q-second', question: 'The second question' }] };
+};
+const landed = (el) => el.scrolledTo === true && el.scrolledHow && el.scrolledHow.block === 'start';
+
+test('after Approve, the column brings its Undo card to the top, with the next card right under it', async () => {
+  const { win, H } = await page({ answers: { approve: RULED }, data: twoApprovals() });
+  const col = H.slots.approvals;
+  buttons(col, 'Approve')[0].dispatch('click');
+  buttons(col, 'Confirm')[0].dispatch('click');
+  await tick();
+  const kids = H.lib.body('approvals').children;
+  assert.match(textOf(kids[0]), /Approved:/);
+  assert.equal(kids[1].dataset.approval, 'q-second', 'the next card is right under it');
+  assert.ok(landed(kids[0]), 'the Undo card is brought to the top of the column');
+  // a later payload draws the column again without moving it
+  kids[0].scrolledTo = false;
+  win.__events[0].emit('plan', { ...twoApprovals(), approvals: [twoApprovals().approvals[1]] });
+  await tick();
+  assert.ok(!H.lib.body('approvals').children.some((k) => k.scrolledTo), 'only the ruling moves the column');
+});
+
+test('after an Approve with nothing to undo, or a Decline, the next card is brought to the top', async () => {
+  for (const [word, answers] of [['Approve', { approve: { ok: true, ruling: { id: 'r-8' } } }], ['Decline', { decline: { ok: true } }]]) {
+    const { H } = await page({ answers, data: twoApprovals() });
+    const col = H.slots.approvals;
+    buttons(col, word)[0].dispatch('click');
+    if (word === 'Approve') buttons(col, 'Confirm')[0].dispatch('click');
+    await tick();
+    const kids = H.lib.body('approvals').children;
+    assert.equal(kids[0].dataset.approval, 'q-second', `${word}: the ruled card is gone at once`);
+    assert.ok(landed(kids[0]), `${word}: the next card is brought to the top`);
+  }
+});
+
+test('a refused Approve leaves the column where it was', async () => {
+  const { H } = await page({ answers: { approve: { ok: false, error: 'Refused.' } }, data: twoApprovals() });
+  const col = H.slots.approvals;
+  buttons(col, 'Approve')[0].dispatch('click');
+  buttons(col, 'Confirm')[0].dispatch('click');
+  await tick();
+  assert.ok(!H.lib.body('approvals').children.some((k) => k.scrolledTo), 'nothing moves');
+});
+
 test('Confirm and Decline send once while a request is on its way', async () => {
   let release;
   const held = new Promise((r) => { release = r; });
