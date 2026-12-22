@@ -27,7 +27,7 @@ import { today as dateIn, stepPrs } from './lib/plan.mjs';
 import { loadMap } from './lib/maplookup.mjs';
 import { computeProject, pullRequests, prsByStep, stripRange, rangeProblem, addDays, STRIP_MAX_DAYS } from './lib/computed.mjs';
 import { fetchPrs, fetchPrView, fetchCrComments, crVerdict, repoNames, stopGh, DEFAULT_LIMIT, MAX_LIMIT } from './lib/github.mjs';
-import { configureMaps, forward, hasMap, graphFile, stopAll, stopAllNow, FRAME_POLICY } from './lib/maps.mjs';
+import { configureMaps, forward, hasMap, mapStamp, graphFile, stopAll, stopAllNow, FRAME_POLICY } from './lib/maps.mjs';
 import { newProject, listFolders } from './lib/projects.mjs';
 import { indexDocuments, resolveDocument, openMarkdown, readDocument, metaOf, SERVE_CAP } from './lib/documents.mjs';
 import { putShare, dropShare, settleShares, readShares } from './lib/shared.mjs';
@@ -573,8 +573,9 @@ const payloadFor = async (name) => {
   // read before the plan: a reorder between the two reads makes it older than the plan, never newer (step t53)
   const orderAt = orderSetAt(name, env);
   const computed = await computeProject(name, { map: mapFor(settings.root), prs: prsOf(name), documents: listDocuments(name, settings), docs: docReader(name, settings) }, env);
-  // whether the map is there: the empty page reloads into the map page once it is
-  return { ...computed, map: hasMap(settings.root), orderAt };
+  // whether the map is there: the empty page reloads into the map page once it is; and its page's stamp: the map
+  // page reloads when it changes (a tab hidden long enough has no stream to hear the map event on)
+  return { ...computed, map: hasMap(settings.root), mapStamp: mapStamp(settings.root), orderAt };
 };
 
 // ---------- documents: the project's reports (in its state folder) and its own docs (<root>/docs/**/*.md) ----------

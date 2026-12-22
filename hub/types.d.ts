@@ -502,6 +502,8 @@ export interface Payload {
   mapIds: Record<string, string | null>;
   /** Whether the project has a map (graph.json and index.html in its map folder); the empty page reloads once it does. */
   map: boolean;
+  /** The map page's stamp (index.html's time, file number and size), null with no map: the map page reloads when it changes (t65). */
+  mapStamp: string | null;
   /** The paired Claude Code session, the others seen lately, and the staging tray. */
   pairing: PairingView;
   /** The hub's preferences, the same on every project (2026-12-10). */

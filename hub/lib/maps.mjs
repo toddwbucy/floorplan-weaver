@@ -97,6 +97,20 @@ export const graphFile = (root) => path.join(root, MAP_DIR, 'graph.json');
  * @returns {boolean}
  */
 export const hasMap = (root) => typeof root === 'string' && fs.existsSync(graphFile(root)) && fs.existsSync(path.join(root, MAP_DIR, 'index.html'));
+/**
+ * mapStamp(root): the map page's stamp, new with every write of its index.html (a build renames a new file over
+ * it, so its file number changes even when its time does not), or null when the project has no map. A page that
+ * kept another stamp was made from an older map (step t65).
+ * @param {unknown} root
+ * @returns {string | null}
+ */
+export function mapStamp(root) {
+  if (!hasMap(root)) return null;
+  try {
+    const st = fs.statSync(path.join(/** @type {string} */ (root), MAP_DIR, 'index.html'));
+    return `${st.mtimeMs}-${st.ino}-${st.size}`;
+  } catch { return null; }
+}
 
 /**
  * freshenPage(root, say) -> 'current' | 'rebuilt' | 'failed'. The project's page carries the stamp of the page code

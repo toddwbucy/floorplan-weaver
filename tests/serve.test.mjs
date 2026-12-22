@@ -168,6 +168,17 @@ test('behind the hub: the page asked for right after a rebuild is the new one, a
     // the map whole again: the next page is the new one
     fs.writeFileSync(graph, text);
     assert.match(await (await fetch(s.url + '/')).text(), /half-built/);
+    // a build renames a new file over the page: told apart by its file number too, also with the same time and size
+    const second = 1_700_000_000; // a whole second, so both files can carry exactly the same time
+    fs.utimesSync(index, second, second);
+    assert.match(await (await fetch(s.url + '/')).text(), /half-built/);
+    const was = fs.statSync(index);
+    fs.writeFileSync(index + '.tmp', marked.replace('rebuilt-at-once', 'renamed-ok'));
+    fs.utimesSync(index + '.tmp', second, second);
+    fs.renameSync(index + '.tmp', index);
+    assert.equal(fs.statSync(index).mtimeMs, was.mtimeMs, 'the same time');
+    assert.equal(fs.statSync(index).size, was.size, 'and size');
+    assert.match(await (await fetch(s.url + '/')).text(), /renamed-ok/, 'the new page');
   } finally { await s.stop(); }
 });
 

@@ -501,6 +501,41 @@ test('the stream sends map when graph.json or index.html is written, and not for
   }, { projects: projects() });
 });
 
+// A tab hidden long enough has no stream, so it hears no map event: the plan it gets on return carries the
+// map page's stamp, which changes with every rebuild of index.html and with nothing else.
+test('the payload carries the map page\'s stamp: new when index.html is written, the same otherwise', async () => {
+  const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-fresh-'));
+  const page = mapPath(root, 'index.html'), graph = mapPath(root, 'graph.json');
+  const html = fs.readFileSync(page, 'utf8'), text = fs.readFileSync(graph, 'utf8');
+  try {
+    await withHub(async (hub) => {
+      const stamp = async (name = 'shop') => (await (await hub.get('/hub/api/projects/' + name)).json()).mapStamp;
+      const first = await stamp();
+      assert.equal(typeof first, 'string');
+      assert.ok(first.length > 0);
+      assert.equal(await stamp(), first, 'the same map, the same stamp');
+      // the record and graph.json alone leave it
+      stateLib.writeJsonAtomic(path.join(hub.stateDir, 'projects', 'shop', 'plan.json'), { schemaVersion: 1, goals: [{ id: 'g1', title: 'G' }], steps: [], rulings: [] });
+      fs.writeFileSync(graph + '.tmp', text);
+      fs.renameSync(graph + '.tmp', graph);
+      assert.equal(await stamp(), first);
+      // the page renamed over, as a build writes it, with the very same time: a new stamp
+      const was = fs.statSync(page);
+      fs.writeFileSync(page + '.tmp', html);
+      fs.utimesSync(page + '.tmp', was.atime, was.mtime);
+      fs.renameSync(page + '.tmp', page);
+      const second = await stamp();
+      assert.notEqual(second, first, 'a rebuilt page');
+      // written in place, later
+      await new Promise((r) => setTimeout(r, 20));
+      fs.writeFileSync(page, html);
+      assert.notEqual(await stamp(), second);
+      // a project with no map has none
+      assert.equal(await stamp('fresh'), null);
+    }, { projects: [...projects(), { name: 'fresh', root: fresh }] });
+  } finally { cleanup(fresh); fs.writeFileSync(page, html); fs.writeFileSync(graph, text); }
+});
+
 test('the page key is never written to disk', async () => {
   await withHub(async (hub) => {
     assert.match(hub.pageKey || '', /^[0-9a-f]{32}$/);

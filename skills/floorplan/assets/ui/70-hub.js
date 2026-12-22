@@ -153,6 +153,18 @@
     }
   }
   let reloading = false;
+  // The map was rebuilt: the viewer reloads in place, as its own live reload does outside the hub (the parts keep
+  // what would be lost first).
+  const mapRebuilt = () => {
+    if (EMPTY || reloading) return;
+    reloading = true;
+    emit('leaving', null);
+    if (typeof SC.mapUpdated === 'function') SC.mapUpdated(); else window.location.reload();
+  };
+  // the map page's stamp in the first payload that has one: a later payload with another means the map was
+  // rebuilt, also while this tab was hidden and its stream closed, so no map event reached it
+  /** @type {string | null} */
+  let mapStamp = null;
 
   /** @param {unknown} p */
   const take = (p) => {
@@ -162,6 +174,10 @@
     // the map was written: the hub now serves the map page at this address
     // (the parts keep what would be lost first)
     if (EMPTY && payload.map === true && !reloading) { reloading = true; emit('leaving', null); window.location.reload(); return; }
+    if (!EMPTY && typeof payload.mapStamp === 'string' && payload.mapStamp) {
+      if (mapStamp === null) mapStamp = payload.mapStamp;
+      else if (payload.mapStamp !== mapStamp) { mapRebuilt(); if (reloading) return; }
+    }
     hub.problem = null;
     emit('payload', payload);
   };
@@ -218,13 +234,13 @@
     events = es;
     es.addEventListener('plan', (ev) => { try { const p = JSON.parse(ev.data); streamed++; take(p); } catch { /* a broken message is skipped */ } });
     es.addEventListener('problem', (ev) => { try { trouble(JSON.parse(ev.data).error); } catch { /* skipped */ } });
-    // the map was rebuilt: the viewer reloads in place, as its own live reload does outside the hub. A page with
-    // no map yet waits for the plan that says the map is there (take, above).
-    es.addEventListener('map', () => {
-      if (EMPTY || reloading) return;
-      reloading = true;
-      emit('leaving', null);
-      if (typeof SC.mapUpdated === 'function') SC.mapUpdated(); else window.location.reload();
+    // the map's files were written: the page is index.html, which build.mjs writes last, so graph.json alone is
+    // not the new page yet. A page with no map yet waits for the plan that says the map is there (take, above).
+    es.addEventListener('map', (ev) => {
+      try {
+        const files = JSON.parse(ev.data).files;
+        if (Array.isArray(files) && files.includes('index.html')) mapRebuilt();
+      } catch { /* a broken message is skipped */ }
     });
     // while it reconnects by itself the error is passing; once the browser gives up (CLOSED, 2) the page says so
     es.addEventListener('error', () => { if (es === events && es.readyState === 2) trouble('Lost touch with the hub. Reload the page to reconnect.'); });

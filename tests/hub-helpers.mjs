@@ -217,13 +217,14 @@ export function element(tag) {
  * what sessionStorage keeps, so two pages given the same Map share it, as a page and its reload do.
  * `clock: true` gives the page a pretend clock for setTimeout and clearTimeout: no timer runs until
  * window.__clock.advance(ms) moves the clock on (window.__clock.pending() counts the timers waiting).
+ * `visibility: 'hidden'` opens the tab hidden, before any script runs.
  * window.document.dispatch(type, ev) runs the page's own document listeners, and window.__show(false) hides
  * the tab (document.hidden and visibilityState, then visibilitychange), window.__show(true) shows it again.
  * Returns window: window.__fetches records every fetch, window.__events every EventSource (close() sets closed
  * and readyState 2, as a browser's does), window.__reloads counts location.reload(),
  * window.Floorplan.__listeners every on(event, fn).
  */
-export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetch: answer, storage = {}, width = 5120, height = 1440, elements = {}, session = new Map(), clock = false } = {}) {
+export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetch: answer, storage = {}, width = 5120, height = 1440, elements = {}, session = new Map(), clock = false, visibility = 'visible' } = {}) {
   focusedNow = null;
   const store = new Map(Object.entries(storage).map(([k, v]) => ['ls:' + k, String(v)]));
   const fetches = [];
@@ -241,7 +242,7 @@ export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetc
     removeEventListener: (type, fn) => { docListeners[type] = (docListeners[type] || []).filter((f) => f !== fn); },
     // a test's event on the page itself (a right-click, say): ev gives its target and anything else it carries
     dispatch: (type, ev = {}) => { for (const f of docListeners[type] || []) f({ type, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...ev }); },
-    hidden: false, visibilityState: 'visible', readyState: 'complete',
+    hidden: visibility === 'hidden', visibilityState: visibility, readyState: 'complete',
   };
   const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const Floorplan = {

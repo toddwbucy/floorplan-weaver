@@ -363,7 +363,7 @@ function mapIdsOf(plans, map, more = []) {
  * @param {string} name
  * @param {{ map?: MapLookup | null, prs?: PrsHeld, documents?: DocListed[], docs?: DocReader | null }} [inputs] docs reads a document's choice's passage again, to say whether it changed
  * @param {Env} [env]
- * @returns {Promise<Omit<Payload, 'map'>>}
+ * @returns {Promise<Omit<Payload, 'map' | 'mapStamp'>>}
  */
 export async function computeProject(name, { map = null, prs = {}, documents = [], docs = null } = {}, env = process.env) {
   const { settings, plan, questions, choices, problems, outside } = await readRecord(name, env);

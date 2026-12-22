@@ -15,7 +15,7 @@ import { loadUi } from './hub-helpers.mjs';
 const VIEWER = fs.readFileSync(path.join(REPO, 'skills', 'floorplan', 'assets', 'viewer.html'), 'utf8');
 const HUB_JS = fs.readFileSync(path.join(REPO, 'skills', 'floorplan', 'assets', 'ui', '70-hub.js'), 'utf8');
 const HUB = { base: '/hub/', token: 'tok', project: 'shop', pageKey: 'pk', mapBase: '/p/shop/' };
-const PAYLOAD = { project: { name: 'shop' }, map: true, plan: { goals: [], steps: [] }, approvals: [], problems: [] };
+const PAYLOAD = { project: { name: 'shop' }, map: true, mapStamp: 'built-1', plan: { goals: [], steps: [] }, approvals: [], problems: [] };
 const tick = () => new Promise((r) => setTimeout(r, 20));
 const HIDDEN_CLOSE_MS = Number(/const HIDDEN_CLOSE_MS = (\d[\d_]*);/.exec(HUB_JS)?.[1].replace(/_/g, ''));
 
@@ -76,19 +76,21 @@ test('mapUpdated is the one reload: it says the map was updated and reloads in p
 
 // ---------- ui/70-hub.js: the map event ----------
 
-/** The hub's part alone, on a pretend clock, with mapUpdated counted. */
+/**
+ * The hub's part alone, on a pretend clock, with mapUpdated counted. `hidden` opens the tab hidden, before any
+ * script runs. calls.payload is what the project's address answers (change it to change the next answer).
+ */
 function hubPage({ hub = HUB, hidden = false, payload = PAYLOAD } = {}) {
-  const calls = { mapUpdated: 0 };
+  const calls = { mapUpdated: 0, payload };
   const win = loadUi(['70-hub.js'], {
-    hub, clock: true,
+    hub, clock: true, visibility: hidden ? 'hidden' : 'visible',
     floorplan: { mapUpdated: () => { calls.mapUpdated++; } },
     // a write is answered as the hub answers one it took; the project's address with its payload
     fetch: async (url) => {
-      const body = url.endsWith('/approve') ? { ok: true } : payload;
+      const body = url.endsWith('/approve') ? { ok: true } : calls.payload;
       return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) };
     },
   });
-  if (hidden) win.__show(false);
   return { win, calls };
 }
 
@@ -104,14 +106,71 @@ test('the hub\'s map event reloads the map page through mapUpdated, once', async
   assert.equal(calls.mapUpdated, 1, 'a second event while it reloads changes nothing');
 });
 
+test('the map event reloads only when the page itself, index.html, was written', async () => {
+  const { win, calls } = hubPage();
+  await tick();
+  // build.mjs writes graph.json first and the page last: graph.json alone is not the page yet
+  win.__events[0].emit('map', { files: ['graph.json'] });
+  assert.equal(calls.mapUpdated, 0, 'graph.json alone does not reload');
+  win.__events[0].emit('map', { files: ['graph.json', 'index.html'] });
+  assert.equal(calls.mapUpdated, 1, 'index.html does');
+  // a map event that names nothing it knows changes nothing either
+  const other = hubPage();
+  await tick();
+  other.win.__events[0].emit('map', {});
+  other.win.__events[0].emit('map', { files: 'index.html' });
+  assert.equal(other.calls.mapUpdated, 0);
+});
+
+test('a map rebuilt while the tab was hidden reloads the page when it is shown, from the plan\'s map stamp', async () => {
+  const { win, calls } = hubPage();
+  await tick();
+  win.__show(false);
+  win.__clock.advance(HIDDEN_CLOSE_MS);
+  assert.equal(win.__events[0].closed, true);
+  // rebuilt meanwhile: no stream heard it, but the plan on return carries the new stamp
+  calls.payload = { ...PAYLOAD, mapStamp: 'built-2' };
+  win.__show(true);
+  await tick();
+  assert.equal(calls.mapUpdated, 1, 'the plan asked for on return says the map changed');
+  win.__events[1].emit('plan', { ...PAYLOAD, mapStamp: 'built-2' });
+  assert.equal(calls.mapUpdated, 1, 'once');
+  // and from the stream, when its plan comes first
+  const b = hubPage();
+  await tick();
+  b.win.__show(false);
+  b.win.__clock.advance(HIDDEN_CLOSE_MS);
+  b.win.__show(true);
+  b.win.__events[1].emit('plan', { ...PAYLOAD, mapStamp: 'built-2' });
+  assert.equal(b.calls.mapUpdated, 1);
+});
+
+test('a plan with the same map stamp, or none, does not reload', async () => {
+  const { win, calls } = hubPage();
+  await tick();
+  win.__events[0].emit('plan', { ...PAYLOAD });
+  win.__events[0].emit('plan', { ...PAYLOAD, approvals: [{ id: 'q1' }] });
+  win.__events[0].emit('plan', { ...PAYLOAD, mapStamp: undefined });
+  win.__events[0].emit('plan', { ...PAYLOAD, mapStamp: null });
+  assert.equal(calls.mapUpdated, 0);
+  // the first stamp is the one kept: a payload without one in between does not reset it
+  win.__events[0].emit('plan', { ...PAYLOAD, mapStamp: 'built-1' });
+  assert.equal(calls.mapUpdated, 0);
+});
+
 test('a page with no map yet waits for the plan that says the map is there, not the map event', async () => {
-  const { win, calls } = hubPage({ hub: { ...HUB, empty: true }, payload: { ...PAYLOAD, map: false } });
+  const { win, calls } = hubPage({ hub: { ...HUB, empty: true }, payload: { ...PAYLOAD, map: false, mapStamp: null } });
   await tick();
   win.__events[0].emit('map', { files: ['graph.json'] });
   assert.equal(calls.mapUpdated, 0);
   assert.equal(win.__reloads, 0);
+  win.__events[0].emit('plan', { ...PAYLOAD, map: false, mapStamp: null });
+  win.__events[0].emit('plan', { ...PAYLOAD, map: false, mapStamp: 'half' });
+  assert.equal(calls.mapUpdated, 0, 'its stamp is not the map page\'s');
+  assert.equal(win.__reloads, 0);
   win.__events[0].emit('plan', { ...PAYLOAD, map: true });
   assert.equal(win.__reloads, 1);
+  assert.equal(calls.mapUpdated, 0);
 });
 
 // ---------- ui/70-hub.js: a hidden tab lets go ----------

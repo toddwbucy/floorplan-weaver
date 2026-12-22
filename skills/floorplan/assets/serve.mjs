@@ -183,10 +183,13 @@ if (process.env.FLOORPLAN_HUB !== undefined) {
 }
 const inject = `<script>window.FLOORPLAN_SERVER=${scriptJson({ token, editor })};</script>` + (hub ? `<script>window.FLOORPLAN_HUB=${scriptJson(hub)};</script>` : '');
 let page;
-let pageTime = 0; // index.html's modified time when page was made from it
+// index.html when page was made from it: its modified time and its file number (a build renames a new file over
+// it, so the number tells a new page even when the time is the same)
+let pageTime = '';
+const pageFileTime = (file) => { const st = fs.statSync(file); return `${st.mtimeMs}-${st.ino}`; };
 function load() {
   const file = path.join(mapDir, 'index.html');
-  const time = fs.statSync(file).mtimeMs;
+  const time = pageFileTime(file);
   const html = fs.readFileSync(file, 'utf8');
   readJson(path.join(mapDir, 'graph.json')); // a half-written map throws here, and the old page keeps being served
   page = withPolicy(html.replace('</head>', inject + '</head>'), hub ? 'hub' : 'local');
@@ -196,7 +199,7 @@ load();
 // The page as it is now: a page asked for after a rebuild is the new one, also before the watch below has seen it
 // (behind the hub, the hub's own stream says the map was rebuilt sooner than that).
 function currentPage() {
-  try { if (fs.statSync(path.join(mapDir, 'index.html')).mtimeMs !== pageTime) load(); } catch { /* the old page stays */ }
+  try { if (pageFileTime(path.join(mapDir, 'index.html')) !== pageTime) load(); } catch { /* the old page stays */ }
   return page;
 }
 
