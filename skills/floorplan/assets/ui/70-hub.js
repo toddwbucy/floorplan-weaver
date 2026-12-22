@@ -192,19 +192,55 @@
     }
   }
 
-  // the stream sends the payload as soon as it opens; the first fetch only counts if it answers sooner
-  let streamed = false;
-  fetch(API, { headers: { 'x-hub-token': HUB.token } })
-    .then(async (r) => { if (!r.ok) throw new Error(`The hub answered ${r.status} for this project.`); return r.json(); })
-    .then((p) => { if (!streamed) take(p); })
-    .catch((e) => { if (!streamed) trouble(e.message || 'The hub could not be reached.'); });
+  // the stream sends the payload as soon as it opens; a fetch only counts if it answers before the stream speaks
+  let streamed = 0; // plans heard on the stream so far
+  const ask = () => {
+    const before = streamed;
+    fetch(API, { headers: { 'x-hub-token': HUB.token } })
+      .then(async (r) => { if (!r.ok) throw new Error(`The hub answered ${r.status} for this project.`); return r.json(); })
+      .then((p) => { if (streamed === before) take(p); })
+      .catch((e) => { if (streamed === before) trouble(e.message || 'The hub could not be reached.'); });
+  };
 
+  // A browser opens only a few connections at a time to one address (6 for Chrome over plain http), so each hub
+  // page holds one stream, and a tab you cannot see lets go of it: a tab hidden for HIDDEN_CLOSE_MS closes it, and
+  // opens it again at once when it is shown, asking for the plan once as on its first load. Buttons on a hidden
+  // tab still work: they are ordinary requests.
+  const HIDDEN_CLOSE_MS = 30_000;
+  /** @type {EventSource | null} */
+  let events = null;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let letGo = null;
   // each message on the stream is a fresh payload; the browser reconnects by itself if the hub restarts
-  if (typeof EventSource === 'function') {
-    const events = new EventSource(API + '/events?token=' + encodeURIComponent(HUB.token));
-    events.addEventListener('plan', (ev) => { try { const p = JSON.parse(ev.data); streamed = true; take(p); } catch { /* a broken message is skipped */ } });
-    events.addEventListener('problem', (ev) => { try { trouble(JSON.parse(ev.data).error); } catch { /* skipped */ } });
+  const open = () => {
+    if (typeof EventSource !== 'function') return;
+    const es = new EventSource(API + '/events?token=' + encodeURIComponent(HUB.token));
+    events = es;
+    es.addEventListener('plan', (ev) => { try { const p = JSON.parse(ev.data); streamed++; take(p); } catch { /* a broken message is skipped */ } });
+    es.addEventListener('problem', (ev) => { try { trouble(JSON.parse(ev.data).error); } catch { /* skipped */ } });
+    // the map was rebuilt: the viewer reloads in place, as its own live reload does outside the hub. A page with
+    // no map yet waits for the plan that says the map is there (take, above).
+    es.addEventListener('map', () => {
+      if (EMPTY || reloading) return;
+      reloading = true;
+      emit('leaving', null);
+      if (typeof SC.mapUpdated === 'function') SC.mapUpdated(); else window.location.reload();
+    });
     // while it reconnects by itself the error is passing; once the browser gives up (CLOSED, 2) the page says so
-    events.addEventListener('error', () => { if (events.readyState === 2) trouble('Lost touch with the hub. Reload the page to reconnect.'); });
-  }
+    es.addEventListener('error', () => { if (es === events && es.readyState === 2) trouble('Lost touch with the hub. Reload the page to reconnect.'); });
+  };
+  const hidden = () => document.visibilityState === 'hidden';
+  const armLetGo = () => {
+    if (letGo !== null || !events) return;
+    letGo = setTimeout(() => { letGo = null; if (events && hidden()) { events.close(); events = null; } }, HIDDEN_CLOSE_MS);
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (hidden()) { armLetGo(); return; }
+    if (letGo !== null) { clearTimeout(letGo); letGo = null; }
+    if (!events && typeof EventSource === 'function') { open(); ask(); }
+  });
+
+  ask();
+  open();
+  if (hidden()) armLetGo(); // a tab opened behind another lets go too
 })();

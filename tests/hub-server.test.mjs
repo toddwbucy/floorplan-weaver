@@ -462,6 +462,45 @@ test('a rebuilt map sends the plan again, also after graph.json is replaced', as
   }, { projects: projects() });
 });
 
+// The map page holds one stream (step t65): the hub's stream says when the map is rebuilt, in place of the map
+// server's live reload.
+test('the stream sends map when graph.json or index.html is written, and not for a change in the record alone', async () => {
+  await withHub(async (hub) => {
+    const events = openEvents(`${hub.url}/hub/api/projects/shop/events?token=${hub.token}`);
+    const graph = mapPath(root, 'graph.json'), page = mapPath(root, 'index.html');
+    const text = fs.readFileSync(graph, 'utf8'), html = fs.readFileSync(page, 'utf8');
+    const quiet = 800; // past the stream's wait for more changes (300 ms)
+    try {
+      await events.first(3000);
+      // the record alone: a fresh plan, and no map
+      let plan = events.next((e) => e === 'plan', 3000);
+      stateLib.writeJsonAtomic(path.join(hub.stateDir, 'projects', 'shop', 'plan.json'), { schemaVersion: 1, goals: [{ id: 'g1', title: 'G' }], steps: [], rulings: [] });
+      await plan;
+      await assert.rejects(events.next((e) => e === 'map', quiet), /no matching event/, 'a change in the record alone is no map');
+      // graph.json replaced, as a build writes it: map, after the plan
+      let map = events.next((e) => e === 'map', 3000);
+      fs.writeFileSync(graph + '.tmp', text);
+      fs.renameSync(graph + '.tmp', graph);
+      assert.deepEqual(await map, { files: ['graph.json'] });
+      // index.html written in place: map again (the watch was set again after the change)
+      await new Promise((r) => setTimeout(r, 400));
+      map = events.next((e) => e === 'map', 3000);
+      fs.writeFileSync(page, html);
+      assert.deepEqual(await map, { files: ['index.html'] });
+      // both in one rebuild: one map event, naming both
+      await new Promise((r) => setTimeout(r, 400));
+      map = events.next((e) => e === 'map', 3000);
+      fs.writeFileSync(graph, text);
+      fs.writeFileSync(page, html);
+      assert.deepEqual((await map).files.sort(), ['graph.json', 'index.html']);
+      await assert.rejects(events.next((e) => e === 'map', quiet), /no matching event/, 'one rebuild, one map event');
+      // a file the build does not make the page from is no map
+      fs.writeFileSync(mapPath(root, 'custom-flows.json'), '{"flows":[]}');
+      await assert.rejects(events.next((e) => e === 'map', quiet), /no matching event/);
+    } finally { events.close(); fs.writeFileSync(graph, text); fs.writeFileSync(page, html); fs.rmSync(mapPath(root, 'custom-flows.json'), { force: true }); }
+  }, { projects: projects() });
+});
+
 test('the page key is never written to disk', async () => {
   await withHub(async (hub) => {
     assert.match(hub.pageKey || '', /^[0-9a-f]{32}$/);

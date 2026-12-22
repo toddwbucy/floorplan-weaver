@@ -145,6 +145,32 @@ test('behind the hub: a value with markup cannot break out of the script', async
   } finally { await s.stop(); }
 });
 
+// The hub's stream says the map was rebuilt within a second of the write (step t65), sooner than this server's own
+// watch reads the new page, so the page asked for then must already be the new one.
+test('behind the hub: the page asked for right after a rebuild is the new one, and a half-written map keeps the old', async () => {
+  const s = await startHubServer({ FLOORPLAN_HUB: JSON.stringify(HUB) });
+  const index = path.join(s.hubRoot, MAP_DIR, 'index.html'), graph = path.join(s.hubRoot, MAP_DIR, 'graph.json');
+  try {
+    assert.ok(s.url, `started: ${s.out}`);
+    const html = fs.readFileSync(index, 'utf8');
+    const marked = html.replace('</title>', ' rebuilt-at-once</title>');
+    assert.notEqual(marked, html);
+    fs.writeFileSync(index + '.tmp', marked);
+    fs.renameSync(index + '.tmp', index);
+    assert.match(await (await fetch(s.url + '/')).text(), /rebuilt-at-once/, 'the new page, at once');
+    // a graph.json that does not parse: the page served is the one before, and the server keeps running
+    const text = fs.readFileSync(graph, 'utf8');
+    fs.writeFileSync(graph, '{ half');
+    fs.writeFileSync(index, marked.replace('rebuilt-at-once', 'half-built'));
+    const got = await (await fetch(s.url + '/')).text();
+    assert.match(got, /rebuilt-at-once/);
+    assert.doesNotMatch(got, /half-built/);
+    // the map whole again: the next page is the new one
+    fs.writeFileSync(graph, text);
+    assert.match(await (await fetch(s.url + '/')).text(), /half-built/);
+  } finally { await s.stop(); }
+});
+
 test('behind the hub: settings that do not parse, or lack a part, stop it with a plain message', async () => {
   for (const bad of ['not json', JSON.stringify({ base: '/hub/', token: 't' }), JSON.stringify({ ...HUB, mapBase: 5 })]) {
     const s = await startHubServer({ FLOORPLAN_HUB: bad });

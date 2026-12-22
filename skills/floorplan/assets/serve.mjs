@@ -183,12 +183,22 @@ if (process.env.FLOORPLAN_HUB !== undefined) {
 }
 const inject = `<script>window.FLOORPLAN_SERVER=${scriptJson({ token, editor })};</script>` + (hub ? `<script>window.FLOORPLAN_HUB=${scriptJson(hub)};</script>` : '');
 let page;
+let pageTime = 0; // index.html's modified time when page was made from it
 function load() {
-  const html = fs.readFileSync(path.join(mapDir, 'index.html'), 'utf8');
+  const file = path.join(mapDir, 'index.html');
+  const time = fs.statSync(file).mtimeMs;
+  const html = fs.readFileSync(file, 'utf8');
   readJson(path.join(mapDir, 'graph.json')); // a half-written map throws here, and the old page keeps being served
   page = withPolicy(html.replace('</head>', inject + '</head>'), hub ? 'hub' : 'local');
+  pageTime = time;
 }
 load();
+// The page as it is now: a page asked for after a rebuild is the new one, also before the watch below has seen it
+// (behind the hub, the hub's own stream says the map was rebuilt sooner than that).
+function currentPage() {
+  try { if (fs.statSync(path.join(mapDir, 'index.html')).mtimeMs !== pageTime) load(); } catch { /* the old page stays */ }
+  return page;
+}
 
 // ---------- open tabs: live reload, and idle shutdown ----------
 const tabs = new Set();
@@ -279,7 +289,7 @@ const server = http.createServer((req, res) => {
     }
     res.writeHead(404); return res.end();
   }
-  if (url.pathname === '/' || url.pathname === '/index.html') { res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store' }); return res.end(page); }
+  if (url.pathname === '/' || url.pathname === '/index.html') { const html = currentPage(); res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store' }); return res.end(html); }
   let file;
   try { file = path.join(mapDir, decodeURIComponent(url.pathname)); } catch { res.writeHead(400); return res.end('bad address'); }
   // inside this folder only: a neighbour like ../floorplan-old/ also starts with this folder's path

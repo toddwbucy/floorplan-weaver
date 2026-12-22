@@ -73,7 +73,7 @@ import { toldLines } from './lib/client.mjs';
  */
 /**
  * The watches of a project with a page open.
- * @typedef {{ clients: Set<ServerResponse>, dir: fs.FSWatcher | null, reports: fs.FSWatcher | null, graph: fs.FSWatcher | null, timer: ReturnType<typeof setTimeout> | null }} Stream
+ * @typedef {{ clients: Set<ServerResponse>, dir: fs.FSWatcher | null, reports: fs.FSWatcher | null, graph: fs.FSWatcher | null, timer: ReturnType<typeof setTimeout> | null, mapFiles: Set<string> }} Stream
  */
 /**
  * A request body as sent: unchecked JSON, like a serde parse; each record function checks every field it reads.
@@ -721,9 +721,12 @@ async function documentsRoute(res, name, rawId, key) {
 }
 
 // ---------- live events: one set of watches per project with an open stream ----------
-// The stream carries the plan: a fresh payload whenever the project's record or map changes.
+// The stream carries the plan: a fresh payload whenever the project's record or map changes. When the map's
+// graph.json or index.html was written, a map event follows the plan, and the map page reloads (in place of the
+// map server's own live reload, so each page holds one stream: a browser opens only a few connections at a time
+// to one address).
 /** @type {Map<string, Stream>} */
-const streams = new Map(); // name -> { clients: Set<res>, dir, reports, graph, timer }
+const streams = new Map(); // name -> { clients: Set<res>, dir, reports, graph, timer, mapFiles }
 
 /** @param {fs.FSWatcher | null} w */
 const closeQuiet = (w) => { try { if (w) w.close(); } catch { /* already closed */ } };
@@ -792,7 +795,13 @@ function armGraph(s, name) {
   const chain = [[dir, MAP_FILES], [root, [MAP_DIR]]];
   for (const [target, children] of chain) {
     if (!fs.existsSync(target)) continue;
-    s.graph = watch(target, (_ev, f) => { if (!f || children.includes(String(f))) changed(s, name); });
+    const inMap = target === dir;
+    s.graph = watch(target, (_ev, f) => {
+      if (f && !children.includes(String(f))) return;
+      // a change named in the map folder is a rebuilt map (one with no name could be anything: the plan only)
+      if (inMap && f) s.mapFiles.add(String(f));
+      changed(s, name);
+    });
     if (s.graph) return;
   }
 }
@@ -802,15 +811,18 @@ function armGraph(s, name) {
  * @param {string} name
  */
 async function flush(s, name) {
+  const files = [...s.mapFiles].sort();
+  s.mapFiles.clear();
   if (!s.clients.size) return;
   armDir(s, name);
   armGraph(s, name);
   let payload;
   try { payload = await payloadFor(name); } catch (e) {
     for (const res of s.clients) send(res, 'problem', { error: messageOf(e) });
-    return;
+    payload = null;
   }
-  for (const res of s.clients) send(res, 'plan', payload);
+  if (payload) for (const res of s.clients) send(res, 'plan', payload);
+  if (files.length) for (const res of s.clients) send(res, 'map', { files });
 }
 
 /**
@@ -824,7 +836,7 @@ async function openStream(req, res, name) {
   res.write('retry: 1000\n\n');
   const have = streams.get(name);
   /** @type {Stream} */
-  const s = have || { clients: new Set(), dir: null, reports: null, graph: null, timer: null };
+  const s = have || { clients: new Set(), dir: null, reports: null, graph: null, timer: null, mapFiles: new Set() };
   if (!have) {
     streams.set(name, s);
     armDir(s, name);
