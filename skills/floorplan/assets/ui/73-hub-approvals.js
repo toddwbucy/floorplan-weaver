@@ -307,7 +307,7 @@
       const index = placeOf(a.id);
       const r = await H.decline(a.id);
       st.busy = false;
-      if (r && r.ok) { ui.delete(a.id); ruled.add(a.id); landAt = index < 0 ? null : index; if (selected) H.select(null); }
+      if (r && r.ok) { ui.delete(a.id); ruled.add(a.id); landAt = index < 0 ? null : index + (offer && offer.index <= index ? 1 : 0); if (selected) H.select(null); }
       else st.error = refusal(r);
       draw(true);
     });

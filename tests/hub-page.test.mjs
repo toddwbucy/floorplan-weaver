@@ -392,6 +392,26 @@ test('after an Approve with nothing to undo, or a Decline, the next card is brou
   }
 });
 
+test('a Decline under a standing Undo card lands on the card now in its place', async () => {
+  const first = payload.approvals[0];
+  const four = { ...payload, approvals: ['a', 'b', 'c', 'd'].map((x) => ({ ...first, id: `q-${x}`, question: `Question ${x}` })) };
+  const { H } = await page({ answers: { approve: RULED, decline: { ok: true } }, data: four });
+  const col = H.slots.approvals;
+  // approve the first: its Undo card stands in its place
+  buttons(col, 'Approve')[0].dispatch('click');
+  buttons(col, 'Confirm')[0].dispatch('click');
+  await tick();
+  // skip b, decline c
+  const c = H.lib.body('approvals').children.find((k) => k.dataset && k.dataset.approval === 'q-c');
+  for (const k of H.lib.body('approvals').children) k.scrolledTo = false;
+  buttons(c, 'Decline')[0].dispatch('click');
+  await tick();
+  const kids = H.lib.body('approvals').children;
+  assert.deepEqual(kids.map((k) => (k.dataset && k.dataset.approval) || 'undo'), ['undo', 'q-b', 'q-d']);
+  assert.ok(landed(kids[2]), 'd, now in c\'s place, is brought to the top');
+  assert.ok(!kids[1].scrolledTo, 'not b, which the owner skipped');
+});
+
 test('a refused Approve leaves the column where it was', async () => {
   const { H } = await page({ answers: { approve: { ok: false, error: 'Refused.' } }, data: twoApprovals() });
   const col = H.slots.approvals;

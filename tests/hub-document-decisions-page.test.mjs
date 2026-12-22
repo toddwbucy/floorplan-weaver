@@ -187,6 +187,17 @@ test('a pick sends the note', async () => {
   assert.deepEqual(sent.body, { id: ids.d1, option: 1, note: 'Only for the agent.' });
 });
 
+test('a pick in the Document column leaves the Choices column where it was', async () => {
+  const { H } = await opened();
+  const card = all(inDoc(H, 'd1')).find((e) => e.dataset && e.dataset.choice === ids.d1);
+  buttons(card, 'Pick')[1].dispatch('click');
+  await tick();
+  const fresh = all(inDoc(H, 'd1')).find((e) => e.dataset && e.dataset.choice === ids.d1);
+  buttons(fresh, 'Confirm')[0].dispatch('click');
+  await tick();
+  assert.deepEqual(H.lib.body('choices').children.filter((k) => k.scrolledTo), [], 'the owner ruled in the document, not in Choices');
+});
+
 test('the recommended option says Recommended and is not preselected', async () => {
   const { H } = await page();
   const card = all(H.slots.choices).find((e) => e.dataset && e.dataset.choice === ids.d1);

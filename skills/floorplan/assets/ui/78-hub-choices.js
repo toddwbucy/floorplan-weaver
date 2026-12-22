@@ -147,7 +147,7 @@
       block.appendChild(make('p', 'hub-ask', changes
         ? `Pick "${String(o.name)}"? It is recorded as a ruling, and its changes go to Approvals to approve.`
         : `Pick "${String(o.name)}"? It is recorded as a ruling; it changes nothing in the plan.`));
-      block.appendChild(confirmRow(c, () => send(c, i), inDoc));
+      block.appendChild(confirmRow(c, () => send(c, i, inDoc), inDoc));
       return block;
     }
     const acts = make('div', 'hub-acts');
@@ -238,7 +238,7 @@
     }
     if (st.confirming === 'none') {
       card.appendChild(make('p', 'hub-ask', 'Settle this with none of these? It is recorded as a ruling; nothing in the plan changes.'));
-      card.appendChild(confirmRow(c, () => send(c, null), inDoc));
+      card.appendChild(confirmRow(c, () => send(c, null, inDoc), inDoc));
     } else if (!stale) {
       const acts = make('div', 'hub-acts');
       const none = button('None of these', '', () => { st.confirming = 'none'; st.error = ''; focusKey = k(`confirm:${c.id}`); draw(true); });
@@ -256,9 +256,10 @@
    * Sends a pick (the option's index) or None of these (null).
    * @param {ChoiceCard} c
    * @param {number | null} option
+   * @param {boolean} [inDoc] picked in the Document column: this column stays where it is
    * @returns {Promise<void>}
    */
-  async function send(c, option) {
+  async function send(c, option, inDoc = false) {
     const st = stateOf(c.id);
     if (st.busy) return;
     st.busy = true; st.error = '';
@@ -267,7 +268,7 @@
     const r = option === null ? await H.write('choices/none', { id: c.id, ...words }) : await H.write('choices/pick', { id: c.id, option, ...words });
     st.busy = false;
     if (!r || !r.ok) { st.error = refusal(r); draw(true); return; }
-    // its place among the cards this column shows (a document's choice is not one of them)
+    // its place among the cards this column shows (a document's choice is one of them too)
     const index = list(H.payload && H.payload.choices).filter((x) => x && typeof x === 'object' && !settled.has(x.id)).findIndex((x) => x.id === c.id);
     ui.delete(c.id);
     settled.add(c.id);
@@ -280,7 +281,7 @@
     const mine = { id: c.id, index: index < 0 ? 0 : index, question: String(c.question || ''), text, timer: /** @type {ReturnType<typeof setTimeout> | null} */ (null) };
     mine.timer = setTimeout(() => { if (note === mine) { note = null; draw(true); } }, NOTE_MS);
     note = mine;
-    landAt = index < 0 ? null : index;
+    landAt = index < 0 || inDoc ? null : index;
     if (H.selection && H.selection.kind === 'option' && H.selection.id.startsWith(c.id + '/')) H.select(null);
     // the approval it became is where the owner goes next
     if (approval && L.showColumn) L.showColumn('approvals', { ifRoom: true });
