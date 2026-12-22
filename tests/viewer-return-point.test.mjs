@@ -43,7 +43,14 @@ function viewer({ container = 'n:a1', selected = 'f:x', pushThrows = false } = {
     stageRect: () => ({ width: 1000, height: 500 }),
     setT(t) { ctx.state.t = t; },
     // the real render lays out the board, fits it, then runs after
-    async render(opts = {}) { ctx.state.layoutOf = ctx.state.container; ctx.state.t = { x: 0, y: 0, k: 1 }; if (opts.after) opts.after(); },
+    // the real render lays out the board, fits it, then runs after; with slow set, it waits for finish()
+    slow: false,
+    pending: [],
+    async render(opts = {}) {
+      const done = () => { ctx.state.layoutOf = ctx.state.container; ctx.state.t = { x: 0, y: 0, k: 1 }; if (opts.after) opts.after(); };
+      if (ctx.slow) ctx.pending.push(done); else done();
+    },
+    finish() { for (const f of ctx.pending.splice(0)) f(); },
     history: {
       state: null, entries: 0, backs: 0,
       pushState(s) { if (pushThrows) throw new Error('sandboxed'); ctx.history.entries++; ctx.history.state = s; },
@@ -199,7 +206,7 @@ test('the board\'s button: Back to where you were takes back its history step, a
   await settle();
   assert.equal(w.history.backs, 0);
   assert.equal(w.state.container, 'n:a1');
-  assert.match(VIEWER, /\[data-goroot\]'\)\?\.addEventListener\('click', \(\) => \(state\.back \? goBack\(\) : go\('root'\)\)\)/);
+  assert.match(VIEWER, /\[data-goroot\]'\)\?\.addEventListener\('click', \(\) => \(state\.returning \? null : state\.back \? goBack\(\) : go\('root'\)\)\)/);
   assert.match(VIEWER, /data-goroot>\$\{backLabel\(\)\}<\/button>/);
 });
 
@@ -239,4 +246,80 @@ test('Health hands its list to the board before closing it, so the list and its 
   assert.match(body, /SC\.showBoard\(\{ title: issue\.title, question: issue\.detail, items, reopen: wasOpen \? openList : null \}\);/);
   assert.ok(body.indexOf('SC.showBoard(') < body.indexOf('isOpen = false'), 'the board first, then the list is closed');
   assert.doesNotMatch(body, /if \(isOpen\) closeList\(\);\n\s*SC\.showBoard/, 'not closed before the board remembers it');
+});
+
+test('a hub pick made on a board sets the return point aside, and the hub putting the board back gives it back', async () => {
+  const v = viewer();
+  v.showBoard(BOARD);
+  await settle();
+  // the hub's showCards: a move of its own, with no history
+  v.go('n:a', { push: false });
+  await settle();
+  assert.equal(v.state.back, null);
+  // the hub's restoreView: the board again
+  v.go('q:answer', { push: false, force: true });
+  await settle();
+  assert.equal(v.backLabel(), 'Back to where you were');
+  assert.equal(v.state.back.container, 'n:a1');
+  // a move of the owner's own in between forgets it
+  const w = viewer();
+  w.showBoard(BOARD);
+  await settle();
+  w.go('n:a', { push: false });
+  await settle();
+  w.go('root');
+  await settle();
+  w.go('q:answer', { push: false, force: true });
+  await settle();
+  assert.equal(w.state.back, null);
+  // and so does the browser's Back
+  const x = viewer();
+  x.showBoard(BOARD);
+  await settle();
+  x.go('n:a', { push: false });
+  await settle();
+  x.onPopState();
+  await settle();
+  x.go('q:answer', { push: false, force: true });
+  await settle();
+  assert.equal(x.state.back, null);
+});
+
+test('a second press while going back does nothing: no second history step, no trip to the top', async () => {
+  const v = viewer();
+  v.showBoard(BOARD);
+  await settle();
+  v.slow = true;
+  v.up();
+  v.onPopState();
+  assert.equal(v.state.back, null, 'on its way back');
+  // the board's button and Backspace again, before the place is drawn
+  v.up();
+  v.goBack();
+  await settle();
+  assert.equal(v.history.backs, 1);
+  assert.notEqual(v.state.container, 'root');
+  v.finish();
+  await settle();
+  assert.equal(v.state.container, 'n:a1');
+  assert.equal(v.panel.scrollTop, 640);
+  assert.equal(v.state.returning, null, 'once there, the button works again');
+});
+
+test('Health\'s list is opened again before the pan and zoom are put back, so its opening fits nothing over them', async () => {
+  const v = viewer();
+  v.showBoard({ ...BOARD, reopen: () => { v.state.t = { x: 0, y: 0, k: 1 }; v.panel.scrollTop = 0; } });
+  await settle();
+  v.restoreBack();
+  await settle();
+  assert.deepEqual(plain(v.state.t), { x: 40, y: 50, k: 0.7 });
+});
+
+test('a board opened while a list shows in Details, with nothing to reopen it, keeps no scroll of that list', async () => {
+  const v = viewer();
+  v.custom.panel = { html: '<p>Health</p>' };
+  v.panel.scrollTop = 500;
+  v.showBoard(BOARD);
+  await settle();
+  assert.equal(v.state.back.scroll, 0);
 });
