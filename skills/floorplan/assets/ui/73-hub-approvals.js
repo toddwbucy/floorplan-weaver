@@ -84,13 +84,17 @@
   const ui = new Map(); // approval id -> { noting, note, error, busy }
   // Undo after an Approve that changed the plan, for 30 seconds: { index, question, ruling, error, busy, timer }.
   // It names its ruling, and the hub refuses it once a newer ruling came after that one.
-  /** @typedef {{ index: number, question: string, ruling: string, error: string, busy: boolean, timer: ReturnType<typeof setTimeout> | null }} UndoOffer */
+  // It stands before the first card still shown of those that came after the approved one (after: their ids).
+  /** @typedef {{ after: string[], question: string, ruling: string, error: string, busy: boolean, timer: ReturnType<typeof setTimeout> | null }} UndoOffer */
   /** @type {UndoOffer | null} */
   let offer = null;
   /** @type {Set<string>} */
   const ruled = new Set(); // approvals approved or declined here, hidden until a payload without them arrives
-  /** @type {number | null} */
-  let landAt = null; // after a ruling, the place in the column to bring to its top on the next draw
+  // after a ruling, what the next draw brings to the column's top: the Undo card, or the first card still shown of
+  // those that came after the ruled one (the Undo card among them), so a ruling that lands before or after another
+  // still finds its own place; with none still shown, the last card there is
+  /** @type {{ undo: true } | { after: string[] } | null} */
+  let land = null;
 
   /**
    * @param {string} word
@@ -304,10 +308,10 @@
       if (st.busy) return;
       st.busy = true; st.error = '';
       draw(true);
-      const index = placeOf(a.id);
+      const after = followersOf(a.id);
       const r = await H.decline(a.id);
       st.busy = false;
-      if (r && r.ok) { ui.delete(a.id); ruled.add(a.id); landAt = index < 0 ? null : index + (offer && offer.index <= index ? 1 : 0); if (selected) H.select(null); }
+      if (r && r.ok) { ui.delete(a.id); ruled.add(a.id); land = after ? { after } : null; if (selected) H.select(null); }
       else st.error = refusal(r);
       draw(true);
     });
@@ -463,22 +467,23 @@
     if (st.busy) return;
     st.busy = true; st.error = ''; st.note = String(note || '');
     draw(true);
-    const index = placeOf(a.id);
+    const after = followersOf(a.id);
     const r = await H.approve(a.id, st.note);
     st.busy = false;
     if (!r || !r.ok) { st.error = refusal(r); draw(true); return; }
     ui.delete(a.id);
     ruled.add(a.id);
-    landAt = index < 0 ? null : index;
+    land = after ? { after } : null;
     if (offer && offer.timer) clearTimeout(offer.timer);
     offer = null;
     // a ruling with no copy of the plan before it changed nothing, so there is nothing to undo
     const ruling = r.ruling && typeof r.ruling === 'object' ? r.ruling : null;
     if (ruling && typeof ruling.id === 'string' && ruling.before) {
       /** @type {UndoOffer} */
-      const mine = { index: Math.max(0, index), question: String(a.question || ''), ruling: ruling.id, error: '', busy: false, timer: null };
+      const mine = { after: (after || []).filter((id) => id !== UNDO), question: String(a.question || ''), ruling: ruling.id, error: '', busy: false, timer: null };
       mine.timer = setTimeout(() => { if (offer === mine) { offer = null; draw(true); } }, UNDO_MS);
       offer = mine;
+      if (after) land = { undo: true };
     }
     if (H.selection && H.selection.kind === 'approval' && H.selection.id === a.id) H.select(null);
     draw(true);
@@ -511,14 +516,39 @@
     return card;
   }
 
+  const UNDO = '\u0000undo'; // the Undo card's place in the order below; no approval has this id
+
   /**
-   * The approval's place among the cards the column shows.
-   * @param {string} id
-   * @returns {number}
+   * The approvals the column shows, in order.
+   * @returns {any[]}
    */
-  const placeOf = (id) => list(H.payload && H.payload.approvals)
-    .filter((x) => x && typeof x === 'object' && Object.prototype.hasOwnProperty.call(BUILDERS, x.kind) && !ruled.has(x.id))
-    .findIndex((x) => x.id === id);
+  const shownItems = () => list(H.payload && H.payload.approvals)
+    .filter((x) => x && typeof x === 'object' && Object.prototype.hasOwnProperty.call(BUILDERS, x.kind) && !ruled.has(x.id));
+
+  /**
+   * The column's cards in order, by id, with UNDO where the Undo card stands: before the first card still shown of
+   * those that came after the approved one, or with none, at the end.
+   * @param {any[]} items
+   * @returns {string[]}
+   */
+  const orderOf = (items) => {
+    const ids = items.map((x) => String(x.id));
+    if (!offer) return ids;
+    const next = offer.after.find((id) => ids.includes(id));
+    ids.splice(next ? ids.indexOf(next) : ids.length, 0, UNDO);
+    return ids;
+  };
+
+  /**
+   * The ids of the cards shown after the approval, in order (UNDO for the Undo card), or null if it is not shown.
+   * @param {string} id
+   * @returns {string[] | null}
+   */
+  const followersOf = (id) => {
+    const shown = orderOf(shownItems());
+    const at = shown.indexOf(id);
+    return at < 0 ? null : shown.slice(at + 1);
+  };
 
   // ---------- the column ----------
   /** @type {string | null} */
@@ -537,10 +567,17 @@
     for (const id of [...ui.keys()]) if (!items.some((a) => a.id === id)) ui.delete(id);
     // items come from p's approvals, so there are none without a payload
     const cards = p ? items.map((a) => (a.kind === 'merge' ? BUILDERS.merge(a, p) : BUILDERS.decision(a, p))) : [];
-    if (offer) cards.splice(Math.min(offer.index, cards.length), 0, undoCard(p));
+    const order = orderOf(items);
+    if (offer) cards.splice(order.indexOf(UNDO), 0, undoCard(p));
     if (!cards.length) body.replaceChildren(...(emptyLine ? [emptyLine] : []));
     else body.replaceChildren(...cards);
-    if (landAt !== null) { if (L.landOn) L.landOn(cards, landAt); landAt = null; }
+    if (land) {
+      const lands = land;
+      const next = 'undo' in lands ? UNDO : lands.after.find((id) => order.includes(id));
+      const at = next ? order.indexOf(next) : order.length - 1;
+      if (at >= 0 && L.landOn) L.landOn(cards, at);
+      land = null;
+    }
     drawBanners();
   }
 

@@ -48,10 +48,10 @@
   const settled = new Set(); // choices settled here, hidden until a payload without them arrives
   /** The note a settled choice leaves for a while: its question and what happened. */
   /** It stands in the settled card's place, which the column brings to its top once, so the next choice is read from its start. */
-  /** @type {{ id: string, index: number, question: string, text: string, timer: ReturnType<typeof setTimeout> | null } | null} */
+  /** It stands before the first card still shown of those that came after the settled one (after: their ids). */
+  /** @type {{ id: string, after: string[], question: string, text: string, timer: ReturnType<typeof setTimeout> | null } | null} */
   let note = null;
-  /** @type {number | null} */
-  let landAt = null;
+  let landOnNote = false;
   /** The button to give the keyboard focus to after the next draw (a confirmation shown, or Cancel pressed). */
   /** @type {string | null} */
   let focusKey = null;
@@ -263,13 +263,15 @@
     const st = stateOf(c.id);
     if (st.busy) return;
     st.busy = true; st.error = '';
+    // the cards shown after it (a document's choice is one of them too), read now: the hub's fresh plan, without
+    // this choice, may come before its answer, and another pick may settle meanwhile
+    const shown = list(H.payload && H.payload.choices).filter((x) => x && typeof x === 'object' && !settled.has(x.id)).map((x) => String(x.id));
+    const at = shown.indexOf(c.id);
     draw(true);
     const words = st.note.trim() ? { note: st.note } : {};
     const r = option === null ? await H.write('choices/none', { id: c.id, ...words }) : await H.write('choices/pick', { id: c.id, option, ...words });
     st.busy = false;
     if (!r || !r.ok) { st.error = refusal(r); draw(true); return; }
-    // its place among the cards this column shows (a document's choice is one of them too)
-    const index = list(H.payload && H.payload.choices).filter((x) => x && typeof x === 'object' && !settled.has(x.id)).findIndex((x) => x.id === c.id);
     ui.delete(c.id);
     settled.add(c.id);
     const o = option === null ? null : list(c.options)[option];
@@ -278,10 +280,11 @@
       : approval ? `Picked "${String(o.name)}". It waits in Approvals, to approve or decline.`
       : `Picked "${String(o.name)}". It is recorded; nothing in the plan changes.`;
     if (note && note.timer) clearTimeout(note.timer);
-    const mine = { id: c.id, index: index < 0 ? 0 : index, question: String(c.question || ''), text, timer: /** @type {ReturnType<typeof setTimeout> | null} */ (null) };
+    // a choice that was not shown (none should be) leaves its note at the top
+    const mine = { id: c.id, after: at < 0 ? shown : shown.slice(at + 1), question: String(c.question || ''), text, timer: /** @type {ReturnType<typeof setTimeout> | null} */ (null) };
     mine.timer = setTimeout(() => { if (note === mine) { note = null; draw(true); } }, NOTE_MS);
     note = mine;
-    landAt = index < 0 || inDoc ? null : index;
+    landOnNote = at >= 0 && !inDoc;
     if (H.selection && H.selection.kind === 'option' && H.selection.id.startsWith(c.id + '/')) H.select(null);
     // the approval it became is where the owner goes next
     if (approval && L.showColumn) L.showColumn('approvals', { ifRoom: true });
@@ -303,18 +306,22 @@
     drawn = key;
     for (const id of [...ui.keys()]) if (!items.some((c) => c.id === id)) ui.delete(id);
     const cards = p ? items.map((c) => choiceCard(c, p)) : [];
+    let noteAt = -1;
     if (note) {
       const n = make('article', 'hub-appr');
       n.appendChild(make('h3', '', note.question));
       n.appendChild(make('p', 'hub-what', note.text));
-      cards.splice(Math.min(note.index, cards.length), 0, n);
+      // before the first card still shown that came after the settled one, or with none, at the end
+      const next = note.after.find((id) => items.some((x) => x.id === id));
+      noteAt = next ? items.findIndex((x) => x.id === next) : cards.length;
+      cards.splice(noteAt, 0, n);
     }
     // a redraw for another reason (a payload, the selection) keeps the button that had the keyboard focus
     const active = /** @type {HTMLElement | null} */ (document.activeElement || null);
     if (!focusKey && active && active.dataset && active.dataset.focus && typeof body.contains === 'function' && body.contains(active)) focusKey = active.dataset.focus;
     if (!cards.length) body.replaceChildren(...(emptyLine ? [emptyLine] : []));
     else body.replaceChildren(...cards);
-    if (landAt !== null) { if (L.landOn) L.landOn(cards, landAt); landAt = null; }
+    if (landOnNote) { if (noteAt >= 0 && L.landOn) L.landOn(cards, noteAt); landOnNote = false; }
     // the keyboard stays where the owner is: on the confirmation shown, or the button Cancel came back to
     if (focusKey) {
       const want = focusKey;

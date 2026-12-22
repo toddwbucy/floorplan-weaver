@@ -412,6 +412,119 @@ test('a Decline under a standing Undo card lands on the card now in its place', 
   assert.ok(!kids[1].scrolledTo, 'not b, which the owner skipped');
 });
 
+test('two Declines on their way at once each land on the card that took their card\'s place (CodeRabbit, PR 43)', async () => {
+  const first = payload.approvals[0];
+  const five = { ...payload, approvals: ['a', 'b', 'c', 'd', 'e'].map((x) => ({ ...first, id: `q-${x}`, question: `Question ${x}` })) };
+  /** @type {Record<string, () => void>} */
+  const release = {};
+  const win = loadUi(FILES, {
+    hub: HUB,
+    fetch: (url, opts = {}) => {
+      if (url.endsWith('/decline')) {
+        const id = JSON.parse(opts.body || '{}').id;
+        return new Promise((r) => { release[id] = r; }).then(() => ({ ok: true, status: 200, json: async () => ({ ok: true }) }));
+      }
+      return { ok: true, status: 200, json: async () => five };
+    },
+  });
+  await tick();
+  const H = win.FloorplanHub;
+  const cardOf = (id) => H.lib.body('approvals').children.find((k) => k.dataset && k.dataset.approval === id);
+  // decline a, then c, before either answer comes back
+  buttons(cardOf('q-a'), 'Decline')[0].dispatch('click');
+  buttons(cardOf('q-c'), 'Decline')[0].dispatch('click');
+  await tick();
+  release['q-a']();
+  await tick();
+  for (const k of H.lib.body('approvals').children) k.scrolledTo = false;
+  release['q-c']();
+  await tick();
+  const kids = H.lib.body('approvals').children;
+  assert.deepEqual(kids.map((k) => k.dataset && k.dataset.approval), ['q-b', 'q-d', 'q-e']);
+  assert.ok(landed(kids[1]), 'd, which took c\'s place, is brought to the top');
+  assert.ok(!kids[2].scrolledTo, 'not e, one further down');
+});
+
+test('a Decline of the last card lands on the card above it', async () => {
+  const { H } = await page({ answers: { decline: { ok: true } }, data: twoApprovals() });
+  const second = H.lib.body('approvals').children.find((k) => k.dataset && k.dataset.approval === 'q-second');
+  buttons(second, 'Decline')[0].dispatch('click');
+  await tick();
+  const kids = H.lib.body('approvals').children;
+  assert.equal(kids.length, 1);
+  assert.ok(landed(kids[0]), 'the one card left is brought to the top');
+});
+
+const lettered = (letters) => {
+  const first = payload.approvals[0];
+  return { ...payload, approvals: letters.map((x) => ({ ...first, id: `q-${x}`, question: `Question ${x}` })) };
+};
+const order = (H) => H.lib.body('approvals').children.map((k) => (k.dataset && k.dataset.approval) || 'undo');
+
+test('the Undo card keeps its place when a card above it is declined, and a Decline there lands on it', async () => {
+  const { H } = await page({ answers: { approve: RULED, decline: { ok: true } }, data: lettered(['a', 'b', 'c', 'd']) });
+  const cardOf = (id) => H.lib.body('approvals').children.find((k) => k.dataset && k.dataset.approval === id);
+  buttons(cardOf('q-b'), 'Approve')[0].dispatch('click');
+  buttons(cardOf('q-b'), 'Confirm')[0].dispatch('click');
+  await tick();
+  assert.deepEqual(order(H), ['q-a', 'undo', 'q-c', 'q-d']);
+  for (const k of H.lib.body('approvals').children) k.scrolledTo = false;
+  buttons(cardOf('q-a'), 'Decline')[0].dispatch('click');
+  await tick();
+  assert.deepEqual(order(H), ['undo', 'q-c', 'q-d'], 'the Undo card stays in b\'s place');
+  assert.ok(landed(H.lib.body('approvals').children[0]), 'the Undo card, now in a\'s place, is brought to the top');
+  for (const k of H.lib.body('approvals').children) k.scrolledTo = false;
+  buttons(cardOf('q-c'), 'Decline')[0].dispatch('click');
+  await tick();
+  assert.deepEqual(order(H), ['undo', 'q-d']);
+  assert.ok(landed(H.lib.body('approvals').children[1]), 'd, in c\'s place');
+});
+
+test('a Decline and an Approve on their way at once: the Undo card stands in its own card\'s place', async () => {
+  /** @type {Record<string, () => void>} */
+  const release = {};
+  const data = lettered(['a', 'b', 'c', 'd']);
+  const win = loadUi(FILES, {
+    hub: HUB,
+    fetch: (url, opts = {}) => {
+      if (/\/(approve|decline)$/.test(url)) {
+        const id = JSON.parse(opts.body || '{}').id;
+        const answer = url.endsWith('/approve') ? RULED : { ok: true };
+        return new Promise((r) => { release[id] = r; }).then(() => ({ ok: true, status: 200, json: async () => answer }));
+      }
+      return { ok: true, status: 200, json: async () => data };
+    },
+  });
+  await tick();
+  const H = win.FloorplanHub;
+  const cardOf = (id) => H.lib.body('approvals').children.find((k) => k.dataset && k.dataset.approval === id);
+  buttons(cardOf('q-a'), 'Decline')[0].dispatch('click');
+  buttons(cardOf('q-c'), 'Approve')[0].dispatch('click');
+  buttons(cardOf('q-c'), 'Confirm')[0].dispatch('click');
+  await tick();
+  release['q-a']();
+  await tick();
+  for (const k of H.lib.body('approvals').children) k.scrolledTo = false;
+  release['q-c']();
+  await tick();
+  assert.deepEqual(order(H), ['q-b', 'undo', 'q-d']);
+  assert.ok(landed(H.lib.body('approvals').children[1]), 'the Undo card, in c\'s place, is brought to the top');
+});
+
+test('a Decline of the card just above a standing Undo card lands on the Undo card', async () => {
+  const { H } = await page({ answers: { approve: RULED, decline: { ok: true } }, data: lettered(['x', 'y', 'z']) });
+  const cardOf = (id) => H.lib.body('approvals').children.find((k) => k.dataset && k.dataset.approval === id);
+  buttons(cardOf('q-z'), 'Approve')[0].dispatch('click');
+  buttons(cardOf('q-z'), 'Confirm')[0].dispatch('click');
+  await tick();
+  assert.deepEqual(order(H), ['q-x', 'q-y', 'undo']);
+  for (const k of H.lib.body('approvals').children) k.scrolledTo = false;
+  buttons(cardOf('q-y'), 'Decline')[0].dispatch('click');
+  await tick();
+  assert.deepEqual(order(H), ['q-x', 'undo']);
+  assert.ok(landed(H.lib.body('approvals').children[1]), 'the Undo card, the card now in y\'s place');
+});
+
 test('a refused Approve leaves the column where it was', async () => {
   const { H } = await page({ answers: { approve: { ok: false, error: 'Refused.' } }, data: twoApprovals() });
   const col = H.slots.approvals;
