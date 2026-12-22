@@ -5,14 +5,15 @@
 // Chromium never opens the report as a file: a file:// page may send itself to any other file on this computer
 // (a refresh, a link it follows), and that file would be printed. Instead each print serves the page from a
 // server of its own on 127.0.0.1, on a port of its own, at an address no one can guess, with the hub's policy and
-// sandbox as a header, as the page in the hub's frame has them. That server answers that one page and nothing else,
-// and closes when the print is done. An http page cannot open a file:// one. The browser reaches nothing else: no
-// name resolves (127.0.0.1 is left out of that rule, so the page's own address can be reached) and every other
-// request, other ports on this computer too, goes to a proxy that is not there; WebRTC may not go around it.
+// sandbox as a header, as the page in the hub's frame has them. That server answers that page once and nothing
+// else, and closes when the print is done. An http page cannot open a file:// one. The browser reaches nothing else:
+// no name resolves (127.0.0.1 is left out of that rule, so the page's own address can be reached), every other
+// request, other ports on this computer too, is sent as a proxy request to that same server, which refuses it, and
+// WebRTC may not go around it.
 //
 // Each print gets a temporary folder of its own for a throwaway profile (never the owner's) and the PDF, removed
-// afterwards. One page is printed at a time, at most three are accepted at once, and a print that takes too long is
-// stopped with every process it started.
+// afterwards. One page is printed at a time, at most three are accepted at once, and every process a print started is
+// stopped when it ends (or when it takes too long). makePdf never rejects: a failure is said in words.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -45,8 +46,9 @@ function argsFor(work, port, page) {
     '--headless', '--disable-gpu', `--user-data-dir=${path.join(work, 'profile')}`,
     '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-default-apps',
     '--disable-background-networking', '--disable-component-update', '--password-store=basic',
-    // no network but the page's own server: no name resolves, everything else goes to a proxy that is not there
-    '--proxy-server=127.0.0.1:9', `--proxy-bypass-list=<-loopback>;127.0.0.1:${port}`,
+    // no network but the page's own address: no name resolves, and everything else goes as a proxy request to the
+    // page's own server, which answers none (so no other program's port can stand in as a proxy)
+    `--proxy-server=127.0.0.1:${port}`, `--proxy-bypass-list=<-loopback>;127.0.0.1:${port}`,
     '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
     '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
     // a report's charts are drawn by its own scripts: give them time before the page is printed
@@ -57,15 +59,18 @@ function argsFor(work, port, page) {
 }
 
 /**
- * Serves html at one address no one can guess, under the policy given, until closed.
+ * Serves html once at one address no one can guess, under the policy given; anything else, the page again, a
+ * proxy request (a full address) or a tunnel (CONNECT, which has no handler, so the connection is dropped) is refused.
  * @param {string} html
  * @param {string} policy
  * @returns {Promise<{ server: http.Server, port: number, page: string }>}
  */
 function servePage(html, policy) {
   const name = '/' + crypto.randomBytes(16).toString('hex') + '.html';
+  let served = false;
   const server = http.createServer((req, res) => {
-    if (req.method !== 'GET' || req.url !== name) { res.writeHead(404); res.end(); return; }
+    if (served || req.method !== 'GET' || req.url !== name) { res.writeHead(404); res.end(); return; }
+    served = true;
     res.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': policy, 'Referrer-Policy': 'no-referrer',
@@ -90,10 +95,13 @@ function servePage(html, policy) {
  * @returns {Promise<PdfResult>}
  */
 async function printOne(html, policy, timeoutMs) {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'floorplan-pdf-'));
+  /** @type {string | null} the temporary folder, once made, to remove at the end */
+  let made = null;
   /** @type {http.Server | null} */
   let server = null;
   try {
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), 'floorplan-pdf-'));
+    made = work;
     const served = await servePage(html, policy);
     server = served.server;
     const { port, page } = served;
@@ -116,7 +124,12 @@ async function printOne(html, policy, timeoutMs) {
         } catch { try { started.kill('SIGKILL'); } catch { /* gone */ } }
       }, timeoutMs);
       started.once('error', () => { clearTimeout(timer); resolve('unstarted'); });
-      started.once('exit', (code) => { clearTimeout(timer); resolve(late ? 'late' : code === 0 ? 'done' : 'failed'); });
+      started.once('exit', (code) => {
+        clearTimeout(timer);
+        // a helper still running in its group goes too
+        if (posix && started.pid) { try { process.kill(-started.pid, 'SIGKILL'); } catch { /* none left */ } }
+        resolve(late ? 'late' : code === 0 ? 'done' : 'failed');
+      });
     });
     if (how === 'unstarted') return { ok: false, status: 501, error: `The hub could not start Chromium (${PROGRAMS.chromium}), so it cannot make a PDF. Set FLOORPLAN_CHROMIUM to the browser's path and restart the hub.` };
     if (how === 'late') return { ok: false, status: 504, error: `${FAILED} It took too long and was stopped.` };
@@ -133,7 +146,7 @@ async function printOne(html, policy, timeoutMs) {
       await new Promise((r) => s.close(() => r(undefined)));
     }
     // a helper that lets go of the profile a moment late must not turn a good PDF into a failure
-    try { fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* left for the system to clear */ }
+    if (made) { try { fs.rmSync(made, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* left for the system to clear */ } }
   }
 }
 
@@ -150,7 +163,9 @@ export function makePdf(html, { policy, timeoutMs = TIMEOUT_MS } = {}) {
   if (!PROGRAMS.chromium) return Promise.resolve({ ok: false, status: 501, error: NO_CHROMIUM });
   if (accepted >= MAX_PRINTS) return Promise.resolve({ ok: false, status: 503, error: 'The hub is already making other PDFs. Try again in a minute.' });
   accepted++;
-  const run = queue.then(() => printOne(html, policy, timeoutMs)).finally(() => { accepted--; });
+  const run = queue.then(() => printOne(html, policy, timeoutMs))
+    .catch(() => /** @type {PdfResult} */ ({ ok: false, status: 500, error: FAILED }))
+    .finally(() => { accepted--; });
   queue = run.catch(() => undefined);
   return run;
 }

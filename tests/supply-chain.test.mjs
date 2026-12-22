@@ -165,7 +165,7 @@ test('it runs a fixed list of programs, and never through a shell', () => {
   assert.equal(chromiumCalls.length, 1, `one Chromium call in the hub. ${UPDATE}`);
   const pdf = read(path.join(HUB, 'lib', 'pdf.mjs'));
   assert.match(pdf.split('\n')[chromiumCalls[0].line - 1], /spawn\(PROGRAMS\.chromium, argsFor\(work, port, page\), \{ stdio: 'ignore', windowsHide: true, detached: posix \}\)/, `Chromium gets the fixed argument list. ${UPDATE}`);
-  for (const a of ["'--headless'", "`--user-data-dir=${path.join(work, 'profile')}`", "'--proxy-server=127.0.0.1:9'", "`--proxy-bypass-list=<-loopback>;127.0.0.1:${port}`", "'--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'", "'--force-webrtc-ip-handling-policy=disable_non_proxied_udp'", "'--disable-extensions'", "'--disable-background-networking'", "'--disable-component-update'"]) {
+  for (const a of ["'--headless'", "`--user-data-dir=${path.join(work, 'profile')}`", "`--proxy-server=127.0.0.1:${port}`", "`--proxy-bypass-list=<-loopback>;127.0.0.1:${port}`", "'--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'", "'--force-webrtc-ip-handling-policy=disable_non_proxied_udp'", "'--disable-extensions'", "'--disable-background-networking'", "'--disable-component-update'"]) {
     assert.ok(pdf.includes(a), `Chromium is given ${a}. ${UPDATE}`);
   }
   // never a file: the page comes from the print's own server, which answers that one page under the hub's policy

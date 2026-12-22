@@ -729,7 +729,8 @@ async function documentsRoute(res, name, rawId, key, as = null) {
       making = makePdf(html, { policy: `${policyFor(html, 'export')}; sandbox allow-scripts` });
       printing.set(at, making);
       const mine = making;
-      making.finally(() => { if (printing.get(at) === mine) printing.delete(at); });
+      // makePdf never rejects; the catch keeps a surprise from ever ending the hub
+      making.finally(() => { if (printing.get(at) === mine) printing.delete(at); }).catch(() => {});
     }
     const made = await making;
     if (!made.ok) return json(res, made.status, { error: made.error });

@@ -47,7 +47,7 @@ test('makePdf prints the page with headless Chromium from a sealed http page of 
   const args = calls[0];
   for (const a of ['--headless', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync',
     '--disable-background-networking', '--disable-component-update', '--no-pdf-header-footer',
-    '--proxy-server=127.0.0.1:9', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+    '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
     '--force-webrtc-ip-handling-policy=disable_non_proxied_udp']) {
     assert.ok(args.includes(a), `${a} is given`);
   }
@@ -56,6 +56,8 @@ test('makePdf prints the page with headless Chromium from a sealed http page of 
   const m = /^http:\/\/127\.0\.0\.1:(\d+)\/[0-9a-f]{32}\.html$/.exec(pageUrl);
   assert.ok(m, `the page's address: ${pageUrl}`);
   assert.equal(flag(args, '--proxy-bypass-list'), `<-loopback>;127.0.0.1:${m[1]}`);
+  // the proxy everything else goes to is that same server, which answers no proxy request: no other program's port
+  assert.equal(flag(args, '--proxy-server'), `127.0.0.1:${m[1]}`);
   assert.ok(!args.some((a) => a.startsWith('file:')), 'never a file');
   // served with the hub's policy, sandbox and all, as a header
   const served = fakes.chromiumHeaders();
@@ -77,7 +79,30 @@ test('makePdf prints the page with headless Chromium from a sealed http page of 
 test('the page\'s server answers that one page and nothing else', { skip: POSIX_ONLY }, async () => {
   const { got } = await withFake('probe', () => makePdf(PAGE, { policy: POLICY }));
   assert.equal(got.ok, true);
-  assert.deepEqual(fakes.chromiumProbe(), { other: 404 });
+  // another path, and the page a second time: it is answered once
+  assert.deepEqual(fakes.chromiumProbe(), { other: 404, again: 404 });
+});
+
+test('a temporary folder that cannot be made is a failure said in words, never a crash', { skip: POSIX_ONLY }, async () => {
+  const was = process.env.TMPDIR;
+  process.env.TMPDIR = path.join(fakes.dir, 'no-such-folder');
+  try {
+    const r = await makePdf(PAGE, { policy: POLICY });
+    assert.deepEqual({ ok: r.ok, status: r.status }, { ok: false, status: 500 });
+    assert.match(r.error, /could not make the PDF/);
+  } finally {
+    if (was === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = was;
+  }
+});
+
+test('a helper Chromium leaves running is stopped when it exits', { skip: POSIX_ONLY }, async () => {
+  const { got } = await withFake('family', async (f) => {
+    const r = await makePdf(PAGE, { policy: POLICY });
+    const pid = Number(fs.readFileSync(path.join(f.dir, 'chromium-helper.pid'), 'utf8'));
+    for (let i = 0; i < 40 && alive(pid); i++) await wait(50);
+    return { ok: r.ok, alive: alive(pid) };
+  });
+  assert.deepEqual(got, { ok: true, alive: false });
 });
 
 test('makePdf refuses a page with no policy, and more than three prints waiting', { skip: POSIX_ONLY }, async () => {
