@@ -212,3 +212,31 @@ test('reloading a board shows the place: the board\'s history step has the place
   await settle();
   assert.deepEqual(urls, [v.location.href]);
 });
+
+test('a board opened from a list in Details (Health) reopens that list, scrolled to where it was', async () => {
+  const v = viewer();
+  // Health's list is open in Details, scrolled down to the issue
+  v.panel.scrollTop = 900;
+  let reopened = 0;
+  v.showBoard({ ...BOARD, reopen: () => { reopened++; v.panel.scrollTop = 0; } });
+  await settle();
+  assert.equal(v.state.back.scroll, 900);
+  v.restoreBack();
+  await settle();
+  assert.equal(reopened, 1, 'the list is opened again');
+  assert.equal(v.panel.scrollTop, 900, 'and scrolled to where it was, after it is drawn');
+  // a board from the overview (Recent work, Screens) has no list to reopen
+  const w = viewer();
+  w.showBoard(BOARD);
+  await settle();
+  assert.equal(w.state.back.reopen, null);
+});
+
+test('Health hands its list to the board before closing it, so the list and its scroll are what is remembered', () => {
+  const health = fs.readFileSync(path.join(REPO, 'skills', 'floorplan', 'assets', 'ui', '20-health.js'), 'utf8');
+  const a = health.indexOf('function showOnMap(');
+  const body = health.slice(a, health.indexOf('\n  }\n', a));
+  assert.match(body, /SC\.showBoard\(\{ title: issue\.title, question: issue\.detail, items, reopen: wasOpen \? openList : null \}\);/);
+  assert.ok(body.indexOf('SC.showBoard(') < body.indexOf('isOpen = false'), 'the board first, then the list is closed');
+  assert.doesNotMatch(body, /if \(isOpen\) closeList\(\);\n\s*SC\.showBoard/, 'not closed before the board remembers it');
+});

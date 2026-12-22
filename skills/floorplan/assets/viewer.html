@@ -1446,7 +1446,8 @@ function goBack() {
   }
   restoreBack();
 }
-/** Puts back the place a board remembered: its level, selection, pan and zoom and the scroll of Details. A level the
+/** Puts back the place a board remembered: its level, selection, pan and zoom and the scroll of Details (the list it
+ * showed, such as Health's, opened again). A level the
  * map no longer has goes to the top, with a note. */
 function restoreBack() {
   const b = state.back;
@@ -1454,7 +1455,7 @@ function restoreBack() {
   state.back = null;
   if (b.container !== 'root' && !parentOf.has(b.container)) { go('root', { push: false }); toast('The place you were is no longer on the map.'); return; }
   const sel = typeof b.selected === 'string' && !parentOf.has(b.selected) && !b.selected.startsWith('x:') && !b.selected.startsWith('m:') ? null : b.selected;
-  go(b.container, { select: sel, push: false, after: () => { setT(b.t, false); panel.scrollTop = b.scroll; } });
+  go(b.container, { select: sel, push: false, after: () => { setT(b.t, false); if (b.reopen) b.reopen(); panel.scrollTop = b.scroll; } });
 }
 function reveal(item) {
   if (item === 'root') return go('root');
@@ -2161,14 +2162,15 @@ function showModal({ title = '', html = '', actions = [] } = {}) {
 }
 let toastTimer = null;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2200); }
-function showBoard({ title, question = '', answer = '', items = [], steps = [], kind = '', icon: ic = '' }) {
+function showBoard({ title, question = '', answer = '', items = [], steps = [], kind = '', icon: ic = '', reopen = null }) {
   const clean = (arr) => (arr || []).map((x) => typeof x === 'string' ? { id: x, note: '' } : x).filter((x) => x && Q.exists(String(x.id))).map((x) => ({ id: String(x.id), note: String(x.note || '') }));
   const a = { title: title || 'Board', question, answer, items: clean(items).slice(0, 24), steps: clean(steps), followups: [], ...(kind ? { kind } : {}), ...(ic ? { icon: ic } : {}) };
   if (!a.items.length) { toast('Nothing on the map matches that.'); return; }
   state.answer = a;
   // the place you were, kept once: a board opened from a board keeps the place before the first board
   if (state.container !== 'q:answer') {
-    const back = { container: state.layoutOf || state.container, selected: state.selected, t: { ...state.t }, scroll: panel.scrollTop, entry: false };
+    // reopen: what opens again the list Details showed (Health's), whose scroll this is
+    const back = { container: state.layoutOf || state.container, selected: state.selected, t: { ...state.t }, scroll: panel.scrollTop, reopen: typeof reopen === 'function' ? reopen : null, entry: false };
     // one step in the browser's history, with the place's own address: its Back returns, a reload shows the place
     try { history.pushState({ board: true }, '', location.href); back.entry = true; } catch {}
     state.back = back;

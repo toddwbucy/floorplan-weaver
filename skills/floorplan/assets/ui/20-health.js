@@ -124,8 +124,10 @@
   function showOnMap(issue) {
     const items = (issue.items || []).filter((id) => SC.exists(id)).map((id) => ({ id, note: (issue.notes && issue.notes[id]) || '' }));
     if (!items.length) { SC.toast(`This one isn’t on the map. Use “${FIX} with ${A.name}” instead.`); return; }
-    if (isOpen) closeList();
-    SC.showBoard({ title: issue.title, question: issue.detail, items });
+    // the board first, while the list is still open, so Back to where you were opens it again, scrolled as it was
+    const wasOpen = isOpen;
+    SC.showBoard({ title: issue.title, question: issue.detail, items, reopen: wasOpen ? openList : null });
+    isOpen = false;
   }
   function fixWith(issue) {
     SC.modal({
