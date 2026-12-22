@@ -809,7 +809,7 @@ function statsOf(item) {
 const nodePaths = (n) => n.paths?.length ? n.paths[0].replace(/\/\*\*$/, '') + (n.paths.length > 1 ? `  +${n.paths.length - 1}` : '') : n.hosts?.[0] || n.packages?.[0] || '';
 
 // ======================= view projection =======================
-const state = { container: 'root', selected: null, kinds: Object.fromEntries(KINDS.map((k) => [k, true])), t: { x: 0, y: 0, k: 1 }, layout: null, flow: null };
+const state = { container: 'root', selected: null, kinds: Object.fromEntries(KINDS.map((k) => [k, true])), t: { x: 0, y: 0, k: 1 }, layout: null, flow: null, back: null };
 
 function project(item, ctx) {
   const ch = chain(item);
@@ -1388,12 +1388,20 @@ function readHash() {
   if (s && !parentOf.has(s) && !s.startsWith('x:') && !s.startsWith('m:')) s = null;
   return { v, s };
 }
-window.addEventListener('popstate', () => { const { v, s } = readHash(); go(v, { select: s, push: false }); });
+/** The browser's Back and Forward: from a board with a return point, that place; otherwise what the address says. */
+function onPopState() {
+  if (state.container === 'q:answer' && state.back) { restoreBack(); return; }
+  const { v, s } = readHash();
+  go(v, { select: s, push: false });
+}
+window.addEventListener('popstate', onPopState);
 
 async function go(container, { select: sel = null, push = true, zoomFrom = null, after, dropped, force = false } = {}) {
   hideTip();
   custom.panel = null;
   const changed = container !== state.container;
+  // a board's return point is used once: leaving the board any way but back to it forgets it
+  if (container !== 'q:answer') state.back = null;
   state.container = container; state.selected = sel;
   if (push) setHash(container, sel);
   if (!changed && state.layout && !force) { applySelection(); renderPanel(); if (after) after(); return; }
@@ -1416,7 +1424,38 @@ function open(item) {
   closeSheet();
   go(item, { zoomFrom: item });
 }
-function up() { if (state.container === 'root') return; closeSheet(); const from = state.container; go(parentOf.get(from) || 'root', { select: from }); }
+function up() {
+  if (state.container === 'root') return;
+  closeSheet();
+  if (state.container === 'q:answer' && state.back) { goBack(); return; }
+  const from = state.container;
+  go(parentOf.get(from) || 'root', { select: from });
+}
+/** What the board's button says: with a place to return to, Back to where you were. */
+function backLabel() { return state.back ? 'Back to where you were' : 'Back to map'; }
+/** Back to where you were: the board's own step in the browser's history is taken back, and the popstate that
+ * follows puts the place back; where the browser keeps no step for it, or sends no popstate, the place is put back
+ * at once. */
+function goBack() {
+  const b = state.back;
+  if (!b) return;
+  if (b.entry && history.state && history.state.board) {
+    history.back();
+    setTimeout(() => { if (state.back === b && state.container === 'q:answer') restoreBack(); }, 400);
+    return;
+  }
+  restoreBack();
+}
+/** Puts back the place a board remembered: its level, selection, pan and zoom and the scroll of Details. A level the
+ * map no longer has goes to the top, with a note. */
+function restoreBack() {
+  const b = state.back;
+  if (!b) return;
+  state.back = null;
+  if (b.container !== 'root' && !parentOf.has(b.container)) { go('root', { push: false }); toast('The place you were is no longer on the map.'); return; }
+  const sel = typeof b.selected === 'string' && !parentOf.has(b.selected) && !b.selected.startsWith('x:') && !b.selected.startsWith('m:') ? null : b.selected;
+  go(b.container, { select: sel, push: false, after: () => { setT(b.t, false); panel.scrollTop = b.scroll; } });
+}
 function reveal(item) {
   if (item === 'root') return go('root');
   const container = parentOf.get(item) || 'root';
@@ -1661,7 +1700,7 @@ function renderPanel() {
   panel.querySelectorAll('[data-open]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); open(a.dataset.open); }));
   panel.querySelectorAll('[data-flow]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); startFlow(a.dataset.flow); }));
   panel.querySelectorAll('[data-sel]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); select(a.dataset.sel); centerOn(a.dataset.sel); }));
-  panel.querySelector('[data-goroot]')?.addEventListener('click', () => go('root'));
+  panel.querySelector('[data-goroot]')?.addEventListener('click', () => (state.back ? goBack() : go('root')));
   panel.querySelectorAll('[data-copy]').forEach((a) => a.addEventListener('click', () => { copy(a.dataset.copy, { select: a.previousElementSibling }).then((ok) => { if (ok) a.textContent = '✓'; }); }));
   emit('panel', { selected: sel, container: state.container });
 }
@@ -1669,7 +1708,7 @@ function renderPanel() {
 function answerPanel() {
   const a = state.answer;
   return `<div class="sec"><div class="ph"><span class="ico" style="--c:var(--accent)">${icon('feature')}</span><span class="kind">${h(a.kind || 'Answer')}</span></div><h2 class="pt">${h(a.title)}</h2><p class="pd">${h(a.question)}</p>${a.kind && a.answer ? `<div class="pd md">${md(a.answer)}</div>` : ''}
-      <div class="actions"><button class="btn soft" data-goroot>Back to map</button></div></div>
+      <div class="actions"><button class="btn soft" data-goroot>${backLabel()}</button></div></div>
     ${listSec('On this board', a.items.map((x, i) => { const ii = info(x.id); return `<a class="row" data-sel="${hk(x.id)}"><span class="anote" style="margin:0;padding:0;background:none;border:0"><b>${i + 1}</b></span><span class="rt"><div class="rn">${h(ii.name)}</div>${x.note ? `<div class="rd">${h(x.note)}</div>` : ''}${ii.path ? `<div class="rp">${h(ii.path)}</div>` : ''}</span></a>`; }))}
     ${a.steps?.length >= 2 ? `<div class="sec"><h3>Walkthrough <span class="c">${a.steps.length}</span></h3><div class="list">${a.steps.map((s, i) => `<a class="row" data-sel="${hk(s.id)}"><span class="dot" style="background:var(--accent)"></span><span class="rt"><div class="rn">${i + 1}. ${h(info(s.id).name)}</div><div class="rd">${h(s.note)}</div></span></a>`).join('')}</div></div>` : ''}`;
 }
@@ -2127,6 +2166,13 @@ function showBoard({ title, question = '', answer = '', items = [], steps = [], 
   const a = { title: title || 'Board', question, answer, items: clean(items).slice(0, 24), steps: clean(steps), followups: [], ...(kind ? { kind } : {}), ...(ic ? { icon: ic } : {}) };
   if (!a.items.length) { toast('Nothing on the map matches that.'); return; }
   state.answer = a;
+  // the place you were, kept once: a board opened from a board keeps the place before the first board
+  if (state.container !== 'q:answer') {
+    const back = { container: state.layoutOf || state.container, selected: state.selected, t: { ...state.t }, scroll: panel.scrollTop, entry: false };
+    // one step in the browser's history, with the place's own address: its Back returns, a reload shows the place
+    try { history.pushState({ board: true }, '', location.href); back.entry = true; } catch {}
+    state.back = back;
+  }
   go('q:answer', { force: true });
 }
 function playFlow({ title = 'Tour', description = '', steps = [], inPlace = false }) {
