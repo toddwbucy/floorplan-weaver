@@ -212,11 +212,14 @@
     const note = make('span', 'hub-why');
     note.setAttribute('role', 'status');
     /** @param {string} words */
-    const say = (words) => { note.textContent = words; };
+    const say = (words) => { note.textContent = words; note.title = words; };
+    /** @param {boolean} busy said, not disabled, so the keyboard stays on the button */
+    const busyIs = (busy) => b.setAttribute('aria-disabled', String(busy));
     const b = button('Download PDF', 'btn', async () => {
-      if (making.has(d.id)) return;
+      // another button for this report (the header, Details, the sheet) is making it already
+      if (making.has(d.id)) { say('Already making this PDF...'); return; }
       making.add(d.id);
-      b.disabled = true;
+      busyIs(true);
       say('Making the PDF...');
       try {
         /** @type {Response | null} */
@@ -244,9 +247,10 @@
         say('The PDF could not be saved.');
       } finally {
         making.delete(d.id);
-        b.disabled = false;
+        busyIs(false);
       }
     });
+    busyIs(false);
     return { button: b, note };
   }
   L.pdfButton = pdfButton;

@@ -31,7 +31,8 @@
     /* minimised: it slides down first, then goes out of sight (kept loaded: the report keeps its place) */
     .hub-sheet.hub-min { transform: translateY(calc(100% + 40px)); opacity: 0; visibility: hidden; pointer-events: none; transition: transform .22s ease, opacity .22s ease, visibility 0s linear .22s; }
     .hub-sheet .hub-sh { display: flex; align-items: center; gap: 12px; min-width: 0; }
-    .hub-sheet .hub-shpdf { display: flex; align-items: center; gap: 8px; }
+    .hub-sheet .hub-shpdf { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 0 1 auto; }
+    .hub-sheet .hub-shpdf .hub-why { min-width: 0; max-width: 28ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .hub-sheet .hub-st { flex: 1; min-width: 0; margin: 0; font-size: 21px; font-weight: 600; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .hub-sheet .hub-sm { flex: none; font-family: var(--mono); font-size: 14px; color: var(--text-2); }
     .hub-sheet .hub-sb { flex: 1; min-height: 0; display: flex; }

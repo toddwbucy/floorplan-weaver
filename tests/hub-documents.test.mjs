@@ -678,7 +678,33 @@ test('Download PDF asks the hub with its token and saves the file under the name
   assert.equal(link.download, '2026-12-02-morning-review.pdf');
   assert.match(String(link.href), /^blob:/);
   assert.equal(link.clicks, 1, 'the download starts');
-  assert.equal(buttons(col, 'Download PDF')[0].disabled, false, 'ready again');
+  assert.equal(buttons(col, 'Download PDF')[0].getAttribute('aria-disabled'), 'false', 'ready again');
+});
+
+test('a second Download PDF for the same report, while one is being made, says so and asks nothing', async () => {
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const pdf = { ok: true, status: 200, headers: { get: () => 'attachment; filename="x.pdf"' }, blob: async () => { await held; return new Blob(['%PDF-1.4'], { type: 'application/pdf' }); } };
+  const docs = DOCS.map((d) => ({ ...d, about: ['g1'] }));
+  const { col, win, sections } = await column({ docs, pdf });
+  await openIn(col, HTML_ID);
+  const first = buttons(col, 'Download PDF')[0];
+  first.dispatch('click');
+  await pause();
+  // the keyboard stays on the button: it says it is busy without being disabled
+  assert.equal(first.getAttribute('aria-disabled'), 'true');
+  assert.notEqual(first.disabled, true);
+  win.FloorplanHub.selection = { kind: 'goal', id: 'g1' };
+  const box = win.document.createElement('div');
+  sections.item[0](null).bind(box);
+  const before = win.__fetches.filter((f) => /as=pdf/.test(f.url)).length;
+  buttons(box, 'Download PDF')[0].dispatch('click');
+  await pause();
+  assert.equal(win.__fetches.filter((f) => /as=pdf/.test(f.url)).length, before, 'no second request');
+  assert.match(textOf(box), /Already making this PDF/);
+  release();
+  await pause();
+  assert.equal(first.getAttribute('aria-disabled'), 'false');
 });
 
 test('a PDF the hub cannot make says why beside the button', async () => {

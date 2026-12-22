@@ -73,13 +73,14 @@ test('the only commands pre-approved are the skill’s own scripts, and that lis
 test('it never reaches the internet: every request goes to the map\'s own local server', () => {
   // no network modules except the map's own local server
   const netImports = find(/from\s+['"](?:node:)?(https?|http2|net|tls|dgram|dns|undici)['"]|require\(\s*['"](?:node:)?(https?|http2|net|tls|dgram|dns|undici)['"]\s*\)/);
-  // the map's server, and the hub's: its server and the module that forwards to each project's map server
-  assert.deepEqual(netImports.map((x) => `${x.file}: ${x.text}`).sort(), [`assets/serve.mjs: from 'node:http'`, `hub/lib/maps.mjs: from 'node:http'`, `hub/server.mjs: from 'node:http'`], `network modules. ${UPDATE}`);
+  // the map's server, and the hub's: its server, the module that forwards to each project's map server, and the one
+  // that serves a report's page to Chromium for its PDF
+  assert.deepEqual(netImports.map((x) => `${x.file}: ${x.text}`).sort(), [`assets/serve.mjs: from 'node:http'`, `hub/lib/maps.mjs: from 'node:http'`, `hub/lib/pdf.mjs: from 'node:http'`, `hub/server.mjs: from 'node:http'`], `network modules. ${UPDATE}`);
   // the servers listen on this machine only
   assert.match(read(path.join(SKILL, 'assets', 'serve.mjs')), /server\.listen\(port, '127\.0\.0\.1'\);/);
   assert.doesNotMatch(read(path.join(SKILL, 'assets', 'serve.mjs')), /\.listen\([^)]*(0\.0\.0\.0|::)/);
   assert.match(read(path.join(HUB, 'server.mjs')), /server\.listen\(port, '127\.0\.0\.1'\);/);
-  for (const f of ['server.mjs', path.join('lib', 'maps.mjs')]) {
+  for (const f of ['server.mjs', path.join('lib', 'maps.mjs'), path.join('lib', 'pdf.mjs')]) {
     const src = read(path.join(HUB, f));
     assert.doesNotMatch(src, /0\.0\.0\.0|['"`]::['"`]|\[::\]/, `hub/${f} never listens on every address`);
     // every .listen( names 127.0.0.1
@@ -163,11 +164,15 @@ test('it runs a fixed list of programs, and never through a shell', () => {
   const chromiumCalls = starts.filter((s) => s.prog === 'PROGRAMS.chromium');
   assert.equal(chromiumCalls.length, 1, `one Chromium call in the hub. ${UPDATE}`);
   const pdf = read(path.join(HUB, 'lib', 'pdf.mjs'));
-  assert.match(pdf.split('\n')[chromiumCalls[0].line - 1], /spawn\(PROGRAMS\.chromium, argsFor\(work\), \{ stdio: 'ignore', windowsHide: true \}\)/, `Chromium gets the fixed argument list. ${UPDATE}`);
-  for (const a of ["'--headless'", "`--user-data-dir=${path.join(work, 'profile')}`", "'--proxy-server=127.0.0.1:9'", "'--proxy-bypass-list=<-loopback>'", "'--host-resolver-rules=MAP * ~NOTFOUND'", "'--disable-extensions'", "'--disable-background-networking'", "'--disable-component-update'"]) {
+  assert.match(pdf.split('\n')[chromiumCalls[0].line - 1], /spawn\(PROGRAMS\.chromium, argsFor\(work, port, page\), \{ stdio: 'ignore', windowsHide: true, detached: posix \}\)/, `Chromium gets the fixed argument list. ${UPDATE}`);
+  for (const a of ["'--headless'", "`--user-data-dir=${path.join(work, 'profile')}`", "'--proxy-server=127.0.0.1:9'", "`--proxy-bypass-list=<-loopback>;127.0.0.1:${port}`", "'--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'", "'--force-webrtc-ip-handling-policy=disable_non_proxied_udp'", "'--disable-extensions'", "'--disable-background-networking'", "'--disable-component-update'"]) {
     assert.ok(pdf.includes(a), `Chromium is given ${a}. ${UPDATE}`);
   }
-  assert.match(pdf, /pathToFileURL\(path\.join\(work, 'report\.html'\)\)\.href,\n  \];/, `Chromium opens only the page the hub wrote. ${UPDATE}`);
+  // never a file: the page comes from the print's own server, which answers that one page under the hub's policy
+  const pdfCode = pdf.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*\*)/.test(l)).join('\n');
+  assert.doesNotMatch(pdfCode, /file:|pathToFileURL/, `Chromium never opens a file. ${UPDATE}`);
+  assert.match(pdf, /resolve\(\{ server, port, page: `http:\/\/127\.0\.0\.1:\$\{port\}\$\{name\}` \}\);/, `Chromium opens only the print's own page. ${UPDATE}`);
+  assert.match(pdf, /'Content-Security-Policy': policy,/, `the page is served under the hub's policy. ${UPDATE}`);
   // the hub starts each map server with Node and the map's own server from this clone
   assert.match(read(path.join(HUB, 'lib', 'maps.mjs')), /spawn\(process\.execPath, \[SERVE, /);
   assert.match(read(path.join(SKILL, 'scripts', 'refresh.mjs')), /const node = process\.execPath;/);

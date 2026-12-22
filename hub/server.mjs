@@ -41,6 +41,7 @@ import { toldLines } from './lib/client.mjs';
 /** @typedef {import('./types.js').Settings} Settings */
 /** @typedef {import('./types.js').Share} Share */
 /** @typedef {import('./types.js').DocPlaces} DocPlaces */
+/** @typedef {import('./types.js').PdfResult} PdfResult */
 /** @typedef {import('./types.js').Payload} Payload */
 /** @typedef {import('./types.js').PrsHeld} PrsHeld */
 /** @typedef {import('./types.js').MergeApproval} MergeApproval */
@@ -667,6 +668,9 @@ function reportPage(html) {
   }
 }
 
+/** Prints on their way, by project and document, so two asks for the same report share one. @type {Map<string, Promise<PdfResult>>} */
+const printing = new Map();
+
 // GET .../documents: every document with its text, for the page's search. GET .../documents/<id>: one document,
 // Markdown as { title, markdown } (its header left out), an HTML report as its own page, or with as=pdf as a PDF to
 // download (hub/lib/pdf.mjs). An id that names nothing inside the reports folder or <root>/docs/ is a 404.
@@ -717,7 +721,17 @@ async function documentsRoute(res, name, rawId, key, as = null) {
   if (content === null) return json(res, 404, { error: missing });
   const html = reportPage(content);
   if (as === 'pdf' && id !== null) {
-    const made = await makePdf(html);
+    // printed under the same policy and sandbox as the page in the hub's frame (hub/lib/pdf.mjs); two asks for the
+    // same report at once share one print
+    const at = name + '\0' + id;
+    let making = printing.get(at);
+    if (!making) {
+      making = makePdf(html, { policy: `${policyFor(html, 'export')}; sandbox allow-scripts` });
+      printing.set(at, making);
+      const mine = making;
+      making.finally(() => { if (printing.get(at) === mine) printing.delete(at); });
+    }
+    const made = await making;
     if (!made.ok) return json(res, made.status, { error: made.error });
     res.writeHead(200, {
       'Content-Type': 'application/pdf', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
@@ -1347,6 +1361,12 @@ async function handle(req, res) {
     if (oneDoc) {
       if (inToken !== null) return json(res, 403, { error: 'A document opens with its own key, never the hub\'s token in the address.' });
       if (header !== token && inKey === null) return json(res, 403, { error: 'This needs the hub\'s token.' });
+      // a PDF by a key alone comes from a link followed by hand or from the hub's own page, never from another page
+      // (a report in its sealed frame knows its own key and could ask for print after print)
+      const site = String(req.headers['sec-fetch-site'] || '');
+      if (header !== token && url.searchParams.get('as') === 'pdf' && site && site !== 'none' && site !== 'same-origin') {
+        return json(res, 403, { error: 'A report\'s PDF opens by its key only from a link you follow yourself.' });
+      }
     } else {
       if (inKey !== null) return json(res, 403, { error: 'A document\'s key opens only that document.' });
       const given = header || (events ? inToken : null);

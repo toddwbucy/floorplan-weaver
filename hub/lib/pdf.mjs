@@ -1,65 +1,122 @@
 // @ts-check
 // A report as a PDF: the hub prints an HTML report's page with headless Chromium (or Chrome), the program
-// hub/lib/programs.mjs found, started with an argument list, never a shell. Each print gets a temporary folder of
-// its own, removed afterwards: the page as a file, a throwaway profile (never the owner's) and the PDF. The browser
-// is kept off the network (every name fails to resolve and every request goes to a proxy that is not there) and the
-// page it is given carries the hub's policy, so a report prints with what it holds and loads nothing. One page is
-// printed at a time; a print that takes too long is stopped.
+// hub/lib/programs.mjs found, started with an argument list, never a shell.
+//
+// Chromium never opens the report as a file: a file:// page may send itself to any other file on this computer
+// (a refresh, a link it follows), and that file would be printed. Instead each print serves the page from a
+// server of its own on 127.0.0.1, on a port of its own, at an address no one can guess, with the hub's policy and
+// sandbox as a header, as the page in the hub's frame has them. That server answers that one page and nothing else,
+// and closes when the print is done. An http page cannot open a file:// one. The browser reaches nothing else: no
+// name resolves (127.0.0.1 is left out of that rule, so the page's own address can be reached) and every other
+// request, other ports on this computer too, goes to a proxy that is not there; WebRTC may not go around it.
+//
+// Each print gets a temporary folder of its own for a throwaway profile (never the owner's) and the PDF, removed
+// afterwards. One page is printed at a time, at most three are accepted at once, and a print that takes too long is
+// stopped with every process it started.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
+import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
 import { PROGRAMS } from './programs.mjs';
 
 /** @typedef {import('../types.js').PdfResult} PdfResult */
 
 const TIMEOUT_MS = 60000;
+// prints accepted at once: the one being made and those waiting for it
+const MAX_PRINTS = 3;
 const NO_CHROMIUM = 'The hub found no Chromium or Chrome on this computer, so it cannot make a PDF. Install Chromium, or set FLOORPLAN_CHROMIUM to the browser\'s path, and restart the hub.';
 const FAILED = 'Chromium could not make the PDF of this report.';
 
 /** @type {Promise<unknown>} */
 let queue = Promise.resolve();
+let accepted = 0;
 
 /**
- * The arguments for one print, the page's file address last.
+ * The arguments for one print, the page's address last.
  * @param {string} work the temporary folder
+ * @param {number} port the page's server
+ * @param {string} page the page's address
  * @returns {string[]}
  */
-function argsFor(work) {
+function argsFor(work, port, page) {
   return [
     '--headless', '--disable-gpu', `--user-data-dir=${path.join(work, 'profile')}`,
     '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-default-apps',
     '--disable-background-networking', '--disable-component-update', '--password-store=basic',
-    // no network: no name resolves, and anything else goes to a proxy that is not there
-    '--proxy-server=127.0.0.1:9', '--proxy-bypass-list=<-loopback>', '--host-resolver-rules=MAP * ~NOTFOUND',
+    // no network but the page's own server: no name resolves, everything else goes to a proxy that is not there
+    '--proxy-server=127.0.0.1:9', `--proxy-bypass-list=<-loopback>;127.0.0.1:${port}`,
+    '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+    '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
     // a report's charts are drawn by its own scripts: give them time before the page is printed
     '--virtual-time-budget=5000',
     '--no-pdf-header-footer', `--print-to-pdf=${path.join(work, 'report.pdf')}`,
-    pathToFileURL(path.join(work, 'report.html')).href,
+    page,
   ];
+}
+
+/**
+ * Serves html at one address no one can guess, under the policy given, until closed.
+ * @param {string} html
+ * @param {string} policy
+ * @returns {Promise<{ server: http.Server, port: number, page: string }>}
+ */
+function servePage(html, policy) {
+  const name = '/' + crypto.randomBytes(16).toString('hex') + '.html';
+  const server = http.createServer((req, res) => {
+    if (req.method !== 'GET' || req.url !== name) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': policy, 'Referrer-Policy': 'no-referrer',
+    });
+    res.end(html);
+  });
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const a = server.address();
+      const port = a && typeof a === 'object' ? a.port : 0;
+      resolve({ server, port, page: `http://127.0.0.1:${port}${name}` });
+    });
+  });
 }
 
 /**
  * Prints one page; the queue runs these one at a time.
  * @param {string} html
+ * @param {string} policy
  * @param {number} timeoutMs
  * @returns {Promise<PdfResult>}
  */
-async function printOne(html, timeoutMs) {
+async function printOne(html, policy, timeoutMs) {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'floorplan-pdf-'));
+  /** @type {http.Server | null} */
+  let server = null;
   try {
-    fs.writeFileSync(path.join(work, 'report.html'), html, { mode: 0o600 });
+    const served = await servePage(html, policy);
+    server = served.server;
+    const { port, page } = served;
     /** @type {'done' | 'late' | 'unstarted' | 'failed'} */
     const how = await new Promise((resolve) => {
       if (!PROGRAMS.chromium) { resolve('unstarted'); return; }
+      const posix = process.platform !== 'win32';
       let child;
       try {
-        child = spawn(PROGRAMS.chromium, argsFor(work), { stdio: 'ignore', windowsHide: true });
+        // its own process group on POSIX, so a print stopped for taking too long takes every helper with it
+        child = spawn(PROGRAMS.chromium, argsFor(work, port, page), { stdio: 'ignore', windowsHide: true, detached: posix });
       } catch { resolve('unstarted'); return; }
-      const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } resolve('late'); }, timeoutMs);
-      child.once('error', () => { clearTimeout(timer); resolve('unstarted'); });
-      child.once('exit', (code) => { clearTimeout(timer); resolve(code === 0 ? 'done' : 'failed'); });
+      const started = child;
+      let late = false;
+      const timer = setTimeout(() => {
+        late = true;
+        try {
+          if (posix && started.pid) process.kill(-started.pid, 'SIGKILL');
+          else started.kill('SIGKILL');
+        } catch { try { started.kill('SIGKILL'); } catch { /* gone */ } }
+      }, timeoutMs);
+      started.once('error', () => { clearTimeout(timer); resolve('unstarted'); });
+      started.once('exit', (code) => { clearTimeout(timer); resolve(late ? 'late' : code === 0 ? 'done' : 'failed'); });
     });
     if (how === 'unstarted') return { ok: false, status: 501, error: `The hub could not start Chromium (${PROGRAMS.chromium}), so it cannot make a PDF. Set FLOORPLAN_CHROMIUM to the browser's path and restart the hub.` };
     if (how === 'late') return { ok: false, status: 504, error: `${FAILED} It took too long and was stopped.` };
@@ -67,31 +124,45 @@ async function printOne(html, timeoutMs) {
     const pdf = how === 'done' && fs.existsSync(out) ? fs.readFileSync(out) : null;
     if (!pdf || pdf.subarray(0, 5).toString('latin1') !== '%PDF-') return { ok: false, status: 502, error: FAILED };
     return { ok: true, pdf };
+  } catch {
+    return { ok: false, status: 500, error: FAILED };
   } finally {
-    fs.rmSync(work, { recursive: true, force: true });
+    if (server) {
+      const s = server;
+      if (typeof s.closeAllConnections === 'function') s.closeAllConnections();
+      await new Promise((r) => s.close(() => r(undefined)));
+    }
+    // a helper that lets go of the profile a moment late must not turn a good PDF into a failure
+    try { fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* left for the system to clear */ }
   }
 }
 
 /**
- * makePdf(html) -> the page printed as a PDF, or why not. One print at a time: a second waits for the first.
- * @param {string} html the page, as the hub serves it (with its policy)
- * @param {{ timeoutMs?: number }} [opts]
+ * makePdf(html, { policy }) -> the page printed as a PDF, or why not. One print at a time: the next waits for it,
+ * and once three are accepted, another is refused until one is done.
+ * @param {string} html the page, as the hub serves it (with its policy in the page)
+ * @param {{ policy?: string, timeoutMs?: number }} [opts] policy: the Content-Security-Policy header it is served
+ *   with, the hub's policy for the page with its sandbox
  * @returns {Promise<PdfResult>}
  */
-export function makePdf(html, { timeoutMs = TIMEOUT_MS } = {}) {
+export function makePdf(html, { policy, timeoutMs = TIMEOUT_MS } = {}) {
+  if (typeof policy !== 'string' || !policy) return Promise.resolve({ ok: false, status: 500, error: 'A page is printed only under the hub\'s policy.' });
   if (!PROGRAMS.chromium) return Promise.resolve({ ok: false, status: 501, error: NO_CHROMIUM });
-  const run = queue.then(() => printOne(html, timeoutMs));
+  if (accepted >= MAX_PRINTS) return Promise.resolve({ ok: false, status: 503, error: 'The hub is already making other PDFs. Try again in a minute.' });
+  accepted++;
+  const run = queue.then(() => printOne(html, policy, timeoutMs)).finally(() => { accepted--; });
   queue = run.catch(() => undefined);
   return run;
 }
 
 /**
- * The PDF's file name, from the report's: its last part, without its extension, in letters, digits, dots and dashes.
+ * The PDF's file name, from the report's: its last part, without its extension, in letters, digits, dots and dashes,
+ * at most 120 of them.
  * @param {string} id a document id such as r:2026-12-11-wrap-up.html
  * @returns {string}
  */
 export function pdfName(id) {
   const base = String(id).replace(/^[a-z]:/, '').split(/[\\/]/).pop() || '';
-  const stem = base.replace(/\.html?$/i, '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-.]+/, '');
+  const stem = base.replace(/\.html?$/i, '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-.]+/, '').slice(0, 120);
   return (stem || 'report') + '.pdf';
 }

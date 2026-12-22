@@ -146,10 +146,13 @@ export function fakePrograms() {
     // gh api's answers for a pull request's line comments, keyed "owner/name#12": [{ login, body, commit, inReplyTo, created }]
     setComments: (byKey) => fs.writeFileSync(path.join(dir, 'gh-comments.json'), JSON.stringify(byKey)),
     setGhMode: (mode) => fs.writeFileSync(path.join(dir, 'gh-mode'), String(mode)),
-    // what the Chromium stand-in does: ok, fail, empty or sleep (tests/fixtures/fake-chromium.mjs)
+    // what the Chromium stand-in does: ok, slow, probe, fail, empty or sleep (tests/fixtures/fake-chromium.mjs)
     setChromiumMode: (mode) => fs.writeFileSync(path.join(dir, 'chromium-mode'), String(mode)),
     // the page the Chromium stand-in was given last, as it read it
     chromiumPage: () => { try { return fs.readFileSync(path.join(dir, 'chromium-page.html'), 'utf8'); } catch { return null; } },
+    // the status and headers the page was served with, and what another path on its server answered (probe mode)
+    chromiumHeaders: () => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'chromium-headers.json'), 'utf8')); } catch { return null; } },
+    chromiumProbe: () => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'chromium-probe.json'), 'utf8')); } catch { return null; } },
     cleanup,
   };
 }
