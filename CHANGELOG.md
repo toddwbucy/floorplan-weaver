@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The next card from its top:** after you approve, decline or pick, Approvals and Choices bring the card now in that place to the top of the column, so a long card is read from its start instead of from where the one before it ended. A pick's short note now sits in the choice's place, not at the top of the column.
 - **Download a report as a PDF:** an HTML report has **Download PDF** in its header, in Details and over the map. The hub prints it with the Chromium or Chrome on your computer, serving the report to it under the same seal as in its frame, in a throwaway profile with every other address shut off, and the file is named after the report. A phone page later can use the same address.
 - **The README tells the hub as it is now:** its hub section covers choices, holds, renames, statuses that follow pull requests, pull request cards with CodeRabbit's verdict and stacks, goal order, shared copies and reports. A new section, **Pair it with Claude Code: the hooks**, says what `pair.mjs install` adds to Claude Code's settings, what each hook does, how it keeps your own settings, and how to check and remove it.
 - **Hold a step on a decision:** a session can say a step waits on one of your approvals or choices with `propose.mjs hold <step> --on <id> --reason "…"`, with no approval round. The step keeps its status and shows **Held** (not Blocked), with a line naming the card (a link that brings it into view) and the reason, in Goals and in its Details. When you rule on that card, the hold goes by itself; `--off` ends it by hand.

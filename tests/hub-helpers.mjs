@@ -207,7 +207,7 @@ export function element(tag) {
     dispatch: (type, ev = {}) => { for (const f of listeners[type] || []) f({ type, target: el, preventDefault() {}, stopPropagation() {}, ...ev }); },
     querySelector: () => null, querySelectorAll: () => [],
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }),
-    scrollIntoView: () => { el.scrolledTo = true; },
+    scrollIntoView: (how) => { el.scrolledTo = true; el.scrolledHow = how; },
     // a link's click (a download the page starts) is counted, never followed
     click: () => { el.clicks = (el.clicks || 0) + 1; },
     // the element focused last is document.activeElement; contains walks the children
