@@ -259,3 +259,11 @@ test('only an HTML report becomes a PDF; a failed print says why, as JSON', { sk
     assert.match((await failed.json()).error, /could not make the PDF/);
   });
 });
+
+test('a print never blocks the hub on the file system: its temporary folder is made, read and removed without waiting (CodeRabbit, PR 44)', () => {
+  const src = fs.readFileSync(path.join(REPO, 'hub', 'lib', 'pdf.mjs'), 'utf8');
+  const code = src.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*\*)/.test(l)).join('\n');
+  assert.deepEqual(code.match(/\w+Sync\b/g) || [], [], 'no synchronous file call: a locked file\'s retries would hold every other request');
+  assert.match(code, /await fsp\.mkdtemp\(/);
+  assert.match(code, /await fsp\.rm\(made, \{ recursive: true, force: true, maxRetries: 5, retryDelay: 100 \}\)/);
+});

@@ -14,7 +14,7 @@
 // Each print gets a temporary folder of its own for a throwaway profile (never the owner's) and the PDF, removed
 // afterwards. One page is printed at a time, at most three are accepted at once, and every process a print started is
 // stopped when it ends (or when it takes too long). makePdf never rejects: a failure is said in words.
-import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
@@ -100,7 +100,7 @@ async function printOne(html, policy, timeoutMs) {
   /** @type {http.Server | null} */
   let server = null;
   try {
-    const work = fs.mkdtempSync(path.join(os.tmpdir(), 'floorplan-pdf-'));
+    const work = await fsp.mkdtemp(path.join(os.tmpdir(), 'floorplan-pdf-'));
     made = work;
     const served = await servePage(html, policy);
     server = served.server;
@@ -134,7 +134,7 @@ async function printOne(html, policy, timeoutMs) {
     if (how === 'unstarted') return { ok: false, status: 501, error: `The hub could not start Chromium (${PROGRAMS.chromium}), so it cannot make a PDF. Set FLOORPLAN_CHROMIUM to the browser's path and restart the hub.` };
     if (how === 'late') return { ok: false, status: 504, error: `${FAILED} It took too long and was stopped.` };
     const out = path.join(work, 'report.pdf');
-    const pdf = how === 'done' && fs.existsSync(out) ? fs.readFileSync(out) : null;
+    const pdf = how === 'done' ? await fsp.readFile(out).catch(() => null) : null;
     if (!pdf || pdf.subarray(0, 5).toString('latin1') !== '%PDF-') return { ok: false, status: 502, error: FAILED };
     return { ok: true, pdf };
   } catch {
@@ -145,8 +145,9 @@ async function printOne(html, policy, timeoutMs) {
       if (typeof s.closeAllConnections === 'function') s.closeAllConnections();
       await new Promise((r) => s.close(() => r(undefined)));
     }
-    // a helper that lets go of the profile a moment late must not turn a good PDF into a failure
-    if (made) { try { fs.rmSync(made, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* left for the system to clear */ } }
+    // a helper that lets go of the profile a moment late must not turn a good PDF into a failure; awaited, so a
+    // locked file's retries wait without holding the hub's other requests
+    if (made) { try { await fsp.rm(made, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* left for the system to clear */ } }
   }
 }
 
