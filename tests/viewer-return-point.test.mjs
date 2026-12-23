@@ -33,7 +33,10 @@ function viewer({ container = 'n:a1', selected = 'f:x', pushThrows = false } = {
     hashes: [],
     setHash(c, s) { ctx.hashes.push([c, s]); },
     timers: [],
-    setTimeout(f) { ctx.timers.push(f); return ctx.timers.length; },
+    delays: [],
+    setTimeout(f, ms) { ctx.timers.push(f); ctx.delays.push(ms); return ctx.timers.length; },
+    /** Runs the timers set for this many milliseconds, and only those. */
+    runTimers(ms) { for (let i = 0; i < ctx.timers.length; i++) if (ctx.delays[i] === ms && ctx.timers[i]) { const f = ctx.timers[i]; ctx.timers[i] = null; f(); } },
     requestAnimationFrame: (f) => f(),
     vp: { classList: { add() {}, remove() {} }, style: {} },
     custom: {},
@@ -194,7 +197,7 @@ test('the board\'s button: Back to where you were takes back its history step, a
   assert.equal(v.history.backs, 1);
   assert.equal(v.state.container, 'q:answer', 'the browser\'s popstate is to put the place back');
   // no popstate came (the browser kept the step): the button goes back by itself
-  for (const f of v.timers.splice(0)) f();
+  for (const f of v.timers.splice(0)) if (f) f();
   await settle();
   assert.equal(v.state.container, 'n:a1');
   assert.equal(v.panel.scrollTop, 640);
@@ -322,4 +325,103 @@ test('a board opened while a list shows in Details, with nothing to reopen it, k
   v.showBoard(BOARD);
   await settle();
   assert.equal(v.state.back.scroll, 0);
+});
+
+test('a move away while the browser is still taking the step back cancels the return, and the next board\'s Back works (CodeRabbit, PR 45)', async () => {
+  const v = viewer();
+  v.showBoard(BOARD);
+  await settle();
+  v.goBack();
+  // a breadcrumb before the browser's popstate comes in
+  v.go('n:a');
+  await settle();
+  assert.equal(v.state.returning, null, 'the return is cancelled');
+  // the popstate, late: the address is the place's own (the step before the board), and the move made since wins
+  v.onPopState();
+  await settle();
+  assert.equal(v.state.container, 'n:a', 'the breadcrumb is not undone by the cancelled return\'s step back');
+  // the cancelled return's fallback does nothing
+  v.runTimers(400);
+  await settle();
+  assert.equal(v.state.container, 'n:a');
+  // a new board: its Back works
+  v.showBoard(BOARD);
+  await settle();
+  v.goBack();
+  assert.equal(v.history.backs, 2, 'the second board takes back its own history step');
+  v.onPopState();
+  await settle();
+  assert.equal(v.state.container, 'n:a');
+  // a move of the hub's own (no history) cancels it too, and the board put back keeps its place for a new press
+  const w = viewer();
+  w.showBoard(BOARD);
+  await settle();
+  w.goBack();
+  w.go('n:a', { push: false });
+  await settle();
+  w.go('q:answer', { push: false, force: true });
+  await settle();
+  w.onPopState();
+  w.runTimers(400);
+  await settle();
+  assert.equal(w.state.container, 'q:answer', 'no return without a press');
+  assert.equal(w.backLabel(), 'Back to where you were');
+  w.goBack();
+  assert.equal(w.history.backs, 2);
+  // a second board opened while the return is on its way stays, its step back dropped
+  const x = viewer();
+  x.showBoard(BOARD);
+  await settle();
+  x.goBack();
+  x.showBoard({ title: 'Screens', items: ['f:y'] });
+  await settle();
+  x.onPopState();
+  x.runTimers(400);
+  await settle();
+  assert.equal(x.state.container, 'q:answer');
+  assert.equal(x.state.answer.title, 'Screens', 'the board just opened stays');
+  assert.equal(x.backLabel(), 'Back to where you were', 'and keeps the place to go back to');
+});
+
+test('the step back arriving after the button already put the place back changes nothing (CodeRabbit, PR 45)', async () => {
+  const v = viewer();
+  let reopened = 0;
+  v.showBoard({ ...BOARD, reopen: () => { reopened++; v.custom.panel = { html: '<p>Health</p>' }; v.panel.scrollTop = 0; } });
+  await settle();
+  v.panel.scrollTop = 0;
+  v.goBack();
+  // no popstate within 400 ms: the button puts the place back itself
+  v.runTimers(400);
+  await settle();
+  assert.equal(v.state.container, 'n:a1');
+  assert.equal(reopened, 1);
+  assert.equal(v.panel.scrollTop, 640);
+  // then the browser's popstate for that step comes in
+  v.onPopState();
+  await settle();
+  assert.equal(v.state.container, 'n:a1');
+  assert.ok(v.custom.panel, 'Health\'s list is still open');
+  assert.equal(v.panel.scrollTop, 640, 'and still scrolled to where it was');
+  // a Back of the owner's own after it goes by the address, as before
+  v.readHash = () => ({ v: 'n:a', s: null });
+  v.onPopState();
+  await settle();
+  assert.equal(v.state.container, 'n:a');
+});
+
+test('a step back that never comes is forgotten after a while, so a later Back of the owner\'s own still goes by the address', async () => {
+  const v = viewer();
+  v.showBoard(BOARD);
+  await settle();
+  v.goBack();
+  v.runTimers(400);
+  await settle();
+  assert.equal(v.state.container, 'n:a1');
+  // no popstate ever came; the wait for it ends
+  for (const ms of new Set(v.delays)) if (ms !== 400) v.runTimers(ms);
+  assert.ok(v.delays.some((ms) => ms > 400), 'the wait for the step back has its own, longer end');
+  v.readHash = () => ({ v: 'n:a', s: null });
+  v.onPopState();
+  await settle();
+  assert.equal(v.state.container, 'n:a');
 });

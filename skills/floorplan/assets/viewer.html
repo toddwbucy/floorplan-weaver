@@ -809,7 +809,7 @@ function statsOf(item) {
 const nodePaths = (n) => n.paths?.length ? n.paths[0].replace(/\/\*\*$/, '') + (n.paths.length > 1 ? `  +${n.paths.length - 1}` : '') : n.hosts?.[0] || n.packages?.[0] || '';
 
 // ======================= view projection =======================
-const state = { container: 'root', selected: null, kinds: Object.fromEntries(KINDS.map((k) => [k, true])), t: { x: 0, y: 0, k: 1 }, layout: null, flow: null, back: null, parked: null, returning: null };
+const state = { container: 'root', selected: null, kinds: Object.fromEntries(KINDS.map((k) => [k, true])), t: { x: 0, y: 0, k: 1 }, layout: null, flow: null, back: null, parked: null, returning: null, stepBack: null };
 
 function project(item, ctx) {
   const ch = chain(item);
@@ -1390,6 +1390,11 @@ function readHash() {
 }
 /** The browser's Back and Forward: from a board with a return point, that place; otherwise what the address says. */
 function onPopState() {
+  // the step back that Back to where you were took, if it is still awaited: in time, it puts the place back; after
+  // the place was put back without it, or after another move cancelled the return, the page stays as it is
+  const asked = state.stepBack;
+  state.stepBack = null;
+  if (asked) { if (asked.live && state.back === asked.b && state.container === 'q:answer') restoreBack(); return; }
   if (state.container === 'q:answer' && state.back) { restoreBack(); return; }
   if (state.returning) return; // a second step back while the place is being drawn
   state.parked = null; // the owner's own way through history: a return point set aside is forgotten
@@ -1398,8 +1403,10 @@ function onPopState() {
 }
 window.addEventListener('popstate', onPopState);
 
-async function go(container, { select: sel = null, push = true, zoomFrom = null, after, dropped, force = false } = {}) {
+async function go(container, { select: sel = null, push = true, zoomFrom = null, after, dropped, force = false, returning = null } = {}) {
   hideTip();
+  // any move but the return's own cancels a return still on its way, and its step back, when it comes, is dropped
+  if (state.returning && returning !== state.returning) { state.returning = null; if (state.stepBack) state.stepBack.live = false; }
   custom.panel = null;
   const changed = container !== state.container;
   // a board's return point is used once: leaving the board any way but back to it forgets it. The hub's own moves
@@ -1446,8 +1453,13 @@ function goBack() {
   if (!b || state.returning) return;
   state.returning = b; // until the place is drawn, another press does nothing
   if (b.entry && history.state && history.state.board) {
+    const step = { b, live: true };
+    state.stepBack = step;
     history.back();
-    setTimeout(() => { if (state.back === b && state.container === 'q:answer') { state.returning = null; restoreBack(); } }, 400);
+    // no popstate yet: the place is put back without it, if this return is still the one on its way
+    setTimeout(() => { if (state.returning === b && state.back === b && state.container === 'q:answer') { state.returning = null; restoreBack(); } }, 400);
+    // a popstate that never comes is not waited for past this, so it cannot swallow a later Back of the owner's own
+    setTimeout(() => { if (state.stepBack === step) state.stepBack = null; }, 3000);
     return;
   }
   restoreBack();
@@ -1461,10 +1473,10 @@ function restoreBack() {
   state.back = null;
   state.returning = b;
   const landed = () => { if (state.returning === b) state.returning = null; };
-  if (b.container !== 'root' && !parentOf.has(b.container)) { go('root', { push: false, after: landed, dropped: landed }); toast('The place you were is no longer on the map.'); return; }
+  if (b.container !== 'root' && !parentOf.has(b.container)) { go('root', { push: false, after: landed, dropped: landed, returning: b }); toast('The place you were is no longer on the map.'); return; }
   const sel = typeof b.selected === 'string' && !parentOf.has(b.selected) && !b.selected.startsWith('x:') && !b.selected.startsWith('m:') ? null : b.selected;
   // the list first: opening it may fit the map, which the pan and zoom then overrule
-  go(b.container, { select: sel, push: false, dropped: landed, after: () => { if (b.reopen) b.reopen(); setT(b.t, false); panel.scrollTop = b.scroll; landed(); } });
+  go(b.container, { select: sel, push: false, returning: b, dropped: landed, after: () => { if (b.reopen) b.reopen(); setT(b.t, false); panel.scrollTop = b.scroll; landed(); } });
 }
 function reveal(item) {
   if (item === 'root') return go('root');
