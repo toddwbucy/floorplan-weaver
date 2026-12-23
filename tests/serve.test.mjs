@@ -136,12 +136,66 @@ test('behind the hub: the page carries FLOORPLAN_HUB, a same-origin frame policy
   } finally { await s.stop(); }
 });
 
+test('behind the hub: the map server takes the token the hub gives it; on its own, or given something else, it makes its own', async () => {
+  const T = 'ab'.repeat(16);
+  const tokenOf = (s) => JSON.parse(fs.readFileSync(s.stateFile, 'utf8')).token;
+  const s = await startHubServer({ FLOORPLAN_HUB: JSON.stringify(HUB), FLOORPLAN_MAP_TOKEN: T });
+  try {
+    assert.ok(s.url, `started: ${s.out}`);
+    assert.equal(tokenOf(s), T);
+    assert.ok((await (await fetch(s.url + '/')).text()).includes(T), 'the page carries it');
+  } finally { await s.stop(); }
+  // not behind the hub: the setting is not read
+  const own = await startHubServer({ FLOORPLAN_MAP_TOKEN: T });
+  try { assert.ok(own.url, `started: ${own.out}`); assert.notEqual(tokenOf(own), T); assert.match(tokenOf(own), /^[0-9a-f]{32}$/); } finally { await own.stop(); }
+  // behind the hub, a value that is not a token is not used
+  const odd = await startHubServer({ FLOORPLAN_HUB: JSON.stringify(HUB), FLOORPLAN_MAP_TOKEN: 'short' });
+  try { assert.ok(odd.url, `started: ${odd.out}`); assert.match(tokenOf(odd), /^[0-9a-f]{32}$/); } finally { await odd.stop(); }
+});
+
 test('behind the hub: a value with markup cannot break out of the script', async () => {
   const s = await startHubServer({ FLOORPLAN_HUB: JSON.stringify({ ...HUB, project: '</script><b>x' }) });
   try {
     const html = await (await fetch(s.url + '/')).text();
     assert.ok(!html.includes('</script><b>x'));
     assert.ok(html.includes('\\u003c/script\\u003e'));
+  } finally { await s.stop(); }
+});
+
+// The hub's stream says the map was rebuilt within a second of the write (step t65), sooner than this server's own
+// watch reads the new page, so the page asked for then must already be the new one.
+test('behind the hub: the page asked for right after a rebuild is the new one, and a half-written map keeps the old', async () => {
+  const s = await startHubServer({ FLOORPLAN_HUB: JSON.stringify(HUB) });
+  const index = path.join(s.hubRoot, MAP_DIR, 'index.html'), graph = path.join(s.hubRoot, MAP_DIR, 'graph.json');
+  try {
+    assert.ok(s.url, `started: ${s.out}`);
+    const html = fs.readFileSync(index, 'utf8');
+    const marked = html.replace('</title>', ' rebuilt-at-once</title>');
+    assert.notEqual(marked, html);
+    fs.writeFileSync(index + '.tmp', marked);
+    fs.renameSync(index + '.tmp', index);
+    assert.match(await (await fetch(s.url + '/')).text(), /rebuilt-at-once/, 'the new page, at once');
+    // a graph.json that does not parse: the page served is the one before, and the server keeps running
+    const text = fs.readFileSync(graph, 'utf8');
+    fs.writeFileSync(graph, '{ half');
+    fs.writeFileSync(index, marked.replace('rebuilt-at-once', 'half-built'));
+    const got = await (await fetch(s.url + '/')).text();
+    assert.match(got, /rebuilt-at-once/);
+    assert.doesNotMatch(got, /half-built/);
+    // the map whole again: the next page is the new one
+    fs.writeFileSync(graph, text);
+    assert.match(await (await fetch(s.url + '/')).text(), /half-built/);
+    // a build renames a new file over the page: told apart by its file number too, also with the same time and size
+    const second = 1_700_000_000; // a whole second, so both files can carry exactly the same time
+    fs.utimesSync(index, second, second);
+    assert.match(await (await fetch(s.url + '/')).text(), /half-built/);
+    const was = fs.statSync(index);
+    fs.writeFileSync(index + '.tmp', marked.replace('rebuilt-at-once', 'renamed-ok'));
+    fs.utimesSync(index + '.tmp', second, second);
+    fs.renameSync(index + '.tmp', index);
+    assert.equal(fs.statSync(index).mtimeMs, was.mtimeMs, 'the same time');
+    assert.equal(fs.statSync(index).size, was.size, 'and size');
+    assert.match(await (await fetch(s.url + '/')).text(), /renamed-ok/, 'the new page');
   } finally { await s.stop(); }
 });
 

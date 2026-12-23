@@ -462,6 +462,84 @@ test('a rebuilt map sends the plan again, also after graph.json is replaced', as
   }, { projects: projects() });
 });
 
+// The map page holds one stream (step t65): the hub's stream says when the map is rebuilt, in place of the map
+// server's live reload.
+test('the stream sends map when graph.json or index.html is written, and not for a change in the record alone', async () => {
+  await withHub(async (hub) => {
+    const events = openEvents(`${hub.url}/hub/api/projects/shop/events?token=${hub.token}`);
+    const graph = mapPath(root, 'graph.json'), page = mapPath(root, 'index.html');
+    const text = fs.readFileSync(graph, 'utf8'), html = fs.readFileSync(page, 'utf8');
+    const quiet = 800; // past the stream's wait for more changes (300 ms)
+    try {
+      await events.first(3000);
+      // the record alone: a fresh plan, and no map. Heard from before the write, so a map sent with the plan counts
+      // (CodeRabbit, PR 46)
+      const heard = new Set();
+      const noMap = events.next((e) => { heard.add(e); return e === 'map'; }, 3000); // time for the plan to come, too
+      stateLib.writeJsonAtomic(path.join(hub.stateDir, 'projects', 'shop', 'plan.json'), { schemaVersion: 1, goals: [{ id: 'g1', title: 'G' }], steps: [], rulings: [] });
+      await assert.rejects(noMap, /no matching event/, 'a change in the record alone is no map');
+      assert.ok(heard.has('plan'), 'the record change sent a plan');
+      // graph.json replaced, as a build writes it: map, after the plan
+      let map = events.next((e) => e === 'map', 3000);
+      fs.writeFileSync(graph + '.tmp', text);
+      fs.renameSync(graph + '.tmp', graph);
+      assert.deepEqual(await map, { files: ['graph.json'] });
+      // index.html written in place: map again (the watch was set again after the change)
+      await new Promise((r) => setTimeout(r, 400));
+      map = events.next((e) => e === 'map', 3000);
+      fs.writeFileSync(page, html);
+      assert.deepEqual(await map, { files: ['index.html'] });
+      // both in one rebuild: one map event, naming both; every map is heard, however close together they come
+      await new Promise((r) => setTimeout(r, 400));
+      const maps = new Set();
+      const oneRebuild = events.next((e, d) => { if (e === 'map') maps.add(d); return false; }, 300 + 2 * quiet);
+      fs.writeFileSync(graph, text);
+      fs.writeFileSync(page, html);
+      await assert.rejects(oneRebuild, /no matching event/);
+      assert.equal(maps.size, 1, 'one rebuild, one map event');
+      assert.deepEqual([...maps][0].files.sort(), ['graph.json', 'index.html']);
+      // a file the build does not make the page from is no map
+      fs.writeFileSync(mapPath(root, 'custom-flows.json'), '{"flows":[]}');
+      await assert.rejects(events.next((e) => e === 'map', quiet), /no matching event/);
+    } finally { events.close(); fs.writeFileSync(graph, text); fs.writeFileSync(page, html); fs.rmSync(mapPath(root, 'custom-flows.json'), { force: true }); }
+  }, { projects: projects() });
+});
+
+// A tab hidden long enough has no stream, so it hears no map event: the plan it gets on return carries the
+// map page's stamp, which changes with every rebuild of index.html and with nothing else.
+test('the payload carries the map page\'s stamp: new when index.html is written, the same otherwise', async () => {
+  const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-fresh-'));
+  const page = mapPath(root, 'index.html'), graph = mapPath(root, 'graph.json');
+  const html = fs.readFileSync(page, 'utf8'), text = fs.readFileSync(graph, 'utf8');
+  try {
+    await withHub(async (hub) => {
+      const stamp = async (name = 'shop') => (await (await hub.get('/hub/api/projects/' + name)).json()).mapStamp;
+      const first = await stamp();
+      assert.equal(typeof first, 'string');
+      assert.ok(first.length > 0);
+      assert.equal(await stamp(), first, 'the same map, the same stamp');
+      // the record and graph.json alone leave it
+      stateLib.writeJsonAtomic(path.join(hub.stateDir, 'projects', 'shop', 'plan.json'), { schemaVersion: 1, goals: [{ id: 'g1', title: 'G' }], steps: [], rulings: [] });
+      fs.writeFileSync(graph + '.tmp', text);
+      fs.renameSync(graph + '.tmp', graph);
+      assert.equal(await stamp(), first);
+      // the page renamed over, as a build writes it, with the very same time: a new stamp
+      const was = fs.statSync(page);
+      fs.writeFileSync(page + '.tmp', html);
+      fs.utimesSync(page + '.tmp', was.atime, was.mtime);
+      fs.renameSync(page + '.tmp', page);
+      const second = await stamp();
+      assert.notEqual(second, first, 'a rebuilt page');
+      // written in place, later
+      await new Promise((r) => setTimeout(r, 20));
+      fs.writeFileSync(page, html);
+      assert.notEqual(await stamp(), second);
+      // a project with no map has none
+      assert.equal(await stamp('fresh'), null);
+    }, { projects: [...projects(), { name: 'fresh', root: fresh }] });
+  } finally { cleanup(fresh); fs.writeFileSync(page, html); fs.writeFileSync(graph, text); }
+});
+
 test('the page key is never written to disk', async () => {
   await withHub(async (hub) => {
     assert.match(hub.pageKey || '', /^[0-9a-f]{32}$/);
@@ -631,6 +709,19 @@ test('a map server that had to take another port holds the port it bound, and fr
       await maps.stopMap('shop');
       assert.deepEqual(maps.heldPorts(), []);
     } finally { squatter.close(); }
+  });
+});
+
+test('a map server the hub starts again keeps the token the open page holds, so the page can still save (CodeRabbit, PR 46)', async () => {
+  await withMapState(async (env) => {
+    const first = await maps.startMap('shop', env);
+    assert.match(String(first.token), /^[0-9a-f]{32}$/);
+    await maps.stopMap('shop');
+    const again = await maps.startMap('shop', env);
+    assert.notEqual(again.port, undefined);
+    assert.equal(again.token, first.token, 'the same token as the page opened before');
+    const html = await (await fetch(`http://127.0.0.1:${again.port}/`)).text();
+    assert.ok(html.includes(first.token), 'and the page it serves carries it');
   });
 });
 

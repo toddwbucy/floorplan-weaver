@@ -502,6 +502,8 @@ export interface Payload {
   mapIds: Record<string, string | null>;
   /** Whether the project has a map (graph.json and index.html in its map folder); the empty page reloads once it does. */
   map: boolean;
+  /** The map page's stamp (index.html's time, file number and size), null with no map: the map page reloads when it changes (t65). */
+  mapStamp: string | null;
   /** The paired Claude Code session, the others seen lately, and the staging tray. */
   pairing: PairingView;
   /** The hub's preferences, the same on every project (2026-12-10). */
@@ -677,8 +679,10 @@ export interface HookInput { session_id?: string; cwd?: string; source?: Session
 export type PlanEvent = Payload;
 /** event: problem, when the payload could not be made. */
 export interface ProblemEvent { error: string }
+/** event: map, after the plan, when the map's graph.json or index.html was written: the map page reloads (t65). */
+export interface MapEvent { /** The map's files written since the last event, sorted: graph.json, index.html or both. */ files: string[] }
 /** Each event's name and its data. */
-export interface StreamEvents { plan: PlanEvent; problem: ProblemEvent }
+export interface StreamEvents { plan: PlanEvent; problem: ProblemEvent; map: MapEvent }
 
 // ---------- API request and response bodies (POST /hub/api/projects/<name>/<action>) ----------
 
@@ -965,7 +969,7 @@ export interface HubPageEvents {
   problem: string;
   select: Selection | null;
   layout: LayoutEvent;
-  /** The empty page is about to reload into the map page: each part keeps what would be lost. */
+  /** The page is about to reload (the empty page into the map page, or a rebuilt map): each part keeps what would be lost. */
   leaving: null;
   /** The goal row's focus changed on this page (step t51). */
   focus: 'open' | 'finished' | 'all';
@@ -1014,6 +1018,8 @@ export interface FloorplanPage {
   /** Puts the map back on a board and zoom mapView gave (t47). */
   restoreView?: (view: MapView, opts?: { after?: () => void; /** Called instead of after when a newer render overtook the restore. */ dropped?: () => void }) => void;
   md(text: string): string;
+  /** The map was rebuilt: says so and reloads the page in place (the hub's map event calls it, t65). */
+  mapUpdated?: () => void;
   movePanel(el: HTMLElement): void;
   parentOf?: (id: string) => string | undefined;
   refreshPanel?: () => void;

@@ -4,6 +4,7 @@
 // The hub checks the browser's Host and Origin against its own address first; the child then sees requests
 // as if from its own page (Host and Origin rewritten to its address), and still wants its own token.
 import http from 'node:http';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -32,6 +33,9 @@ const running = new Map();
 // ports handed to a child that may not be listening yet
 /** @type {Set<number>} */
 const handedOut = new Set();
+/** Each project's map token, made once for as long as the hub runs: a map server started again takes the same one,
+ * so a map page opened before it stopped still saves its flows and dismissals. @type {Map<string, string>} */
+const mapTokens = new Map();
 
 /**
  * heldPorts() -> the ports handed to a map server that is starting or running (for the tests).
@@ -97,6 +101,20 @@ export const graphFile = (root) => path.join(root, MAP_DIR, 'graph.json');
  * @returns {boolean}
  */
 export const hasMap = (root) => typeof root === 'string' && fs.existsSync(graphFile(root)) && fs.existsSync(path.join(root, MAP_DIR, 'index.html'));
+/**
+ * mapStamp(root): the map page's stamp, new with every write of its index.html (a build renames a new file over
+ * it, so its file number changes even when its time does not), or null when the project has no map. A page that
+ * kept another stamp was made from an older map (step t65).
+ * @param {unknown} root
+ * @returns {string | null}
+ */
+export function mapStamp(root) {
+  if (!hasMap(root)) return null;
+  try {
+    const st = fs.statSync(path.join(/** @type {string} */ (root), MAP_DIR, 'index.html'));
+    return `${st.mtimeMs}-${st.ino}-${st.size}`;
+  } catch { return null; }
+}
 
 /**
  * freshenPage(root, say) -> 'current' | 'rebuilt' | 'failed'. The project's page carries the stamp of the page code
@@ -170,6 +188,17 @@ function freePort(port = FIRST_PORT) {
 }
 
 /**
+ * The project's map token for this run of the hub, made the first time it is asked for.
+ * @param {string} name
+ * @returns {string}
+ */
+function mapTokenFor(name) {
+  let t = mapTokens.get(name);
+  if (!t) { t = crypto.randomBytes(16).toString('hex'); mapTokens.set(name, t); }
+  return t;
+}
+
+/**
  * Starts the project's map server, or returns the one already running: Promise<{ port, token }>.
  * @param {string} name
  * @param {Env} [env]
@@ -203,7 +232,7 @@ export function startMap(name, env = process.env) {
     let child;
     try {
       child = spawn(process.execPath, [SERVE, '--map', path.join(root, MAP_DIR), '--state', state, '--no-open', '--port', String(port)], {
-        cwd: root, env: { ...process.env, FLOORPLAN_HUB: JSON.stringify(hub) }, stdio: ['ignore', 'pipe', 'pipe'],
+        cwd: root, env: { ...process.env, FLOORPLAN_HUB: JSON.stringify(hub), FLOORPLAN_MAP_TOKEN: mapTokenFor(name) }, stdio: ['ignore', 'pipe', 'pipe'],
       });
     } catch (e) { handedOut.delete(held); throw e; }
     entry.child = child;

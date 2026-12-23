@@ -1974,12 +1974,16 @@ async function loadCustomFlows() {
   renderFlowMenu();
 }
 
-// Served by serve.mjs: reload in place when the map is rebuilt (the view lives in the URL hash). If the
-// server restarts, this tab's token is stale and the stream closes for good, so wait for it to come back.
+// The map was rebuilt: say so and reload in place (the view lives in the URL hash).
+function mapUpdated() { toast('Map updated'); setTimeout(() => location.reload(), 500); }
+// Served by serve.mjs on its own: its live reload says when the map is rebuilt. If the server restarts, this tab's
+// token is stale and the stream closes for good, so wait for it to come back. Inside the hub, the hub's own stream
+// says when (ui/70-hub.js calls Floorplan.mapUpdated), so the page keeps one stream open, not two: a browser opens
+// only a few connections at a time to one address.
 (function liveReload() {
   const S = window.FLOORPLAN_SERVER;
-  if (!S || typeof EventSource === 'undefined') return;
-  const reload = () => { toast('Map updated'); setTimeout(() => location.reload(), 500); };
+  if (!S || window.FLOORPLAN_HUB || typeof EventSource === 'undefined') return;
+  const reload = mapUpdated;
   const es = new EventSource(API + 'api/events?token=' + encodeURIComponent(S.token));
   es.addEventListener('reload', reload);
   es.onerror = () => {
@@ -2288,7 +2292,7 @@ window.Floorplan = Object.freeze({
   openMenu: (ev, items) => { hideTip(); openMenu(ev, items); },
   showPanel(html, bind) { custom.panel = { html, bind }; setPanel(true); renderPanel(); },
   closePanel() { custom.panel = null; renderPanel(); },
-  modal: showModal, toast, copy: (text, o) => copy(text, o), openWindow: (url, o) => openWindow(url, o), showAddress: (url) => showAddress(url),
+  modal: showModal, toast, mapUpdated, copy: (text, o) => copy(text, o), openWindow: (url, o) => openWindow(url, o), showAddress: (url) => showAddress(url),
   icons: P,
   technical, setTechnical,
   store,

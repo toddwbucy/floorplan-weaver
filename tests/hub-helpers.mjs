@@ -225,11 +225,16 @@ export function element(tag) {
  * `storage` ({ key: string }) is what localStorage holds when the page opens; `width` is the window's (5120 unless given);
  * `elements` ({ id: element }) are what document.getElementById finds (nothing else is found); `session` (a Map) is
  * what sessionStorage keeps, so two pages given the same Map share it, as a page and its reload do.
- * window.document.dispatch(type, ev) runs the page's own document listeners.
- * Returns window: window.__fetches records every fetch, window.__events every EventSource,
- * window.__reloads counts location.reload(), window.Floorplan.__listeners every on(event, fn).
+ * `clock: true` gives the page a pretend clock for setTimeout and clearTimeout: no timer runs until
+ * window.__clock.advance(ms) moves the clock on (window.__clock.pending() counts the timers waiting).
+ * `visibility: 'hidden'` opens the tab hidden, before any script runs.
+ * window.document.dispatch(type, ev) runs the page's own document listeners, and window.__show(false) hides
+ * the tab (document.hidden and visibilityState, then visibilitychange), window.__show(true) shows it again.
+ * Returns window: window.__fetches records every fetch, window.__events every EventSource (close() sets closed
+ * and readyState 2, as a browser's does), window.__reloads counts location.reload(),
+ * window.Floorplan.__listeners every on(event, fn).
  */
-export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetch: answer, storage = {}, width = 5120, height = 1440, elements = {}, session = new Map() } = {}) {
+export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetch: answer, storage = {}, width = 5120, height = 1440, elements = {}, session = new Map(), clock = false, visibility = 'visible' } = {}) {
   focusedNow = null;
   const store = new Map(Object.entries(storage).map(([k, v]) => ['ls:' + k, String(v)]));
   const fetches = [];
@@ -247,7 +252,7 @@ export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetc
     removeEventListener: (type, fn) => { docListeners[type] = (docListeners[type] || []).filter((f) => f !== fn); },
     // a test's event on the page itself (a right-click, say): ev gives its target and anything else it carries
     dispatch: (type, ev = {}) => { for (const f of docListeners[type] || []) f({ type, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...ev }); },
-    hidden: false, visibilityState: 'visible', readyState: 'complete',
+    hidden: visibility === 'hidden', visibilityState: visibility, readyState: 'complete',
   };
   const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const Floorplan = {
@@ -268,11 +273,28 @@ export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetc
     return { ok: true, status: 200, json: async () => payload, text: async () => JSON.stringify(payload) };
   };
   class EventSource {
-    constructor(url) { this.url = url; this.listeners = {}; events.push(this); }
+    constructor(url) { this.url = url; this.listeners = {}; this.readyState = 0; events.push(this); }
     addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
     emit(type, data) { for (const fn of this.listeners[type] || []) fn({ type, data: JSON.stringify(data) }); }
-    close() { this.closed = true; }
+    close() { this.closed = true; this.readyState = 2; }
   }
+  // the pretend clock: timers wait until advance moves the clock past their time, then run in time order
+  let now = 0, nextId = 1;
+  const waiting = new Map();
+  const pretend = {
+    setTimeout: (fn, ms = 0) => { const id = nextId++; waiting.set(id, { at: now + Math.max(0, Number(ms) || 0), fn }); return id; },
+    clearTimeout: (id) => { waiting.delete(id); },
+    advance(ms) {
+      const until = now + ms;
+      for (;;) {
+        const due = [...waiting].filter(([, t]) => t.at <= until).sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0];
+        if (!due) break;
+        waiting.delete(due[0]); now = due[1].at; due[1].fn();
+      }
+      now = until;
+    },
+    pending: () => waiting.size,
+  };
   const window = {
     document, Floorplan, FLOORPLAN_HUB: hub || undefined,
     localStorage: {
@@ -285,14 +307,19 @@ export function loadUi(files, { hub = null, payload = null, floorplan = {}, fetc
     addEventListener: () => {}, removeEventListener: () => {},
     matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
     requestAnimationFrame: (fn) => setTimeout(fn, 0), cancelAnimationFrame: (t) => clearTimeout(t),
-    setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, console, URL, URLSearchParams, JSON, Math, Date,
+    setTimeout: clock ? pretend.setTimeout : setTimeout, clearTimeout: clock ? pretend.clearTimeout : clearTimeout,
+    setInterval, clearInterval, queueMicrotask, console, URL, URLSearchParams, JSON, Math, Date,
     sessionStorage: {
       getItem: (k) => (session.has(k) ? session.get(k) : null),
       setItem: (k, v) => { session.set(k, String(v)); },
       removeItem: (k) => { session.delete(k); },
     },
     location: { reload: () => { window.__reloads++; } },
-    __fetches: fetches, __events: events, __reloads: 0,
+    __fetches: fetches, __events: events, __reloads: 0, __clock: clock ? pretend : null,
+    __show: (visible) => {
+      document.hidden = !visible; document.visibilityState = visible ? 'visible' : 'hidden';
+      document.dispatch('visibilitychange');
+    },
   };
   window.window = window;
   window.self = window;

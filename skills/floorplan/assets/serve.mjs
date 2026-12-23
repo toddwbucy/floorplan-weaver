@@ -167,7 +167,6 @@ const selfHash = crypto.createHash('sha1').update(fs.readFileSync(fileURLToPath(
 const editorSetting = editorTemplate(opt('editor', process.env.FLOORPLAN_EDITOR || ''));
 if (editorSetting.error) { console.error(`✗ ${has('editor') ? '--editor' : 'FLOORPLAN_EDITOR'} ${editorSetting.error}`); process.exit(1); }
 const editor = editorSetting.template;
-const token = crypto.randomBytes(16).toString('hex');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.json': 'application/json', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
 
 // The page, loaded at start and again whenever the map is rebuilt. The served page's policy covers the
@@ -181,14 +180,31 @@ if (process.env.FLOORPLAN_HUB !== undefined) {
   if (!ok) { console.error('✗ The hub gave this map server settings it can\'t read, so the map was not started. Start the map from the hub again.'); process.exit(1); }
   hub = { base: hub.base, token: hub.token, project: hub.project, pageKey: hub.pageKey, mapBase: hub.mapBase };
 }
+// This run's token. Behind the hub, the hub gives one (FLOORPLAN_MAP_TOKEN) that it keeps for the project while it
+// runs, so a page opened before this server was started again still works; anything else, a new one.
+const givenToken = process.env.FLOORPLAN_MAP_TOKEN;
+const token = hub && typeof givenToken === 'string' && /^[0-9a-f]{32}$/.test(givenToken) ? givenToken : crypto.randomBytes(16).toString('hex');
 const inject = `<script>window.FLOORPLAN_SERVER=${scriptJson({ token, editor })};</script>` + (hub ? `<script>window.FLOORPLAN_HUB=${scriptJson(hub)};</script>` : '');
 let page;
+// index.html when page was made from it: its modified time and its file number (a build renames a new file over
+// it, so the number tells a new page even when the time is the same)
+let pageTime = '';
+const pageFileTime = (file) => { const st = fs.statSync(file); return `${st.mtimeMs}-${st.ino}`; };
 function load() {
-  const html = fs.readFileSync(path.join(mapDir, 'index.html'), 'utf8');
+  const file = path.join(mapDir, 'index.html');
+  const time = pageFileTime(file);
+  const html = fs.readFileSync(file, 'utf8');
   readJson(path.join(mapDir, 'graph.json')); // a half-written map throws here, and the old page keeps being served
   page = withPolicy(html.replace('</head>', inject + '</head>'), hub ? 'hub' : 'local');
+  pageTime = time;
 }
 load();
+// The page as it is now: a page asked for after a rebuild is the new one, also before the watch below has seen it
+// (behind the hub, the hub's own stream says the map was rebuilt sooner than that).
+function currentPage() {
+  try { if (pageFileTime(path.join(mapDir, 'index.html')) !== pageTime) load(); } catch { /* the old page stays */ }
+  return page;
+}
 
 // ---------- open tabs: live reload, and idle shutdown ----------
 const tabs = new Set();
@@ -279,7 +295,7 @@ const server = http.createServer((req, res) => {
     }
     res.writeHead(404); return res.end();
   }
-  if (url.pathname === '/' || url.pathname === '/index.html') { res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store' }); return res.end(page); }
+  if (url.pathname === '/' || url.pathname === '/index.html') { const html = currentPage(); res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store' }); return res.end(html); }
   let file;
   try { file = path.join(mapDir, decodeURIComponent(url.pathname)); } catch { res.writeHead(400); return res.end('bad address'); }
   // inside this folder only: a neighbour like ../floorplan-old/ also starts with this folder's path
