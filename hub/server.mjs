@@ -30,6 +30,7 @@ import { fetchPrs, fetchPrView, fetchCrComments, crVerdict, repoNames, stopGh, D
 import { configureMaps, forward, hasMap, graphFile, stopAll, stopAllNow, FRAME_POLICY } from './lib/maps.mjs';
 import { newProject, listFolders } from './lib/projects.mjs';
 import { indexDocuments, resolveDocument, openMarkdown, readDocument, metaOf, SERVE_CAP } from './lib/documents.mjs';
+import { makePdf, pdfName } from './lib/pdf.mjs';
 import { putShare, dropShare, settleShares, readShares } from './lib/shared.mjs';
 import * as pairing from './lib/pairing.mjs';
 import { writePreferences } from './lib/preferences.mjs';
@@ -40,6 +41,7 @@ import { toldLines } from './lib/client.mjs';
 /** @typedef {import('./types.js').Settings} Settings */
 /** @typedef {import('./types.js').Share} Share */
 /** @typedef {import('./types.js').DocPlaces} DocPlaces */
+/** @typedef {import('./types.js').PdfResult} PdfResult */
 /** @typedef {import('./types.js').Payload} Payload */
 /** @typedef {import('./types.js').PrsHeld} PrsHeld */
 /** @typedef {import('./types.js').MergeApproval} MergeApproval */
@@ -666,17 +668,21 @@ function reportPage(html) {
   }
 }
 
+/** Prints on their way, by project and document, so two asks for the same report share one. @type {Map<string, Promise<PdfResult>>} */
+const printing = new Map();
+
 // GET .../documents: every document with its text, for the page's search. GET .../documents/<id>: one document,
-// Markdown as { title, markdown } (its header left out), an HTML report as its own page. An id that names nothing
-// inside the reports folder or <root>/docs/ is a 404.
+// Markdown as { title, markdown } (its header left out), an HTML report as its own page, or with as=pdf as a PDF to
+// download (hub/lib/pdf.mjs). An id that names nothing inside the reports folder or <root>/docs/ is a 404.
 /**
  * @param {ServerResponse} res
  * @param {string} name
  * @param {string | undefined} rawId
  * @param {string | null} key the document's key from the address, when the request had no token in its header
+ * @param {string | null} [as] 'pdf' for an HTML report printed as a PDF to download (as=pdf in the address)
  * @returns {Promise<void>}
  */
-async function documentsRoute(res, name, rawId, key) {
+async function documentsRoute(res, name, rawId, key, as = null) {
   /** @type {Settings} */
   let settings;
   try { settings = settingsOf(name); } catch (e) { return json(res, 500, { error: messageOf(e) }); }
@@ -692,6 +698,10 @@ async function documentsRoute(res, name, rawId, key) {
   const found = id === null ? null : resolveDocument(where, id);
   const missing = 'There is no document by that name here, or it is too large to show.';
   if (!found) return json(res, 404, { error: missing });
+  if (as !== null) {
+    if (as !== 'pdf') return json(res, 400, { error: 'A report can be had as its page or as a PDF (as=pdf), nothing else.' });
+    if (found.kind !== 'html' || id === null) return json(res, 400, { error: 'Only an HTML report can be downloaded as a PDF.' });
+  }
   if (found.kind === 'md') {
     // the title and the header's end as the index found them (cached), not parsed again here
     /** @type {MarkdownDocAnswer | null} */
@@ -710,6 +720,27 @@ async function documentsRoute(res, name, rawId, key) {
   const content = readDocument(found.file);
   if (content === null) return json(res, 404, { error: missing });
   const html = reportPage(content);
+  if (as === 'pdf' && id !== null) {
+    // printed under the same policy and sandbox as the page in the hub's frame (hub/lib/pdf.mjs); two asks for the
+    // same report at once share one print
+    const at = name + '\0' + id;
+    let making = printing.get(at);
+    if (!making) {
+      making = makePdf(html, { policy: `${policyFor(html, 'export')}; sandbox allow-scripts` });
+      printing.set(at, making);
+      const mine = making;
+      // makePdf never rejects; the catch keeps a surprise from ever ending the hub
+      making.finally(() => { if (printing.get(at) === mine) printing.delete(at); }).catch(() => {});
+    }
+    const made = await making;
+    if (!made.ok) return json(res, made.status, { error: made.error });
+    res.writeHead(200, {
+      'Content-Type': 'application/pdf', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+      'Content-Disposition': `attachment; filename="${pdfName(id)}"`, 'Content-Length': made.pdf.length,
+    });
+    res.end(made.pdf);
+    return;
+  }
   // the policy as a header too, so it covers anything the report put before the place the page's own policy goes,
   // and seals the page (scripts, but no same-origin) even when it is opened outside the frame
   res.writeHead(200, {
@@ -1331,6 +1362,12 @@ async function handle(req, res) {
     if (oneDoc) {
       if (inToken !== null) return json(res, 403, { error: 'A document opens with its own key, never the hub\'s token in the address.' });
       if (header !== token && inKey === null) return json(res, 403, { error: 'This needs the hub\'s token.' });
+      // a PDF by a key alone comes from a link followed by hand or from the hub's own page, never from another page
+      // (a report in its sealed frame knows its own key and could ask for print after print)
+      const site = String(req.headers['sec-fetch-site'] || '');
+      if (header !== token && url.searchParams.get('as') === 'pdf' && site && site !== 'none' && site !== 'same-origin') {
+        return json(res, 403, { error: 'A report\'s PDF opens by its key only from a link you follow yourself.' });
+      }
     } else {
       if (inKey !== null) return json(res, 403, { error: 'A document\'s key opens only that document.' });
       const given = header || (events ? inToken : null);
@@ -1339,7 +1376,7 @@ async function handle(req, res) {
     if (dm) {
       if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });
       if (!projectExists(dm[1])) return json(res, 404, { error: noProject(dm[1]) });
-      return documentsRoute(res, dm[1], dm[2], oneDoc && header !== token ? inKey : null);
+      return documentsRoute(res, dm[1], dm[2], oneDoc && header !== token ? inKey : null, oneDoc ? url.searchParams.get('as') : null);
     }
     if (p === '/hub/api/folders') {
       if (req.method !== 'GET') return json(res, 405, { error: 'Only reading is possible at this address.' });
