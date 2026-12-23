@@ -472,11 +472,13 @@ test('the stream sends map when graph.json or index.html is written, and not for
     const quiet = 800; // past the stream's wait for more changes (300 ms)
     try {
       await events.first(3000);
-      // the record alone: a fresh plan, and no map
-      let plan = events.next((e) => e === 'plan', 3000);
+      // the record alone: a fresh plan, and no map. Heard from before the write, so a map sent with the plan counts
+      // (CodeRabbit, PR 46)
+      const heard = new Set();
+      const noMap = events.next((e) => { heard.add(e); return e === 'map'; }, 3000); // time for the plan to come, too
       stateLib.writeJsonAtomic(path.join(hub.stateDir, 'projects', 'shop', 'plan.json'), { schemaVersion: 1, goals: [{ id: 'g1', title: 'G' }], steps: [], rulings: [] });
-      await plan;
-      await assert.rejects(events.next((e) => e === 'map', quiet), /no matching event/, 'a change in the record alone is no map');
+      await assert.rejects(noMap, /no matching event/, 'a change in the record alone is no map');
+      assert.ok(heard.has('plan'), 'the record change sent a plan');
       // graph.json replaced, as a build writes it: map, after the plan
       let map = events.next((e) => e === 'map', 3000);
       fs.writeFileSync(graph + '.tmp', text);
@@ -487,13 +489,15 @@ test('the stream sends map when graph.json or index.html is written, and not for
       map = events.next((e) => e === 'map', 3000);
       fs.writeFileSync(page, html);
       assert.deepEqual(await map, { files: ['index.html'] });
-      // both in one rebuild: one map event, naming both
+      // both in one rebuild: one map event, naming both; every map is heard, however close together they come
       await new Promise((r) => setTimeout(r, 400));
-      map = events.next((e) => e === 'map', 3000);
+      const maps = new Set();
+      const oneRebuild = events.next((e, d) => { if (e === 'map') maps.add(d); return false; }, 300 + 2 * quiet);
       fs.writeFileSync(graph, text);
       fs.writeFileSync(page, html);
-      assert.deepEqual((await map).files.sort(), ['graph.json', 'index.html']);
-      await assert.rejects(events.next((e) => e === 'map', quiet), /no matching event/, 'one rebuild, one map event');
+      await assert.rejects(oneRebuild, /no matching event/);
+      assert.equal(maps.size, 1, 'one rebuild, one map event');
+      assert.deepEqual([...maps][0].files.sort(), ['graph.json', 'index.html']);
       // a file the build does not make the page from is no map
       fs.writeFileSync(mapPath(root, 'custom-flows.json'), '{"flows":[]}');
       await assert.rejects(events.next((e) => e === 'map', quiet), /no matching event/);
@@ -705,6 +709,19 @@ test('a map server that had to take another port holds the port it bound, and fr
       await maps.stopMap('shop');
       assert.deepEqual(maps.heldPorts(), []);
     } finally { squatter.close(); }
+  });
+});
+
+test('a map server the hub starts again keeps the token the open page holds, so the page can still save (CodeRabbit, PR 46)', async () => {
+  await withMapState(async (env) => {
+    const first = await maps.startMap('shop', env);
+    assert.match(String(first.token), /^[0-9a-f]{32}$/);
+    await maps.stopMap('shop');
+    const again = await maps.startMap('shop', env);
+    assert.notEqual(again.port, undefined);
+    assert.equal(again.token, first.token, 'the same token as the page opened before');
+    const html = await (await fetch(`http://127.0.0.1:${again.port}/`)).text();
+    assert.ok(html.includes(first.token), 'and the page it serves carries it');
   });
 });
 

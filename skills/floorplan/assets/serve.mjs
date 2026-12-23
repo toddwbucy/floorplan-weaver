@@ -167,7 +167,6 @@ const selfHash = crypto.createHash('sha1').update(fs.readFileSync(fileURLToPath(
 const editorSetting = editorTemplate(opt('editor', process.env.FLOORPLAN_EDITOR || ''));
 if (editorSetting.error) { console.error(`✗ ${has('editor') ? '--editor' : 'FLOORPLAN_EDITOR'} ${editorSetting.error}`); process.exit(1); }
 const editor = editorSetting.template;
-const token = crypto.randomBytes(16).toString('hex');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.json': 'application/json', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
 
 // The page, loaded at start and again whenever the map is rebuilt. The served page's policy covers the
@@ -181,6 +180,10 @@ if (process.env.FLOORPLAN_HUB !== undefined) {
   if (!ok) { console.error('✗ The hub gave this map server settings it can\'t read, so the map was not started. Start the map from the hub again.'); process.exit(1); }
   hub = { base: hub.base, token: hub.token, project: hub.project, pageKey: hub.pageKey, mapBase: hub.mapBase };
 }
+// This run's token. Behind the hub, the hub gives one (FLOORPLAN_MAP_TOKEN) that it keeps for the project while it
+// runs, so a page opened before this server was started again still works; anything else, a new one.
+const givenToken = process.env.FLOORPLAN_MAP_TOKEN;
+const token = hub && typeof givenToken === 'string' && /^[0-9a-f]{32}$/.test(givenToken) ? givenToken : crypto.randomBytes(16).toString('hex');
 const inject = `<script>window.FLOORPLAN_SERVER=${scriptJson({ token, editor })};</script>` + (hub ? `<script>window.FLOORPLAN_HUB=${scriptJson(hub)};</script>` : '');
 let page;
 // index.html when page was made from it: its modified time and its file number (a build renames a new file over

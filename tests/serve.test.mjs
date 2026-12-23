@@ -136,6 +136,23 @@ test('behind the hub: the page carries FLOORPLAN_HUB, a same-origin frame policy
   } finally { await s.stop(); }
 });
 
+test('behind the hub: the map server takes the token the hub gives it; on its own, or given something else, it makes its own', async () => {
+  const T = 'ab'.repeat(16);
+  const tokenOf = (s) => JSON.parse(fs.readFileSync(s.stateFile, 'utf8')).token;
+  const s = await startHubServer({ FLOORPLAN_HUB: JSON.stringify(HUB), FLOORPLAN_MAP_TOKEN: T });
+  try {
+    assert.ok(s.url, `started: ${s.out}`);
+    assert.equal(tokenOf(s), T);
+    assert.ok((await (await fetch(s.url + '/')).text()).includes(T), 'the page carries it');
+  } finally { await s.stop(); }
+  // not behind the hub: the setting is not read
+  const own = await startHubServer({ FLOORPLAN_MAP_TOKEN: T });
+  try { assert.ok(own.url, `started: ${own.out}`); assert.notEqual(tokenOf(own), T); assert.match(tokenOf(own), /^[0-9a-f]{32}$/); } finally { await own.stop(); }
+  // behind the hub, a value that is not a token is not used
+  const odd = await startHubServer({ FLOORPLAN_HUB: JSON.stringify(HUB), FLOORPLAN_MAP_TOKEN: 'short' });
+  try { assert.ok(odd.url, `started: ${odd.out}`); assert.match(tokenOf(odd), /^[0-9a-f]{32}$/); } finally { await odd.stop(); }
+});
+
 test('behind the hub: a value with markup cannot break out of the script', async () => {
   const s = await startHubServer({ FLOORPLAN_HUB: JSON.stringify({ ...HUB, project: '</script><b>x' }) });
   try {
