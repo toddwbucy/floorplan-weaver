@@ -107,6 +107,107 @@ test('Pick asks to confirm, then sends the pick with the page key and says where
   assert.ok(!choiceCard(H), 'the card gives way to the note');
 });
 
+// t62: after a ruling the owner reads the next card from its top
+const twoChoices = () => {
+  const c = payload.choices[0];
+  return { ...payload, choices: [c, { ...c, id: 'c-second', question: 'The second choice' }] };
+};
+const landed = (el) => el.scrolledTo === true && el.scrolledHow && el.scrolledHow.block === 'start';
+
+test('after a Pick, its note takes the card\'s place and comes to the top, with the next choice right under it', async () => {
+  const { H } = await page({ answers: { 'choices/pick': { ok: true, ruling: { id: 'r9' } } }, data: twoChoices() });
+  // the first card stays above: the owner settles the second
+  const second = all(H.slots.choices).find((e) => e.dataset && e.dataset.choice === 'c-second');
+  buttons(all(second).find((e) => e.dataset && e.dataset.option === '1'), 'Pick')[0].dispatch('click');
+  await tick();
+  buttons(all(H.slots.choices).find((e) => e.dataset && e.dataset.choice === 'c-second'), 'Confirm')[0].dispatch('click');
+  await tick();
+  const kids = H.lib.body('choices').children;
+  assert.equal(kids[0].dataset.choice, choiceId, 'the choice above stays where it was');
+  assert.match(textOf(kids[1]), /The second choice/);
+  assert.match(textOf(kids[1]), /Picked "Not now"/);
+  assert.ok(landed(kids[1]), 'the note is brought to the top of the column');
+  assert.ok(!kids[0].scrolledTo);
+});
+
+test('a Pick whose fresh plan arrives before its answer keeps its note in its place and lands (CodeRabbit, PR 43)', async () => {
+  const data = twoChoices();
+  let release;
+  const win = loadUi(FILES, {
+    hub: HUB,
+    floorplan: { addPanelSection: () => {}, markCards: () => {} },
+    fetch: (url, opts = {}) => {
+      if (opts.method === 'POST') return new Promise((r) => { release = r; }).then(() => ({ ok: true, status: 200, json: async () => ({ ok: true, ruling: { id: 'r9' } }) }));
+      return { ok: true, status: 200, json: async () => data };
+    },
+  });
+  await tick();
+  const H = win.FloorplanHub;
+  const second = () => all(H.slots.choices).find((e) => e.dataset && e.dataset.choice === 'c-second');
+  buttons(all(second()).find((e) => e.dataset && e.dataset.option === '1'), 'Pick')[0].dispatch('click');
+  await tick();
+  buttons(second(), 'Confirm')[0].dispatch('click');
+  await tick();
+  // the hub writes the pick, and its stream's fresh plan, without the choice, comes before the answer
+  win.__events[0].emit('plan', { ...data, choices: [data.choices[0]] });
+  await tick();
+  release();
+  await tick();
+  const kids = H.lib.body('choices').children;
+  assert.equal(kids[0].dataset.choice, choiceId, 'the choice above stays where it was');
+  assert.match(textOf(kids[1]), /Picked "Not now"/, 'the note is in the picked card\'s place, not at the top');
+  assert.ok(landed(kids[1]), 'and is brought to the top of the column');
+});
+
+test('two picks on their way at once each leave their note in their own card\'s place', async () => {
+  const c = payload.choices[0];
+  const data = { ...payload, choices: ['a', 'b', 'c', 'd'].map((x) => ({ ...c, id: `c-${x}`, question: `Choice ${x}` })) };
+  /** @type {Record<string, () => void>} */
+  const release = {};
+  const win = loadUi(FILES, {
+    hub: HUB,
+    floorplan: { addPanelSection: () => {}, markCards: () => {} },
+    fetch: (url, opts = {}) => {
+      if (opts.method === 'POST') {
+        const id = JSON.parse(opts.body || '{}').id;
+        return new Promise((r) => { release[id] = r; }).then(() => ({ ok: true, status: 200, json: async () => ({ ok: true }) }));
+      }
+      return { ok: true, status: 200, json: async () => data };
+    },
+  });
+  await tick();
+  const H = win.FloorplanHub;
+  const cardOf = (id) => all(H.slots.choices).find((e) => e.dataset && e.dataset.choice === id);
+  for (const id of ['c-a', 'c-c']) {
+    buttons(cardOf(id), 'None of these')[0].dispatch('click');
+    await tick();
+    buttons(cardOf(id), 'Confirm')[0].dispatch('click');
+    await tick();
+  }
+  release['c-a']();
+  await tick();
+  for (const k of H.lib.body('choices').children) k.scrolledTo = false;
+  release['c-c']();
+  await tick();
+  const kids = H.lib.body('choices').children;
+  assert.equal(kids[0].dataset.choice, 'c-b');
+  assert.match(textOf(kids[1]), /Choice c/, 'c\'s note stands where c was, after b');
+  assert.equal(kids[2].dataset.choice, 'c-d');
+  assert.ok(landed(kids[1]));
+});
+
+test('after None of these, the note comes to the top with the next choice right under it', async () => {
+  const { H } = await page({ data: twoChoices() });
+  buttons(choiceCard(H), 'None of these')[0].dispatch('click');
+  await tick();
+  buttons(choiceCard(H), 'Confirm')[0].dispatch('click');
+  await tick();
+  const kids = H.lib.body('choices').children;
+  assert.match(textOf(kids[0]), /None of these: recorded/);
+  assert.equal(kids[1].dataset.choice, 'c-second');
+  assert.ok(landed(kids[0]));
+});
+
 test('the confirmation takes the keyboard focus, and Cancel gives it back to the button pressed', async () => {
   const { H } = await page();
   buttons(optionOf(H, 0), 'Pick')[0].dispatch('click');

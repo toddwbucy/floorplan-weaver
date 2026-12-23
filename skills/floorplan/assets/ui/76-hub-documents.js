@@ -199,6 +199,62 @@
     return b;
   };
 
+  // ---------- a report as a PDF (hub/lib/pdf.mjs) ----------
+  /** Reports whose PDF is being made: a second click waits for the first. @type {Set<string>} */
+  const making = new Set();
+  /**
+   * pdfButton(doc) -> Download PDF for an HTML report, with the line beside it that says what is happening. It asks
+   * the hub (its token in the header, never the address) and saves the file under the name the hub gives.
+   * @param {DocMeta} d
+   * @returns {{ button: HTMLButtonElement, note: HTMLElement }}
+   */
+  function pdfButton(d) {
+    const note = make('span', 'hub-why');
+    note.setAttribute('role', 'status');
+    /** @param {string} words */
+    const say = (words) => { note.textContent = words; note.title = words; };
+    /** @param {boolean} busy said, not disabled, so the keyboard stays on the button */
+    const busyIs = (busy) => b.setAttribute('aria-disabled', String(busy));
+    const b = button('Download PDF', 'btn', async () => {
+      // another button for this report (the header, Details, the sheet) is making it already
+      if (making.has(d.id)) { say('Already making this PDF...'); return; }
+      making.add(d.id);
+      busyIs(true);
+      say('Making the PDF...');
+      try {
+        /** @type {Response | null} */
+        let r = null;
+        try { r = await fetch(API + '/documents/' + encodeURIComponent(d.id) + '?as=pdf', { headers: { 'x-hub-token': HUB.token } }); } catch { r = null; }
+        if (!r) { say('The hub did not answer. Is it running?'); return; }
+        if (!r.ok) {
+          let words = '';
+          try { const j = await r.json(); words = j && typeof j.error === 'string' ? j.error : ''; } catch { /* no words */ }
+          say(words || `The hub could not make the PDF (${r.status}).`);
+          return;
+        }
+        const named = /filename="([^"]+)"/.exec(String((r.headers && r.headers.get('content-disposition')) || ''));
+        const url = URL.createObjectURL(await r.blob());
+        const a = /** @type {HTMLAnchorElement} */ (document.createElement('a'));
+        a.href = url;
+        a.download = named ? named[1] : 'report.pdf';
+        a.hidden = true;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        say('');
+      } catch {
+        say('The PDF could not be saved.');
+      } finally {
+        making.delete(d.id);
+        busyIs(false);
+      }
+    });
+    busyIs(false);
+    return { button: b, note };
+  }
+  L.pdfButton = pdfButton;
+
   // ---------- shared copies ----------
   /** @param {DocMeta} d @returns {string} */
   const shareLine = (d) => {
@@ -430,7 +486,8 @@
     // an HTML report reads best wide: the sheet over the map (ui/79) shows it there
     overFor = doc.id;
     overBtn = doc.kind === 'html' && L.openReportSheet ? button('Open over the map', 'btn', () => { if (L.openReportSheet) L.openReportSheet(doc.id, () => focusBack('document', doc.id)); }) : null;
-    acts.append(...(overBtn ? [overBtn] : []), addBtn, button('Close', 'btn', closeDoc), why);
+    const pdf = doc.kind === 'html' ? pdfButton(doc) : null;
+    acts.append(...(overBtn ? [overBtn] : []), ...(pdf ? [pdf.button] : []), addBtn, button('Close', 'btn', closeDoc), why, ...(pdf ? [pdf.note] : []));
     rows.push(acts);
     head.replaceChildren(...rows);
     updateAdd();
@@ -731,7 +788,8 @@
       if (d.kind === 'html' && L.openReportSheet) {
         const over = button('Open over the map', 'btn', () => { if (L.openReportSheet) L.openReportSheet(d.id, () => focusBack('details', d.id)); });
         detailsOver.set(d.id, over);
-        li.append(over);
+        const pdf = pdfButton(d);
+        li.append(over, pdf.button, pdf.note);
       }
       ul.appendChild(li);
     }

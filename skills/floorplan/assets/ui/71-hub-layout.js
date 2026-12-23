@@ -529,6 +529,12 @@
     const view = id === 'document' ? 'documents' : id === 'details' ? 'map' : null;
     return view && state.view !== view ? viewButtons[view] || null : null;
   };
+  // After a ruling in Approvals or Choices: the card now in the ruled card's place (or the last one) comes to the
+  // top of its column, so the owner reads the next one from its start, not from where the long card ended.
+  H.lib.landOn = (cards, index) => {
+    const card = cards[Math.min(index, cards.length - 1)];
+    if (card && typeof card.scrollIntoView === 'function') card.scrollIntoView({ block: 'start' });
+  };
   // a column opened from another part (a document chosen in Details): a folded one opens; on a laptop the
   // document column is the Documents view
   // With { ifRoom: true } it opens only where no other side column folds or shrinks for it, so the column the

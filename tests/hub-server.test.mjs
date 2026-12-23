@@ -753,10 +753,10 @@ test('a map page cut off mid-body is cut off for the browser too, not left hangi
 test('programs: each found once, and the FLOORPLAN_* settings override them', () => {
   const code = `import(${JSON.stringify(pathToFileURL(path.join(REPO, 'hub', 'lib', 'programs.mjs')).href)}).then((m) => console.log(JSON.stringify(m.PROGRAMS)))`;
   const out = execFileSync(process.execPath, ['--input-type=module', '-e', code], {
-    encoding: 'utf8', env: { ...process.env, FLOORPLAN_TMUX: '/x/fake-tmux', FLOORPLAN_GH: '/x/fake-gh', FLOORPLAN_CLAUDE: '/x/fake-claude', FLOORPLAN_ALACRITTY: '/x/fake-alacritty', FLOORPLAN_GIT: '/x/fake-git' },
+    encoding: 'utf8', env: { ...process.env, FLOORPLAN_TMUX: '/x/fake-tmux', FLOORPLAN_GH: '/x/fake-gh', FLOORPLAN_CLAUDE: '/x/fake-claude', FLOORPLAN_ALACRITTY: '/x/fake-alacritty', FLOORPLAN_GIT: '/x/fake-git', FLOORPLAN_CHROMIUM: '/x/fake-chromium' },
   });
   // tmux, claude and alacritty are not the hub's programs any more: their settings are not read
-  assert.deepEqual(JSON.parse(out), { gh: '/x/fake-gh', git: '/x/fake-git' });
+  assert.deepEqual(JSON.parse(out), { gh: '/x/fake-gh', git: '/x/fake-git', chromium: '/x/fake-chromium' });
 });
 
 test('loadUi runs a page add-on against the stubbed window.Floorplan', () => {
