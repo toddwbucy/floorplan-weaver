@@ -70,7 +70,7 @@ test('tapping a box on a phone opens the details; going into or out of a box, or
   assert.match(html, /if \(sel && isPhone\(\) && document\.body\.classList\.contains\('no-panel'\)\) \{ setPanel\(true\); if \(typeof sel === 'string'\) bringIntoView\(sel\); \}/);
   assert.match(html, /svg\.addEventListener\('click', closeSheet\);/);
   assert.match(html, /closeSheet\(\);\n  go\(item, \{ zoomFrom: item \}\);/);
-  assert.match(html, /function up\(\) \{ if \(state\.container === 'root'\) return; closeSheet\(\);/);
+  assert.match(html, /function up\(\) \{\n  if \(state\.container === 'root'\) return;\n  closeSheet\(\);/);
   // the choice on a phone is not saved, so it can't close the side panel on a desktop that shares the storage
   assert.match(html, /if \(!isPhone\(\)\) store\.set\('panel', on\);/);
 });
