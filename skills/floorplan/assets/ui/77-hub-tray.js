@@ -146,7 +146,7 @@
       const it = stageItem(sel);
       return { top: 'head', html: '', bind: (el) => {
         if (!el || typeof el.appendChild !== 'function' || !L.make) return;
-        const row = L.make('div', 'hub-acts');
+        const row = L.make('div', 'hub-acts hub-stage-card');
         const b = L.make('button', 'btn soft', it.label);
         b.type = 'button';
         b.addEventListener('click', () => it.run());
@@ -176,6 +176,7 @@
   const style = make('style');
   style.textContent = `
     .hub-hm.hub-stg { gap: 14px; }
+    .hub-stage-card { padding: 6px 20px 0; }
     .hub-tr-empty { margin: 0; font-size: 17px; color: var(--text-2); line-height: 1.5; }
     .hub-tr-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
     .hub-tr-item { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; background: var(--raise); border: 1px solid var(--hair); border-radius: var(--r-ctl); }
