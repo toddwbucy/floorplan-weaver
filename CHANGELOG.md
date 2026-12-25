@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Stage from Details:** Details has a **Stage for Claude Code** button for what it shows: beside Close for a step or a goal, and under the card's name for a file, module, folder or endpoint on the map. It stages the item as a right-click does, so it waits in **Staged** until you send it, as a document passage does.
 - **The next card from its top:** after you approve, decline or pick, Approvals and Choices bring the card now in that place to the top of the column, so a long card is read from its start instead of from where the one before it ended. A pick's short note now sits in the choice's place, not at the top of the column.
 - **Download a report as a PDF:** an HTML report has **Download PDF** in its header, in Details and over the map. The hub prints it with the Chromium or Chrome on your computer, serving the report to it under the same seal as in its frame, in a throwaway profile with every other address shut off, and the file is named after the report. A phone page later can use the same address.
 - **Back to where you were:** after **Show on map** in Health (or a task in Recent work, a screen in Screens), the board's button takes you back to the map level, the selection, the pan and zoom and the scroll of the details you had, instead of the top of the map. The back arrow, Backspace and the browser's Back button do the same.

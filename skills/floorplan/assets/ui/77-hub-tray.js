@@ -2,7 +2,7 @@
 // The staging tray, for a map page opened through the hub: what the owner staged for his own Claude Code
 // session (a terminal paired with this project through hub/pair.mjs), in the menu of the header's Staged (N)
 // button, right after Settings (step t50). Right-click a goal, step, pull request, document or map card and choose
-// Stage for Claude Code: the count goes up and the button lights; tick what should go and press Send. Those go with the next message he types in the paired session, and fall back unticked, marked sent. Which
+// Stage for Claude Code (or press that button in Details, step t66): the count goes up and the button lights; tick what should go and press Send. Those go with the next message he types in the paired session, and fall back unticked, marked sent. Which
 // session is paired, and the others to pair instead, are in Settings (ui/80-hub-settings.js) since step t49.
 // Only the page stages, arms and picks (it holds the page key). Every word from the hub goes in as text.
 (() => {
@@ -255,7 +255,7 @@
     const kids = [];
 
     // the tray
-    if (!v.items.length) kids.push(make('p', 'hub-tr-empty', 'Nothing is staged. Right-click a goal, step, pull request, document or map card and choose Stage for Claude Code.'));
+    if (!v.items.length) kids.push(make('p', 'hub-tr-empty', 'Nothing is staged. Press Stage for Claude Code in Details, or right-click a goal, step, pull request, document or map card and choose it.'));
     else {
       const list = make('ul', 'hub-tr-list');
       for (const it of v.items) {
