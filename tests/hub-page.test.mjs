@@ -67,10 +67,10 @@ before(async () => {
 after(() => { cleanup(root); fs.rmSync(stateDir, { recursive: true, force: true }); });
 
 /** The page with the payload; answers maps an action (approve, decline, undo) to the hub's JSON answer. */
-async function page({ answers = {}, data = payload, floorplan = {} } = {}) {
+async function page({ answers = {}, data = payload, floorplan = {}, files = FILES } = {}) {
   const sections = [];
   const marks = [];
-  const win = loadUi(FILES, {
+  const win = loadUi(files, {
     hub: HUB,
     floorplan: {
       addPanelSection: (where, fn) => sections.push({ where, fn }),
@@ -631,6 +631,35 @@ test('Details: a selected goal shows its steps, blockers, approvals and the ruli
   assert.match(text, /Add the refunds goal\?/);
   assert.match(text, /Decided by Todd, 2 Dec 2026/);
   assert.match(text, /Export refunds|Add a step to export refunds/);
+});
+
+test('Details: Stage for Claude Code, beside Close, stages the step or goal it shows (t66)', async () => {
+  const { win, H, sections } = await page({ files: [...FILES, '77-hub-tray.js'] });
+  const step = plain(payload).plan.steps.find((x) => x.id === 's1');
+  for (const [sel, want] of [
+    [{ kind: 'step', id: 's1', label: 'x' }, { kind: 'step', id: 's1', label: step.title }],
+    [{ kind: 'goal', id: 'g1', label: 'x' }, { kind: 'goal', id: 'g1', label: 'Customers see their refunds' }],
+  ]) {
+    H.select(sel);
+    await tick();
+    const holder = win.document.createElement('div');
+    for (const s of sections.filter((x) => x.where === 'overview')) { const out = s.fn('root'); if (out) out.bind(holder); }
+    const stage = all(holder).filter((x) => x.tagName === 'BUTTON' && x.textContent === 'Stage for Claude Code');
+    assert.equal(stage.length, 1, `one button for the ${sel.kind}`);
+    assert.ok(all(holder).some((row) => (row.children || []).includes(stage[0]) && row.children.some((x) => x.tagName === 'BUTTON' && x.textContent === 'Close')), 'beside Close');
+    const before = win.__fetches.length;
+    stage[0].dispatch('click');
+    await tick();
+    const posted = win.__fetches.slice(before).filter((f) => /\/staged\/add$/.test(f.url)).map((f) => JSON.parse(f.body));
+    assert.deepEqual(posted, [want]);
+  }
+  // with no tray on the page (no hub pairing code), no button that would do nothing
+  const bare = await page();
+  bare.H.select({ kind: 'step', id: 's1', label: 'x' });
+  await tick();
+  const holder = bare.win.document.createElement('div');
+  bare.sections.find((x) => x.where === 'overview').fn('root').bind(holder);
+  assert.equal(all(holder).filter((x) => x.textContent === 'Stage for Claude Code').length, 0);
 });
 
 test('payload text is never put in as HTML', async () => {

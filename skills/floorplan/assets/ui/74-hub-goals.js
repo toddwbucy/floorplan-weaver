@@ -535,6 +535,11 @@
       if (held) head.appendChild(held);
     }
     const acts = make('div', 'hub-acts');
+    // staged for the paired Claude Code session, as a right-click does (ui/77's tray, loaded after this file)
+    if (typeof L.stage === 'function') {
+      const label = String(item.title || item.id);
+      acts.appendChild(button('Stage for Claude Code', 'btn soft', () => { if (typeof L.stage === 'function') L.stage({ kind: sel.kind, id: item.id, label }); }));
+    }
     acts.appendChild(button('Close', 'btn', () => H.select(null)));
     head.appendChild(acts);
     root.appendChild(head);
