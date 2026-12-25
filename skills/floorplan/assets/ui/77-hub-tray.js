@@ -138,6 +138,23 @@
       return sel && refOf(sel) ? stageItem(sel) : null;
     });
   }
+  // a card's Details: the same, as a button at the top, under the card's header (step t66)
+  if (typeof SC.addPanelSection === 'function') {
+    SC.addPanelSection('item', (id, info) => {
+      const sel = typeof id === 'string' ? cardSel(id, info) : null;
+      if (!sel || !refOf(sel)) return '';
+      const it = stageItem(sel);
+      return { top: 'head', html: '', bind: (el) => {
+        if (!el || typeof el.appendChild !== 'function' || !L.make) return;
+        const row = L.make('div', 'hub-acts');
+        const b = L.make('button', 'btn soft', it.label);
+        b.type = 'button';
+        b.addEventListener('click', () => it.run());
+        row.appendChild(b);
+        el.appendChild(row);
+      } };
+    });
+  }
   /**
    * @param {string} id
    * @param {CardInfo | null | undefined} info

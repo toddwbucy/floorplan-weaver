@@ -1690,6 +1690,7 @@ function header(i) {
     <h2 class="pt">${h(i.name)}</h2>${i.desc ? `<p class="pd">${h(i.desc)}</p>` : '<p class="pd empty">No description yet.</p>'}`;
 }
 
+function infoOrNull(id) { try { return info(id); } catch { return null; } }
 function renderPanel() {
   const sel = state.selected;
   let html;
@@ -1702,17 +1703,22 @@ function renderPanel() {
   const where = sel && typeof sel === 'object' ? null : sel ? 'item' : state.container === 'root' ? 'overview' : state.container === 'q:answer' ? null : 'item';
   const target = sel && typeof sel === 'string' ? (sel.startsWith('x:') ? connEntity(sel) : sel.startsWith('m:') ? 'f:' + sel.slice(2) : sel) : state.container;
   const extOut = [];
+  // an item section gets the card's info too, as a menu item does (Floorplan.addMenuItem)
+  const targetInfo = where === 'item' ? infoOrNull(target) : null;
   if (custom.panel) { html = custom.panel.html; extOut.push(...(custom.panel.bind ? [{ bind: custom.panel.bind, whole: true }] : [])); }
   else if (where) for (const fn of ext.sections[where]) {
     try {
-      const r = fn(target);
+      const r = fn(target, targetInfo);
       if (!r) continue;
       const o = typeof r === 'string' ? { html: r } : r;
       extOut.push(o);
       const block = `<div data-ext="${extOut.length - 1}">${o.html || ''}</div>`;
-      // { top: true }: right after the panel's header section instead of at the end
+      // { top: true }: right after the panel's header section instead of at the end, after other top sections;
+      // { top: 'head' }: right after the header itself, above them (a button that belongs to the card)
       const second = o.top ? html.indexOf('<div class="sec"', 1) : -1;
-      html = second > 0 ? html.slice(0, second) + block + html.slice(second) : html + block;
+      const firstExt = o.top === 'head' ? html.indexOf('<div data-ext="') : -1;
+      const at = firstExt > 0 && (second < 0 || firstExt < second) ? firstExt : second;
+      html = at > 0 ? html.slice(0, at) + block + html.slice(at) : html + block;
     } catch (e) { console.error('floorplan extension', e); }
   }
   panel.innerHTML = html || '';
