@@ -646,6 +646,7 @@ test('Details: Stage for Claude Code, beside Close, stages the step or goal it s
     for (const s of sections.filter((x) => x.where === 'overview')) { const out = s.fn('root'); if (out) out.bind(holder); }
     const stage = all(holder).filter((x) => x.tagName === 'BUTTON' && x.textContent === 'Stage for Claude Code');
     assert.equal(stage.length, 1, `one button for the ${sel.kind}`);
+    assert.equal(stage[0].getAttribute('aria-label'), `Stage this ${sel.kind} for Claude Code`, 'its spoken name says which');
     assert.ok(all(holder).some((row) => (row.children || []).includes(stage[0]) && row.children.some((x) => x.tagName === 'BUTTON' && x.textContent === 'Close')), 'beside Close');
     const before = win.__fetches.length;
     stage[0].dispatch('click');
@@ -948,7 +949,7 @@ test('armed items show the line and Cancel', async () => {
 test('an empty tray says how to stage; pairing is in Settings now', async () => {
   const other = { ...SEEN, id: 's-2', started: '2026-12-07T14:00:00.000Z', lastPrompt: null };
   const none = await tray({ paired: null, recent: [SEEN, other], items: [], armed: [] });
-  assert.match(textOf(none.col), /Nothing is staged\. Right-click a goal, step, pull request, document or map card and choose Stage for Claude Code\./);
+  assert.match(textOf(none.col), /Nothing is staged\. Press Stage for Claude Code in Details, or right-click a goal, step, pull request, document or map card and choose it\./);
   assert.doesNotMatch(textOf(none.col), /No session paired|Other sessions here/);
   assert.equal(buttons(none.col, 'Pair this one').length, 0);
 });
@@ -1002,17 +1003,19 @@ test('a map card\'s Details has Stage for Claude Code at the top, for files, mod
     out.bind(holder);
     const b = all(holder).filter((x) => x.tagName === 'BUTTON' && x.textContent === 'Stage for Claude Code');
     assert.equal(b.length, 1);
+    assert.equal(b[0].getAttribute('aria-label'), `Stage ${info.name} for Claude Code`, 'its spoken name says which');
     b[0].dispatch('click');
   };
   press('f:shop-api/orders.js', { type: 'file', name: 'orders.js', path: 'shop-api/orders.js' });
-  press('n:shop-api', { type: 'module', name: 'Shop API', path: 'shop-api' });
-  press('d:shop-api/lib', { type: 'dir', name: 'lib', path: 'shop-api/lib' });
+  // a module's box comes as a node (viewer.html info), a folder's path ends in a slash
+  press('n:shop-api', { type: 'node', name: 'Shop API' });
+  press('d:shop-api/lib', { type: 'dir', name: 'lib', path: 'shop-api/lib/' });
   press('r:3', { type: 'route', name: 'GET /api/orders', r: { m: 'GET', p: '/api/orders' } });
   await tick();
   assert.deepEqual(log.filter((x) => /\/staged\/add$/.test(x.url)).map((x) => x.body), [
     { kind: 'file', id: 'shop-api/orders.js', label: 'orders.js' },
-    { kind: 'file', id: 'shop-api', label: 'Shop API' },
-    { kind: 'file', id: 'shop-api/lib', label: 'lib' },
+    { kind: 'card', id: 'shop-api', label: 'Shop API' },
+    { kind: 'file', id: 'shop-api/lib/', label: 'lib' },
     { kind: 'card', id: 'GET /api/orders', label: 'GET /api/orders' },
   ]);
   // a symbol, a path that cannot be a reference, or no card info: no button

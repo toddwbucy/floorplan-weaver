@@ -149,6 +149,7 @@
         const row = L.make('div', 'hub-acts hub-stage-card');
         const b = L.make('button', 'btn soft', it.label);
         b.type = 'button';
+        b.setAttribute('aria-label', `Stage ${String(sel.label ?? sel.id)} for Claude Code`); // a step's button may show below
         b.addEventListener('click', () => it.run());
         row.appendChild(b);
         el.appendChild(row);

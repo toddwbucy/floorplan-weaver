@@ -11,8 +11,8 @@ this; Details has none.
 ## What
 
 - Details for a **step** or a **goal** gets **Stage for Claude Code**, beside Close in the same row.
-- Details for a **map card** that can be staged today (a file, module or folder by its path, an endpoint as
-  METHOD /path) gets **Stage for Claude Code** at the top, right under the card's header.
+- Details for a **map card** that can be staged today (a file or folder by its path, an endpoint as METHOD /path,
+  a module or other box by its id) gets **Stage for Claude Code** at the top, right under the card's header.
 - The button does exactly what right-click staging does: the item goes into Staged under the same name, and is
   sent from there (tick it, press Send), as a document passage is. A refusal shows in Staged, as today.
 - The tray's empty line says the button is there too.
