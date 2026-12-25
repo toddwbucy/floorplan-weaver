@@ -67,10 +67,10 @@ before(async () => {
 after(() => { cleanup(root); fs.rmSync(stateDir, { recursive: true, force: true }); });
 
 /** The page with the payload; answers maps an action (approve, decline, undo) to the hub's JSON answer. */
-async function page({ answers = {}, data = payload, floorplan = {} } = {}) {
+async function page({ answers = {}, data = payload, floorplan = {}, files = FILES } = {}) {
   const sections = [];
   const marks = [];
-  const win = loadUi(FILES, {
+  const win = loadUi(files, {
     hub: HUB,
     floorplan: {
       addPanelSection: (where, fn) => sections.push({ where, fn }),
@@ -633,6 +633,36 @@ test('Details: a selected goal shows its steps, blockers, approvals and the ruli
   assert.match(text, /Export refunds|Add a step to export refunds/);
 });
 
+test('Details: Stage for Claude Code, beside Close, stages the step or goal it shows (t66)', async () => {
+  const { win, H, sections } = await page({ files: [...FILES, '77-hub-tray.js'] });
+  const step = plain(payload).plan.steps.find((x) => x.id === 's1');
+  for (const [sel, want] of [
+    [{ kind: 'step', id: 's1', label: 'x' }, { kind: 'step', id: 's1', label: step.title }],
+    [{ kind: 'goal', id: 'g1', label: 'x' }, { kind: 'goal', id: 'g1', label: 'Customers see their refunds' }],
+  ]) {
+    H.select(sel);
+    await tick();
+    const holder = win.document.createElement('div');
+    for (const s of sections.filter((x) => x.where === 'overview')) { const out = s.fn('root'); if (out) out.bind(holder); }
+    const stage = all(holder).filter((x) => x.tagName === 'BUTTON' && x.textContent === 'Stage for Claude Code');
+    assert.equal(stage.length, 1, `one button for the ${sel.kind}`);
+    assert.equal(stage[0].getAttribute('aria-label'), `Stage this ${sel.kind} for Claude Code`, 'its spoken name says which');
+    assert.ok(all(holder).some((row) => (row.children || []).includes(stage[0]) && row.children.some((x) => x.tagName === 'BUTTON' && x.textContent === 'Close')), 'beside Close');
+    const before = win.__fetches.length;
+    stage[0].dispatch('click');
+    await tick();
+    const posted = win.__fetches.slice(before).filter((f) => /\/staged\/add$/.test(f.url)).map((f) => JSON.parse(f.body));
+    assert.deepEqual(posted, [want]);
+  }
+  // with no tray on the page (no hub pairing code), no button that would do nothing
+  const bare = await page();
+  bare.H.select({ kind: 'step', id: 's1', label: 'x' });
+  await tick();
+  const holder = bare.win.document.createElement('div');
+  bare.sections.find((x) => x.where === 'overview').fn('root').bind(holder);
+  assert.equal(all(holder).filter((x) => x.textContent === 'Stage for Claude Code').length, 0);
+});
+
 test('payload text is never put in as HTML', async () => {
   const { win } = await page();
   const withHtml = all(win.document.body).filter((x) => x.innerHTML);
@@ -919,7 +949,7 @@ test('armed items show the line and Cancel', async () => {
 test('an empty tray says how to stage; pairing is in Settings now', async () => {
   const other = { ...SEEN, id: 's-2', started: '2026-12-07T14:00:00.000Z', lastPrompt: null };
   const none = await tray({ paired: null, recent: [SEEN, other], items: [], armed: [] });
-  assert.match(textOf(none.col), /Nothing is staged\. Right-click a goal, step, pull request, document or map card and choose Stage for Claude Code\./);
+  assert.match(textOf(none.col), /Nothing is staged\. Press Stage for Claude Code in Details, or right-click a goal, step, pull request, document or map card and choose it\./);
   assert.doesNotMatch(textOf(none.col), /No session paired|Other sessions here/);
   assert.equal(buttons(none.col, 'Pair this one').length, 0);
 });
@@ -958,6 +988,67 @@ test('the map menu offers Stage for Claude Code for files, modules and endpoints
     { kind: 'file', id: 'shop-api/orders.js', label: 'orders.js' },
     { kind: 'card', id: 'GET /api/orders', label: 'GET /api/orders' },
   ]);
+});
+
+test('a map card\'s Details has Stage for Claude Code at the top, for files, modules, folders and endpoints (t66)', async () => {
+  const sections = [];
+  const { win, log } = await tray({ paired: SEEN, recent: [SEEN], items: [], armed: [] }, { addPanelSection: (where, fn) => sections.push({ where, fn }) });
+  const items = sections.filter((x) => x.where === 'item');
+  assert.equal(items.length, 1, 'one section on a card\'s Details');
+  const press = (id, info) => {
+    const out = items[0].fn(id, info);
+    assert.equal(out.top, 'head', 'right under the card\'s header, above any other section');
+    assert.equal(out.html, '', 'nothing goes in as HTML');
+    const holder = element('div');
+    out.bind(holder);
+    const b = all(holder).filter((x) => x.tagName === 'BUTTON' && x.textContent === 'Stage for Claude Code');
+    assert.equal(b.length, 1);
+    assert.equal(b[0].getAttribute('aria-label'), `Stage ${info.name} for Claude Code`, 'its spoken name says which');
+    b[0].dispatch('click');
+  };
+  press('f:shop-api/orders.js', { type: 'file', name: 'orders.js', path: 'shop-api/orders.js' });
+  // a module's box comes as a node (viewer.html info), a folder's path ends in a slash
+  press('n:shop-api', { type: 'node', name: 'Shop API' });
+  press('d:shop-api/lib', { type: 'dir', name: 'lib', path: 'shop-api/lib/' });
+  press('r:3', { type: 'route', name: 'GET /api/orders', r: { m: 'GET', p: '/api/orders' } });
+  await tick();
+  assert.deepEqual(log.filter((x) => /\/staged\/add$/.test(x.url)).map((x) => x.body), [
+    { kind: 'file', id: 'shop-api/orders.js', label: 'orders.js' },
+    { kind: 'card', id: 'shop-api', label: 'Shop API' },
+    { kind: 'file', id: 'shop-api/lib/', label: 'lib' },
+    { kind: 'card', id: 'GET /api/orders', label: 'GET /api/orders' },
+  ]);
+  // a symbol, a path that cannot be a reference, or no card info: no button
+  assert.equal(items[0].fn('s:x', { type: 'symbol', name: 'x' }), '');
+  assert.equal(items[0].fn('f:docs/[draft.md', { type: 'file', name: '[draft.md', path: 'docs/[draft.md' }), '');
+  assert.equal(items[0].fn('f:x'), '');
+  assert.ok(win);
+});
+
+test('the viewer hands an item section the card\'s info, and a head section sits right under the header (t66)', async () => {
+  const vm = await import('node:vm');
+  const viewer = fs.readFileSync(path.join(REPO, 'skills', 'floorplan', 'assets', 'viewer.html'), 'utf8');
+  const piece = (from) => { const i = viewer.indexOf(from); assert.ok(i > 0, from); return viewer.slice(i, viewer.indexOf('\n}\n', i) + 2); };
+  const seen = [];
+  const ctx = {
+    state: { selected: 'f:a.js', container: 'n:a' }, custom: {}, panel: { innerHTML: '', scrollTop: 0, querySelector: () => null, querySelectorAll: () => [] }, emit() {},
+    info: (id) => ({ type: 'file', name: 'a.js', path: id.slice(2) }),
+    itemPanel: () => '<div class="sec">HEAD</div><div class="sec">REST</div>',
+    connEntity: (x) => x, console,
+    ext: { sections: { item: [
+      // the Goals column's step Details (ui/74): a top section, added first
+      (id, info) => { seen.push([id, info && info.path]); return { top: true, html: '<p>STEP</p>' }; },
+      // the tray's Stage for Claude Code (ui/77): under the card's own header
+      () => ({ top: 'head', html: '<p>STAGE</p>' }),
+    ] } },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(piece('function infoOrNull(id)') + piece('function renderPanel() {'), ctx);
+  ctx.renderPanel();
+  assert.deepEqual(seen, [['f:a.js', 'a.js']], 'the section is given the card\'s info');
+  const html = ctx.panel.innerHTML;
+  const at = (t) => html.indexOf(t);
+  assert.ok(at('HEAD') < at('STAGE') && at('STAGE') < at('STEP') && at('STEP') < at('REST'), html);
 });
 
 test('a path that cannot be a reference gets no menu item, and staging it says why', async () => {

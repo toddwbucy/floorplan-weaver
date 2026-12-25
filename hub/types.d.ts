@@ -999,7 +999,8 @@ export interface FloorplanHub {
 /** What the map's info() says about a card (only what the hub's parts read). */
 export interface CardInfo { type: string; name: string; path?: string; r?: { m: string; p: string } }
 /** A section the hub adds to the map's panel. */
-export interface PanelSection { top: boolean; html: string; bind: (el: HTMLElement) => void }
+/** top: after the header section (after other top sections); 'head': right under the header, above them. */
+export interface PanelSection { top: boolean | 'head'; html: string; bind: (el: HTMLElement) => void }
 /** The map's own events the hub's parts listen to. */
 export interface FloorplanEvents { render: unknown; transform: unknown; panel: { selected?: unknown } | null }
 
@@ -1007,7 +1008,7 @@ export interface FloorplanEvents { render: unknown; transform: unknown; panel: {
 export interface FloorplanPage {
   on<K extends keyof FloorplanEvents>(event: K, fn: (data: FloorplanEvents[K]) => void): void;
   /** The item panel's sections are given the id of the card it shows. */
-  addPanelSection(where: 'overview' | 'item', section: (id?: string) => PanelSection | ''): void;
+  addPanelSection(where: 'overview' | 'item', section: (id?: string, info?: CardInfo | null) => PanelSection | ''): void;
   cardRect?: (id: string) => DOMRect | null;
   info?: (id: string) => CardInfo | null;
   markCards?: (marks: Record<string, string[]>) => void;

@@ -2,7 +2,7 @@
 // The staging tray, for a map page opened through the hub: what the owner staged for his own Claude Code
 // session (a terminal paired with this project through hub/pair.mjs), in the menu of the header's Staged (N)
 // button, right after Settings (step t50). Right-click a goal, step, pull request, document or map card and choose
-// Stage for Claude Code: the count goes up and the button lights; tick what should go and press Send. Those go with the next message he types in the paired session, and fall back unticked, marked sent. Which
+// Stage for Claude Code (or press that button in Details, step t66): the count goes up and the button lights; tick what should go and press Send. Those go with the next message he types in the paired session, and fall back unticked, marked sent. Which
 // session is paired, and the others to pair instead, are in Settings (ui/80-hub-settings.js) since step t49.
 // Only the page stages, arms and picks (it holds the page key). Every word from the hub goes in as text.
 (() => {
@@ -138,6 +138,24 @@
       return sel && refOf(sel) ? stageItem(sel) : null;
     });
   }
+  // a card's Details: the same, as a button at the top, under the card's header (step t66)
+  if (typeof SC.addPanelSection === 'function') {
+    SC.addPanelSection('item', (id, info) => {
+      const sel = typeof id === 'string' ? cardSel(id, info) : null;
+      if (!sel || !refOf(sel)) return '';
+      const it = stageItem(sel);
+      return { top: 'head', html: '', bind: (el) => {
+        if (!el || typeof el.appendChild !== 'function' || !L.make) return;
+        const row = L.make('div', 'hub-acts hub-stage-card');
+        const b = L.make('button', 'btn soft', it.label);
+        b.type = 'button';
+        b.setAttribute('aria-label', `Stage ${String(sel.label ?? sel.id)} for Claude Code`); // a step's button may show below
+        b.addEventListener('click', () => it.run());
+        row.appendChild(b);
+        el.appendChild(row);
+      } };
+    });
+  }
   /**
    * @param {string} id
    * @param {CardInfo | null | undefined} info
@@ -159,6 +177,7 @@
   const style = make('style');
   style.textContent = `
     .hub-hm.hub-stg { gap: 14px; }
+    .hub-stage-card { padding: 6px 20px 0; }
     .hub-tr-empty { margin: 0; font-size: 17px; color: var(--text-2); line-height: 1.5; }
     .hub-tr-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
     .hub-tr-item { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; background: var(--raise); border: 1px solid var(--hair); border-radius: var(--r-ctl); }
@@ -238,7 +257,7 @@
     const kids = [];
 
     // the tray
-    if (!v.items.length) kids.push(make('p', 'hub-tr-empty', 'Nothing is staged. Right-click a goal, step, pull request, document or map card and choose Stage for Claude Code.'));
+    if (!v.items.length) kids.push(make('p', 'hub-tr-empty', 'Nothing is staged. Press Stage for Claude Code in Details, or right-click a goal, step, pull request, document or map card and choose it.'));
     else {
       const list = make('ul', 'hub-tr-list');
       for (const it of v.items) {

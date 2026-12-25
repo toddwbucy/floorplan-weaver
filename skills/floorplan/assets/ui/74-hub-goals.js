@@ -535,6 +535,16 @@
       if (held) head.appendChild(held);
     }
     const acts = make('div', 'hub-acts');
+    // staged for the paired Claude Code session, as a right-click does (ui/77's tray, loaded after this file)
+    if (typeof L.stage === 'function') {
+      const label = String(item.title || item.id);
+      /** @type {'goal' | 'step'} */
+      const kind = sel.kind === 'goal' ? 'goal' : 'step';
+      const stageBtn = button('Stage for Claude Code', 'btn soft', () => { if (typeof L.stage === 'function') L.stage({ kind, id: item.id, label }); });
+      // a map card's Details can show its own button beside this one: the spoken name says which
+      stageBtn.setAttribute('aria-label', `Stage this ${kind} for Claude Code`);
+      acts.appendChild(stageBtn);
+    }
     acts.appendChild(button('Close', 'btn', () => H.select(null)));
     head.appendChild(acts);
     root.appendChild(head);
