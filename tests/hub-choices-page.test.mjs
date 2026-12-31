@@ -316,3 +316,23 @@ test('the Choices column opens when a choice arrives where there is room, and fo
   assert.ok(col().hidden && !rail().hidden, 'none left: a rail again');
   assert.equal(rail().children[1].textContent, '', 'its count is empty');
 });
+
+test('an option\'s warnings are one closed line after its buttons, that opens on a click (t67)', async () => {
+  const data = plain(payload);
+  const c = data.choices.find((x) => x.id === choiceId);
+  c.options[0].conflicts = [
+    { kind: 'cycle', ids: ['s9'], message: 'Step s9 waits on itself.' },
+    { kind: 'off-map', ids: ['s9'], message: 'Step s9 points at "gone.js", and there is nothing on the map by that name.' },
+  ];
+  const { H } = await page({ data });
+  const opt = optionOf(H, 0);
+  assert.doesNotMatch(textOf(opt), /waits on itself/, 'closed at first');
+  const fold = buttons(opt, '2 warnings')[0];
+  assert.ok(fold, 'one line: 2 warnings');
+  const order = all(opt);
+  assert.ok(order.findIndex((x) => x.tagName === 'BUTTON' && x.textContent === 'Pick') < order.indexOf(fold), 'the buttons before the warnings');
+  fold.dispatch('click');
+  assert.match(textOf(optionOf(H, 0)), /Step s9 waits on itself\./);
+  // an option with none has no line
+  assert.equal(all(optionOf(H, 1)).filter((x) => x.tagName === 'BUTTON' && /warning/.test(x.textContent)).length, 0);
+});

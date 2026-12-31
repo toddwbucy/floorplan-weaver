@@ -947,6 +947,10 @@ export interface HubLib {
   drawDocChoices?: (want: string | null) => void;
   /** "1 step added, 1 goal changed" from a diff; empty when it changes nothing. */
   changeWords?: (diff: Partial<Diff> | null | undefined) => string;
+  /** A card's warnings as one closed line, "3 warnings", that opens on a click (ui/73, step t67); key keeps it open across redraws. */
+  warningsFold?: (warnings: Conflict[], key: string, payload: Payload | null) => HTMLElement;
+  /** Opens Details on the plan-wide list of steps and goals that name something not on the map (ui/74, step t67). */
+  showOffMap?: () => void;
   /** The layout as it was placed last, or null before the first (ui/71-hub-layout.js). */
   lastLayout?: () => LayoutEvent | null;
   /** For the document column and Details: null while it shows; else the visible control leading back to it, its rail or a laptop's view button (ui/71-hub-layout.js). */
@@ -1029,6 +1033,10 @@ export interface FloorplanPage {
   movePanel(el: HTMLElement): void;
   parentOf?: (id: string) => string | undefined;
   refreshPanel?: () => void;
+  /** Opens Details on a panel of its own: html is put in place, then bind fills it (the Health list, the off-map list). */
+  showPanel?: (html: string, bind: (el: HTMLElement) => void) => void;
+  /** Closes that panel, back to what Details showed. */
+  closePanel?: () => void;
   reveal?: (id: string) => void;
   /** Text as shown to people: invisible and reordering characters become visible [U+202E] markers. */
   revealHidden(text: unknown): string;

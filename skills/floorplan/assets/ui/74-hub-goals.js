@@ -620,6 +620,42 @@
   };
   SC.addPanelSection('overview', panelSection);
   SC.addPanelSection('item', panelSection);
+
+  // ---------- the plan-wide list of what points off the map (step t67) ----------
+  // a card says only its own warnings, so the whole list has a place of its own: Details with nothing selected says
+  // how many, and Show them opens the list, each step or goal with the names it points at
+  /** @returns {HTMLElement} */
+  function offMapList() {
+    const items = (H.payload && Array.isArray(H.payload.offMap)) ? H.payload.offMap : [];
+    const root = make('div', 'hub-details');
+    const head = make('div', 'sec');
+    head.appendChild(make('h3', '', 'Not on the map'));
+    head.appendChild(make('p', 'hub-sub', 'Steps and goals that name a file, folder or endpoint the map does not have. The map cannot show where their work is until the name is fixed or the map is rebuilt.'));
+    const acts = make('div', 'hub-acts');
+    acts.appendChild(button('Back', 'btn', () => { if (typeof SC.closePanel === 'function') SC.closePanel(); }));
+    head.appendChild(acts);
+    root.appendChild(head);
+    root.appendChild(section(items.length === 1 ? 'Step or goal' : 'Steps and goals', items.map((x) => {
+      const li = make('li');
+      const label = String(x.title || x.id);
+      li.appendChild(button(label, 'hub-hlink', () => L.pressShow({ kind: x.kind, id: x.id, label }, { button: false })));
+      li.appendChild(make('span', 'hub-sub', `${x.kind === 'goal' ? 'Goal' : 'Step'} ${String(x.id)} names ${(Array.isArray(x.names) ? x.names : []).map((n) => `"${String(n)}"`).join(', ')}`));
+      return li;
+    })));
+    return root;
+  }
+  L.showOffMap = () => { if (typeof SC.showPanel === 'function') SC.showPanel('', (/** @type {HTMLElement} */ el) => { if (el && typeof el.appendChild === 'function') el.appendChild(offMapList()); }); };
+  SC.addPanelSection('overview', () => {
+    const p = H.payload, sel = H.selection;
+    const n = p && Array.isArray(p.offMap) ? p.offMap.length : 0;
+    if (!n || (sel && (sel.kind === 'goal' || sel.kind === 'step'))) return '';
+    const sec = make('div', 'sec hub-details');
+    sec.appendChild(make('p', 'hub-sub', `${n} ${n === 1 ? 'step or goal names' : 'steps and goals name'} something not on the map.`));
+    const acts = make('div', 'hub-acts');
+    acts.appendChild(button('Show them', 'btn', () => L.showOffMap && L.showOffMap()));
+    sec.appendChild(acts);
+    return { top: false, html: '', bind: (el) => { if (el && typeof el.appendChild === 'function') el.appendChild(sec); } };
+  });
   const refresh = () => { if (typeof SC.refreshPanel === 'function') SC.refreshPanel(); };
 
   H.on('focus', () => draw(true));
