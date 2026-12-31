@@ -96,6 +96,23 @@ test('planSummary prints goals, steps and approvals as show does', () => {
   assert.match(text, /Blocked\n {2}none/);
 });
 
+test('show says how many steps and goals point off the map, and offMapLines lists them (t67)', async () => {
+  const { offMapLines } = await importFile(path.join(REPO, 'hub', 'lib', 'client.mjs'));
+  const p = {
+    project: { name: 'shop', root: '/tmp/shop' },
+    plan: { goals: [{ id: 'g1', title: 'First' }], steps: [{ id: 't1', goal: 'g1', title: 'Do it', history: {} }] },
+    progress: { g1: { done: 0, total: 1 } }, approvals: [], blockers: [],
+    offMap: [{ kind: 'step', id: 't1', title: 'Do it', names: ['gone.js', 'GET /api/gone'] }, { kind: 'goal', id: 'g1', title: 'First', names: ['old/'] }],
+  };
+  const text = planSummary(p, { offMap: true }).join('\n');
+  assert.match(text, /Blocked\n {2}none\n\nNot on the map\n {2}2 steps and goals name something the map does not have: propose\.mjs show --off-map lists them\./);
+  // the briefing leaves it out, for room; and with nothing off the map there is no such line
+  assert.doesNotMatch(planSummary(p).join('\n'), /Not on the map/);
+  assert.doesNotMatch(planSummary({ ...p, offMap: [] }, { offMap: true }).join('\n'), /Not on the map/);
+  assert.deepEqual(offMapLines(p), ['Not on the map', '  step t1: Do it: names "gone.js", "GET /api/gone"', '  goal g1: First: names "old/"']);
+  assert.deepEqual(offMapLines({ ...p, offMap: [] }), ['Not on the map', '  none']);
+});
+
 test('planSummary lists the steps waiting on you before Blocked, in the status\'s own words', () => {
   const p = {
     project: { name: 'shop', root: '/tmp/shop' },

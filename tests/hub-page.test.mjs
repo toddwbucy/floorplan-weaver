@@ -98,6 +98,14 @@ test('the payload names the map card each reference touches', async () => {
   assert.deepEqual({ ...noMap.mapIds }, { 'GET /api/orders': null, 'Nothing by this name': null });
 });
 
+test('the payload carries the plan-wide list of what points off the map (t67)', async () => {
+  const listed = plain(payload.offMap);
+  assert.ok(listed.some((x) => x.names.includes('Nothing by this name')), JSON.stringify(listed));
+  assert.ok(!listed.some((x) => x.names.includes('GET /api/orders')), 'a name the map has is not listed');
+  const noMap = await computeProject('shop', {}, env);
+  assert.deepEqual(plain(noMap.offMap), []);
+});
+
 test('the page shows the record\'s status words', async () => {
   const { lib } = await page();
   assert.deepEqual(plain(lib.STATUS_WORDS), STATUS_WORDS);
@@ -167,7 +175,7 @@ test('two open questions that change the same thing say so at the top of each ca
     assert.doesNotMatch(textOf(banner), new RegExp(`\\b${other}\\b changes`));
     assert.match(textOf(banner), /approving one can change what the other does/);
     assert.ok(all(card).indexOf(banner) < all(card).findIndex((e) => e.tagName === 'DL'), 'above the details');
-    // said once: not again under Conflicts
+    // said once: not again under Warnings
     assert.doesNotMatch(textOf(card), /also proposes changes to/);
   }
 });
@@ -286,6 +294,105 @@ test('the goal row: a card per goal in focus, Blocked on the blocked one, before
   assert.match(banner, /adds 1/);
 });
 
+// ---------- step t67: a card's own warnings, folded; the plan-wide off-map list in Details ----------
+test('an approval card\'s warnings are one closed line after the buttons, that opens on a click and links to the off-map list (t67)', async () => {
+  const data = plain(payload);
+  const a = data.approvals.find((x) => x.kind === 'decision');
+  a.conflicts = [
+    { kind: 'off-map', ids: ['s9'], message: 'Step s9 points at "gone.js", and there is nothing on the map by that name.' },
+    { kind: 'off-map', ids: ['s9'], message: 'Step s9 points at "also-gone.js", and there is nothing on the map by that name.' },
+    { kind: 'cycle', ids: ['s9'], message: 'Step s9 waits on itself.' },
+  ];
+  data.offMap = [{ kind: 'step', id: 's9', title: 'Nine', names: ['gone.js', 'also-gone.js'] }];
+  const shown = [];
+  const { H } = await page({ data, floorplan: { showPanel: (html, bind) => shown.push({ html, bind }) } });
+  const col = H.slots.approvals;
+  const card = all(col).find((x) => x.dataset && x.dataset.card === a.id) || col;
+  assert.doesNotMatch(textOf(card), /waits on itself/, 'closed at first');
+  const fold = buttons(card, '3 warnings')[0];
+  assert.ok(fold, 'one line: 3 warnings');
+  assert.equal(fold.getAttribute('aria-expanded'), 'false');
+  const order = all(card);
+  const at = (pred) => order.findIndex(pred);
+  const approve = at((x) => x.tagName === 'BUTTON' && x.textContent === 'Approve');
+  assert.ok(at((x) => x.classList && x.classList.contains('hub-what')) < approve, 'the recommendation before the buttons');
+  assert.ok(approve < at((x) => x === fold), 'the buttons before the warnings');
+  assert.ok(approve < at((x) => x.tagName === 'DL'), 'and before the Changes line');
+  fold.dispatch('click');
+  await tick();
+  const again = all(H.slots.approvals).find((x) => x.dataset && x.dataset.card === a.id) || H.slots.approvals;
+  assert.match(textOf(again), /Step s9 waits on itself\./, 'open after a click, and kept open across the redraw');
+  assert.equal(buttons(again, '3 warnings')[0].getAttribute('aria-expanded'), 'true');
+  const link = buttons(again, 'Every step and goal not on the map')[0];
+  assert.ok(link, 'a link to the plan-wide list');
+  link.dispatch('click');
+  assert.equal(shown.length, 1, 'the list opens in Details');
+  assert.equal(shown[0].html, '', 'nothing goes in as HTML');
+});
+
+test('a card with no warnings says none, and one warning is said as one (t67)', async () => {
+  const data = plain(payload);
+  const a = data.approvals.find((x) => x.kind === 'decision');
+  a.conflicts = [];
+  const { H } = await page({ data });
+  assert.match(textOf(H.slots.approvals), /Warnings\s+none/);
+  a.conflicts = [{ kind: 'cycle', ids: ['s9'], message: 'Step s9 waits on itself.' }];
+  const one = await page({ data });
+  assert.ok(buttons(one.H.slots.approvals, '1 warning')[0]);
+});
+
+test('Details with nothing selected says how many steps and goals point off the map, and opens the list (t67)', async () => {
+  const data = plain(payload);
+  data.offMap = [{ kind: 'step', id: 's9', title: 'Nine', names: ['gone.js', 'GET /api/gone'] }, { kind: 'goal', id: 'g1', title: 'Customers see their refunds', names: ['old/'] }];
+  const shown = [];
+  const { win, sections } = await page({ data, floorplan: { showPanel: (html, bind) => shown.push({ html, bind }) } });
+  const holder = win.document.createElement('div');
+  for (const s of sections.filter((x) => x.where === 'overview')) { const out = s.fn('root'); if (out) { assert.equal(out.html || '', ''); out.bind(holder); } }
+  assert.match(textOf(holder), /2 steps and goals name something not on the map/);
+  buttons(holder, 'Show them')[0].dispatch('click');
+  assert.equal(shown.length, 1);
+  const list = win.document.createElement('div');
+  shown[0].bind(list);
+  const text = textOf(list);
+  assert.match(text, /Not on the map/);
+  assert.match(text, /Nine/);
+  assert.match(text, /gone\.js/);
+  assert.match(text, /GET \/api\/gone/);
+  assert.match(text, /Customers see their refunds/);
+  // with nothing off the map, no line
+  const none = await page({ data: { ...data, offMap: [] } });
+  const empty = none.win.document.createElement('div');
+  for (const s of none.sections.filter((x) => x.where === 'overview')) { const out = s.fn('root'); if (out) out.bind(empty); }
+  assert.doesNotMatch(textOf(empty), /not on the map/);
+});
+
+test('a click on a title in the off-map list closes the list, then picks the item, so Details shows it (t67 review)', async () => {
+  const data = plain(payload);
+  data.offMap = [{ kind: 'step', id: 's1', title: 'One', names: ['gone.js'] }];
+  const calls = [];
+  const shown = [];
+  const { win, H } = await page({ data, floorplan: { showPanel: (html, bind) => shown.push(bind), closePanel: () => calls.push('close') } });
+  H.on('select', (sel) => calls.push(`select ${sel && sel.id}`));
+  H.lib.showOffMap();
+  const list = win.document.createElement('div');
+  shown[0](list);
+  all(list).find((x) => x.tagName === 'BUTTON' && x.textContent === 'One').dispatch('click');
+  assert.deepEqual(calls, ['close', 'select s1']);
+});
+
+test('Details with nothing selected is drawn again when the payload brings a new off-map count (t67)', async () => {
+  const data = plain(payload);
+  data.offMap = [{ kind: 'step', id: 's9', title: 'Nine', names: ['gone.js'] }];
+  let refreshed = 0;
+  const { H } = await page({ data, floorplan: { refreshPanel: () => { refreshed++; } } });
+  assert.equal(H.selection, null);
+  assert.ok(refreshed >= 1, 'the overview drawn before the payload came gets its line');
+  // the same count again: no redraw needed
+  const before = refreshed;
+  H.emit('payload', data);
+  assert.equal(refreshed, before);
+});
+
 // what the hub answers an Approve whose question changed the plan: its ruling, with the copy Undo goes back to
 const RULED = { ok: true, ruling: { id: 'r-7', at: '2026-12-04T15:00:00.000Z', by: 'Todd', before: 'mx1' } };
 
@@ -295,7 +402,7 @@ test('Approve opens a note field; Confirm posts the note with the page key, then
   const col = H.slots.approvals;
   assert.match(textOf(col), /decision/);
   assert.match(textOf(col), /Changes/);
-  assert.match(textOf(col), /Conflicts/);
+  assert.match(textOf(col), /Warnings/);
   buttons(col, 'Approve')[0].dispatch('click');
   const field = all(col).find((x) => x.tagName === 'TEXTAREA');
   assert.ok(field, 'a note field');

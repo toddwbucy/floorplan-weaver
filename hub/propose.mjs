@@ -18,7 +18,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findProject, readHubFile, callHub, planSummary, rulingLines, declinedLine, momentWords } from './lib/client.mjs';
+import { findProject, readHubFile, callHub, planSummary, offMapLines, rulingLines, declinedLine, momentWords } from './lib/client.mjs';
 import { CHANGE_FORMAT } from './lib/plan.mjs';
 /** @typedef {import('./types.js').Payload} Payload */
 /** @typedef {import('./types.js').ServerFile} ServerFile */
@@ -46,7 +46,7 @@ const USAGE = `Usage:
   node ${clone}/hub/propose.mjs unshare <file> --pr <number> [--repo <owner/name>]   (or --source <path in its repository>, as Proposed shows it, when the checkout is gone)
   node ${clone}/hub/propose.mjs wait <question or choice id>
   node ${clone}/hub/propose.mjs withdraw <question or choice id>   (take back your own open question or choice, to ask a better one)
-  node ${clone}/hub/propose.mjs show`;
+  node ${clone}/hub/propose.mjs show [--off-map]   (--off-map: every step and goal that names something not on the map)`;
 
 /**
  * @param {string} words
@@ -71,13 +71,15 @@ const flags = {};
 const rest = [];
 // the flags each command takes: any other is refused, so a mistyped one never drops what it carried
 /** @type {Record<string, string[]>} */
-const FLAGS = { ask: ['question', 'recommendation', 'changes', 'changes-file', 'no-touches', 'by'], choose: ['question', 'options', 'options-file', 'no-touches', 'by', 'document'], status: ['note', 'headline'], rename: [], hold: ['on', 'reason', 'off'], link: ['label'], unlink: [], share: ['pr', 'step', 'repo'], unshare: ['pr', 'repo', 'source'], wait: [], withdraw: [], show: [] };
+const FLAGS = { ask: ['question', 'recommendation', 'changes', 'changes-file', 'no-touches', 'by'], choose: ['question', 'options', 'options-file', 'no-touches', 'by', 'document'], status: ['note', 'headline'], rename: [], hold: ['on', 'reason', 'off'], link: ['label'], unlink: [], share: ['pr', 'step', 'repo'], unshare: ['pr', 'repo', 'source'], wait: [], withdraw: [], show: ['off-map'] };
 for (let i = 0; i < args.length; i++) {
   if (args[i].startsWith('--')) {
     const k = args[i].slice(2);
     if (command && Object.hasOwn(FLAGS, command) && !FLAGS[command].includes(k)) fail(`--${k} is not a flag of ${command}.\n${USAGE}`);
     // --off (hold) is a switch: it takes no value
     if (command === 'hold' && k === 'off') { flags[k] = 'yes'; continue; }
+    // and so is --off-map (show)
+    if (command === 'show' && k === 'off-map') { flags[k] = 'yes'; continue; }
     if (i + 1 >= args.length) fail(`--${k} needs a value.\n${USAGE}`);
     flags[k] = args[++i];
   } else rest.push(args[i]);
@@ -133,7 +135,7 @@ const words = (data, status) => {
 
 // ---------- commands ----------
 /** @param {Payload} p */
-function show(p) { console.log(planSummary(p, { links: true, notes: true }).join('\n')); }
+function show(p) { console.log((flags['off-map'] ? offMapLines(p) : planSummary(p, { links: true, notes: true, offMap: true })).join('\n')); }
 
 /**
  * Waits for the owner's ruling on one question, asking the hub every few seconds; a hub that is down or restarting
