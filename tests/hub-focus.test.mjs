@@ -119,7 +119,7 @@ test('a goal out of focus, picked elsewhere, shows at the end of the row with it
   assert.deepEqual(order(), ['g1', 'g4', 'g5', 'g2']);
   const g2 = cards().find((c) => c.dataset.goal === 'g2');
   assert.ok(g2.classList.contains('hub-sel'));
-  assert.equal(lines().length, 4, 'the three open goals and the picked one');
+  assert.equal(lines().length, 1, 'a pick follows its goal (t68): the picked one alone draws');
   assert.equal(lib.focus(), 'open');
   H.select(null);
   await tick();
@@ -206,7 +206,7 @@ test('picking a pull request of a goal aside lights its card, draws its lines an
   await tick();
   const g2 = cards().find((c) => c.dataset.goal === 'g2');
   assert.ok(g2.classList.contains('hub-sel'), 'its card lights');
-  assert.equal(lines().length, 4, 'the three open goals and the one the pull request is for');
+  assert.equal(lines().length, 1, 'a pick follows its goals (t68): the one the pull request is for alone draws');
   const col = column().find((c) => textOf(c).includes('Notes'));
   assert.ok(textOf(col).includes('Save a note'), 'its steps show, so the lit one is seen');
 });

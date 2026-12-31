@@ -468,6 +468,12 @@
     .hub-goal.hub-sel { outline: 2px solid var(--ring); outline-offset: 2px; }
     .hub-goal.hub-blocked { border: 2px solid var(--blocked); }
     .hub-goal.hub-dim { opacity: .55; }
+    .hub-goal.hub-unfollowed { opacity: .4; }
+    .hub-goal.hub-followed { border-color: var(--ring); }
+    .hub-goal.hub-unfollowed:hover, .hub-goal.hub-unfollowed:focus-visible { opacity: .8; }
+    .hub-showall { flex: none; align-self: center; font-size: 15px; padding: 3px 12px; height: 28px; white-space: nowrap; }
+    .hub-showall[hidden] { display: none; }
+    .hub-showall:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
     /* a goal row made taller (ui/71, step t52) with room for two lines of cards or more: the cards wrap and the row
        scrolls down */
     .hub-goalrow.hub-wrap .hub-goals-row { flex-wrap: wrap; align-content: flex-start; overflow-x: hidden; overflow-y: auto; }
@@ -602,6 +608,35 @@
     return out;
   };
 
+  // ---------- the goals you follow (step t68): a click on a goal card follows it, a second lets it go ----------
+  // while any is followed only the followed goals draw lines and mark the map; a pick (a goal, a step's goal, a pull
+  // request's goals) counts as followed while it lasts. Kept for the tab, per project, so a reload keeps them
+  const FOLLOW_KEY = 'floorplan-hub-follow:' + String((window.FLOORPLAN_HUB && window.FLOORPLAN_HUB.project) || '');
+  /** @type {Set<string>} */
+  const followed = (() => {
+    try {
+      const v = JSON.parse(window.sessionStorage.getItem(FOLLOW_KEY) || '[]');
+      return new Set(Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
+    } catch { return new Set(); }
+  })();
+  const saveFollowed = () => { try { window.sessionStorage.setItem(FOLLOW_KEY, JSON.stringify([...followed])); } catch { /* storage is off: kept for this visit */ } };
+  /** @returns {Set<string>} the goals followed now: the ones clicked, and the pick's */
+  const followedGoals = () => new Set([...followed, ...pickedGoals()]);
+  H.lib.followedGoals = followedGoals;
+  const showAllBtn = make('button', 'btn soft hub-showall', 'Show all');
+  showAllBtn.type = 'button';
+  showAllBtn.title = 'Stop following the goals you picked: every goal draws its lines again';
+  showAllBtn.addEventListener('click', () => {
+    followed.clear();
+    saveFollowed();
+    const sel = H.selection;
+    const had = document.activeElement === showAllBtn;
+    if (sel && (sel.kind === 'goal' || sel.kind === 'step' || sel.kind === 'pr')) H.select(null);
+    else { drawRow(); markMap(); }
+    // Show all is hidden now: the focus goes to the first card
+    if (had && cardEls[0]) /** @type {HTMLElement} */ (cardEls[0].el).focus();
+  });
+
   /**
    * draftGoals(plan, draft) -> the goals a proposal changes: a goal whose own entry differs, or one a changed step
    * belongs to (before or after the change); a goal only the draft has counts too.
@@ -645,11 +680,20 @@
       return;
     }
     const picked = pickedGoals();
+    // a followed goal the plan no longer has is let go of
+    let pruned = false;
+    for (const id of [...followed]) if (!cards.some((c) => c.id === id)) { followed.delete(id); pruned = true; }
+    if (pruned) saveFollowed();
+    const fol = followedGoals();
+    const following = fol.size > 0;
+    // a card pressed from the keyboard keeps the focus through the redraw
+    const was = document.activeElement;
+    const focusGoal = was && cardEls.some((c) => c.el === was) ? /** @type {HTMLElement} */ (was).dataset.goal : null;
     drawFocus(cards);
     // only the goals in focus, in the plan's order (step t52): the control's counts say what the other focus holds;
     // a goal picked elsewhere, or changed by a proposal reviewed on the map, that is not in focus has its card at
     // the end meanwhile, with its lines
-    const kept = keptGoals(picked);
+    const kept = keptGoals(fol);
     const shown = [...cards.filter((c) => inFocus(c.id)), ...cards.filter((c) => !inFocus(c.id) && kept.has(c.id))];
     cardEls = shown.map((c) => {
       const el = make('button', 'hub-goal');
@@ -660,7 +704,10 @@
       Object.assign(el.dataset, { hubKind: 'goal', hubId: c.id, hubLabel: c.title });
       el.classList.toggle('hub-blocked', c.blocked);
       el.classList.toggle('hub-sel', picked.has(c.id));
-      el.setAttribute('aria-pressed', String(picked.has(c.id)));
+      // a reviewed proposal's goals keep their lines, so they are not dimmed either
+      el.classList.toggle('hub-unfollowed', following && !kept.has(c.id));
+      el.classList.toggle('hub-followed', fol.has(c.id));
+      el.setAttribute('aria-pressed', String(fol.has(c.id)));
       const chips = make('div', 'hub-chips');
       chips.appendChild(chip(c.blocked ? 'Blocked' : goalStatus(p, c.id)));
       const absent = make('span', 'hub-st hub-absent', 'Not on this board');
@@ -669,9 +716,18 @@
       el.append(make('span', 'hub-gt', c.title), progressLine(c), chips);
       el.title = c.title;
       el.addEventListener('click', () => {
-        // a goal whose step is picked: the click clears, as it always has
-        if (picked.has(c.id) && !(H.selection && H.selection.kind === 'goal')) H.select(null);
-        else H.lib.pressShow({ kind: 'goal', id: c.id, label: c.title }, { button: false });
+        // a followed goal is let go of, and a pick that follows it is cleared (a goal whose step is picked clears, as
+        // it always has); any other is followed and picked, so Details shows it and the map goes to it
+        if (followedGoals().has(c.id)) {
+          followed.delete(c.id);
+          saveFollowed();
+          if (pickedGoals().has(c.id)) H.select(null);
+          else { drawRow(); markMap(); }
+        } else {
+          followed.add(c.id);
+          saveFollowed();
+          H.lib.pressShow({ kind: 'goal', id: c.id, label: c.title }, { button: false });
+        }
       });
       return { id: c.id, el, blocked: c.blocked, absent };
     });
@@ -680,7 +736,10 @@
     // reviewed proposal keeps)
     if (!cards.some((c) => inFocus(c.id))) kids.unshift(make('p', 'hub-empty hub-none', focusNow() === 'finished' ? 'No finished goals yet.' : 'No open goals.'));
     scroller.replaceChildren(...kids);
-    if (scroller.parentNode !== row || fxSet.parentNode !== row) row.replaceChildren(fxSet, scroller);
+    // Show all sits between the focus control and the cards, outside the cards that scroll, while any goal is followed
+    showAllBtn.hidden = !following;
+    if (scroller.parentNode !== row || fxSet.parentNode !== row || showAllBtn.parentNode !== row) row.replaceChildren(fxSet, showAllBtn, scroller);
+    if (focusGoal) { const again = cardEls.find((c) => c.id === focusGoal); if (again) /** @type {HTMLElement} */ (again.el).focus(); }
     drawLines();
   }
 
@@ -705,7 +764,9 @@
     /** @type {Partial<Plan>} */
     const plan = (review && asPlan(review)) || (p && p.plan) || {};
     const picked = pickedGoals();
-    const kept = keptGoals(picked);
+    const fol = followedGoals();
+    const following = fol.size > 0;
+    const kept = keptGoals(fol);
     /** @type {SVGPathElement[]} */
     const paths = [];
     for (const c of cardEls) {
@@ -725,6 +786,8 @@
       c.absent.hidden = targets.length > 0;
       // only the goals in focus draw their lines, and a picked or reviewed one wherever it is
       if (!box || !targets.length || (!inFocus(c.id) && !kept.has(c.id))) continue;
+      // while goals are followed, only theirs draw (and a reviewed proposal's)
+      if (following && !kept.has(c.id)) continue;
       const g = c.el.getBoundingClientRect();
       // in a wrapped row each line starts at its own card's bottom (one from an upper card crosses the cards under it,
       // so it never seems to leave them); a card scrolled out of sight draws nothing, unless it is picked or a
@@ -738,7 +801,9 @@
         const bend = Math.max(40, Math.abs(y1 - y0) / 2);
         const path = document.createElementNS(NS, 'path');
         path.setAttribute('d', `M${x0.toFixed(1)} ${y0.toFixed(1)} C${x0.toFixed(1)} ${(y0 + bend).toFixed(1)}, ${x1.toFixed(1)} ${(y1 - bend).toFixed(1)}, ${x1.toFixed(1)} ${y1.toFixed(1)}`);
-        if (c.blocked) path.setAttribute('class', 'hub-blocked');
+        // a followed goal's lines are the ring colour, a blocked one's too, so the goals you follow read as one
+        if (following && fol.has(c.id)) path.setAttribute('class', 'hub-sel');
+        else if (c.blocked) path.setAttribute('class', 'hub-blocked');
         else if (picked.has(c.id)) path.setAttribute('class', 'hub-sel');
         paths.push(path);
       }
@@ -751,7 +816,10 @@
   function markMap() {
     const p = H.payload;
     if (!p || typeof SC.markCards !== 'function') return;
-    const marks = cardMarks(p, reviewed(p, H.selection), inFocus);
+    // the goals followed narrow the focus: only their blocked work is marked
+    const fol = followedGoals();
+    // while goals are followed, theirs are marked whatever the focus (a followed goal out of focus keeps its card)
+    const marks = cardMarks(p, reviewed(p, H.selection), (id) => (fol.size ? fol.has(id) : inFocus(id)));
     const sel = H.selection;
     if (sel && (sel.kind === 'goal' || sel.kind === 'step' || sel.kind === 'pr')) {
       for (const id of selectionCards(p, sel)) {
