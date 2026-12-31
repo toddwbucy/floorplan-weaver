@@ -305,3 +305,24 @@ test('a circle is said only when the question adds or changes a step in it', () 
   const fresh = plan([step('a'), step('b'), step('c')]);
   assert.equal(findConflicts({ ratified: fresh, draft: plan([step('a', { waitsOn: ['b'] }), step('b', { waitsOn: ['a'] }), step('c')]), map: null, prs: {}, today: TODAY, otherQuestions: [] }).filter((c) => c.kind === 'cycle').length, 1);
 });
+
+test('offMapItems lists every step and goal that names something not on the map, with those names, not-done steps first (t67)', async () => {
+  const { offMapItems } = await hubLib('conflicts.mjs');
+  const root = shopApp();
+  try {
+    scanAndBuild(root);
+    const map = loadMap(root);
+    const p = plan([
+      step('a', { touches: ['GET /api/gone', 'GET /api/orders'], history: { '2026-12-01': 'done' } }),
+      step('b', { touches: ['GET /api/orders'] }),
+      step('c', { touches: ['also/gone.js', 'still/gone.js'] }),
+    ], [{ id: 'g1', title: 'Goal one', touches: ['nothing/here.js'] }]);
+    assert.deepEqual(JSON.parse(JSON.stringify(offMapItems(p, map))), [
+      { kind: 'step', id: 'c', title: 'Step c', names: ['also/gone.js', 'still/gone.js'] },
+      { kind: 'step', id: 'a', title: 'Step a', names: ['GET /api/gone'] },
+      { kind: 'goal', id: 'g1', title: 'Goal one', names: ['nothing/here.js'] },
+    ]);
+    // with no map nothing can be off it
+    assert.deepEqual(offMapItems(p, null), []);
+  } finally { cleanup(root); }
+});

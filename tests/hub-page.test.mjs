@@ -98,6 +98,14 @@ test('the payload names the map card each reference touches', async () => {
   assert.deepEqual({ ...noMap.mapIds }, { 'GET /api/orders': null, 'Nothing by this name': null });
 });
 
+test('the payload carries the plan-wide list of what points off the map (t67)', async () => {
+  const listed = plain(payload.offMap);
+  assert.ok(listed.some((x) => x.names.includes('Nothing by this name')), JSON.stringify(listed));
+  assert.ok(!listed.some((x) => x.names.includes('GET /api/orders')), 'a name the map has is not listed');
+  const noMap = await computeProject('shop', {}, env);
+  assert.deepEqual(plain(noMap.offMap), []);
+});
+
 test('the page shows the record\'s status words', async () => {
   const { lib } = await page();
   assert.deepEqual(plain(lib.STATUS_WORDS), STATUS_WORDS);

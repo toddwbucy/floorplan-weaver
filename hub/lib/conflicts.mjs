@@ -4,6 +4,7 @@ import { statusOf, diffPlans } from './plan.mjs';
 /** @typedef {import('../types.js').Plan} Plan */
 /** @typedef {import('../types.js').Step} Step */
 /** @typedef {import('../types.js').Conflict} Conflict */
+/** @typedef {import('../types.js').OffMapItem} OffMapItem */
 
 const STARTED = new Set(['in work', 'in review', 'done']);
 const ACTIVE = new Set(['in work', 'in review']);
@@ -53,6 +54,30 @@ function cycles(steps) {
   };
   for (const id of ids) if (!index.has(id)) visit(id);
   return out;
+}
+
+/**
+ * Every step and goal of the plan that names something the map does not have, with those names: the plan-wide list
+ * that has its own place (Details, show --off-map) since a card says only its own (step t67). Steps not done come
+ * first, then done ones, then goals, each in the plan's order. With no map, nothing.
+ * @param {Plan} plan
+ * @param {import('../types.js').MapLookup | null | undefined} map
+ * @returns {OffMapItem[]}
+ */
+export function offMapItems(plan, map) {
+  if (!map) return [];
+  /** @param {'step' | 'goal'} kind @param {{ id: string, title?: string, touches?: string[] }} it @returns {OffMapItem | null} */
+  const one = (kind, it) => {
+    const names = [...new Set((Array.isArray(it.touches) ? it.touches : []).filter((t) => typeof t === 'string' && !map.resolve(t)))];
+    return names.length ? { kind, id: it.id, title: typeof it.title === 'string' && it.title ? it.title : it.id, names } : null;
+  };
+  const steps = plan.steps || [];
+  const done = (/** @type {Step} */ s) => statusOf(s).status === 'done';
+  return [
+    ...steps.filter((s) => !done(s)).map((s) => one('step', s)),
+    ...steps.filter(done).map((s) => one('step', s)),
+    ...(plan.goals || []).map((g) => one('goal', g)),
+  ].filter(/** @returns {x is OffMapItem} */ (x) => !!x);
 }
 
 /**

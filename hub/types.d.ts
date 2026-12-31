@@ -479,6 +479,9 @@ export interface ProjectInfo { name: string; root: string; person: string; timeZ
 export interface Progress { done: number; total: number }
 
 /** Everything a project's page shows: the record as read, and what the hub works out from it. */
+/** A step or goal that names something the map does not have (hub/lib/conflicts.mjs offMapItems, step t67). */
+export interface OffMapItem { kind: 'step' | 'goal'; id: ItemId; title: string; names: string[] }
+
 export interface Payload {
   /** When the owner last set the goals' order (step t53), read before the plan; null when never. */
   orderAt?: Moment | null;
@@ -500,6 +503,8 @@ export interface Payload {
   documents: DocListed[];
   /** Each map reference the plan and its drafts name, as the map's card id, or null when nothing on the map has it. */
   mapIds: Record<string, string | null>;
+  /** Every step and goal that names something not on the map, with those names (step t67); empty with no map. */
+  offMap: OffMapItem[];
   /** Whether the project has a map (graph.json and index.html in its map folder); the empty page reloads once it does. */
   map: boolean;
   /** The map page's stamp (index.html's time, file number and size), null with no map: the map page reloads when it changes (t65). */
