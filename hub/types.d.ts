@@ -861,6 +861,8 @@ export interface HeaderMenu {
 
 /** The helpers the page's hub parts share (FloorplanHub.lib), each added by the part that owns it. */
 export interface HubLib {
+  /** The goals followed now on the goal row: the ones clicked, and the pick's (ui/72, step t68). */
+  followedGoals?: () => Set<string>;
   // ui/71-hub-layout.js
   COLUMNS?: ColumnDef[];
   GAP?: number;
