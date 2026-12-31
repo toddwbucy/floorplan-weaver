@@ -83,6 +83,10 @@ test('status logs a step; an unknown step fails and names it', async () => {
     // an open approval shows its words
     assert.equal(propose(hub, root, 'ask', '--question', 'Should we stop?', '--recommendation', 'Keep going').status, 0);
     assert.match(propose(hub, root, 'show').stdout, /Should we stop\?[\s\S]*Recommendation: Keep going/);
+    // show --off-map: the plan-wide list of what points off the map (t67), a switch with no value
+    const off = propose(hub, root, 'show', '--off-map');
+    assert.equal(off.status, 0, off.stderr);
+    assert.match(off.stdout, /^Not on the map\n/);
   }, { projects: projects() });
 });
 

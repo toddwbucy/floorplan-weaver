@@ -5,7 +5,7 @@
 // of days). Reads only.
 import { readRecord, waitsForChoice, blockState } from './record.mjs';
 import { applyChanges, diffPlans, validatePlan, progress as progressOf, today as dateIn, stepPrs } from './plan.mjs';
-import { findConflicts } from './conflicts.mjs';
+import { findConflicts, offMapItems } from './conflicts.mjs';
 import { findBlockers } from './blockers.mjs';
 import { repoNames, stacks as stacksOf, sameRepo, DEFAULT_BRANCH } from './github.mjs';
 import { readPairing } from './pairing.mjs';
@@ -442,5 +442,5 @@ export async function computeProject(name, { map = null, prs = {}, documents = [
   };
   const { from, to } = defaultRange(today);
   // the strip is the default range's, drawn from the payload's own pull requests, blockers and events
-  return { ...base, strip: stripRange(base, from, to), documents, pairing: readPairing(name, env), preferences: readPreferences(env), mapIds: mapIdsOf([plan, ...decisions.map((a) => a.draft), ...choiceCards.flatMap((c) => c.options.map((o) => o.draft))], map, documents.flatMap((d) => (d && Array.isArray(d.about) ? d.about : []))) };
+  return { ...base, strip: stripRange(base, from, to), documents, pairing: readPairing(name, env), preferences: readPreferences(env), offMap: offMapItems(plan, map), mapIds: mapIdsOf([plan, ...decisions.map((a) => a.draft), ...choiceCards.flatMap((c) => c.options.map((o) => o.draft))], map, documents.flatMap((d) => (d && Array.isArray(d.about) ? d.about : []))) };
 }

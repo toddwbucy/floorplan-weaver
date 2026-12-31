@@ -129,12 +129,13 @@
     if (o.tradeoff) block.appendChild(make('p', 'hub-what', String(o.tradeoff)));
     const words = L.changeWords ? L.changeWords(o.diff) : '';
     block.appendChild(words ? make('span', 'hub-mk', words) : make('span', 'hub-mk hub-absent', 'no change to the plan'));
+    // its warnings folded into one line after its buttons, as on an approval card (step t67)
     const conflicts = list(o.conflicts);
-    if (conflicts.length) {
-      const ul = make('ul');
-      for (const x of conflicts) ul.appendChild(make('li', '', String((x && x.message) || '')));
-      block.appendChild(ul);
-    }
+    /** @param {HTMLElement} el */
+    const withWarnings = (el) => {
+      if (conflicts.length && typeof L.warningsFold === 'function') el.appendChild(L.warningsFold(conflicts, k(`option:${id}`), H.payload));
+      return el;
+    };
     const problems = list(o.problems);
     if (problems.length) {
       block.appendChild(make('p', 'hub-note', 'Will not apply to the plan as it is now:'));
@@ -148,7 +149,7 @@
         ? `Pick "${String(o.name)}"? It is recorded as a ruling, and its changes go to Approvals to approve.`
         : `Pick "${String(o.name)}"? It is recorded as a ruling; it changes nothing in the plan.`));
       block.appendChild(confirmRow(c, () => send(c, i, inDoc), inDoc));
-      return block;
+      return withWarnings(block);
     }
     const acts = make('div', 'hub-acts');
     if (!stale) {
@@ -164,7 +165,7 @@
     show.setAttribute('aria-pressed', String(selected));
     acts.appendChild(show);
     block.appendChild(acts);
-    return block;
+    return withWarnings(block);
   }
 
   /**

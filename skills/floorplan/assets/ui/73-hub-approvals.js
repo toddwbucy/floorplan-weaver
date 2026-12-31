@@ -16,6 +16,7 @@
   /** @typedef {import('../../../../hub/types.js').DiffItem} DiffItem */
   /** @typedef {import('../../../../hub/types.js').DecisionApproval} DecisionApproval */
   /** @typedef {import('../../../../hub/types.js').MergeApproval} MergeApproval */
+  /** @typedef {import('../../../../hub/types.js').Conflict} Conflict */
   const hubIn = window.FloorplanHub;
   const SC = window.Floorplan;
   if (!hubIn || !SC || !hubIn.slots || !hubIn.lib.goalCards) return;
@@ -41,6 +42,12 @@
     .hub-appr .hub-what { margin: 0; font-size: 16px; color: var(--text-2); line-height: 1.5; }
     .hub-appr .hub-notouch { margin: 0; padding: 6px 12px; border-radius: 10px; background: var(--warn-bg); color: var(--warn-text); font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
     .hub-appr .hub-overlap { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--raise-2); box-shadow: inset 3px 0 0 var(--ring); color: var(--text); font-size: 16px; line-height: 1.5; }
+    .hub-fold > button { font: inherit; font-size: 15px; background: none; border: 0; padding: 0; color: var(--text-2); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+    .hub-fold > button::before { content: '\\25B8  '; }
+    .hub-fold > button[aria-expanded="true"]::before { content: '\\25BE  '; }
+    .hub-fold > button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+    .hub-fold ul { margin: 6px 0 0; }
+    .hub-fold .hub-offmap { margin-top: 6px; }
     .hub-appr dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; font-size: 15px; align-items: start; }
     .hub-appr dt { color: var(--text-2); padding-top: 3px; }
     .hub-appr dd { margin: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -161,6 +168,51 @@
         ? [`${c.title} goes from ${c.done}/${c.total} to ${c.after.done}/${c.after.total}.`] : []));
   }
 
+  // ---------- a card's warnings, folded into one line (step t67) ----------
+  /** the folds the owner opened, by key, so a redraw keeps them open */
+  const openFolds = new Set();
+  /**
+   * The warnings as one closed line, "3 warnings", that opens on a click to list them, with a link to the plan-wide
+   * list of what points off the map (in Details, ui/74) when the plan has any. No warnings: "none".
+   * @param {Conflict[]} warnings
+   * @param {string} key
+   * @param {Payload | null} payload
+   * @returns {HTMLElement}
+   */
+  function warningsFold(warnings, key, payload) {
+    if (!warnings.length) return make('span', 'hub-mk hub-absent', 'none');
+    const fold = make('div', 'hub-fold');
+    const toggle = make('button', '', warnings.length === 1 ? '1 warning' : `${warnings.length} warnings`);
+    toggle.type = 'button';
+    // Choices puts focus back by this key after a redraw
+    toggle.dataset.focus = key;
+    /** @type {HTMLElement | null} */
+    let body = null;
+    const show = () => {
+      const open = openFolds.has(key);
+      toggle.setAttribute('aria-expanded', String(open));
+      if (body) { body.remove(); body = null; }
+      if (!open) return;
+      body = make('div');
+      // the banner sits in a live region: an opened list is not read out by itself
+      body.setAttribute('aria-live', 'off');
+      const ul = make('ul');
+      for (const c of warnings) ul.appendChild(make('li', '', String((c && c.message) || '')));
+      body.appendChild(ul);
+      if (list(payload && payload.offMap).length && typeof L.showOffMap === 'function') {
+        const link = button('Every step and goal not on the map', 'soft', () => { if (L.showOffMap) L.showOffMap(); });
+        link.classList.add('hub-offmap');
+        body.appendChild(link);
+      }
+      fold.appendChild(body);
+    };
+    toggle.addEventListener('click', () => { if (openFolds.has(key)) openFolds.delete(key); else openFolds.add(key); show(); });
+    fold.appendChild(toggle);
+    show();
+    return fold;
+  }
+  L.warningsFold = warningsFold;
+
   // ---------- one card per kind ----------
   /**
    * @param {DecisionApproval} a
@@ -253,28 +305,29 @@
       card.appendChild(make('p', 'hub-notouch', `Names no files${bare.length > 1 || list(a.changes).length > 1 ? ` (${bare.join(', ')})` : ''}${why ? `: ${why}` : ', so the map cannot show where its work is'}`));
     }
 
-    const dl = make('dl');
-    const changes = make('dd');
-    const cw = changeWords(a.diff);
-    changes.appendChild(cw ? make('span', 'hub-mk', cw) : make('span', 'hub-mk hub-absent', 'no change to the plan'));
-    const conflicts = make('dd');
-    // an overlap is said at the top of the card, not again here
-    const rest = list(a.conflicts).filter((c) => !overlaps.includes(c));
-    if (rest.length) {
-      const ul = make('ul');
-      for (const c of rest) ul.appendChild(make('li', '', String((c && c.message) || '')));
-      conflicts.appendChild(ul);
-    } else conflicts.appendChild(make('span', 'hub-mk hub-absent', 'none'));
-    dl.append(make('dt', '', 'Changes'), changes, make('dt', '', 'Conflicts'), conflicts);
+    // what will not apply stops Approve, so it is said before the buttons (rare)
     const problems = list(a.problems);
     if (problems.length) {
+      const pdl = make('dl');
       const dd = make('dd');
       const ul = make('ul');
       for (const p of problems) ul.appendChild(make('li', '', String(p)));
       dd.appendChild(ul);
-      dl.append(make('dt', '', 'Will not apply'), dd);
+      pdl.append(make('dt', '', 'Will not apply'), dd);
+      card.appendChild(pdl);
     }
-    card.appendChild(dl);
+    // the Changes line and the warnings come after the buttons, so the question, the recommendation and the buttons
+    // stay together (step t67); the warnings are folded into one line. An overlap is said at the top, not again here
+    const details = () => {
+      const dl = make('dl');
+      const changes = make('dd');
+      const cw = changeWords(a.diff);
+      changes.appendChild(cw ? make('span', 'hub-mk', cw) : make('span', 'hub-mk hub-absent', 'no change to the plan'));
+      const warnings = make('dd');
+      warnings.appendChild(warningsFold(list(a.conflicts).filter((c) => !overlaps.includes(c)), `approval:${a.id}`, payload));
+      dl.append(make('dt', '', 'Changes'), changes, make('dt', '', 'Warnings'), warnings);
+      return dl;
+    };
 
     const msg = () => { const m = make('p', 'hub-msg', st.error); m.setAttribute('role', 'status'); return m; };
     if (st.noting) {
@@ -294,6 +347,7 @@
       card.append(label, field, acts);
       if (st.error) card.appendChild(msg());
       card.appendChild(make('p', 'hub-note', `Approve records a ruling: Decided by ${L.personOf(payload)}, with the date. An empty answer is recorded as "Approved".`));
+      card.appendChild(details());
       if (typeof field.focus === 'function') setTimeout(() => { try { field.focus(); } catch { /* gone */ } }, 0);
       return card;
     }
@@ -325,6 +379,7 @@
       : 'Approve waits until these changes apply to the plan as it is now.'));
     if (st.error) card.appendChild(msg());
     card.appendChild(make('p', 'hub-note', `Approve records a ruling: Decided by ${L.personOf(payload)}, with the date.`));
+    card.appendChild(details());
     return card;
   }
   // a pull request into main: shown with its review and checks
@@ -601,12 +656,8 @@
       /** @type {Partial<Diff>} */
       const d = a.diff || {};
       b.appendChild(make('p', '', `Not decided yet. It adds ${countWords(list(d.added))}, changes ${countWords(list(d.changed))} and removes ${countWords(list(d.removed))}. Its cards on the map are marked Added, Changed, Removed or Conflict.`));
-      if (list(a.conflicts).length) {
-        b.appendChild(make('p', '', list(a.conflicts).length === 1 ? 'One conflict:' : `${list(a.conflicts).length} conflicts:`));
-        const ul = make('ul');
-        for (const c of list(a.conflicts)) ul.appendChild(make('li', '', String((c && c.message) || '')));
-        b.appendChild(ul);
-      }
+      // its warnings folded into one line, as on its card (step t67)
+      if (list(a.conflicts).length) b.appendChild(warningsFold(list(a.conflicts), `banner:${a.id}`, p));
       const acts = make('div', 'hub-acts');
       acts.appendChild(button(option ? 'Close the option' : 'Close the proposal', 'soft', () => H.select(null)));
       b.appendChild(acts);
