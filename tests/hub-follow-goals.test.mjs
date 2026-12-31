@@ -166,3 +166,47 @@ test('a followed goal out of focus keeps its card and its lines (t68)', async ()
   assert.equal(lines().length, 1, 'only the followed goal draws');
   assert.deepEqual(dimmed(cards), ['g2', 'g3']);
 });
+
+// ---------- the review of PR 49 ----------
+test('Show all sits beside the focus control, outside the cards that scroll (t68 review)', async () => {
+  const { cards, row } = await page();
+  await click(cards, 'g1');
+  const b = showAll(row);
+  assert.ok(row.children.includes(b), 'a child of the row itself');
+  const scroller = row.children.find((x) => x.classList?.contains('hub-goals-row'));
+  assert.ok(!all(scroller).includes(b), 'not in the scrolling list of cards');
+});
+
+test('a card pressed from the keyboard keeps the focus after the row is drawn again; Show all hands it to the first card (t68 review)', async () => {
+  const { cards, row, win } = await page();
+  card(cards, 'g4').focus();
+  await click(cards, 'g4');
+  assert.equal(win.document.activeElement && win.document.activeElement.dataset.goal, 'g4');
+  const b = showAll(row);
+  b.focus();
+  b.dispatch('click');
+  await tick();
+  assert.equal(win.document.activeElement && win.document.activeElement.dataset.goal, 'g1');
+});
+
+test('a followed goal out of focus marks its blocked cards too, and a followed card shows it is followed (t68 review)', async () => {
+  const { cards, press, marks, H } = await page();
+  await click(cards, 'g5');
+  assert.ok(card(cards, 'g5').classList.contains('hub-followed'));
+  H.select(null);
+  await tick();
+  assert.ok(card(cards, 'g5').classList.contains('hub-followed'), 'still marked once the pick is cleared');
+  press('Finished');
+  await tick();
+  assert.deepEqual(blockedMarks(marks), ['f:e']);
+});
+
+test('a click on a goal whose step is picked clears the pick and follows nothing (t68 review)', async () => {
+  const { cards, lines, H } = await page();
+  H.select({ kind: 'step', id: 's1', label: 'List refunds' });
+  await tick();
+  await click(cards, 'g1');
+  assert.equal(H.selection, null);
+  assert.equal(H.lib.followedGoals().size, 0);
+  assert.equal(lines().length, 3);
+});

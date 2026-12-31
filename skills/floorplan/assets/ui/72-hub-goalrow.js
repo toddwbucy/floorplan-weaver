@@ -469,8 +469,11 @@
     .hub-goal.hub-blocked { border: 2px solid var(--blocked); }
     .hub-goal.hub-dim { opacity: .55; }
     .hub-goal.hub-unfollowed { opacity: .4; }
+    .hub-goal.hub-followed { border-color: var(--ring); }
     .hub-goal.hub-unfollowed:hover, .hub-goal.hub-unfollowed:focus-visible { opacity: .8; }
-    .hub-showall { flex: none; align-self: center; }
+    .hub-showall { flex: none; align-self: center; font-size: 15px; padding: 3px 12px; height: 28px; white-space: nowrap; }
+    .hub-showall[hidden] { display: none; }
+    .hub-showall:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
     /* a goal row made taller (ui/71, step t52) with room for two lines of cards or more: the cards wrap and the row
        scrolls down */
     .hub-goalrow.hub-wrap .hub-goals-row { flex-wrap: wrap; align-content: flex-start; overflow-x: hidden; overflow-y: auto; }
@@ -620,15 +623,18 @@
   /** @returns {Set<string>} the goals followed now: the ones clicked, and the pick's */
   const followedGoals = () => new Set([...followed, ...pickedGoals()]);
   H.lib.followedGoals = followedGoals;
-  const showAllBtn = make('button', 'btn soft hub-fx hub-showall', 'Show all');
+  const showAllBtn = make('button', 'btn soft hub-showall', 'Show all');
   showAllBtn.type = 'button';
   showAllBtn.title = 'Stop following the goals you picked: every goal draws its lines again';
   showAllBtn.addEventListener('click', () => {
     followed.clear();
     saveFollowed();
     const sel = H.selection;
+    const had = document.activeElement === showAllBtn;
     if (sel && (sel.kind === 'goal' || sel.kind === 'step' || sel.kind === 'pr')) H.select(null);
     else { drawRow(); markMap(); }
+    // Show all is hidden now: the focus goes to the first card
+    if (had && cardEls[0]) /** @type {HTMLElement} */ (cardEls[0].el).focus();
   });
 
   /**
@@ -680,6 +686,9 @@
     if (pruned) saveFollowed();
     const fol = followedGoals();
     const following = fol.size > 0;
+    // a card pressed from the keyboard keeps the focus through the redraw
+    const was = document.activeElement;
+    const focusGoal = was && cardEls.some((c) => c.el === was) ? /** @type {HTMLElement} */ (was).dataset.goal : null;
     drawFocus(cards);
     // only the goals in focus, in the plan's order (step t52): the control's counts say what the other focus holds;
     // a goal picked elsewhere, or changed by a proposal reviewed on the map, that is not in focus has its card at
@@ -695,7 +704,9 @@
       Object.assign(el.dataset, { hubKind: 'goal', hubId: c.id, hubLabel: c.title });
       el.classList.toggle('hub-blocked', c.blocked);
       el.classList.toggle('hub-sel', picked.has(c.id));
-      el.classList.toggle('hub-unfollowed', following && !fol.has(c.id));
+      // a reviewed proposal's goals keep their lines, so they are not dimmed either
+      el.classList.toggle('hub-unfollowed', following && !kept.has(c.id));
+      el.classList.toggle('hub-followed', fol.has(c.id));
       el.setAttribute('aria-pressed', String(fol.has(c.id)));
       const chips = make('div', 'hub-chips');
       chips.appendChild(chip(c.blocked ? 'Blocked' : goalStatus(p, c.id)));
@@ -721,13 +732,14 @@
       return { id: c.id, el, blocked: c.blocked, absent };
     });
     const kids = cardEls.map((c) => /** @type {HTMLElement} */ (c.el));
-    // Show all leads the row while any goal is followed
-    if (following) kids.unshift(showAllBtn);
     // with nothing in focus the row says so, beside the control that switches back (and before any card a pick or a
     // reviewed proposal keeps)
     if (!cards.some((c) => inFocus(c.id))) kids.unshift(make('p', 'hub-empty hub-none', focusNow() === 'finished' ? 'No finished goals yet.' : 'No open goals.'));
     scroller.replaceChildren(...kids);
-    if (scroller.parentNode !== row || fxSet.parentNode !== row) row.replaceChildren(fxSet, scroller);
+    // Show all sits between the focus control and the cards, outside the cards that scroll, while any goal is followed
+    showAllBtn.hidden = !following;
+    if (scroller.parentNode !== row || fxSet.parentNode !== row || showAllBtn.parentNode !== row) row.replaceChildren(fxSet, showAllBtn, scroller);
+    if (focusGoal) { const again = cardEls.find((c) => c.id === focusGoal); if (again) /** @type {HTMLElement} */ (again.el).focus(); }
     drawLines();
   }
 
@@ -806,7 +818,8 @@
     if (!p || typeof SC.markCards !== 'function') return;
     // the goals followed narrow the focus: only their blocked work is marked
     const fol = followedGoals();
-    const marks = cardMarks(p, reviewed(p, H.selection), (id) => inFocus(id) && (!fol.size || fol.has(id)));
+    // while goals are followed, theirs are marked whatever the focus (a followed goal out of focus keeps its card)
+    const marks = cardMarks(p, reviewed(p, H.selection), (id) => (fol.size ? fol.has(id) : inFocus(id)));
     const sel = H.selection;
     if (sel && (sel.kind === 'goal' || sel.kind === 'step' || sel.kind === 'pr')) {
       for (const id of selectionCards(p, sel)) {
