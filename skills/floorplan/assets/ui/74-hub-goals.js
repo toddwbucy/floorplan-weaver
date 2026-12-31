@@ -62,6 +62,7 @@
     .hub-steps > li > .hub-renamed { padding: 0 10px 4px 48px; }
     .hub-held { margin: 0; font-size: 15px; line-height: 1.35; color: var(--text-2); }
     .hub-held .hub-hlink { padding: 0; border: 0; background: none; font: inherit; color: var(--text); text-decoration: underline; cursor: pointer; }
+    .hub-details .hub-offlink { padding: 0; border: 0; background: none; font: inherit; font-size: 16px; color: var(--text); text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
     .hub-held .hub-hlink:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
     .hub-steps > li > .hub-held { padding: 0 10px 4px 48px; }
     .hub-flash { outline: 2px solid var(--ring); outline-offset: 2px; }
@@ -638,7 +639,7 @@
     root.appendChild(section(items.length === 1 ? 'Step or goal' : 'Steps and goals', items.map((x) => {
       const li = make('li');
       const label = String(x.title || x.id);
-      li.appendChild(button(label, 'hub-hlink', () => L.pressShow({ kind: x.kind, id: x.id, label }, { button: false })));
+      li.appendChild(button(label, 'hub-offlink', () => L.pressShow({ kind: x.kind, id: x.id, label }, { button: false })));
       li.appendChild(make('span', 'hub-sub', `${x.kind === 'goal' ? 'Goal' : 'Step'} ${String(x.id)} names ${(Array.isArray(x.names) ? x.names : []).map((n) => `"${String(n)}"`).join(', ')}`));
       return li;
     })));
@@ -659,7 +660,16 @@
   const refresh = () => { if (typeof SC.refreshPanel === 'function') SC.refreshPanel(); };
 
   H.on('focus', () => draw(true));
-  H.on('payload', () => { draw(false); if (H.selection && (H.selection.kind === 'goal' || H.selection.kind === 'step')) refresh(); });
+  // Details with nothing selected is drawn before the first payload comes: when the off-map count changes, it is drawn
+  // again so its line is there (step t67)
+  let offMapCount = 0;
+  H.on('payload', () => {
+    draw(false);
+    const n = H.payload && Array.isArray(H.payload.offMap) ? H.payload.offMap.length : 0;
+    const changed = n !== offMapCount;
+    offMapCount = n;
+    if (H.selection ? (H.selection.kind === 'goal' || H.selection.kind === 'step') : changed) refresh();
+  });
   let shown = false; // whether Details shows a goal or step now, so leaving one redraws the panel once
   H.on('select', (sel) => {
     draw(false);

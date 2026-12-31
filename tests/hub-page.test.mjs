@@ -366,6 +366,19 @@ test('Details with nothing selected says how many steps and goals point off the 
   assert.doesNotMatch(textOf(empty), /not on the map/);
 });
 
+test('Details with nothing selected is drawn again when the payload brings a new off-map count (t67)', async () => {
+  const data = plain(payload);
+  data.offMap = [{ kind: 'step', id: 's9', title: 'Nine', names: ['gone.js'] }];
+  let refreshed = 0;
+  const { H } = await page({ data, floorplan: { refreshPanel: () => { refreshed++; } } });
+  assert.equal(H.selection, null);
+  assert.ok(refreshed >= 1, 'the overview drawn before the payload came gets its line');
+  // the same count again: no redraw needed
+  const before = refreshed;
+  H.emit('payload', data);
+  assert.equal(refreshed, before);
+});
+
 // what the hub answers an Approve whose question changed the plan: its ruling, with the copy Undo goes back to
 const RULED = { ok: true, ruling: { id: 'r-7', at: '2026-12-04T15:00:00.000Z', by: 'Todd', before: 'mx1' } };
 
