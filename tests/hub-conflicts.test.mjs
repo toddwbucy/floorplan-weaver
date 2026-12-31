@@ -326,3 +326,14 @@ test('offMapItems lists every step and goal that names something not on the map,
     assert.deepEqual(offMapItems(p, null), []);
   } finally { cleanup(root); }
 });
+
+test('a new step that waits on a step in a circle is told of the circle, since it can never start (t67 review)', () => {
+  const ratified = plan([step('a', { waitsOn: ['b'] }), step('b', { waitsOn: ['a'] })]);
+  const draft = plan([...ratified.steps, step('c', { waitsOn: ['a'] })]);
+  const cyc = findConflicts({ ratified, draft, map: null, prs: {}, today: TODAY, otherQuestions: [] }).filter((c) => c.kind === 'cycle');
+  assert.equal(cyc.length, 1);
+  assert.deepEqual([...cyc[0].ids].sort(), ['a', 'b']);
+  // one that waits on nothing in it is not
+  const other = plan([...ratified.steps, step('d')]);
+  assert.equal(findConflicts({ ratified, draft: other, map: null, prs: {}, today: TODAY, otherQuestions: [] }).filter((c) => c.kind === 'cycle').length, 0);
+});

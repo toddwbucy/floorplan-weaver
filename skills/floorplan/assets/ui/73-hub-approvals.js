@@ -184,6 +184,8 @@
     const fold = make('div', 'hub-fold');
     const toggle = make('button', '', warnings.length === 1 ? '1 warning' : `${warnings.length} warnings`);
     toggle.type = 'button';
+    // Choices puts focus back by this key after a redraw
+    toggle.dataset.focus = key;
     /** @type {HTMLElement | null} */
     let body = null;
     const show = () => {
@@ -192,6 +194,8 @@
       if (body) { body.remove(); body = null; }
       if (!open) return;
       body = make('div');
+      // the banner sits in a live region: an opened list is not read out by itself
+      body.setAttribute('aria-live', 'off');
       const ul = make('ul');
       for (const c of warnings) ul.appendChild(make('li', '', String((c && c.message) || '')));
       body.appendChild(ul);

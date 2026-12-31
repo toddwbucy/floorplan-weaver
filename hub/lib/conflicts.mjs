@@ -130,7 +130,9 @@ export function findConflicts({ ratified, draft, map, prs, today, otherQuestions
   }
 
   // cycle
-  for (const group of cycles(newSteps).filter((g) => g.some((id) => own.has(id)))) {
+  // a circle is said when the question adds or changes a step in it, or one that waits on it (that step can never start)
+  const ownWaits = new Set(newSteps.filter((s) => own.has(s.id)).flatMap((s) => s.waitsOn || []));
+  for (const group of cycles(newSteps).filter((g) => g.some((id) => own.has(id) || ownWaits.has(id)))) {
     out.push({ kind: 'cycle', ids: group, message: group.length === 1 ? `Step ${group[0]} waits on itself.` : `Steps ${list(group)} wait on each other in a circle, so none can start.` });
   }
 

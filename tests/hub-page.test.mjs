@@ -366,6 +366,20 @@ test('Details with nothing selected says how many steps and goals point off the 
   assert.doesNotMatch(textOf(empty), /not on the map/);
 });
 
+test('a click on a title in the off-map list closes the list, then picks the item, so Details shows it (t67 review)', async () => {
+  const data = plain(payload);
+  data.offMap = [{ kind: 'step', id: 's1', title: 'One', names: ['gone.js'] }];
+  const calls = [];
+  const shown = [];
+  const { win, H } = await page({ data, floorplan: { showPanel: (html, bind) => shown.push(bind), closePanel: () => calls.push('close') } });
+  H.on('select', (sel) => calls.push(`select ${sel && sel.id}`));
+  H.lib.showOffMap();
+  const list = win.document.createElement('div');
+  shown[0](list);
+  all(list).find((x) => x.tagName === 'BUTTON' && x.textContent === 'One').dispatch('click');
+  assert.deepEqual(calls, ['close', 'select s1']);
+});
+
 test('Details with nothing selected is drawn again when the payload brings a new off-map count (t67)', async () => {
   const data = plain(payload);
   data.offMap = [{ kind: 'step', id: 's9', title: 'Nine', names: ['gone.js'] }];

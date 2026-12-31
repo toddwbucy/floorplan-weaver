@@ -639,7 +639,11 @@
     root.appendChild(section(items.length === 1 ? 'Step or goal' : 'Steps and goals', items.map((x) => {
       const li = make('li');
       const label = String(x.title || x.id);
-      li.appendChild(button(label, 'hub-offlink', () => L.pressShow({ kind: x.kind, id: x.id, label }, { button: false })));
+      // the list closes first, so Details shows the item picked, not the list again
+      li.appendChild(button(label, 'hub-offlink', () => {
+        if (typeof SC.closePanel === 'function') SC.closePanel();
+        L.pressShow({ kind: x.kind, id: x.id, label }, { button: false });
+      }));
       li.appendChild(make('span', 'hub-sub', `${x.kind === 'goal' ? 'Goal' : 'Step'} ${String(x.id)} names ${(Array.isArray(x.names) ? x.names : []).map((n) => `"${String(n)}"`).join(', ')}`));
       return li;
     })));
@@ -668,7 +672,7 @@
     const n = H.payload && Array.isArray(H.payload.offMap) ? H.payload.offMap.length : 0;
     const changed = n !== offMapCount;
     offMapCount = n;
-    if (H.selection ? (H.selection.kind === 'goal' || H.selection.kind === 'step') : changed) refresh();
+    if ((H.selection && (H.selection.kind === 'goal' || H.selection.kind === 'step')) || changed) refresh();
   });
   let shown = false; // whether Details shows a goal or step now, so leaving one redraws the panel once
   H.on('select', (sel) => {
