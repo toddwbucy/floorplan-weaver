@@ -14,6 +14,8 @@ followed through the map. The owner wants to pick the goals to follow and have t
 1. A click on a goal card in the row adds it to the goals you follow; a click on a followed card takes it out.
    Adding also picks it, as a click does today (Details shows it, the map goes to it); taking out the picked one
    clears the pick.
+   The click on the picked goal's card no longer takes the map back to it after you moved the map: it lets the
+   goal go, and one more click follows it again and goes to it (my call, so a click always toggles).
 2. While any goal is followed, only the followed goals draw lines and mark their cards on the map (blocked marks
    included), and their lines are one clear colour (the ring colour), even when blocked. The other goal cards stay
    on the row, dimmed, so one more click follows them too.
