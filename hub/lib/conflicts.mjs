@@ -58,7 +58,8 @@ function cycles(steps) {
 /**
  * findConflicts(...) -> what the draft would break in the ratified plan: a started step changed or removed, a wait
  * on a removed step, steps waiting in a circle, a reference with nothing on the map, two steps under way in the same
- * part, a goal left with no steps, another open question on the same items.
+ * part, a goal left with no steps, another open question on the same items. A circle, an off-map reference and a
+ * collision are said only when the draft adds or changes an item in it (step t67).
  * @param {{ ratified: Plan, draft: Plan, map?: import('../types.js').MapLookup | null,
  *   prs?: Record<string, Array<Pick<import('../types.js').LinkedPr, 'open'>>>, today?: string,
  *   otherQuestions?: Array<{ id: string, touchedIds: string[] }> }} input
@@ -68,6 +69,9 @@ export function findConflicts({ ratified, draft, map, prs, today, otherQuestions
   /** @type {Conflict[]} */
   const out = [];
   const diff = diffPlans(ratified, draft);
+  // what the question adds or changes: off-map, collision and circle warnings are only about these (step t67), so a
+  // card does not carry every warning the plan already has
+  const own = new Set([...diff.added, ...diff.changed].map((x) => x.id));
   const oldSteps = new Map((ratified.steps || []).map((s) => [s.id, s]));
   const newSteps = draft.steps || [];
   /**
@@ -101,7 +105,7 @@ export function findConflicts({ ratified, draft, map, prs, today, otherQuestions
   }
 
   // cycle
-  for (const group of cycles(newSteps)) {
+  for (const group of cycles(newSteps).filter((g) => g.some((id) => own.has(id)))) {
     out.push({ kind: 'cycle', ids: group, message: group.length === 1 ? `Step ${group[0]} waits on itself.` : `Steps ${list(group)} wait on each other in a circle, so none can start.` });
   }
 
@@ -109,6 +113,7 @@ export function findConflicts({ ratified, draft, map, prs, today, otherQuestions
   if (map) {
     for (const [noun, items] of /** @type {const} */ ([['Step', newSteps], ['Goal', draft.goals || []]])) {
       for (const it of items) {
+        if (!own.has(it.id)) continue;
         for (const t of Array.isArray(it.touches) ? it.touches : []) {
           if (!map.resolve(t)) out.push({ kind: 'off-map', ids: [it.id], message: `${noun} ${it.id} points at "${t}", and there is nothing on the map by that name.` });
         }
@@ -126,6 +131,7 @@ export function findConflicts({ ratified, draft, map, prs, today, otherQuestions
     const held = active.map((s) => [s, owners(s)]);
     for (let i = 0; i < held.length; i++) {
       for (let j = i + 1; j < held.length; j++) {
+        if (!own.has(held[i][0].id) && !own.has(held[j][0].id)) continue;
         const shared = [...held[i][1]].filter((o) => held[j][1].has(o));
         if (shared.length) out.push({ kind: 'collision', ids: [held[i][0].id, held[j][0].id], message: `Steps ${held[i][0].id} and ${held[j][0].id} are both under way and both work in ${map.name('n:' + shared[0])}.` });
       }

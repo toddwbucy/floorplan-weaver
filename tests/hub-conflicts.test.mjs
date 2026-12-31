@@ -253,3 +253,55 @@ test('a hand-marked block is dated in the project time zone, not UTC', () => {
   assert.equal(since(), '2026-12-01');
   assert.equal(since('UTC'), '2026-12-02');
 });
+
+// ---------- step t67: a question's warnings are only about what it adds or changes ----------
+test('off-map warnings name only what the question adds or changes', () => {
+  const root = shopApp();
+  try {
+    scanAndBuild(root);
+    const map = loadMap(root);
+    const ratified = plan([step('a', { touches: ['GET /api/gone'] })], [{ id: 'g1', title: 'Goal one', touches: ['nothing/here.js'] }]);
+    const run = (draft) => findConflicts({ ratified, draft, map, prs: {}, today: TODAY, otherQuestions: [] }).filter((c) => c.kind === 'off-map').map((c) => c.ids[0]);
+    // a new step pointing off the map is said; the step and goal already in the plan are not
+    assert.deepEqual(run(plan([...ratified.steps, step('b', { touches: ['also/gone.js'] })], ratified.goals)), ['b']);
+    // a question with no plan changes has none
+    assert.deepEqual(run(ratified), []);
+    // a step it changes is said, even for a change that is not its touches
+    assert.deepEqual(run(plan([step('a', { touches: ['GET /api/gone'], title: 'Renamed' })], ratified.goals)), ['a']);
+    // and a goal it changes
+    assert.deepEqual(run(plan(ratified.steps, [{ id: 'g1', title: 'Goal one, renamed', touches: ['nothing/here.js'] }])), ['g1']);
+  } finally { cleanup(root); }
+});
+
+test('a collision is said only when the question adds or changes one of the two steps', () => {
+  const root = shop();
+  try {
+    const map = loadMap(root);
+    const owner = (p) => map.ownerChain(map.resolve(p)).at(-1);
+    const one = 'shop-api/routes/orders.js';
+    const sibling = ['shop-api/routes/admin.js', 'shop-api/config.js'].find((p) => map.resolve(p) && owner(p) === owner(one));
+    assert.ok(sibling);
+    const ratified = plan([step('a', { history: inWork, touches: [one] }), step('b', { history: inWork, touches: [sibling] })]);
+    const run = (draft) => findConflicts({ ratified, draft, map, prs: {}, today: TODAY, otherQuestions: [] }).filter((c) => c.kind === 'collision');
+    // two steps already under way together, and a question about something else: quiet
+    assert.deepEqual(run(plan([...ratified.steps, step('c')])), []);
+    assert.deepEqual(run(ratified), []);
+    // the question changes one of them: said
+    const hit = run(plan([{ ...ratified.steps[0], title: 'Renamed' }, ratified.steps[1]]));
+    assert.equal(hit.length, 1);
+    assert.deepEqual([...hit[0].ids].sort(), ['a', 'b']);
+  } finally { cleanup(root); }
+});
+
+test('a circle is said only when the question adds or changes a step in it', () => {
+  const ratified = plan([step('a', { waitsOn: ['b'] }), step('b', { waitsOn: ['a'] }), step('c')]);
+  const cycleIds = (draft) => findConflicts({ ratified, draft, map: null, prs: {}, today: TODAY, otherQuestions: [] }).filter((c) => c.kind === 'cycle').map((c) => [...c.ids].sort());
+  // a circle already in the plan, and a question about another step: quiet
+  assert.deepEqual(cycleIds(plan([...ratified.steps.slice(0, 2), step('c', { title: 'Renamed' })])), []);
+  assert.deepEqual(cycleIds(ratified), []);
+  // the question changes a step in it: said
+  assert.deepEqual(cycleIds(plan([step('a', { waitsOn: ['b'], title: 'Renamed' }), ...ratified.steps.slice(1)])), [['a', 'b']]);
+  // a circle the question makes is said, as before
+  const fresh = plan([step('a'), step('b'), step('c')]);
+  assert.equal(findConflicts({ ratified: fresh, draft: plan([step('a', { waitsOn: ['b'] }), step('b', { waitsOn: ['a'] }), step('c')]), map: null, prs: {}, today: TODAY, otherQuestions: [] }).filter((c) => c.kind === 'cycle').length, 1);
+});
