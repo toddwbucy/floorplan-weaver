@@ -133,7 +133,9 @@ export async function callHub(s, method, apiPath, body, { timeout } = {}) {
  * @param {Payload} p
  * A step with a headline gives it in place of its note; with notes, the note follows on a line of its own (show prints
  * it; the briefing leaves it out, for room).
- * @param {{ links?: boolean, notes?: boolean, ownerFirst?: boolean }} [opts]
+ * With offMap, one line saying how many steps and goals point at something not on the map, when any do (show prints
+ * it; the briefing leaves it out, for room): a card says only its own warnings (step t67).
+ * @param {{ links?: boolean, notes?: boolean, ownerFirst?: boolean, offMap?: boolean }} [opts]
  * @returns {string[]}
  */
 export function planSummary(p, opts = {}) {
@@ -205,9 +207,24 @@ export function planSummary(p, opts = {}) {
   out.push('Blocked');
   if (!(p.blockers || []).length) out.push('  none');
   for (const b of p.blockers || []) out.push(`  ${[b.step, b.reason].filter(Boolean).join(': ') || JSON.stringify(b)}`);
+  const offMap = Array.isArray(p.offMap) ? p.offMap : [];
+  if (opts.offMap && offMap.length) {
+    out.push('', 'Not on the map', `  ${offMap.length} ${offMap.length === 1 ? 'step or goal names' : 'steps and goals name'} something the map does not have: propose.mjs show --off-map lists them.`);
+  }
   // what waits on the owner before the goals: a summary cut for length (the briefing) then loses goals, not approvals
   if (opts.ownerFirst) return [...out.slice(0, goalsAt), ...out.slice(goalsEnd + 1), '', ...out.slice(goalsAt, goalsEnd)];
   return out;
+}
+
+/**
+ * The plan-wide list of steps and goals that name something not on the map, with those names (show --off-map).
+ * @param {Payload} p
+ * @returns {string[]}
+ */
+export function offMapLines(p) {
+  const offMap = Array.isArray(p.offMap) ? p.offMap : [];
+  if (!offMap.length) return ['Not on the map', '  none'];
+  return ['Not on the map', ...offMap.map((x) => `  ${x.kind} ${x.id}: ${x.title}: names ${x.names.map((n) => `"${n}"`).join(', ')}`)];
 }
 
 /**
